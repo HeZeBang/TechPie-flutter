@@ -122,7 +122,6 @@ void _openCampusWidgetFeature(BuildContext context, HomeWidgetId id) {
 
 String _friendlyError(Object error) => switch (error) {
       CampusRequestException(:final message) => message,
-      EgateAppException(:final message) => message,
       StudentAllowanceException(:final message) => message,
       OaGymException(:final message) => message,
       FormatException(:final message) when message.trim().isNotEmpty => message,

@@ -10,6 +10,7 @@ import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
@@ -17,15 +18,15 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/scanner/scan_page.dart';
 import '../widgets/uni_auth_login.dart';
+import 'egate_discovery.dart';
+import 'emap_action_dialog.dart';
 import 'third_party_accounts_page.dart';
 
 enum EgateAppEntry { camera, manual }
 
-/// "校园签到" — queries the egate-app (xshdapp) sign-in announcement +
-/// history and lets the user submit a check-in for a scanned WID. Session
-/// cookies are derived from the ids binding (see EgateAppService), so
-/// this page mirrors OaGymPage's ready/unready gating.
-class EgateAppPage extends StatefulWidget {
+/// "学生活动" — browses campus activities, queries the egate-app (xshdapp)
+/// sign-in announcement + history, and submits check-ins directly via EGATE.
+class EgateAppPage extends StatelessWidget {
   const EgateAppPage({
     super.key,
     this.initialEntry,
@@ -36,19 +37,43 @@ class EgateAppPage extends StatefulWidget {
   final ValueChanged<List<EgateAppSignRecord>>? onSignHistoryLoaded;
 
   @override
-  State<EgateAppPage> createState() => _EgateAppPageState();
+  Widget build(BuildContext context) {
+    final service = ServiceProvider.of(context).egateAppService;
+    return ListenableBuilder(
+      listenable: service,
+      builder: (_, __) => _AccountActivities(
+        key: ValueKey((service, service.revision)),
+        initialEntry: initialEntry,
+        onSignHistoryLoaded: onSignHistoryLoaded,
+      ),
+    );
+  }
 }
 
-class _EgateAppPageState extends State<EgateAppPage> {
+class _AccountActivities extends StatefulWidget {
+  const _AccountActivities({
+    super.key,
+    this.initialEntry,
+    this.onSignHistoryLoaded,
+  });
+
+  final EgateAppEntry? initialEntry;
+  final ValueChanged<List<EgateAppSignRecord>>? onSignHistoryLoaded;
+
+  @override
+  State<_AccountActivities> createState() => _EgateAppPageState();
+}
+
+class _EgateAppPageState extends State<_AccountActivities> {
   bool _loading = false;
   bool _submitting = false;
   String? _error;
   String? _message;
-  List<EgateAppSignRecord> _history = const [];
+  bool _discover = true;
+  int _refreshRevision = 0;
   bool _loadedOnce = false;
   ({String user, String account, DateTime boundAt})? _loadedIdentity;
   bool _openedInitialEntry = false;
-  int _refreshRequest = 0;
 
   ({String user, String account, DateTime boundAt})? _currentIdentity(
     ServiceProvider sp,
@@ -92,29 +117,31 @@ class _EgateAppPageState extends State<EgateAppPage> {
     final sp = ServiceProvider.of(context);
     final requestIdentity = _currentIdentity(sp);
     if (requestIdentity == null) return;
-    final request = ++_refreshRequest;
+    final revision = ++_refreshRevision;
     bool isCurrent() =>
         mounted &&
-        request == _refreshRequest &&
+        revision == _refreshRevision &&
         requestIdentity == _currentIdentity(sp);
+
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final results = await Future.wait([
-        service.fetchSignMessage(),
-        service.fetchSignHistory(),
+      await Future.wait<void>([
+        service.fetchSignMessage().then((message) {
+          if (isCurrent()) setState(() => _message = message);
+        }),
+        service.fetchSignHistory().then((records) {
+          if (isCurrent()) {
+            widget.onSignHistoryLoaded?.call(records);
+            setState(() {});
+          }
+        }),
       ]);
-      if (!isCurrent()) return;
-      setState(() {
-        _message = results[0] as String;
-        _history = results[1] as List<EgateAppSignRecord>;
-      });
-      widget.onSignHistoryLoaded?.call(_history);
     } catch (e) {
       if (!isCurrent()) return;
-      setState(() => _error = _friendlyError(e, fallback: '加载校园签到失败，请重试'));
+      setState(() => _error = _friendlyError(e, fallback: '加载学生活动失败，请重试'));
     } finally {
       if (isCurrent()) {
         setState(() => _loading = false);
@@ -127,13 +154,20 @@ class _EgateAppPageState extends State<EgateAppPage> {
     final sp = ServiceProvider.of(context);
     final requestIdentity = _currentIdentity(sp);
     if (requestIdentity == null) return;
+    final revision = service.revision;
+    if (!await confirmEmapAction(context, '提交签到', '将此签到码提交至学校活动系统') ||
+        !mounted ||
+        requestIdentity != _currentIdentity(sp)) {
+      return;
+    }
     setState(() => _submitting = true);
     try {
+      service.check(revision);
       final result = await service.submitCheckin(wid);
       if (!mounted || requestIdentity != _currentIdentity(sp)) return;
       showAdaptiveFeedback(
         context: context,
-        message: result.message,
+        message: result,
         style: AdaptiveFeedbackStyle.success,
       );
       unawaited(_refresh(service));
@@ -188,6 +222,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
           builder: (context, setDialogState) {
             final canSubmit = input.isNotEmpty;
             return AlertDialog(
+              backgroundColor: colors.surface,
               title: const Text('手动输入签到内容'),
               content: TextField(
                 autofocus: true,
@@ -241,6 +276,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
     final auth = sp.authService;
     final tpAuth = sp.thirdPartyAuthService;
     final service = sp.egateAppService;
+    final history = service.history;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
       context,
       extra: TpTokens.space4,
@@ -254,7 +290,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
-          title: '校园签到',
+          title: '学生活动',
           leadingItems: const [
             IosNativeNavigationBarItem(
               id: 'back',
@@ -271,7 +307,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
           },
         ),
         material: () => BlurredAppBar(
-          title: const Text('校园签到'),
+          title: const Text('学生活动'),
           actions: [
             if (isDesktop())
               ListenableBuilder(
@@ -293,8 +329,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
           if (identity != _loadedIdentity) {
             _loadedIdentity = identity;
             _loadedOnce = false;
-            _message = null;
-            _history = const [];
+            _message = identity == null ? null : service.signMessage;
             _error = null;
             _loading = false;
             _submitting = false;
@@ -338,8 +373,8 @@ class _EgateAppPageState extends State<EgateAppPage> {
                         const SizedBox(height: TpTokens.space2),
                         Text(
                           auth.isLoggedIn
-                              ? '校园签到复用 IDS 绑定的校园网登录态，请在「第三方账号」中绑定 IDS 后再使用。'
-                              : '校园签到复用 IDS 绑定的校园网登录态，不需要单独保存密码。',
+                              ? '学生活动复用 IDS 绑定的校园网登录态，请在「第三方账号」中绑定 IDS 后再使用。'
+                              : '学生活动复用 IDS 绑定的校园网登录态，不需要单独保存密码。',
                           style: TpTypography.itemMeta(colors).copyWith(
                             fontSize: 13.5,
                             height: 1.45,
@@ -384,6 +419,8 @@ class _EgateAppPageState extends State<EgateAppPage> {
               }
             });
           }
+
+          final effectiveMessage = _message ?? service.signMessage;
 
           return PageRefreshIndicator(
             onRefresh: () async => _refresh(service),
@@ -442,10 +479,10 @@ class _EgateAppPageState extends State<EgateAppPage> {
                           TpTokens.space4,
                         ),
                         child: Text(
-                          _loading
+                          _loading && (effectiveMessage == null || effectiveMessage.isEmpty)
                               ? '加载中…'
-                              : (_message?.isNotEmpty == true
-                                  ? _message!
+                              : (effectiveMessage?.isNotEmpty == true
+                                  ? effectiveMessage!
                                   : '暂无签到公告'),
                           style: TpTypography.itemMeta(colors).copyWith(
                             fontSize: 13.5,
@@ -491,53 +528,72 @@ class _EgateAppPageState extends State<EgateAppPage> {
                         ],
                       ),
                       const SizedBox(height: TpTokens.sectionGap),
-                      TpCard(
-                        leadingIcon: TpIcons.calendarCheck,
-                        title: '签到历史',
-                        trailing: _history.isEmpty
-                            ? null
-                            : TpBadge(
-                                label: '${_history.length} 条',
-                                tone: TpBadgeTone.muted,
-                              ),
-                        child: _history.isEmpty && !_loading
-                            ? Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  TpTokens.cardPaddingHorizontal,
-                                  TpTokens.space2,
-                                  TpTokens.cardPaddingHorizontal,
-                                  TpTokens.space5,
-                                ),
-                                child: Text(
-                                  '暂无签到记录',
-                                  style: TpTypography.itemMeta(colors),
-                                  textAlign: TextAlign.center,
-                                ),
-                              )
-                            : Column(
-                                children: [
-                                  for (var i = 0; i < _history.length; i++)
-                                    TpListRow(
-                                      icon: TpIcons.checkCircle,
-                                      title: _history[i].activityName,
-                                      subtitle: [
-                                        _history[i].typeDisplay,
-                                        if (_history[i].date != null)
-                                          _history[i].date!,
-                                      ].where((s) => s.isNotEmpty).join(' · '),
-                                      trailing: _history[i]
-                                              .statusDisplay
-                                              .isEmpty
-                                          ? null
-                                          : TpBadge(
-                                              label: _history[i].statusDisplay,
-                                              tone: TpBadgeTone.success,
-                                            ),
-                                      showDivider: i < _history.length - 1,
-                                    ),
-                                ],
-                              ),
+                      AdaptiveSegmentedControl(
+                        value: _discover ? 0 : 1,
+                        segments: const ['发现活动', '我的活动'],
+                        onChanged: (index) =>
+                            setState(() => _discover = index == 0),
                       ),
+                      const SizedBox(height: TpTokens.space3),
+                      Offstage(
+                        offstage: !_discover,
+                        child: EgateDiscovery(
+                          service: service,
+                          onChanged: () => _refresh(service),
+                        ),
+                      ),
+                      if (!_discover)
+                        TpCard(
+                          leadingIcon: TpIcons.calendarCheck,
+                          title: '报名与签到记录',
+                          trailing: history.isEmpty
+                              ? null
+                              : TpBadge(
+                                  label: '${history.length} 条',
+                                  tone: TpBadgeTone.muted,
+                                ),
+                          child: history.isEmpty && !_loading
+                              ? Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    TpTokens.cardPaddingHorizontal,
+                                    TpTokens.space2,
+                                    TpTokens.cardPaddingHorizontal,
+                                    TpTokens.space5,
+                                  ),
+                                  child: Text(
+                                    '暂无签到记录',
+                                    style: TpTypography.itemMeta(colors),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                )
+                              : Column(
+                                  children: [
+                                    for (var i = 0; i < history.length; i++)
+                                      TpListRow(
+                                        icon: TpIcons.checkCircle,
+                                        title: history[i].activityName,
+                                        subtitle: [
+                                          history[i].typeDisplay,
+                                          if (history[i].entrance.isNotEmpty)
+                                            '入场 ${history[i].entrance}',
+                                          if (history[i].exit.isNotEmpty)
+                                            '离场 ${history[i].exit}',
+                                          if (history[i].date != null)
+                                            history[i].date!,
+                                        ].where((s) => s.isNotEmpty).join(' · '),
+                                        trailing: history[i]
+                                                .statusDisplay
+                                                .isEmpty
+                                            ? null
+                                            : TpBadge(
+                                                label: history[i].statusDisplay,
+                                                tone: TpBadgeTone.success,
+                                              ),
+                                        showDivider: i < history.length - 1,
+                                      ),
+                                  ],
+                                ),
+                        ),
                     ],
                   ),
                 ),
