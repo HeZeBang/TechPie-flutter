@@ -285,7 +285,7 @@ void main() {
 
   test('1. featureEntries use unique Lucide icons per category and 5 default pins',
       () {
-    expect(featureEntries, hasLength(15));
+    expect(featureEntries, hasLength(16));
     expect(
       featureEntries.where((f) => f.pinnedByDefault),
       hasLength(maxPinnedQuickFeatures),

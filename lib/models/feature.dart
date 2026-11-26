@@ -7,6 +7,7 @@ import '../pages/academic_certificates_page.dart';
 import '../pages/assignments_page.dart';
 import '../pages/campus_card_page.dart';
 import '../pages/campus_jobs_page.dart';
+import '../pages/counseling_page.dart';
 import '../pages/course_catalog_search_page.dart';
 import '../pages/egate_app_page.dart';
 import '../pages/elearning_hub_page.dart';
@@ -259,6 +260,17 @@ final featureEntries = <Feature>[
     nativeEntry: (context) =>
         pushAdaptivePage<void>(context, builder: (_) => const AcademicCertificatesPage()),
     icon: const Icon(TpIcons.document),
+  ),
+  Feature(
+    id: 'counseling',
+    category: CampusServiceCategory.life,
+    description: '心理咨询',
+    subtitle: '查看排班与个人预约',
+    keywords: const ['心理', '咨询', '辅导', 'counseling', 'xin li', 'zi xun', '预约'],
+    mode: FeatureMode.native,
+    nativeEntry: (context) =>
+        pushAdaptivePage<void>(context, builder: (_) => const CounselingPage()),
+    icon: const Icon(TpIcons.counseling),
   ),
 ];
 
