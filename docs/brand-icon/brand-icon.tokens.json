@@ -14,7 +14,7 @@
       }
     },
     "appIcon": {
-      "$description": "Review proposal for the Apple app icon, from the faceted P at branch revision 9ac9844.",
+      "$description": "TechPie launcher icon based on the faceted P at revision 9ac9844.",
       "canvas": {
         "width": {
           "$type": "dimension",
