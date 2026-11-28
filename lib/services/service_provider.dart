@@ -15,6 +15,7 @@ import 'egate_app_service.dart';
 import 'glance_settings_service.dart';
 import 'grade_service.dart';
 import 'holiday_travel_service.dart';
+import 'home_widgets_service.dart';
 import 'island_service.dart';
 import 'oa_gym_service.dart';
 import 'pnp_minor_service.dart';
@@ -62,6 +63,7 @@ class ServiceProvider extends InheritedWidget {
   final GlanceSettings? glanceSettings;
   final WearEngineService? wearEngineService;
   final DeadlineWidgetService? deadlineWidgetService;
+  final HomeWidgetsService? homeWidgetsService;
   final DeadlineReminderService? deadlineReminderService;
   final SpendingAlertService? spendingAlertService;
   final HolidayTravelService? holidayTravelService;
@@ -97,6 +99,7 @@ class ServiceProvider extends InheritedWidget {
     this.glanceSettings,
     this.wearEngineService,
     this.deadlineWidgetService,
+    this.homeWidgetsService,
     this.deadlineReminderService,
     this.spendingAlertService,
     this.holidayTravelService,
@@ -143,6 +146,7 @@ class ServiceProvider extends InheritedWidget {
       ecardWidgetService != oldWidget.ecardWidgetService ||
       wearEngineService != oldWidget.wearEngineService ||
       deadlineWidgetService != oldWidget.deadlineWidgetService ||
+      homeWidgetsService != oldWidget.homeWidgetsService ||
       deadlineReminderService != oldWidget.deadlineReminderService ||
       spendingAlertService != oldWidget.spendingAlertService;
 }

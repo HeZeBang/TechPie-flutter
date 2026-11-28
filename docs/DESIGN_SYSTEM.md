@@ -11,6 +11,14 @@ This document is the single visual source of truth for **TechPie-flutter** acros
 
 ## 2. Design Tokens & Dual Density (`lib/theme/tp_tokens.dart`, `lib/theme/tp_density.dart`)
 
+### Brand Icon
+
+The [brand tokens](brand-icon/brand-icon.tokens.json) define the faceted P and its vertical TechRed gradient. The [P artwork](brand-icon/01-TechPie-P.svg) has a nominal height of 672 px on a 1024 px canvas. This preserves the triangular cutout at small sizes and leaves room for system masks. The legacy desktop bitmap uses an 824 px colored tile with 100 px of transparent space on each side. Its 184 px corner radius follows the proportions of the legacy macOS icon grid. The current Apple assets use static bitmaps. The same SVG is available as a foreground layer for Icon Composer.
+
+The P sits 8 px below the canvas center. Comparing the desktop icon at 128, 48, and 24 px favored a smaller downward offset. It reduces the visible margin difference while allowing for the broader upper facets.
+
+To regenerate the launcher artwork on macOS with Pillow installed, run `python3 scripts/render-brand-icon.py` followed by `dart run flutter_launcher_icons`. Android uses separate gradient, foreground, and monochrome layers for its adaptive icon.
+
 ### Spacing (4 dp grid) & Density Presets
 
 - **Mobile (`TpDensity.comfortable`)**: Touch-first sizing (`16 / 14` card padding, `12` row vertical padding, `48` min row height, `20` icon size).

@@ -11,6 +11,7 @@ import '../models/assignment_overrides.dart';
 import '../services/assignment_service.dart';
 import '../services/deadline_reminder_service.dart';
 import '../services/service_provider.dart';
+import '../theme/deadline_urgency.dart';
 import '../theme/theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/adaptive_motion.dart';
@@ -21,6 +22,8 @@ import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_popup_menu_button.dart';
+import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
@@ -464,8 +467,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               ),
             )
           else
-            PopupMenuButton<String>(
-              icon: const Icon(TpIcons.more),
+            AdaptivePopupMenuButton<String>(
+              icon: TpIcons.more,
+              sfSymbol: 'ellipsis',
               tooltip: '更多操作',
               onSelected: (v) {
                 switch (v) {
@@ -488,49 +492,37 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                     );
                 }
               },
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(
+              items: [
+                AdaptivePopupMenuItem<String>(
                   value: 'toggleAssignments',
+                  label: '显示作业',
                   checked: _showAssignments,
-                  child: const Text('显示作业'),
                 ),
-                CheckedPopupMenuItem(
+                AdaptivePopupMenuItem<String>(
                   value: 'toggleExams',
+                  label: '显示考试',
                   checked: _showExams,
-                  child: const Text('显示考试'),
                 ),
-                const PopupMenuDivider(),
-                const PopupMenuItem(
+                const AdaptivePopupMenuItem<String>.divider(),
+                const AdaptivePopupMenuItem<String>(
                   value: 'addDeadline',
-                  child: Row(
-                    children: [
-                      Icon(TpIcons.add, size: TpTokens.iconM),
-                      SizedBox(width: TpTokens.space3),
-                      Text('添加 Deadline'),
-                    ],
-                  ),
+                  label: '添加 Deadline',
+                  icon: TpIcons.add,
+                  sfSymbol: 'plus',
                 ),
                 if (reminders != null)
-                  PopupMenuItem(
+                  AdaptivePopupMenuItem<String>(
                     value: 'manageReminders',
+                    label: '添加到提醒事项',
+                    icon: TpIcons.checkCircle,
+                    sfSymbol: 'checklist',
                     enabled: canManageReminders,
-                    child: const Row(
-                      children: [
-                        Icon(TpIcons.checkCircle, size: TpTokens.iconM),
-                        SizedBox(width: TpTokens.space3),
-                        Text('添加到提醒事项'),
-                      ],
-                    ),
                   ),
-                PopupMenuItem(
+                AdaptivePopupMenuItem<String>(
                   value: 'hidden',
-                  child: Row(
-                    children: [
-                      const Icon(TpIcons.eyeOff, size: TpTokens.iconM),
-                      const SizedBox(width: TpTokens.space3),
-                      Text('查看已忽略 (${service.overrides.hidden.length})'),
-                    ],
-                  ),
+                  label: '查看已忽略 (${service.overrides.hidden.length})',
+                  icon: TpIcons.eyeOff,
+                  sfSymbol: 'eye.slash',
                 ),
               ],
             ),
@@ -1507,13 +1499,10 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                       ),
                       IconButton(
                         icon: _retrying.contains(entry.key)
-                            ? SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: colors.dangerRed,
-                                ),
+                            ? AdaptiveActivityIndicator(
+                                size: 16,
+                                strokeWidth: 2,
+                                color: colors.dangerRed,
                               )
                             : const Icon(TpIcons.refresh, size: TpTokens.iconS),
                         onPressed: _retrying.contains(entry.key)
@@ -1597,25 +1586,6 @@ String _formatOverdueLabel(DateTime due, DateTime now) {
   return '已逾期';
 }
 
-double _urgencyProgress({
-  required DateTime due,
-  required DateTime now,
-  required bool completed,
-  required bool isPast,
-  required bool isLateWindow,
-}) {
-  if (completed || isPast || isLateWindow) return 1.0;
-  final hoursLeft = due.difference(now).inMinutes / 60.0;
-  if (hoursLeft <= 0) return 1.0;
-  if (hoursLeft <= 24) {
-    return (0.98 - (hoursLeft / 24.0) * 0.13).clamp(0.85, 0.98);
-  }
-  if (hoursLeft <= 7 * 24) {
-    return (0.85 - ((hoursLeft - 24.0) / (6 * 24.0)) * 0.60).clamp(0.25, 0.85);
-  }
-  return 0.15;
-}
-
 class _AssignmentRow extends StatefulWidget {
   final Assignment assignment;
   final bool completed;
@@ -1666,12 +1636,13 @@ class _AssignmentRowState extends State<_AssignmentRow> {
         !isPast;
 
     final displayDue = isLateWindow ? lateDue : assignment.due;
-    final hoursLeft = displayDue.difference(now).inHours;
-    final isCalm = !completed &&
-        !isPast &&
-        !isLateWindow &&
-        !isExamInProgress &&
-        hoursLeft >= 72;
+    final remaining = displayDue.difference(now);
+    final needsAttention = isPast || isLateWindow || isExamInProgress;
+    final urgency = DeadlineUrgency.fromRemaining(
+      remaining,
+      needsAttention: needsAttention,
+    );
+    final isCalm = !completed && urgency == DeadlineUrgency.scheduled;
     final dueShort = DateFormat('MM/dd HH:mm').format(displayDue);
 
     final subtitle = switch (assignment) {
@@ -1687,24 +1658,9 @@ class _AssignmentRowState extends State<_AssignmentRow> {
       _ => '',
     };
 
-    final Color urgencyColor = () {
-      if (completed) return colors.successGreen;
-      if (isPast || isLateWindow || isExamInProgress) return colors.dangerRed;
-      if (hoursLeft < 24) return colors.dangerRed;
-      if (hoursLeft < 72) return colors.warningAmber;
-      return colors.infoBlue;
-    }();
-    final Color countdownColor = isCalm ? colors.textMuted : urgencyColor;
-
-    final progress = isExamInProgress
-        ? 1.0
-        : _urgencyProgress(
-            due: displayDue,
-            now: now,
-            completed: completed,
-            isPast: isPast,
-            isLateWindow: isLateWindow,
-          );
+    final urgencyColor = completed ? colors.successGreen : urgency.color(colors);
+    final countdownColor = isCalm ? colors.textMuted : urgencyColor;
+    final progress = completed || needsAttention ? 1.0 : deadlineUrgencyProgress(remaining);
 
     final completedStatusLabel = (completed && assignment is! CustomDeadline)
         ? (assignment.status == 'Graded' ? 'Graded' : 'Submitted')
@@ -2041,6 +1997,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                         color: completed
                             ? urgencyColor.withValues(alpha: 0.45)
                             : urgencyColor,
+                        height: TpTokens.progressBarHeight,
                       ),
                     ],
                   ),

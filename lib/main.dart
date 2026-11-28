@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
-import 'package:desktop_webview_window/desktop_webview_window.dart'
-    show runWebViewTitleBarWidget;
+import 'package:desktop_webview_window/desktop_webview_window.dart' show runWebViewTitleBarWidget;
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -29,6 +28,7 @@ import 'services/egate_app_service.dart';
 import 'services/glance_settings_service.dart';
 import 'services/grade_service.dart';
 import 'services/holiday_travel_service.dart';
+import 'services/home_widgets_service.dart';
 import 'services/http_client.dart';
 import 'services/ids/ids_client.dart';
 import 'services/island_service.dart';
@@ -107,16 +107,14 @@ Future<void> _realMain(SharedPreferences prefs) async {
   final telemetry = UsageTelemetry(
     prefs,
     endpoint: Uri.parse(collector),
-    version: package.buildNumber.isEmpty
-        ? package.version
-        : '${package.version}+${package.buildNumber}',
+    version:
+        package.buildNumber.isEmpty ? package.version : '${package.version}+${package.buildNumber}',
     platform: kIsWeb ? 'web' : defaultTargetPlatform.name.toLowerCase(),
     existingInstall: storageService.privacyAccepted,
   );
-  final configuredProxy =
-      supportsInAppProxy() && storageService.appProxyEnabled
-          ? normalizeAppProxy(storageService.appProxyUrl)
-          : '';
+  final configuredProxy = supportsInAppProxy() && storageService.appProxyEnabled
+      ? normalizeAppProxy(storageService.appProxyUrl)
+      : '';
   final activeProxy = isValidAppProxy(configuredProxy) ? configuredProxy : '';
   configureAppProxy(activeProxy);
   final debugLogger = DebugLogger()..enabled = storageService.debugMode;
@@ -132,8 +130,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     logger: debugLogger,
   );
   final themeService = ThemeService(storageService);
-  final campusCardService =
-      CampusCardService(debugLogger: debugLogger, storage: storageService);
+  final campusCardService = CampusCardService(debugLogger: debugLogger, storage: storageService);
   final spendingAlertService = SpendingAlertService(storageService);
   final ecardBindService = EcardBindService();
   final ecardWidgetService = EcardWidgetService();
@@ -179,16 +176,22 @@ Future<void> _realMain(SharedPreferences prefs) async {
   );
   final wearSource = isAndroid()
       ? TechPieWearDataSource(
-          auth: authService, accounts: thirdPartyAuthService,
-          assignments: assignmentService, campusCard: campusCardService,
+          auth: authService,
+          accounts: thirdPartyAuthService,
+          assignments: assignmentService,
+          campusCard: campusCardService,
           timetable: scheduleService,
         )
       : null;
-  final wearEngineService = wearSource == null ? null : WearEngineService(
-    transport: AndroidWearTransport(), metadata: PreferencesWearMetadata(prefs),
-    source: wearSource, offlineCredential: wearSource.offlineCredential,
-    adoptCurrentSchedule: wearSource.adoptCurrentSchedule,
-  );
+  final wearEngineService = wearSource == null
+      ? null
+      : WearEngineService(
+          transport: AndroidWearTransport(),
+          metadata: PreferencesWearMetadata(prefs),
+          source: wearSource,
+          offlineCredential: wearSource.offlineCredential,
+          adoptCurrentSchedule: wearSource.adoptCurrentSchedule,
+        );
   final islandService = IslandService(storageService, scheduleService, assignmentService);
   final deadlineWidgetService = DeadlineWidgetService(
     assignmentService,
@@ -196,8 +199,13 @@ Future<void> _realMain(SharedPreferences prefs) async {
         defaultTargetPlatform != TargetPlatform.linux ||
         storageService.deadlineWidgetsEnabled,
   );
-  final deadlineReminderService =
-      isApple ? DeadlineReminderService(assignmentService) : null;
+  final homeWidgetsService = HomeWidgetsService(
+    storageService,
+    scheduleService,
+    assignmentService,
+    campusCardService,
+  );
+  final deadlineReminderService = isApple ? DeadlineReminderService(assignmentService) : null;
   final syncService = SyncService(
     authService,
     thirdPartyAuthService,
@@ -225,6 +233,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     await storageService.clearCampusCaches();
     await CampusFileShare.clearScopedFiles();
     oaGymService.clearSession();
+    unawaited(homeWidgetsService.clearSchedule());
     await thirdPartyAuthService.campusWebSession.prepare();
   };
 
@@ -292,6 +301,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
       deadlineWidgetService: deadlineWidgetService,
       screenFormFactorService: screenFormFactorService,
       glanceSettings: glanceSettings,
+      homeWidgetsService: homeWidgetsService,
       deadlineReminderService: deadlineReminderService,
       spendingAlertService: spendingAlertService,
       islandService: islandService,
@@ -303,6 +313,9 @@ Future<void> _realMain(SharedPreferences prefs) async {
   if (isApple || (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux)) {
     deadlineWidgetService.initialize();
   }
+  if (homeWidgetsService.enabled) {
+    homeWidgetsService.initialize();
+  }
 
   islandService.start();
   oaGymService.startProfileSync();
@@ -310,7 +323,12 @@ Future<void> _realMain(SharedPreferences prefs) async {
 
   // The home-screen widget / shortcut only needs its handler once something
   // could press it — a widget tap on iOS/Android, a long-press shortcut on OHOS.
-  if (isIos() || isAndroid() || isOhos()) ecardWidgetService.initialize();
+  if (isIos() ||
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) ||
+      isAndroid() ||
+      isOhos()) {
+    ecardWidgetService.initialize();
+  }
 
   // Build the campus-card runtime now that the first frame is up, so tapping the
   // pass does not pay for it. Nothing session-related happens here: a request
@@ -321,8 +339,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     void deadlinesChanged() {
       if (wearEngineService.ready &&
           !assignmentService.loading &&
-          (wearEngineService.getStatus()['capabilities'] as List)
-              .contains('ddl.display')) {
+          (wearEngineService.getStatus()['capabilities'] as List).contains('ddl.display')) {
         unawaited(
           wearEngineService.refresh(resources: ['ddl']).catchError(
             (Object error) {
@@ -338,8 +355,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
           !scheduleService.loading &&
           wearEngineService.supports('schedule.display')) {
         unawaited(
-          wearEngineService
-              .refresh(resources: ['schedule']).catchError((Object error) {
+          wearEngineService.refresh(resources: ['schedule']).catchError((Object error) {
             if (error is! WearFailure) throw error;
           }),
         );
@@ -393,8 +409,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
       // and this used to be a second round on top of theirs.
       scheduleService.requestFetch(force: true);
     }
-    if (authService.isLoggedIn ||
-        thirdPartyAuthService.boundPlatforms.isNotEmpty) {
+    if (authService.isLoggedIn || thirdPartyAuthService.boundPlatforms.isNotEmpty) {
       await assignmentService.fetchAssignments();
     }
 
@@ -468,6 +483,7 @@ class TechPieApp extends StatefulWidget {
   final GlanceSettings? glanceSettings;
   final WearEngineService? wearEngineService;
   final DeadlineWidgetService? deadlineWidgetService;
+  final HomeWidgetsService? homeWidgetsService;
   final DeadlineReminderService? deadlineReminderService;
   final SpendingAlertService? spendingAlertService;
   final IslandService? islandService;
@@ -495,6 +511,7 @@ class TechPieApp extends StatefulWidget {
     this.glanceSettings,
     this.wearEngineService,
     this.deadlineWidgetService,
+    this.homeWidgetsService,
     this.deadlineReminderService,
     this.spendingAlertService,
     this.islandService,
@@ -510,8 +527,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   late CampusClients _campusClients;
   bool _ownsCampusClients = false;
   late AcademicCertificateService _certificates;
-  AcademicCertificateService _createAcademicCertificateService() =>
-      AcademicCertificateService(
+  AcademicCertificateService _createAcademicCertificateService() => AcademicCertificateService(
         _campusClients.eams,
         widget.storageService,
         widget.authService,
@@ -606,6 +622,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     _certificates = _createAcademicCertificateService();
     widget.ecardWidgetService?.setOpenPayHandler(_openEcardPayCode);
     widget.deadlineWidgetService?.setOpenHandler(_openDeadlines);
+    widget.homeWidgetsService?.setOpenScheduleHandler(_openSchedule);
     _studyPlanService = _createStudyPlanService();
     widget.deadlineReminderService?.initialize();
   }
@@ -672,6 +689,10 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
       oldWidget.deadlineWidgetService?.clearOpenHandler();
       widget.deadlineWidgetService?.setOpenHandler(_openDeadlines);
     }
+    if (oldWidget.homeWidgetsService != widget.homeWidgetsService) {
+      oldWidget.homeWidgetsService?.clearOpenScheduleHandler();
+      widget.homeWidgetsService?.setOpenScheduleHandler(_openSchedule);
+    }
     if (oldWidget.deadlineReminderService != widget.deadlineReminderService) {
       oldWidget.deadlineReminderService?.dispose();
       widget.deadlineReminderService?.initialize();
@@ -686,6 +707,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.ecardWidgetService?.clearOpenPayHandler();
     widget.deadlineWidgetService?.dispose();
+    widget.homeWidgetsService?.dispose();
     widget.deadlineReminderService?.dispose();
     widget.spendingAlertService?.dispose();
     _studyPlanService.dispose();
@@ -754,6 +776,11 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     await showUpdateAvailableDialog(dialogContext, release);
   }
 
+  Future<void> _openSchedule() async {
+    _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
+    appShellPendingSchedule.value = true;
+  }
+
   Future<void> _openDeadlines() async {
     // Only dialogs and sheets are dismissed: a login or player covering the
     // shell stays, and back from it lands on the Deadlines tab.
@@ -815,6 +842,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
         glanceSettings: widget.glanceSettings,
         wearEngineService: widget.wearEngineService,
         deadlineWidgetService: widget.deadlineWidgetService,
+        homeWidgetsService: widget.homeWidgetsService,
         deadlineReminderService: widget.deadlineReminderService,
         spendingAlertService: widget.spendingAlertService,
         holidayTravelService: _holidayTravel,
@@ -837,8 +865,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
               value: SystemUiOverlayStyle(
                 statusBarColor: Colors.transparent,
                 statusBarIconBrightness: iconBrightness,
-                statusBarBrightness:
-                    isDark ? Brightness.dark : Brightness.light,
+                statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
                 systemNavigationBarColor: Colors.transparent,
                 systemNavigationBarDividerColor: Colors.transparent,
                 systemNavigationBarIconBrightness: iconBrightness,
