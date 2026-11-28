@@ -212,6 +212,35 @@ void main() {
     expect(exported.map((item) => item['key']), keys);
   });
 
+  testWidgets('shows the full published grade alongside the Deadline title', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await storage.saveCachedAssignments([
+      Assignment(
+        id: 'graded-example',
+        platform: 'gradescope',
+        title: 'Homework',
+        course: 'A long course name for the narrow layout',
+        due: firstDue,
+        status: 'Graded',
+        score: '100 / 100',
+      ).toJson(),
+    ]);
+    assignments.loadCached();
+    await tester.pumpWidget(buildPage());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('已完成 (1)'));
+    await tester.pumpAndSettle();
+
+    final grade = find.text('Graded 100/100');
+    expect(grade, findsOneWidget);
+    expect(tester.getCenter(grade).dy, tester.getCenter(find.text('Homework')).dy);
+    expect(find.text('已完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('records completion once, including after restoring local overrides', () async {
     await reminders.add(assignments.assignments);
     final firstKey = exported.first['key'] as String;
@@ -1102,7 +1131,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('No Submission'), findsNothing);
-      expect(find.text('Submitted'), findsOneWidget);
+      final submitted = find.text('Submitted');
+      expect(submitted, findsOneWidget);
+      expect(tester.getCenter(submitted).dy, tester.getCenter(find.text('Homework 1')).dy);
+      expect(find.text('已完成'), findsOneWidget);
       expect(find.text('Physics · Room 202'), findsOneWidget);
       expect(find.text('Bring printed copy'), findsOneWidget);
     },

@@ -16,6 +16,7 @@ import 'api_base_url.dart';
 import 'auth_service.dart';
 import 'campus/eams_schedule_parser.dart';
 import 'ecourse_client.dart';
+import 'gradescope_scores.dart';
 import 'http_client.dart';
 import 'schedule_service.dart';
 import 'session/session_tree.dart';
@@ -1158,6 +1159,7 @@ class AssignmentService extends ChangeNotifier {
           due: item.due,
           lateDue: item.lateDue,
           status: status,
+          score: item.status == null && status == 'Graded' ? previous?.score : item.score,
           url: item.url,
           blackboardContent: item.blackboardContent,
         );
@@ -1261,7 +1263,7 @@ class AssignmentService extends ChangeNotifier {
     final node = _tpAuth.gradescopeNode;
     if (!node.isAvailable) return null;
     try {
-      final resp = await _tpAuth.sessionTree.withCookie<http.Response?>(
+      final result = await _tpAuth.sessionTree.withCookie<({http.Response response, String token})?>(
         node,
         (cp) async {
           if (!_hasRefreshIdentity(epoch)) return const CookieAction(null, expired: false);
@@ -1272,16 +1274,31 @@ class AssignmentService extends ChangeNotifier {
             body: jsonEncode({'token': cp.cookies}),
             tag: 'deadlines:gradescope',
           );
-          return CookieAction(r, expired: _hasRefreshIdentity(epoch) && r.statusCode == 401);
+          return CookieAction(
+            (response: r, token: cp.cookies),
+            expired: _hasRefreshIdentity(epoch) && r.statusCode == 401,
+          );
         },
       );
-      if (resp == null || !_hasRefreshIdentity(epoch)) return null;
+      if (result == null || !_hasRefreshIdentity(epoch)) return null;
+      final resp = result.response;
       if (resp.statusCode == 401) {
         _platformErrors['gradescope'] = 'token 已失效，请重新绑定';
         await _tpAuth.unbind(ThirdPartyPlatform.gradescope);
         return null;
       }
-      return _parseDeadlinesResponse(resp, 'gradescope');
+      final items = _parseDeadlinesResponse(resp, 'gradescope');
+      if (items == null || kIsWeb) return items;
+      final scores = await fetchGradescopeScores(
+        _http,
+        result.token,
+        items.where((item) => item.submitted && item.score == null),
+      );
+      if (!_hasRefreshIdentity(epoch)) return null;
+      return [
+        for (final item in items)
+          if (scores[item.id] case final score?) item.withGrade(score) else item,
+      ];
     } catch (e) {
       if (!_hasRefreshIdentity(epoch)) return null;
       _platformErrors['gradescope'] = '同步失败，请检查网络或稍后重试';

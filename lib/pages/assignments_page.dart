@@ -1756,9 +1756,13 @@ class _AssignmentRowState extends State<_AssignmentRow> {
     final countdownColor = isCalm ? colors.textMuted : urgencyColor;
     final progress = completed || needsAttention ? 1.0 : deadlineUrgencyProgress(remaining);
 
-    final completedStatusLabel = (completed && assignment is! CustomDeadline)
-        ? (assignment.status == 'Graded' ? 'Graded' : 'Submitted')
-        : null;
+    final score = assignment.score;
+    final completionLabel = switch (assignment) {
+      Assignment(graded: true) =>
+        score == null ? 'Graded' : 'Graded ${score.replaceAll(' / ', '/')}',
+      CustomDeadline() => '已完成',
+      _ => 'Submitted',
+    };
 
     final platformLabel = _formatPlatformLabel(assignment.platform);
     final metaLeft = switch (assignment) {
@@ -1770,6 +1774,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
             assignment.course.trim(),
         ].join(' · '),
       _ => [
+          if (!completed && assignment.graded) completionLabel,
           if (subtitle.isNotEmpty) subtitle,
           if (platformLabel.isNotEmpty) platformLabel,
           if (lateDue != null && !isLateWindow && !completed) '支持迟交',
@@ -1813,9 +1818,14 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                 color: colors.successGreen,
               ),
               const SizedBox(width: 4),
-              Text(
-                '已完成',
-                style: TpTypography.badge(colors.successGreen),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: Text(
+                  completionLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TpTypography.badge(colors.successGreen),
+                ),
               ),
             ],
           )
@@ -2065,38 +2075,20 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                                   ),
                                 ),
                                 const SizedBox(width: TpTokens.space2),
-                                if (completedStatusLabel != null) ...[
-                                  Text(
-                                    completedStatusLabel,
-                                    maxLines: 1,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                      color: colors.successGreen,
-                                      fontWeight: FontWeight.w500,
-                                    ),
+                                Text(
+                                  dueText,
+                                  maxLines: 1,
+                                  style: TpTypography.itemMeta(colors).copyWith(
+                                    fontSize: 11.5,
+                                    color: !completed && (isPast || isLateWindow)
+                                        ? colors.dangerRed
+                                        : colors.textMuted,
+                                    fontWeight:
+                                        !completed && (isPast || isLateWindow)
+                                            ? FontWeight.w500
+                                            : FontWeight.w400,
                                   ),
-                                  Text(
-                                    ' · $dueShort',
-                                    maxLines: 1,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                    ),
-                                  ),
-                                ] else
-                                  Text(
-                                    dueText,
-                                    maxLines: 1,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                      color: !completed && (isPast || isLateWindow)
-                                          ? colors.dangerRed
-                                          : colors.textMuted,
-                                      fontWeight:
-                                          !completed && (isPast || isLateWindow)
-                                              ? FontWeight.w500
-                                              : FontWeight.w400,
-                                    ),
-                                  ),
+                                ),
                               ],
                             ),
                             if (notes.isNotEmpty) ...[

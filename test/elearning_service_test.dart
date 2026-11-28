@@ -208,6 +208,7 @@ void main() {
       () async {
     final requestedColumns = <String>[];
     var gradePageRequests = 0;
+    var marksUnavailable = false;
     final now = DateTime.now();
     final recentPast = now.subtract(const Duration(days: 3)).toUtc().toIso8601String();
     final personalDue = now.add(const Duration(days: 2)).millisecondsSinceEpoch ~/ 1000;
@@ -304,6 +305,19 @@ void main() {
           ],
         });
       }
+      if (path.endsWith('/gradebook/users/u')) {
+        if (marksUnavailable) return respond('', status: 500);
+        return respond({
+          'results': [
+            {'columnId': '_102_1', 'status': 'NeedsGrading', 'score': 12},
+            {
+              'columnId': '_103_1',
+              'status': 'Graded',
+              'displayGrade': {'scaleType': 'Score', 'score': 8.5, 'possible': 10},
+            },
+          ],
+        });
+      }
       fail(path);
     });
     final service = ElearningService(ElearningClient(f.session));
@@ -320,6 +334,7 @@ void main() {
       deadlines.map((item) => item.status),
       ['Submitted', 'Closed', 'Submitted', 'Graded', 'Open'],
     );
+    expect(deadlines.map((item) => item.score), [null, null, null, '8.5 / 10', null]);
     expect(
       deadlines.where((item) => item.submitted).map((item) => item.id),
       ['_101_1', '_102_1', '_103_1'],
@@ -333,6 +348,11 @@ void main() {
     expect(deadlines[1].blackboardContent, isNull);
     expect(deadlines[2].url, contains('content_id=item'));
     expect(deadlines[2].blackboardContent, (courseId: 'c', contentId: 'item'));
+
+    marksUnavailable = true;
+    final withoutScores = await service.deadlines();
+    expect(withoutScores.map((item) => item.status), deadlines.map((item) => item.status));
+    expect(withoutScores.every((item) => item.score == null), isTrue);
   });
 
   test('keeps other Blackboard deadlines when a course grade page is unavailable', () async {
@@ -395,6 +415,9 @@ void main() {
         return r.uri.queryParameters['course_id'] == 'a'
             ? respond(gradePage, status: responseStatus)
             : respond('<div id="streamDetailMainBodyRight"></div>');
+      }
+      if (path.endsWith('/gradebook/users/student')) {
+        return respond({'results': <Map<String, dynamic>>[]});
       }
       fail(path);
     });

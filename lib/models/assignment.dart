@@ -44,6 +44,7 @@ class Assignment {
   final DateTime due;
   final DateTime? lateDue;
   final String? status;
+  final String? score;
   final String? url;
   final BlackboardContentReference? blackboardContent;
 
@@ -57,11 +58,28 @@ class Assignment {
     required this.due,
     this.lateDue,
     this.status,
+    this.score,
     this.url,
     this.blackboardContent,
   });
 
-  bool get submitted => status == 'Submitted' || status == 'Graded';
+  bool get graded => status == 'Graded';
+  bool get submitted => status == 'Submitted' || graded;
+
+  Assignment withGrade(String score) => Assignment(
+        id: id,
+        platform: platform,
+        kind: kind,
+        title: title,
+        course: course,
+        notes: notes,
+        due: due,
+        lateDue: lateDue,
+        status: 'Graded',
+        score: score,
+        url: url,
+        blackboardContent: blackboardContent,
+      );
 
   /// Whether this item can enter the overdue state once past due.
   bool get canBeOverdue => true;
@@ -118,6 +136,8 @@ class Assignment {
       );
     }
 
+    final status = json['status'] as String?;
+    final score = json['score'];
     return Assignment(
       id: json['id'] as String? ?? '',
       platform: json['platform'] as String? ?? 'unknown',
@@ -127,7 +147,10 @@ class Assignment {
       notes: json['notes'] is String ? json['notes'] as String : '',
       due: due,
       lateDue: lateDue,
-      status: json['status'] as String?,
+      status: status,
+      score: status == 'Graded' && score is String && score.trim().isNotEmpty
+          ? score.trim()
+          : null,
       url: json['url'] as String?,
       blackboardContent: switch (json['blackboardContent']) {
         {'courseId': final String course, 'contentId': final String content}
@@ -148,6 +171,7 @@ class Assignment {
         'due': due.millisecondsSinceEpoch ~/ 1000,
         if (lateDue != null) 'lateDue': lateDue!.millisecondsSinceEpoch ~/ 1000,
         'status': status,
+        if (graded && score != null) 'score': score,
         'url': url,
         if (blackboardContent case final reference?)
           'blackboardContent': {

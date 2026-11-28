@@ -88,6 +88,58 @@ void main() {
     expect(service.platformErrors, isEmpty);
   });
 
+  test('refreshes a Gradescope assignment with its published score', () async {
+    final assignment = {
+      ..._assignmentJson(
+        id: 'gradescope-deadline',
+        platform: 'Gradescope',
+        due: DateTime.utc(2027),
+      ),
+      'status': 'Submitted',
+      'notes': 'Course note',
+      'url': 'https://www.gradescope.com/courses/17/assignments/21',
+    };
+    final fixture = await _identityFixture(
+      (url, _) {
+        expect(url.path, endsWith('/deadlines/gradescope'));
+        return http.Response(jsonEncode({'success': true, 'data': [assignment]}), 200);
+      },
+      inner: MockClient((request) async {
+        expect(request.url.host, 'www.gradescope.com');
+        expect(request.url.path, '/api/mobile/v1/courses/17/assignments');
+        expect(request.headers['access-token'], 'old-token');
+        return http.Response(
+          jsonEncode([
+            {
+              'id': 21,
+              'course_id': 17,
+              'total_points': 20.0,
+              'published': true,
+              'submission': {'assignment_id': 21, 'graded': true, 'score': '0.0'},
+            },
+          ]),
+          200,
+        );
+      }),
+    );
+
+    final service = fixture.service;
+    await service.fetchPlatform('gradescope');
+
+    final result = service.assignments.singleWhere((item) => item.id == assignment['id']);
+    expect(result.graded, isTrue);
+    expect(result.score, '0 / 20');
+    expect(result.notes, 'Course note');
+    final cached = fixture.storage.loadCachedAssignments().singleWhere((item) => item['id'] == result.id);
+    expect(cached['score'], '0 / 20');
+
+    final editedDue = DateTime.utc(2027, 1, 2);
+    await service.saveImportedDeadlineEdit(result, epoch: service.identityEpoch, due: editedDue);
+    final edited = service.assignments.singleWhere((item) => item.id == result.id);
+    expect(edited.due.toUtc(), editedDue);
+    expect(edited.score, '0 / 20');
+  });
+
   test('custom changes persist independently of an in-flight refresh', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();
@@ -779,6 +831,7 @@ void main() {
     await auth.loadSession();
     await tpAuth.initialize();
 
+    var missingBlackboardStatus = false;
     final service = AssignmentService(
       storage,
       httpClient,
@@ -787,9 +840,15 @@ void main() {
       schedule,
       blackboardDeadlines: () async => [
         for (final id in ['blackboard-new', 'stable-legacy'])
-          Assignment.fromJson(
-            _assignmentJson(id: id, platform: 'blackboard', due: DateTime.utc(2026, 1, 5)),
-          ),
+          Assignment.fromJson({
+            ..._assignmentJson(
+              id: id,
+              platform: 'blackboard',
+              due: DateTime.utc(2026, 1, missingBlackboardStatus ? 7 : 5),
+            ),
+            'status': missingBlackboardStatus ? null : 'Graded',
+            if (!missingBlackboardStatus) 'score': '0 / 10',
+          }),
       ],
     )..loadCached();
     final previous = service.assignments.singleWhere((a) => a.id == 'stable-legacy');
@@ -800,6 +859,7 @@ void main() {
     await service.fetchAssignments();
 
     final refreshed = service.assignments.singleWhere((a) => a.id == previous.id);
+    expect(refreshed.score, '0 / 10');
     expect(service.reminderKeyFor(refreshed), reminderKey);
     expect(service.isCompleted(refreshed), isTrue);
     expect(service.isHidden(refreshed), isTrue);
@@ -815,8 +875,17 @@ void main() {
 
     final cachedIds =
         storage.loadCachedAssignments().map((a) => a['id']).toList();
+    final cachedGrade = storage.loadCachedAssignments().singleWhere((a) => a['id'] == previous.id);
+    expect(Assignment.fromJson(cachedGrade).score, '0 / 10');
     expect(cachedIds, containsAll(['blackboard-new', 'gradescope-old']));
     expect(cachedIds, isNot(contains('blackboard-old')));
+
+    missingBlackboardStatus = true;
+    await service.fetchPlatform('blackboard');
+    final partiallyRefreshed = service.assignments.singleWhere((a) => a.id == previous.id);
+    expect(partiallyRefreshed.status, 'Graded');
+    expect(partiallyRefreshed.score, '0 / 10');
+    expect(partiallyRefreshed.due.toUtc(), DateTime.utc(2026, 1, 7));
   });
 
   test('fetches exam table as exam deadlines', () async {
