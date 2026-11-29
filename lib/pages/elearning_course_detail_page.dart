@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../models/assignment.dart';
 import '../models/elearning_models.dart';
 import '../models/feature.dart';
 import '../services/campus/campus_errors.dart';
@@ -395,8 +396,8 @@ class _ContentsState extends State<_Contents> {
         empty: '此目录暂无内容',
         header: [
           for (final w in widget.header)
-            w is _FolderAttachmentsSection
-                ? _FolderAttachmentsSection(
+            w is _ContentAttachmentsSection
+                ? _ContentAttachmentsSection(
                     key: ValueKey('${widget.parent}:$_folderRefreshTick'),
                     service: w.service,
                     course: w.course,
@@ -505,7 +506,7 @@ class _ContentNodePage extends StatelessWidget {
               parent: node.id,
               header: [
                 ..._headerWidgets(context),
-                _FolderAttachmentsSection(
+                _ContentAttachmentsSection(
                   service: service,
                   course: course,
                   content: node.id,
@@ -536,8 +537,63 @@ class _ContentNodePage extends StatelessWidget {
   }
 }
 
-class _FolderAttachmentsSection extends StatefulWidget {
-  const _FolderAttachmentsSection({
+class BlackboardAssignmentContent extends StatefulWidget {
+  const BlackboardAssignmentContent({
+    super.key,
+    required this.service,
+    required this.reference,
+  });
+
+  final ElearningService service;
+  final BlackboardContentReference reference;
+
+  @override
+  State<BlackboardAssignmentContent> createState() => _BlackboardAssignmentContentState();
+}
+
+class _BlackboardAssignmentContentState extends State<BlackboardAssignmentContent> {
+  late Future<BlackboardContent> _body = widget.service.content(widget.reference);
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FutureBuilder<BlackboardContent>(
+            future: _body,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                final error = snapshot.error;
+                return TpStateCard.error(
+                  title: error is CampusRequestException ? error.message : '作业正文读取失败',
+                  compact: true,
+                  onPrimaryAction: () {
+                    setState(() => _body = widget.service.content(widget.reference));
+                  },
+                );
+              }
+              final body = snapshot.data?.body;
+              if (body == null) {
+                return const Center(child: AdaptiveActivityIndicator());
+              }
+              if (body.isEmpty) return const SizedBox.shrink();
+              return TpCard(
+                padding: const EdgeInsets.all(TpTokens.space4),
+                child: SelectableText(body),
+              );
+            },
+          ),
+          const SizedBox(height: TpTokens.space3),
+          _ContentAttachmentsSection(
+            service: widget.service,
+            course: widget.reference.courseId,
+            content: widget.reference.contentId,
+          ),
+        ],
+      );
+}
+
+class _ContentAttachmentsSection extends StatefulWidget {
+  const _ContentAttachmentsSection({
     super.key,
     required this.service,
     required this.course,
@@ -549,11 +605,11 @@ class _FolderAttachmentsSection extends StatefulWidget {
   final String content;
 
   @override
-  State<_FolderAttachmentsSection> createState() =>
-      _FolderAttachmentsSectionState();
+  State<_ContentAttachmentsSection> createState() =>
+      _ContentAttachmentsSectionState();
 }
 
-class _FolderAttachmentsSectionState extends State<_FolderAttachmentsSection> {
+class _ContentAttachmentsSectionState extends State<_ContentAttachmentsSection> {
   late Future<List<BlackboardAttachment>> _files =
       widget.service.attachments(widget.course, widget.content);
 

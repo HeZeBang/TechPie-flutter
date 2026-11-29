@@ -13,6 +13,7 @@ import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/design_system/design_system.dart';
 import 'custom_deadline_editor_page.dart';
+import 'elearning_course_detail_page.dart';
 
 Future<void> openDeadlineDetails(
   BuildContext context,
@@ -23,7 +24,10 @@ Future<void> openDeadlineDetails(
     return;
   }
 
-  final service = ServiceProvider.of(context).assignmentService;
+  final services = ServiceProvider.of(context);
+  final service = services.assignmentService;
+  final blackboard = services.campusClients?.blackboard;
+  final blackboardContent = blackboard?.assignmentContent(assignment);
   final epoch = service.identityEpoch;
   final uri = Uri.tryParse(assignment.url ?? '');
   final source =
@@ -77,6 +81,13 @@ Future<void> openDeadlineDetails(
                   title: '状态',
                   subtitle: service.isCompleted(assignment) ? '已完成' : '待完成',
                 ),
+              if (blackboardContent != null) ...[
+                const SizedBox(height: TpTokens.space3),
+                BlackboardAssignmentContent(
+                  service: blackboard!,
+                  reference: blackboardContent,
+                ),
+              ],
               if (source != null) ...[
                 const SizedBox(height: TpTokens.space3),
                 AdaptiveButton(

@@ -174,6 +174,9 @@ class ElearningClient {
         ),
       );
 
+  Future<Map<String, dynamic>> getContent(String courseId, String contentId) =>
+      _get(_content(courseId, contentId), _contents);
+
   Future<Map<String, dynamic>> getContentChildren(
     String courseId,
     String contentId, {

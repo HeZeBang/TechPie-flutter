@@ -32,6 +32,8 @@ enum DeadlineKind {
   }
 }
 
+typedef BlackboardContentReference = ({String courseId, String contentId});
+
 class Assignment {
   final String id;
   final String platform;
@@ -42,6 +44,7 @@ class Assignment {
   final DateTime? lateDue;
   final String? status;
   final String? url;
+  final BlackboardContentReference? blackboardContent;
 
   const Assignment({
     required this.id,
@@ -53,6 +56,7 @@ class Assignment {
     this.lateDue,
     this.status,
     this.url,
+    this.blackboardContent,
   });
 
   bool get submitted => status == 'Submitted' || status == 'Graded';
@@ -119,6 +123,12 @@ class Assignment {
       lateDue: lateDue,
       status: json['status'] as String?,
       url: json['url'] as String?,
+      blackboardContent: switch (json['blackboardContent']) {
+        {'courseId': final String course, 'contentId': final String content}
+            when course.isNotEmpty && content.isNotEmpty =>
+          (courseId: course, contentId: content),
+        _ => null,
+      },
     );
   }
 
@@ -132,6 +142,11 @@ class Assignment {
         if (lateDue != null) 'lateDue': lateDue!.millisecondsSinceEpoch ~/ 1000,
         'status': status,
         'url': url,
+        if (blackboardContent case final reference?)
+          'blackboardContent': {
+            'courseId': reference.courseId,
+            'contentId': reference.contentId,
+          },
       };
 }
 
