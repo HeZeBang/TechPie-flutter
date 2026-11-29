@@ -82,6 +82,7 @@ final class IslandService {
   int _timelineRevision = 0;
   bool _showing = false;
   bool _started = false;
+  bool? _lastNotificationsEnabled;
 
   bool get supported => isAndroid();
 
@@ -104,12 +105,23 @@ final class IslandService {
   Future<void> setEnabled(bool value) async {
     await _storage.setIslandEnabled(value);
     if (!value) {
-      await dismiss(force: true);
-      await _invokeQuiet('cancelFrames');
+      await clearOnLogout();
       return;
     }
-    await _requestNotificationPermission();
+    final alreadyGranted = await _requestNotificationPermission();
+    _lastNotificationsEnabled = alreadyGranted;
+    if (!alreadyGranted) _showing = false;
     await _scheduleTimelineThenRefresh();
+  }
+
+  /// Dismiss any active island notification and cancel background alarms
+  /// without mutating the user's [StorageService.islandEnabled] preference.
+  Future<void> clearOnLogout() async {
+    _timelineDebounce?.cancel();
+    _timelineDebounce = null;
+    _lastRefresh = null;
+    await _invokeQuiet('cancelFrames');
+    await dismiss(force: true);
   }
 
   /// Follow the schedule and deadlines while the app runs; the platform side
@@ -120,6 +132,7 @@ final class IslandService {
     // Whatever the last run left on screen is ours to settle: assume it is up,
     // so the first refresh either refreshes it or clears it exactly once.
     _showing = enabled;
+    _channel.setMethodCallHandler(_handleMethodCall);
     _schedule.addListener(_onDataChanged);
     _assignments.addListener(_onDataChanged);
     _timer = Timer.periodic(_tick, (_) => unawaited(refreshNow()));
@@ -135,8 +148,50 @@ final class IslandService {
     _timelineDebounce = null;
     if (!_started) return;
     _started = false;
+    _channel.setMethodCallHandler(null);
     _schedule.removeListener(_onDataChanged);
     _assignments.removeListener(_onDataChanged);
+  }
+
+  Future<Object?> _handleMethodCall(MethodCall call) async {
+    if (call.method == 'permissionGranted') {
+      _lastNotificationsEnabled = true;
+      _showing = false;
+      if (enabled) {
+        await _scheduleTimelineThenRefresh();
+      }
+    }
+    return null;
+  }
+
+  /// Refresh capability on foreground resume and force-push if notification
+  /// permission just transitioned to granted or the active frame was never
+  /// confirmed as posted.
+  Future<void> onAppResumed() async {
+    if (!enabled) return;
+    IslandCapability? cap;
+    try {
+      final map = await _channel.invokeMethod<Object>('refreshProbe');
+      cap = IslandCapability.fromMap(map);
+    } on PlatformException {
+      // Fall back to probe.
+    } on MissingPluginException {
+      // Non-Android platforms do not register the channel.
+    }
+    cap ??= await capability();
+    if (cap != null) {
+      final wasEnabled = _lastNotificationsEnabled;
+      _lastNotificationsEnabled = cap.notificationsEnabled;
+      if (!cap.notificationsEnabled) {
+        _showing = false;
+        return;
+      }
+      if (wasEnabled == false || !_showing) {
+        await _scheduleTimelineThenRefresh();
+        return;
+      }
+    }
+    await refreshNow(force: true);
   }
 
   Future<void> refreshNow({bool force = false}) async {
@@ -186,11 +241,14 @@ final class IslandService {
 
   Future<void> _push(IslandFrame frame, {bool retryStale = false}) async {
     try {
-      await _channel.invokeMethod<String>('updateFrame', {
+      final backend = await _channel.invokeMethod<String>('updateFrame', {
         'frame': jsonEncode(frame.toJson()),
         if (_timelineGeneration != null) 'generation': _timelineGeneration,
       });
-      _showing = true;
+      _showing = backend != null && backend != 'unposted';
+      if (_showing) {
+        _lastNotificationsEnabled = true;
+      }
     } on PlatformException catch (error) {
       if (error.code == 'STALE_FRAME' && enabled && !retryStale) {
         await scheduleTimeline();
@@ -267,15 +325,17 @@ final class IslandService {
     }
   }
 
-  Future<void> _requestNotificationPermission() async {
-    if (!supported) return;
+  Future<bool> _requestNotificationPermission() async {
+    if (!supported) return false;
     try {
-      await _channel.invokeMethod<bool>('requestPermission');
+      return await _channel.invokeMethod<bool>('requestPermission') ?? false;
     } on PlatformException {
       // The prompt is advisory; the capability probe still says whether the
       // island can be shown.
+      return false;
     } on MissingPluginException {
       // Non-Android platforms do not register the channel.
+      return false;
     }
   }
 }

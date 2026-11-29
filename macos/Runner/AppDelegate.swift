@@ -55,8 +55,14 @@ class AppDelegate: FlutterAppDelegate {
       }
     }
     if handled {
-      application.activate(ignoringOtherApps: true)
+      if #available(macOS 14.0, *) {
+        application.activate()
+      } else {
+        application.activate(ignoringOtherApps: true)
+      }
       mainFlutterWindow?.makeKeyAndOrderFront(nil)
+    } else {
+      super.application(application, open: urls)
     }
   }
 

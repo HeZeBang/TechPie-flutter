@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -63,10 +65,13 @@ class UpdateService {
     // rather than failing, so the check carries its own deadline. Injectable so
     // a test does not have to wait one out.
     this.timeout = const Duration(seconds: 12),
-  }) : _client = client ?? http.Client();
+    Map<String, String>? environment,
+  })  : _client = client ?? http.Client(),
+        _environment = environment;
 
   final http.Client _client;
   final Duration timeout;
+  final Map<String, String>? _environment;
 
   static const repository = 'HeZeBang/TechPie-flutter';
 
@@ -79,11 +84,21 @@ class UpdateService {
 
   static final _appStoreLookupUri = Uri.https('itunes.apple.com', '/lookup', {
     'id': '$_appStoreId',
+    'country': 'cn',
   });
 
   // The App Store lists public iOS releases. TestFlight handles beta updates.
   UpdateSource get source =>
       isIos() ? UpdateSource.appStore : UpdateSource.github;
+
+  /// GitHub Releases do not publish macOS or HarmonyOS artifacts, and Linux
+  /// Flatpak installs are updated by Flatpak/Flathub rather than GitHub assets.
+  bool get _githubUpdatesDisabled =>
+      kIsWeb ||
+      isMacOs() ||
+      isOhos() ||
+      (isLinux() &&
+          (_environment ?? Platform.environment).containsKey('FLATPAK_ID'));
 
   /// The version this build is, for a caller that has no other reason to hold it
   /// — the silent check has none. Null when the platform cannot say or the answer
@@ -109,6 +124,9 @@ class UpdateService {
     UpdateSource? source,
   }) async {
     final channel = source ?? this.source;
+    if (channel == UpdateSource.github && _githubUpdatesDisabled) {
+      return null;
+    }
     final uri = switch (channel) {
       UpdateSource.appStore => _appStoreLookupUri,
       UpdateSource.github => _latestReleaseUri,

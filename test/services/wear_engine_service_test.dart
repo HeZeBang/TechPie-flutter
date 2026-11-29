@@ -546,6 +546,49 @@ void main() {
     expect(peer.schedule, isNull);
     expect(service.remindersEnabled, false);
   });
+
+  test('phone and watch reminder toggles persist across disconnect and auto-reconnect', () async {
+    peer.capabilities.add('reminder.watchLocal');
+    source.items = [
+      WearDdl(
+        id: 'task',
+        title: '作业',
+        courseName: '数学',
+        dueAt: testNow.add(const Duration(hours: 2)),
+        completed: false,
+        remindAt: [testNow.add(const Duration(hours: 1))],
+      ),
+    ];
+    await open();
+    await service.setRemindersEnabled(true);
+    await service.setWatchRemindersEnabled(true);
+    expect(service.remindersEnabled, isTrue);
+    expect(service.watchRemindersEnabled, isTrue);
+
+    final stored = metadata.value;
+    service.dispose();
+    peer = Peer()..capabilities.add('reminder.watchLocal');
+    metadata = MemoryMetadata()..value = stored;
+    service = WearEngineService(
+      transport: peer,
+      source: source,
+      metadata: metadata,
+      now: () => testNow,
+      timeout: const Duration(milliseconds: 100),
+    );
+    service.resumeSync();
+    await settleAuto();
+
+    expect(service.ready, isTrue);
+    expect(service.remindersEnabled, isTrue);
+    expect(service.watchRemindersEnabled, isTrue);
+    expect(peer.schedule?['items'], hasLength(1));
+    expect(
+      (peer.received.lastWhere((m) => m['type'] == 'ddl.snapshot')['body']
+          as Map)['remindersEnabled'],
+      isTrue,
+    );
+  });
   test('failed reminder enable rolls back consent and supports retry', () async {
     await open();
     source.failDdl = true;

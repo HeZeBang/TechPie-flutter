@@ -352,6 +352,52 @@ void main() {
     expect(courses.map((course) => course.id), ['valid']);
   });
 
+  test('undergraduate custom courses are scoped by owner and migrate legacy entries once',
+      () async {
+    const legacyCourse = CustomCourse(
+      id: 'legacy-1',
+      name: '线性代数习题课',
+      weekdays: [2],
+      time: PeriodCourseTime(startPeriod: 1, endPeriod: 2),
+      weeks: [1, 2],
+    );
+    SharedPreferences.setMockInitialValues({
+      'schedule_custom_courses_2026-fall': jsonEncode([legacyCourse.toJson()]),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final storage = StorageService(prefs);
+
+    // First active owner migrates legacy unscoped custom courses once.
+    final ownerA = '20240001|20240001';
+    final ownerB = '20240002|20240002';
+    expect(
+      storage.loadCustomCourses('2026-fall', owner: ownerA).map((c) => c.id),
+      ['legacy-1'],
+    );
+    // Second owner never sees Owner A's migrated custom courses.
+    expect(storage.loadCustomCourses('2026-fall', owner: ownerB), isEmpty);
+    // Unbound/guest state no longer sees migrated legacy courses either.
+    expect(storage.loadCustomCourses('2026-fall'), isEmpty);
+
+    // Owner B's custom courses remain isolated from Owner A.
+    const ownerBCourse = CustomCourse(
+      id: 'owner-b-1',
+      name: '概率论讨论班',
+      weekdays: [4],
+      time: PeriodCourseTime(startPeriod: 3, endPeriod: 4),
+      weeks: [3],
+    );
+    await storage.saveCustomCourses('2026-fall', [ownerBCourse], owner: ownerB);
+    expect(
+      storage.loadCustomCourses('2026-fall', owner: ownerB).map((c) => c.id),
+      ['owner-b-1'],
+    );
+    expect(
+      storage.loadCustomCourses('2026-fall', owner: ownerA).map((c) => c.id),
+      ['legacy-1'],
+    );
+  });
+
   group('course color scheme and grouping', () {
     test('groups split sessions and recitations by base course code while separating labs', () {
       expect(courseColorKey('模拟电路(EE115A.02)'), 'code:EE115A');

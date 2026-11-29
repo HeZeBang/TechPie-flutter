@@ -238,14 +238,17 @@ Future<void> _realMain(SharedPreferences prefs) async {
         }),
       );
     }
-    // Third-party bindings persist across logouts — they will be used by the
-    // sync system. Only clear ephemeral state.
-    await assignmentService.clearCache();
+    // Reset local cloud-sync key/state so another user never inherits them.
+    await syncService.clearLocalStateOnLogout();
+    // Queue Reminder reverts before clearing _remoteAssignments!
     await assignmentService.clearAllOverrides();
+    await assignmentService.clearCache();
+    scheduleService.clearOnLogout();
     await storageService.clearCampusCaches();
+    await islandService.clearOnLogout();
     await CampusFileShare.clearScopedFiles();
     oaGymService.clearSession();
-    unawaited(homeWidgetsService.clearSchedule());
+    await homeWidgetsService.clearSchedule();
     await thirdPartyAuthService.campusWebSession.prepare();
   };
 
@@ -261,10 +264,15 @@ Future<void> _realMain(SharedPreferences prefs) async {
   thirdPartyAuthService.onUnbind = syncService.recordTombstone;
 
   // Cloud-sync pull hook: after a fresh SSO login, pull cloud bindings onto
-  // this device (or surface the master-password restore prompt).
+  // this device (or probe Casdoor and surface the master-password restore prompt).
   authService.onLogin = () async {
     telemetry.firstLogin();
-    if (!syncService.enabled) return;
+    if (!syncService.enabled) {
+      try {
+        await syncService.probeRemoteBackup();
+      } catch (_) {}
+      return;
+    }
     try {
       await syncService.pull();
     } on NeedMasterPassword {
@@ -302,6 +310,12 @@ Future<void> _realMain(SharedPreferences prefs) async {
       isOhos()) {
     ecardWidgetService.initialize();
     StartupTrace.mark('ecard_widget_init');
+  }
+  if (isApple ||
+      isAndroid() ||
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux)) {
+    deadlineWidgetService.initializeRoutes();
+    StartupTrace.mark('deadline_widget_routes');
   }
   if (spotlightService.enabled) {
     spotlightService.initialize();
@@ -350,7 +364,9 @@ Future<void> _realMain(SharedPreferences prefs) async {
 
     spendingAlertService.start(authService, campusCardService);
     StartupTrace.mark('spending_alert_start');
-    if (isApple || (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux)) {
+    if (isApple ||
+        isAndroid() ||
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux)) {
       deadlineWidgetService.initialize();
       StartupTrace.mark('deadline_widget_init');
     }
@@ -510,13 +526,19 @@ Future<void> _realMain(SharedPreferences prefs) async {
     // password. All best-effort — sync failures never block boot.
     await syncService.loadCachedKey();
 
-    if (syncService.enabled && authService.isLoggedIn) {
-      try {
-        await syncService.pull();
-      } on NeedMasterPassword {
-        // Surface via the settings/banner UI; not a toast.
-      } catch (_) {
-        // Network/Casdoor hiccup — next manual sync retries.
+    if (authService.isLoggedIn) {
+      if (syncService.enabled) {
+        try {
+          await syncService.pull();
+        } on NeedMasterPassword {
+          // Surface via the settings/banner UI; not a toast.
+        } catch (_) {
+          // Network/Casdoor hiccup — next manual sync retries.
+        }
+      } else {
+        try {
+          await syncService.probeRemoteBackup();
+        } catch (_) {}
       }
     }
 
@@ -830,7 +852,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
       widget.wearEngineService?.resumeSync();
       unawaited(widget.authService.tryRenewSession());
       unawaited(widget.spendingAlertService?.synchronize());
-      unawaited(widget.islandService?.refreshNow(force: true));
+      unawaited(widget.islandService?.onAppResumed());
       unawaited(_checkForUpdatesQuietly());
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       widget.wearEngineService?.suspendSync();

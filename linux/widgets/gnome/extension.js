@@ -96,7 +96,10 @@ export default class TechPieDeadlines extends Extension {
         this._button.menu.close();
         // Activate through Shell as well as delivering the URI: on Wayland an
         // existing GTK window cannot always raise itself without user input.
-        const app = Shell.AppSystem.get_default().lookup_app('com.example.techpie.desktop');
+        const appSystem = Shell.AppSystem.get_default();
+        const app = appSystem.lookup_app('club.geekpie.TechPie.desktop')
+            ?? appSystem.lookup_app('techpie.desktop')
+            ?? appSystem.lookup_app('com.example.techpie.desktop');
         app?.activate();
         Gio.AppInfo.launch_default_for_uri_async('techpie://deadlines',
             global.create_app_launch_context(timestamp, -1), this._cancellable, (_source, result) => {
