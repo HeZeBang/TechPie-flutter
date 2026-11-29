@@ -50,6 +50,9 @@ class AssignmentService extends ChangeNotifier {
   AssignmentOverrides _overrides = AssignmentOverrides();
   int _reminderChangesRevision = 0;
   bool _loading = false;
+  Completer<void>? _refreshCompletion;
+  bool _refreshingAll = false;
+  int? _refreshEpoch;
   int _identityEpoch = 0;
   bool _hasCachedData = false;
   bool _cacheHydrated = false;
@@ -76,6 +79,9 @@ class AssignmentService extends ChangeNotifier {
 
   bool get loading => _loading;
   int get identityEpoch => _identityEpoch;
+
+  bool get supportsEcourseSync =>
+      _sourcePlatform('ecourse') == ThirdPartyPlatform.ids.id;
   int get reminderChangesRevision => _reminderChangesRevision;
   bool get hasCachedData => _hasCachedData || _customDeadlines != null;
   String? get customDeadlineOwner => _primaryIdentity;
@@ -744,8 +750,19 @@ class AssignmentService extends ChangeNotifier {
       };
 
   Future<void> fetchAssignments() async {
-    if (_loading || _signedOut || _disposed) return;
+    if (_signedOut || _disposed) return;
     final epoch = _identityEpoch;
+    if (_loading) {
+      final coversCurrentAccount = _refreshingAll && _refreshEpoch == epoch;
+      await _refreshCompletion?.future;
+      if (!coversCurrentAccount && _hasRefreshIdentity(epoch)) {
+        await fetchAssignments();
+      }
+      return;
+    }
+    final completion = _refreshCompletion = Completer<void>();
+    _refreshEpoch = epoch;
+    _refreshingAll = true;
     _loading = true;
     _error = null;
     _platformErrors.clear();
@@ -807,9 +824,13 @@ class AssignmentService extends ChangeNotifier {
         merged.map((a) => a.toJson()).toList(),
       );
     } catch (e) {
-      _error = '同步失败，请检查网络或稍后重试';
+      if (epoch == _identityEpoch) _error = '同步失败，请检查网络或稍后重试';
     } finally {
       _loading = false;
+      _refreshingAll = false;
+      _refreshCompletion = null;
+      _refreshEpoch = null;
+      completion.complete();
       if (!_disposed) notifyListeners();
       if (_refetchPending && !_disposed) {
         _refetchPending = false;
@@ -844,6 +865,8 @@ class AssignmentService extends ChangeNotifier {
   Future<void> fetchPlatform(String platformId) async {
     if (_loading || _signedOut || _disposed) return;
     final epoch = _identityEpoch;
+    final completion = _refreshCompletion = Completer<void>();
+    _refreshEpoch = epoch;
     _loading = true;
     _error = null;
     _platformErrors.remove(platformId);
@@ -899,6 +922,9 @@ class AssignmentService extends ChangeNotifier {
       if (epoch == _identityEpoch) _error = e.toString();
     } finally {
       _loading = false;
+      _refreshCompletion = null;
+      _refreshEpoch = null;
+      completion.complete();
       if (!_disposed) notifyListeners();
       if (_refetchPending && !_disposed) {
         _refetchPending = false;
@@ -909,8 +935,10 @@ class AssignmentService extends ChangeNotifier {
 
   Future<List<Assignment>?> _fetchBlackboard() async {
     if (!_tpAuth.hasIdsBinding || blackboardDeadlines == null) return null;
+    final epoch = _identityEpoch;
     try {
       final items = await blackboardDeadlines!();
+      if (!_hasRefreshIdentity(epoch)) return null;
       // The previous endpoint capitalized its platform label. Existing
       // overrides, widget entries and Apple reminder hashes include that case.
       final legacyIds = {
@@ -925,10 +953,14 @@ class AssignmentService extends ChangeNotifier {
             item,
       ];
     } catch (e) {
-      _platformErrors['blackboard'] = '同步失败，请检查网络或稍后重试';
+      if (_hasRefreshIdentity(epoch)) {
+        _platformErrors['blackboard'] = '同步失败，请检查网络或稍后重试';
+      }
       return null;
     }
   }
+
+  bool _hasRefreshIdentity(int epoch) => !_disposed && epoch == _identityEpoch;
 
   _ExamSelection get _examSelection {
     final semesterId = _selectedSemesterId();
@@ -945,12 +977,19 @@ class AssignmentService extends ChangeNotifier {
   String? get _idsSession => _tpAuth.idsNode.cookieProvider?.cookies;
 
   Future<_ExamResult?> _fetchExamTable() async {
-    if (_examSelection.unsupported || !await _schedule.canFetchUndergraduateExams()) return null;
+    final epoch = _identityEpoch;
+    if (_examSelection.unsupported ||
+        !await _schedule.canFetchUndergraduateExams() ||
+        !_hasRefreshIdentity(epoch)) {
+      return null;
+    }
     final selection = _examSelection;
     final semester = selection.semesterId;
     if (selection.unsupported || semester == null || semester.isEmpty) return null;
     var idsSession = _idsSession;
-    bool requestIsCurrent() => selection == _examSelection && idsSession == _idsSession;
+    bool requestIsCurrent() => _hasRefreshIdentity(epoch) &&
+        selection == _examSelection &&
+        idsSession == _idsSession;
     try {
       // Cookie acquisition can renew the IDS parent. Reclassify before sending
       // any selected semester to the undergraduate system.
@@ -960,6 +999,7 @@ class AssignmentService extends ChangeNotifier {
       );
       if (ready != true ||
           !await _schedule.canFetchUndergraduateExams() ||
+          !_hasRefreshIdentity(epoch) ||
           selection != _examSelection) {
         return null;
       }
@@ -1007,12 +1047,14 @@ class AssignmentService extends ChangeNotifier {
   }
 
   Future<List<Assignment>?> _fetchGradescope(ThirdPartyAccount acc) async {
+    final epoch = _identityEpoch;
     final node = _tpAuth.gradescopeNode;
     if (!node.isAvailable) return null;
     try {
-      final resp = await _tpAuth.sessionTree.withCookie<http.Response>(
+      final resp = await _tpAuth.sessionTree.withCookie<http.Response?>(
         node,
         (cp) async {
+          if (!_hasRefreshIdentity(epoch)) return const CookieAction(null, expired: false);
           // cp.cookies is the gradescope bearer token.
           final r = await _http.post(
             Uri.parse('$_baseUrl/deadlines/gradescope'),
@@ -1020,23 +1062,25 @@ class AssignmentService extends ChangeNotifier {
             body: jsonEncode({'token': cp.cookies}),
             tag: 'deadlines:gradescope',
           );
-          return CookieAction(r, expired: r.statusCode == 401);
+          return CookieAction(r, expired: _hasRefreshIdentity(epoch) && r.statusCode == 401);
         },
       );
-      if (resp == null) return null;
+      if (resp == null || !_hasRefreshIdentity(epoch)) return null;
       if (resp.statusCode == 401) {
+        _platformErrors['gradescope'] = 'token 已失效，请重新绑定';
         await _tpAuth.unbind(ThirdPartyPlatform.gradescope);
-        _platformErrors['gradescope'] = 'token 已失效,请重新绑定';
         return null;
       }
       return _parseDeadlinesResponse(resp, 'gradescope');
     } catch (e) {
+      if (!_hasRefreshIdentity(epoch)) return null;
       _platformErrors['gradescope'] = '同步失败，请检查网络或稍后重试';
       return null;
     }
   }
 
   Future<List<Assignment>?> _fetchHydro(ThirdPartyAccount acc) async {
+    final epoch = _identityEpoch;
     final origin = acc.hydroOrigin ?? 'https://acm.shanghaitech.edu.cn';
     final domains = acc.hydroDomains ?? const <String>[];
     if (domains.isEmpty) {
@@ -1052,9 +1096,10 @@ class AssignmentService extends ChangeNotifier {
     for (final domain in domains) {
       final url = '${origin.replaceAll(RegExp(r'/+$'), '')}/d/$domain';
       try {
-        final resp = await _tpAuth.sessionTree.withCookie<http.Response>(
+        final resp = await _tpAuth.sessionTree.withCookie<http.Response?>(
           node,
           (cp) async {
+            if (!_hasRefreshIdentity(epoch)) return const CookieAction(null, expired: false);
             // cp.cookies is the hydro sid cookie.
             final r = await _http.post(
               Uri.parse('$_baseUrl/deadlines/hydro'),
@@ -1065,13 +1110,13 @@ class AssignmentService extends ChangeNotifier {
               }),
               tag: 'deadlines:hydro',
             );
-            return CookieAction(r, expired: r.statusCode == 401);
+            return CookieAction(r, expired: _hasRefreshIdentity(epoch) && r.statusCode == 401);
           },
         );
-        if (resp == null) return null;
+        if (resp == null || !_hasRefreshIdentity(epoch)) return null;
         if (resp.statusCode == 401) {
+          _platformErrors['hydro'] = 'token 已失效，请重新绑定';
           await _tpAuth.unbind(ThirdPartyPlatform.hydro);
-          _platformErrors['hydro'] = 'token 已失效,请重新绑定';
           return null;
         }
         final items = _parseDeadlinesResponse(resp, 'hydro');
@@ -1081,6 +1126,7 @@ class AssignmentService extends ChangeNotifier {
           hadError = true;
         }
       } catch (e) {
+        if (!_hasRefreshIdentity(epoch)) return null;
         _platformErrors['hydro'] = '同步失败，请检查网络或稍后重试';
         hadError = true;
       }

@@ -19,13 +19,22 @@ import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
-class CourseCatalogSearchPage extends StatelessWidget {
-  const CourseCatalogSearchPage({super.key, this.service});
+class CourseCatalogSearchPage extends StatefulWidget {
+  const CourseCatalogSearchPage({super.key, this.service, this.initialKeyword});
+
   final CourseCatalogService? service;
+  final String? initialKeyword;
+
+  @override
+  State<CourseCatalogSearchPage> createState() => _CourseCatalogSearchPageState();
+}
+
+class _CourseCatalogSearchPageState extends State<CourseCatalogSearchPage> {
+  ({CourseCatalogService service, int generation})? _initialCatalog;
 
   @override
   Widget build(BuildContext context) {
-    final catalog = service ??
+    final catalog = widget.service ??
         context
             .dependOnInheritedWidgetOfExactType<ServiceProvider>()
             ?.courseCatalog;
@@ -55,17 +64,25 @@ class CourseCatalogSearchPage extends StatelessWidget {
         ),
       );
     }
+    _initialCatalog ??= (service: catalog, generation: catalog.generation);
     return ListenableBuilder(
       listenable: catalog,
-      builder: (context, _) =>
-          _Search(key: ValueKey(catalog.generation), catalog: catalog),
+      builder: (context, _) => _Search(
+        key: ValueKey((catalog, catalog.generation)),
+        catalog: catalog,
+        initialKeyword:
+            _initialCatalog == (service: catalog, generation: catalog.generation)
+                ? widget.initialKeyword
+                : null,
+      ),
     );
   }
 }
 
 class _Search extends StatefulWidget {
-  const _Search({super.key, required this.catalog});
+  const _Search({super.key, required this.catalog, this.initialKeyword});
   final CourseCatalogService catalog;
+  final String? initialKeyword;
 
   @override
   State<_Search> createState() => _SearchState();
@@ -86,7 +103,7 @@ class _SearchState extends State<_Search> {
     'course.weeks',
   };
 
-  final keyword = TextEditingController();
+  late final keyword = TextEditingController(text: widget.initialKeyword);
   late final Map<String, TextEditingController> _filterControllers = {
     for (final key in _textFilterLabels.keys) key: TextEditingController(),
   };
@@ -101,7 +118,9 @@ class _SearchState extends State<_Search> {
   @override
   void initState() {
     super.initState();
-    if (widget.catalog.owner != null) unawaited(loadOptions());
+    if (widget.catalog.owner == null) return;
+    unawaited(loadOptions());
+    if (keyword.text.trim().isNotEmpty) unawaited(search());
   }
 
   Future<void> loadOptions() async {

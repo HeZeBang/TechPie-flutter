@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/egate_app_service.dart';
@@ -20,12 +19,21 @@ import '../widgets/scanner/scan_page.dart';
 import '../widgets/uni_auth_login.dart';
 import 'third_party_accounts_page.dart';
 
+enum EgateAppEntry { camera, manual }
+
 /// "校园签到" — queries the egate-app (xshdapp) sign-in announcement +
 /// history and lets the user submit a check-in for a scanned WID. Session
 /// cookies are derived from the ids binding (see EgateAppService), so
 /// this page mirrors OaGymPage's ready/unready gating.
 class EgateAppPage extends StatefulWidget {
-  const EgateAppPage({super.key});
+  const EgateAppPage({
+    super.key,
+    this.initialEntry,
+    this.onSignHistoryLoaded,
+  });
+
+  final EgateAppEntry? initialEntry;
+  final ValueChanged<List<EgateAppSignRecord>>? onSignHistoryLoaded;
 
   @override
   State<EgateAppPage> createState() => _EgateAppPageState();
@@ -38,10 +46,27 @@ class _EgateAppPageState extends State<EgateAppPage> {
   String? _message;
   List<EgateAppSignRecord> _history = const [];
   bool _loadedOnce = false;
-  String? _loadedIdentity;
+  ({String user, String account, DateTime boundAt})? _loadedIdentity;
+  bool _openedInitialEntry = false;
+  int _refreshRequest = 0;
+
+  ({String user, String account, DateTime boundAt})? _currentIdentity(
+    ServiceProvider sp,
+  ) {
+    final user = sp.authService.session;
+    final ids = sp.thirdPartyAuthService.idsAccount;
+    if (!sp.authService.isLoggedIn ||
+        !sp.thirdPartyAuthService.hasIdsBinding ||
+        user == null ||
+        ids == null) {
+      return null;
+    }
+    return (user: user.userId, account: ids.account, boundAt: ids.boundAt);
+  }
 
   String _friendlyError(Object e, {String fallback = '操作失败，请重试'}) {
-    final text = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+    final text =
+        e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
     return text.isEmpty ? fallback : text;
   }
 
@@ -64,7 +89,14 @@ class _EgateAppPageState extends State<EgateAppPage> {
   }
 
   Future<void> _refresh(EgateAppService service) async {
-    final requestIdentity = _loadedIdentity;
+    final sp = ServiceProvider.of(context);
+    final requestIdentity = _currentIdentity(sp);
+    if (requestIdentity == null) return;
+    final request = ++_refreshRequest;
+    bool isCurrent() =>
+        mounted &&
+        request == _refreshRequest &&
+        requestIdentity == _currentIdentity(sp);
     setState(() {
       _loading = true;
       _error = null;
@@ -74,16 +106,17 @@ class _EgateAppPageState extends State<EgateAppPage> {
         service.fetchSignMessage(),
         service.fetchSignHistory(),
       ]);
-      if (!mounted || requestIdentity != _loadedIdentity) return;
+      if (!isCurrent()) return;
       setState(() {
         _message = results[0] as String;
         _history = results[1] as List<EgateAppSignRecord>;
       });
+      widget.onSignHistoryLoaded?.call(_history);
     } catch (e) {
-      if (!mounted || requestIdentity != _loadedIdentity) return;
+      if (!isCurrent()) return;
       setState(() => _error = _friendlyError(e, fallback: '加载校园签到失败，请重试'));
     } finally {
-      if (mounted && requestIdentity == _loadedIdentity) {
+      if (isCurrent()) {
         setState(() => _loading = false);
       }
     }
@@ -91,11 +124,13 @@ class _EgateAppPageState extends State<EgateAppPage> {
 
   Future<void> _submitCheckin(EgateAppService service, String wid) async {
     if (_submitting) return;
-    final requestIdentity = _loadedIdentity;
+    final sp = ServiceProvider.of(context);
+    final requestIdentity = _currentIdentity(sp);
+    if (requestIdentity == null) return;
     setState(() => _submitting = true);
     try {
       final result = await service.submitCheckin(wid);
-      if (!mounted || requestIdentity != _loadedIdentity) return;
+      if (!mounted || requestIdentity != _currentIdentity(sp)) return;
       showAdaptiveFeedback(
         context: context,
         message: result.message,
@@ -103,20 +138,25 @@ class _EgateAppPageState extends State<EgateAppPage> {
       );
       unawaited(_refresh(service));
     } catch (e) {
-      if (!mounted || requestIdentity != _loadedIdentity) return;
+      if (!mounted || requestIdentity != _currentIdentity(sp)) return;
       showAdaptiveFeedback(
         context: context,
         message: _friendlyError(e, fallback: '签到提交失败，请重试'),
         style: AdaptiveFeedbackStyle.error,
       );
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted && requestIdentity == _currentIdentity(sp)) {
+        setState(() => _submitting = false);
+      }
     }
   }
 
   Future<void> _scanQrCode(EgateAppService service) async {
-    if (_submitting) return;
-    final runtime = ServiceProvider.of(context).campusCardService.runtime;
+    if (_submitting || !ScannerPage.supportsCamera) return;
+    final sp = ServiceProvider.of(context);
+    final identity = _currentIdentity(sp);
+    if (identity == null) return;
+    final runtime = sp.campusCardService.runtime;
     final wid = await showTechPieScanner(
       context,
       scanner: runtime.scanner,
@@ -125,29 +165,37 @@ class _EgateAppPageState extends State<EgateAppPage> {
       title: '扫描签到二维码',
       hint: '将二维码放入框内，即可自动扫描',
     );
-    if (wid == null || wid.isEmpty || !mounted) return;
+    if (wid == null ||
+        wid.isEmpty ||
+        !mounted ||
+        _currentIdentity(sp) != identity) {
+      return;
+    }
     unawaited(_submitCheckin(service, wid));
   }
 
   Future<void> _enterWidManually(EgateAppService service) async {
     if (_submitting) return;
-    final controller = TextEditingController();
+    final sp = ServiceProvider.of(context);
+    final identity = _currentIdentity(sp);
+    if (identity == null) return;
+    var input = '';
     final wid = await showDialog<String>(
       context: context,
       builder: (dialogContext) {
         final colors = dialogContext.tpColors;
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            final canSubmit = controller.text.trim().isNotEmpty;
+            final canSubmit = input.isNotEmpty;
             return AlertDialog(
               title: const Text('手动输入签到内容'),
               content: TextField(
-                controller: controller,
                 autofocus: true,
                 maxLines: 4,
                 minLines: 1,
                 textInputAction: TextInputAction.done,
-                onChanged: (_) => setDialogState(() {}),
+                onChanged: (value) =>
+                    setDialogState(() => input = value.trim()),
                 onSubmitted: (value) {
                   if (value.trim().isNotEmpty) {
                     Navigator.of(dialogContext).pop(value.trim());
@@ -167,8 +215,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
                 ),
                 FilledButton(
                   onPressed: canSubmit
-                      ? () =>
-                          Navigator.of(dialogContext).pop(controller.text.trim())
+                      ? () => Navigator.of(dialogContext).pop(input)
                       : null,
                   child: const Text('提交'),
                 ),
@@ -178,8 +225,12 @@ class _EgateAppPageState extends State<EgateAppPage> {
         );
       },
     );
-    controller.dispose();
-    if (wid == null || wid.isEmpty || !mounted) return;
+    if (wid == null ||
+        wid.isEmpty ||
+        !mounted ||
+        _currentIdentity(sp) != identity) {
+      return;
+    }
     unawaited(_submitCheckin(service, wid));
   }
 
@@ -195,7 +246,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
       extra: TpTokens.space4,
     );
     // Mobile camera scanning runs on Android / iOS / OHOS; desktop keeps manual.
-    final canScanWithCamera = !kIsWeb && !isDesktop();
+    final canScanWithCamera = ScannerPage.supportsCamera;
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -238,9 +289,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
         listenable: Listenable.merge([auth, tpAuth]),
         builder: (context, _) {
           final ready = auth.isLoggedIn && tpAuth.hasIdsBinding;
-          final identity = ready
-              ? '${auth.session?.userId ?? ''}|${tpAuth.idsStudentId}'
-              : null;
+          final identity = _currentIdentity(sp);
           if (identity != _loadedIdentity) {
             _loadedIdentity = identity;
             _loadedOnce = false;
@@ -248,6 +297,7 @@ class _EgateAppPageState extends State<EgateAppPage> {
             _history = const [];
             _error = null;
             _loading = false;
+            _submitting = false;
           }
           if (!ready) {
             return ListView(
@@ -321,7 +371,17 @@ class _EgateAppPageState extends State<EgateAppPage> {
           if (!_loadedOnce) {
             _loadedOnce = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) unawaited(_refresh(service));
+              if (!mounted || identity != _currentIdentity(sp)) return;
+              unawaited(_refresh(service));
+              final initialEntry = widget.initialEntry;
+              if (!_openedInitialEntry && initialEntry != null) {
+                _openedInitialEntry = true;
+                if (initialEntry == EgateAppEntry.camera && canScanWithCamera) {
+                  unawaited(_scanQrCode(service));
+                } else {
+                  unawaited(_enterWidManually(service));
+                }
+              }
             });
           }
 

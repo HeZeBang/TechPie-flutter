@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../features/campus_card/domain/ports/platform_ports.dart';
 import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
+import '../../utils/platform.dart';
 import 'scan_overlay.dart';
 import 'scanner_geometry.dart';
 import 'scanner_viewport.dart';
@@ -108,6 +109,8 @@ Widget scannerPopupTransition(
 /// The shared scanner surface. Business flows are supplied through [onCode]
 /// and [overlayBuilder]; camera behavior must stay here.
 final class ScannerPage extends StatefulWidget {
+  static bool get supportsCamera => isAndroid() || isIos() || isOhos();
+
   const ScannerPage({
     super.key,
     required this.scanner,

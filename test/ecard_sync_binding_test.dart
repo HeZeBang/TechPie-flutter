@@ -50,10 +50,30 @@ void main() {
     expect(await sessions.readSessionCookie(), isNull);
     expect(await sessions.readVerifiedIdSerial(), isNull);
     expect(service.configured, isTrue);
-    await service.applySyncBinding(EcardSyncBinding(openId: openId, channel: EcardOpenIdChannel.alipay,
-      updatedAt: DateTime.fromMillisecondsSinceEpoch(15, isUtc: true), deviceId: 'test-device',),);
+
+    final initialRevision = service.bindingRevision;
+    final mask = service.maskedOpenId;
+    const replacement = 'SYNTHETIC_REPLACEMENT_123456';
+    await service.applySyncBinding(binding(replacement, 12));
+    expect(await sessions.readOpenId(), replacement);
+    expect(service.maskedOpenId, mask);
+    expect(service.bindingRevision, greaterThan(initialRevision));
+
+    final replacementRevision = service.bindingRevision;
+    await service.applySyncBinding(binding(replacement, 13));
+    expect(service.bindingRevision, replacementRevision);
+
+    await service.applySyncBinding(
+      EcardSyncBinding(
+        openId: replacement,
+        channel: EcardOpenIdChannel.alipay,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(15, isUtc: true),
+        deviceId: 'test-device',
+      ),
+    );
     expect(await sessions.readOpenIdChannel(), EcardOpenIdChannel.alipay);
     expect(service.openIdChannel, EcardOpenIdChannel.alipay);
+    expect(service.bindingRevision, greaterThan(replacementRevision));
     expect((await service.readSyncBinding())!.channel, EcardOpenIdChannel.alipay);
     await service.applySyncBinding(binding(null, 20));
     expect(await sessions.readOpenId(), isNull);

@@ -22,6 +22,7 @@ import '../../utils/platform.dart';
 import '../../utils/user_display_name.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_page_navigation.dart';
+import '../../widgets/home/home_refresh_coordinator.dart';
 import 'app_destination.dart';
 import 'desktop/desktop_command_palette.dart';
 import 'desktop/desktop_shell.dart';
@@ -96,6 +97,11 @@ class _AppShellState extends State<AppShell> {
   int _previousSelectedIndex = AppShell.homeTabIndex;
   bool _sidebarCollapsed = false;
   bool _sidebarPrefLoaded = false;
+  final _homeRefresh = HomeRefreshCoordinator();
+  late final _homePage = HomePage(
+    key: const ValueKey('home'),
+    refreshCoordinator: _homeRefresh,
+  );
 
   /// Per-tab navigation stacks, hero controllers, and primary scroll
   /// controllers. Used on iOS (like UITabBarController) and in DesktopShell so
@@ -180,6 +186,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _homeRefresh.dispose();
     appShellPendingEcardEntry.removeListener(_showPendingEcardEntry);
     appShellPendingSchedule.removeListener(_showSchedule);
     appShellPendingDeadlines.removeListener(_showDeadlines);
@@ -555,9 +562,12 @@ class _AppShellState extends State<AppShell> {
       animationsEnabled: !MediaQuery.disableAnimationsOf(context),
       pages: [
         for (var index = 0; index < _destinations.length; index++)
-          usePerTabNavigators
-              ? _buildTabNavigator(index, _destinations[index].page)
-              : _destinations[index].page,
+          if (index == AppShell.homeTabIndex)
+            usePerTabNavigators ? _buildTabNavigator(index, _homePage) : _homePage
+          else
+            usePerTabNavigators
+                ? _buildTabNavigator(index, _destinations[index].page)
+                : _destinations[index].page,
       ],
     );
   }

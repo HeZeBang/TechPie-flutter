@@ -41,6 +41,7 @@ class ScheduleService extends ChangeNotifier {
   String? _identityForSession;
   bool _identityResolved = false;
   Completer<void>? _fetchCompletion;
+  int? _fetchRevision;
   bool _graduateIdentity = false;
   String? _identityLabel;
   String? _identityWarning;
@@ -470,8 +471,11 @@ class ScheduleService extends ChangeNotifier {
   }
 
   Future<void> fetchAll() async {
+    final revision = _accountRevision;
     if (_loading) {
+      final coversCurrentAccount = _fetchRevision == revision;
       await _fetchCompletion?.future;
+      if (!coversCurrentAccount && revision == _accountRevision) await fetchAll();
       return;
     }
     if (!_hasIdsBinding) return;
@@ -479,7 +483,7 @@ class ScheduleService extends ChangeNotifier {
     _pendingFetch = null;
     _lastFetch = _fetchContext;
     final completion = _fetchCompletion = Completer<void>();
-    final revision = _accountRevision;
+    _fetchRevision = revision;
     _loading = true;
     _error = null;
     _identityWarning = null;
@@ -508,6 +512,7 @@ class ScheduleService extends ChangeNotifier {
         _lastFetch = _fetchContext;
       }
       _fetchCompletion = null;
+      _fetchRevision = null;
       completion.complete();
       notifyListeners();
     }
@@ -897,6 +902,7 @@ class ScheduleService extends ChangeNotifier {
     }
 
     final completion = _fetchCompletion = Completer<void>();
+    _fetchRevision = revision;
     _loading = true;
     _error = null;
     notifyListeners();
@@ -912,6 +918,7 @@ class ScheduleService extends ChangeNotifier {
       _loading = false;
       _suppressAssignmentRefetch = false;
       _fetchCompletion = null;
+      _fetchRevision = null;
       completion.complete();
       // This final notify fires _onScheduleChanged again. Because
       // _suppressAssignmentRefetch is now false, AssignmentService will

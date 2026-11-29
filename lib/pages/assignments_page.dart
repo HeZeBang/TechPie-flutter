@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/assignment.dart';
 import '../models/assignment_overrides.dart';
+import '../models/feature.dart';
 import '../services/assignment_service.dart';
 import '../services/deadline_reminder_service.dart';
 import '../services/service_provider.dart';
@@ -32,11 +32,16 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/swipeable_card.dart';
 import 'custom_deadline_editor_page.dart';
+import 'deadline_detail_sheet.dart';
+import 'generic_webview_page.dart';
 import 'hidden_assignments_page.dart';
 import 'third_party_accounts_page.dart';
 
 class AssignmentsPage extends StatefulWidget {
-  const AssignmentsPage({super.key});
+  const AssignmentsPage({super.key, this.platformFilter});
+
+  /// Overrides the tab's saved filters for this page instance only.
+  final String? platformFilter;
 
   @override
   State<AssignmentsPage> createState() => _AssignmentsPageState();
@@ -45,6 +50,8 @@ class AssignmentsPage extends StatefulWidget {
 enum _SelectionPurpose { manage, reminders }
 
 class _AssignmentsPageState extends State<AssignmentsPage> {
+  static const _ecourseWebLabel = '打开 E 云课堂网页';
+
   bool _pastCollapsed = true;
   bool _completedCollapsed = true;
   _SelectionPurpose? _selectionPurpose;
@@ -103,8 +110,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final sp = ServiceProvider.of(context);
     if (!_filterPrefsLoaded) {
       _filterPrefsLoaded = true;
-      _showAssignments = sp.storageService.deadlinesShowAssignments;
-      _showExams = sp.storageService.deadlinesShowExams;
+      if (widget.platformFilter != null) {
+        _showExams = false;
+      } else {
+        _showAssignments = sp.storageService.deadlinesShowAssignments;
+        _showExams = sp.storageService.deadlinesShowExams;
+      }
     }
     final service = sp.assignmentService;
     if (!identical(_assignmentService, service)) {
@@ -315,7 +326,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   Future<void> _refresh(AssignmentService service) async {
     await service.fetchAssignments();
     if (!mounted) return;
-    final hasError = service.error != null;
+    final hasError = service.error != null ||
+        (widget.platformFilter != null &&
+            service.platformErrors.containsKey(widget.platformFilter));
     showAdaptiveFeedback(
       context: context,
       message: hasError ? '刷新失败' : '已刷新',
@@ -323,6 +336,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           ? AdaptiveFeedbackStyle.error
           : AdaptiveFeedbackStyle.success,
       duration: const Duration(seconds: 2),
+    );
+  }
+
+  void _openEcourseWebsite(BuildContext context) {
+    unawaited(
+      pushAdaptivePage<void>(
+        context,
+        builder: (_) => const GenericWebViewPage(
+          title: 'E 云课堂',
+          url: 'https://ecourse.shanghaitech.edu.cn:8080/',
+          cookieType: CookieType.ecourse,
+        ),
+      ),
     );
   }
 
@@ -337,8 +363,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       listenable: assignmentService,
       builder: (context, _) {
         final now = DateTime.now();
+        final platformFilter = widget.platformFilter;
         final allVisible = assignmentService.visibleAssignments
-            .where((a) => !a.isExpiredAt(now))
+            .where(
+              (a) =>
+                  !a.isExpiredAt(now) &&
+                  (platformFilter == null || a.platform == platformFilter),
+            )
             .toList();
         final visible = _filterAssignments(allVisible);
         return AdaptiveNavigationScaffold(
@@ -376,6 +407,59 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     DeadlineReminderService? reminders,
     List<Assignment> visible,
   ) {
+    final platformFilter = widget.platformFilter;
+    if (platformFilter != null) {
+      final ecourse = platformFilter == 'ecourse';
+      final showEcourseWebsite = ecourse && visible.isNotEmpty;
+      final title = ecourse
+          ? 'E 云课堂作业'
+          : '${_formatPlatformLabel(platformFilter)}作业';
+      return AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
+          title: title,
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              title: '返回',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回',
+              placementGroup: 'leading-main',
+            ),
+          ],
+          trailingItems: [
+            if (showEcourseWebsite)
+              const IosNativeNavigationBarItem(
+                id: 'ecourse-web',
+                sfSymbol: 'safari',
+                accessibilityLabel: _ecourseWebLabel,
+              ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'ecourse-web') {
+              _openEcourseWebsite(context);
+            } else if (id == 'back') {
+              unawaited(maybePopAdaptivePage<void>(context));
+            }
+          },
+        ),
+        material: () => BlurredAppBar(
+          title: Text(title),
+          actions: [
+            if (showEcourseWebsite)
+              IconButton(
+                tooltip: _ecourseWebLabel,
+                onPressed: () => _openEcourseWebsite(context),
+                icon: const Icon(TpIcons.globe),
+              ),
+            if (isDesktop())
+              PageRefreshButton(
+                onRefresh: () => _refresh(service),
+                refreshing: service.loading,
+              ),
+          ],
+        ),
+      );
+    }
     final canManageReminders = reminders != null && visible.isNotEmpty;
     return AdaptiveNavigationScaffold.adaptiveBar(
       ios: () => IosNativeNavigationBar(
@@ -804,7 +888,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     List<Assignment> filtered,
     double topInset,
   ) {
-    final banner = _PlatformErrorsBanner(service: service);
+    final banner = _PlatformErrorsBanner(
+      service: service,
+      platformFilter: widget.platformFilter,
+    );
 
     if (allVisible.isEmpty) {
       return Column(
@@ -852,17 +939,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
   Widget _emptyState(BuildContext context, AssignmentService service) {
     final colors = context.tpColors;
-    final hasSources = ServiceProvider.of(context)
-        .thirdPartyAuthService
-        .boundPlatforms
-        .isNotEmpty;
-    final title = !hasSources
-        ? '连接课程平台以获取Deadlines'
-        : service.loading
-            ? '正在同步截止日期…'
-            : !service.hasCachedData
-                ? '尚未成功同步截止日期'
-                : '近期暂无待办截止事项';
+    final accounts = ServiceProvider.of(context).thirdPartyAuthService;
+    final ecourse = widget.platformFilter == 'ecourse';
+    final hasSources = ecourse ? accounts.hasIdsBinding : accounts.boundPlatforms.isNotEmpty;
+    final ecourseUnavailable = ecourse && !service.supportsEcourseSync;
+    final title = switch (
+        (ecourseUnavailable, hasSources, service.loading, service.hasCachedData)) {
+      (true, _, _, _) => '暂无法同步 E 云课堂作业',
+      (_, false, _, _) =>
+        ecourse ? '绑定校园账号后查看作业' : '连接课程平台以获取Deadlines',
+      (_, _, true, _) => '正在同步截止日期…',
+      (_, _, _, false) => '尚未成功同步截止日期',
+      _ => ecourse ? '暂无 E 云课堂作业' : '近期暂无待办截止事项',
+    };
 
     return TpCard(
       padding: const EdgeInsets.symmetric(
@@ -892,10 +981,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             style: TpTypography.cardTitle(colors).copyWith(fontSize: 16),
             textAlign: TextAlign.center,
           ),
-          if (!hasSources) ...[
+          if (!hasSources && !ecourseUnavailable) ...[
             const SizedBox(height: TpTokens.space2),
             Text(
-              '绑定 eGate / Gradescope / Hydro 后将自动聚合全部作业与考试截止时间',
+              ecourse
+                  ? '通过校园账号同步 E 云课堂作业'
+                  : '绑定 eGate / Gradescope / Hydro 后将自动聚合全部作业与考试截止时间',
               style: TpTypography.itemMeta(colors),
               textAlign: TextAlign.center,
             ),
@@ -914,7 +1005,17 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               ),
             ),
           ],
-          if (service.error != null) ...[
+          if (ecourse) ...[
+            const SizedBox(height: TpTokens.space4),
+            AdaptiveButton(
+              icon: TpIcons.globe,
+              sfSymbol: 'safari',
+              label: _ecourseWebLabel,
+              height: 48,
+              onPressed: () => _openEcourseWebsite(context),
+            ),
+          ],
+          if (service.error != null && !ecourseUnavailable) ...[
             const SizedBox(height: TpTokens.space3),
             Text(
               service.error!,
@@ -1221,7 +1322,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       selected: selected,
       selectionMode: _selectionMode && !_loadingReminders,
       showDivider: !isLast,
-      onTap: () => unawaited(_onTapItem(context, service, a, selectionKey)),
+      onTap: () {
+        if (_selectionMode) {
+          _toggleSelection(selectionKey);
+        } else {
+          unawaited(openDeadlineDetails(context, a));
+        }
+      },
       onLongPress: _selectionMode
           ? null
           : () => _enterSelectionWith(service, key, epoch),
@@ -1302,54 +1409,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       },
     );
   }
-
-  Future<void> _onTapItem(
-    BuildContext context,
-    AssignmentService service,
-    Assignment a,
-    String key,
-  ) async {
-    if (_selectionMode) {
-      _toggleSelection(key);
-      return;
-    }
-    if (a is CustomDeadline) {
-      await CustomDeadlineEditorPage.open(context, deadline: a);
-      return;
-    }
-    final url = a.url;
-    if (url == null || url.isEmpty) {
-      final itemLabel = a.kind == DeadlineKind.exam ? '考试' : '作业';
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开$itemLabel',
-        iosMessage: '这个$itemLabel没有可打开的链接。',
-        feedbackMessage: '该$itemLabel没有链接',
-      );
-      return;
-    }
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开作业',
-        iosMessage: '链接格式无效。',
-        feedbackMessage: '链接无法解析',
-        style: AdaptiveFeedbackStyle.error,
-      );
-      return;
-    }
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开作业',
-        iosMessage: '目前无法打开这个链接。',
-        feedbackMessage: '无法打开链接',
-        style: AdaptiveFeedbackStyle.error,
-      );
-    }
-  }
 }
 
 class _SectionToggleRow extends StatelessWidget {
@@ -1428,8 +1487,10 @@ class _SectionToggleRow extends StatelessWidget {
 }
 
 class _PlatformErrorsBanner extends StatefulWidget {
+  const _PlatformErrorsBanner({required this.service, this.platformFilter});
+
   final AssignmentService service;
-  const _PlatformErrorsBanner({required this.service});
+  final String? platformFilter;
 
   @override
   State<_PlatformErrorsBanner> createState() => _PlatformErrorsBannerState();
@@ -1454,7 +1515,9 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final errors = widget.service.platformErrors;
+    final filter = widget.platformFilter;
+    final errors = widget.service.platformErrors.entries
+        .where((entry) => filter == null || entry.key == filter);
     if (errors.isEmpty) return const SizedBox.shrink();
     final colors = context.tpColors;
 
@@ -1469,7 +1532,7 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final entry in errors.entries)
+            for (final entry in errors)
               Padding(
                 padding: const EdgeInsets.only(bottom: TpTokens.space2),
                 child: TpCard(

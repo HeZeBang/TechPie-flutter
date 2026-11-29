@@ -23,14 +23,22 @@ import '../widgets/page_refresh.dart';
 import 'generic_webview_page.dart';
 
 class CampusJobsPage extends StatelessWidget {
-  const CampusJobsPage({super.key});
+  const CampusJobsPage({
+    super.key,
+    this.initialProgram = CampusJobProgram.workStudy,
+  });
+
+  final CampusJobProgram initialProgram;
 
   @override
   Widget build(BuildContext context) => EgateVisit(
         title: '校园岗位',
         dropWhenInactive: true,
-        builder: (client, studentId) =>
-            CampusJobPanels(client: client, studentId: studentId),
+        builder: (client, studentId) => CampusJobPanels(
+          client: client,
+          studentId: studentId,
+          initialProgram: initialProgram,
+        ),
       );
 }
 
@@ -39,10 +47,12 @@ class CampusJobPanels extends StatefulWidget {
     super.key,
     required this.client,
     required this.studentId,
+    this.initialProgram = CampusJobProgram.workStudy,
   });
 
   final EmapClient client;
   final String studentId;
+  final CampusJobProgram initialProgram;
 
   @override
   State<CampusJobPanels> createState() => _CampusJobPanelsState();
@@ -52,7 +62,7 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
     with WidgetsBindingObserver {
   late final service = CampusJobService(widget.client, widget.studentId);
   final _searchCtrl = TextEditingController();
-  var program = CampusJobProgram.workStudy;
+  late CampusJobProgram program = widget.initialProgram;
   int panel = 0;
   int _refreshNonce = 0;
   bool showPay = false;

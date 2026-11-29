@@ -22,6 +22,8 @@ import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/course.dart';
 import 'package:techpie/models/course_table.dart';
 import 'package:techpie/models/custom_course.dart';
+import 'package:techpie/models/home_layout.dart';
+import 'package:techpie/pages/home_page.dart';
 import 'package:techpie/pages/schedule_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
@@ -33,13 +35,16 @@ import 'package:techpie/services/home_widgets_service.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
+import 'package:techpie/services/service_provider.dart';
 import 'package:techpie/services/storage_service.dart';
+import 'package:techpie/services/student_allowance_service.dart';
 import 'package:techpie/services/sync_service.dart';
 import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/app_shell/app_shell.dart';
+import 'package:techpie/widgets/home/home_refresh_coordinator.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -392,6 +397,79 @@ void main() {
     expect(opened, 2);
   });
 
+  testWidgets('Home refreshes a replacement eCard with the same masked OpenID',
+      (tester) async {
+    final theme = ThemeService(storage);
+    final allowance = StudentAllowanceService(auth, thirdParty);
+    final coordinator = HomeRefreshCoordinator();
+    addTearDown(theme.dispose);
+    addTearDown(allowance.dispose);
+    addTearDown(coordinator.dispose);
+    const cardId = HomeWidgetId.campusCard;
+    await storage.setHomeMobileLayout(HomeMobileLayout(order: const [cardId]));
+    await tester.runAsync(() => campusCard.connect('SYNTHETIC_FIRST_6789'));
+    final previousMask = campusCard.maskedOpenId;
+    cardRepo.emit(
+      const CampusCard(
+        id: 'old-card',
+        maskedNumber: '••••0001',
+        ownerName: 'Previous cardholder',
+        balance: MoneyFen(8620),
+        status: CampusCardStatus.normal,
+        positionName: 'Student',
+        offlineCodeAllowed: true,
+      ),
+    );
+    final previousRequest = Completer<CampusCard?>();
+    cardRepo.pendingRead = previousRequest.future;
+
+    await tester.pumpWidget(
+      ServiceProvider(
+        authService: auth,
+        debugLogger: DebugLogger(),
+        storageService: storage,
+        themeService: theme,
+        scheduleService: schedule,
+        assignmentService: assignments,
+        thirdPartyAuthService: thirdParty,
+        oaGymService: OaGymService(auth, storage, thirdParty),
+        egateAppService: EgateAppService(auth, storage, thirdParty),
+        studentAllowanceService: allowance,
+        uniAuthService: UniAuthService(),
+        syncService: SyncService(auth, thirdParty, storage),
+        updateService: UpdateService(),
+        campusCardService: campusCard,
+        ecardBindService: EcardBindService(),
+        child: MaterialApp(
+          theme: theme.lightTheme,
+          home: HomePage(refreshCoordinator: coordinator),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(cardRepo.reads, 1);
+    expect(campusCard.cachedBalance, const MoneyFen(8620));
+
+    await tester.runAsync(() => campusCard.connect('SYNTHETIC_SECOND_6789'));
+    await tester.pump();
+    expect(campusCard.maskedOpenId, previousMask);
+    expect(campusCard.cachedBalance, isNull);
+    expect(campusCard.cachedOwnerName, isNull);
+    expect(cardRepo.reads, 1);
+    expect(coordinator.statusOf(cardId), HomeRefreshStatus.loading);
+
+    final replacementRequest = Completer<CampusCard?>();
+    cardRepo.pendingRead = replacementRequest.future;
+    previousRequest.completeError(StateError('Previous binding expired'));
+    await tester.pump();
+    expect(cardRepo.reads, 2);
+    expect(coordinator.statusOf(cardId), HomeRefreshStatus.loading);
+    replacementRequest.complete(null);
+    await tester.pump();
+    expect(coordinator.statusOf(cardId), HomeRefreshStatus.succeeded);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'appShellPendingSchedule switches AppShell directly to Schedule tab',
     (tester) async {
@@ -440,6 +518,8 @@ void main() {
 final class _StubCardRepository implements CardRepository, CardSnapshotSource {
   final _snapshots = StreamController<CampusCard?>.broadcast(sync: true);
   CampusCard? _latest;
+  Future<CampusCard?>? pendingRead;
+  int reads = 0;
 
   void emit(CampusCard? card) {
     _latest = card;
@@ -450,7 +530,11 @@ final class _StubCardRepository implements CardRepository, CardSnapshotSource {
   Stream<CampusCard?> get snapshots => _snapshots.stream;
 
   @override
-  Future<CampusCard?> currentCard() async => _latest;
+  Future<CampusCard?> currentCard() async {
+    reads++;
+    final pending = pendingRead;
+    return pending == null ? _latest : await pending;
+  }
 
   @override
   Future<BindCardResult> bind(BindCardCommand command) async =>

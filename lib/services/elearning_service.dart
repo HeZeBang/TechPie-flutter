@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
 import '../models/assignment.dart';
@@ -12,6 +13,8 @@ import 'campus/elearning_client.dart';
 import 'storage_service.dart';
 
 class ElearningService {
+  static const _assignmentPath = '/webapps/assignment/uploadAssignment';
+
   ElearningService(this.client, {this.storage}) : _owner = client.session.identity() {
     final saved = storage?.blackboardIndex;
     if (saved == null) return;
@@ -195,17 +198,34 @@ class ElearningService {
     final data = parent == null
         ? await client.getCourseContents(course, allPages: true)
         : await client.getContentChildren(course, parent, allPages: true);
-    return [
-      for (final row in _rows(data['results']))
-        BlackboardContent(
-          row['id'] as String,
-          row['title'] as String? ?? '',
-          _plain(row['body']),
-          row['hasChildren'] == true ||
-              (row['contentHandler'] as Map?)?['id'] == 'resource/x-bb-folder',
-          (row['contentHandler'] as Map?)?['id'] == 'resource/x-bb-assignment',
-        ),
-    ];
+    return _rows(data['results']).map(_contentFromRow).toList();
+  }
+
+  Future<BlackboardContent> content(BlackboardContentReference reference) async {
+    unawaited(accountChanged());
+    final version = _version;
+    final row = await client.getContent(reference.courseId, reference.contentId);
+    _check(version);
+    if (row['id'] != reference.contentId) throw CampusRequestException.invalid;
+    return _contentFromRow(row);
+  }
+
+  static BlackboardContent _contentFromRow(Map<String, dynamic> row) {
+    final fragment = html.parseFragment(row['body']?.toString() ?? '');
+    for (final element in fragment.querySelectorAll('script, style')) {
+      element.remove();
+    }
+    for (final element in fragment.querySelectorAll('p, div, li, br, h1, h2, h3, h4, h5, h6, tr')) {
+      element.nodes.add(dom.Text('\n'));
+    }
+    final handler = (row['contentHandler'] as Map?)?['id'];
+    return BlackboardContent(
+      row['id'] as String,
+      row['title'] as String? ?? '',
+      fragment.text?.trim() ?? '',
+      row['hasChildren'] == true || handler == 'resource/x-bb-folder',
+      handler == 'resource/x-bb-assignment',
+    );
   }
 
   Future<List<BlackboardAttachment>> attachments(String course, String content) async => [
@@ -229,9 +249,26 @@ class ElearningService {
   Uri web(String path, Map<String, String> query) =>
       client.session.origin.resolve(path).replace(queryParameters: query);
   Uri assignmentUrl(String course, String content) => web(
-        '/webapps/assignment/uploadAssignment',
+        _assignmentPath,
         {'content_id': content, 'course_id': course, 'mode': 'view'},
       );
+
+  BlackboardContentReference? assignmentContent(Assignment assignment) {
+    if (assignment.platform.toLowerCase() != 'blackboard') return null;
+    if (assignment.blackboardContent case final reference?) return reference;
+    final uri = Uri.tryParse(assignment.url ?? '');
+    if (uri == null ||
+        uri.scheme != client.session.origin.scheme ||
+        !uri.hasAuthority ||
+        uri.origin != client.session.origin.origin ||
+        uri.path != _assignmentPath) {
+      return null;
+    }
+    final course = uri.queryParameters['course_id'];
+    final content = uri.queryParameters['content_id'];
+    if (course == null || course.isEmpty || content == null || content.isEmpty) return null;
+    return (courseId: course, contentId: content);
+  }
   static String _plain(Object? text) =>
       html.parseFragment(text?.toString() ?? '').text?.trim() ?? '';
 
@@ -451,11 +488,31 @@ class ElearningService {
         final due = _deadlineTime((col['grading'] as Map?)?['due']);
         if (due == null || due.isBefore(staleCutoff)) continue;
         final title = (col['name'] ?? col['displayName'] ?? '').toString();
+        final id = col['id'] as String;
+        final content = col['contentId'] as String?;
+        final reference = content == null || content.isEmpty
+            ? null
+            : (courseId: course.id, contentId: content);
+        final calendarItem = result[id];
+        if (calendarItem != null &&
+            reference != null &&
+            calendarItem.course == course.name &&
+            calendarItem.title == title &&
+            calendarItem.due.isAtSameMomentAs(due)) {
+          result[id] = Assignment(
+            id: id,
+            platform: calendarItem.platform,
+            title: calendarItem.title,
+            course: calendarItem.course,
+            due: calendarItem.due,
+            status: calendarItem.status,
+            url: calendarItem.url,
+            blackboardContent: reference,
+          );
+        }
         if (calendarEntries.contains((course.name, title, due.millisecondsSinceEpoch ~/ 1000))) {
           continue;
         }
-        final id = col['id'] as String;
-        final content = col['contentId'] as String?;
         result.putIfAbsent(
           id,
           () => Assignment(
@@ -465,7 +522,8 @@ class ElearningService {
             course: course.name,
             due: due,
             status: now.isBefore(due) ? 'Open' : 'Closed',
-            url: content == null ? null : assignmentUrl(course.id, content).toString(),
+            url: reference == null ? null : assignmentUrl(course.id, reference.contentId).toString(),
+            blackboardContent: reference,
           ),
         );
       }

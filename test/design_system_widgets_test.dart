@@ -132,7 +132,7 @@ void main() {
     );
     expect(find.text('余额 ••••'), findsOneWidget);
     expect(find.text('余额 ¥ 128.50'), findsNothing);
-    expect(find.text('亮码'), findsOneWidget);
+    expect(find.text('付款码'), findsOneWidget);
 
     final eyeFinder =
         find.byKey(const ValueKey('home.campus-card-balance-toggle'));
@@ -182,7 +182,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('点击亮码'), findsOneWidget);
+    expect(find.text('余额待查询'), findsOneWidget);
     expect(find.text('点击查看卡包与余额'), findsNothing);
 
     // Unconfigured
@@ -196,8 +196,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('进入'), findsOneWidget);
-    expect(find.text('绑定后可一键亮码与查看余额'), findsOneWidget);
+    expect(find.text('绑定校园卡'), findsOneWidget);
+    expect(find.text('未绑定'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('home.campus-card-balance-toggle')),
       findsNothing,
@@ -292,7 +292,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('点击亮码'), findsOneWidget);
+    expect(find.text('余额待查询'), findsOneWidget);
 
     // Tight bounded height fills 100% top-to-bottom cleanly.
     await tester.pumpWidget(

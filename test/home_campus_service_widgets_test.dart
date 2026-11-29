@@ -9,21 +9,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/main.dart';
 import 'package:techpie/models/academic_certificate.dart';
-import 'package:techpie/models/course.dart';
 import 'package:techpie/models/grade_record.dart';
 import 'package:techpie/models/home_layout.dart';
 import 'package:techpie/models/pnp_and_minor.dart';
 import 'package:techpie/models/study_plan.dart';
 import 'package:techpie/models/user_session.dart';
+import 'package:techpie/pages/home_page.dart';
 import 'package:techpie/services/academic_certificate_service.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
 import 'package:techpie/services/campus/campus_clients.dart';
+import 'package:techpie/services/campus/elearning_client.dart';
 import 'package:techpie/services/campus_card_service.dart';
 import 'package:techpie/services/course_catalog_service.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
+import 'package:techpie/services/elearning_service.dart';
 import 'package:techpie/services/grade_service.dart';
 import 'package:techpie/services/holiday_travel_service.dart';
 import 'package:techpie/services/http_client.dart';
@@ -43,7 +45,28 @@ import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/home/home_campus_service_widgets.dart';
 
+import 'campus/campus_fixture.dart';
 import 'support/fake_ids_client.dart';
+
+const _announcementTitle = '第一次编程作业发布';
+const _announcementEnd = '完整公告中的提交说明';
+final _announcementPreview = ('请注意截止时间' * 30).substring(0, 180);
+
+class _AnnouncementCampusClients extends CampusClients {
+  _AnnouncementCampusClients(
+    super.auth,
+    super.bindings,
+    StorageService storage,
+    CampusFixture fixture,
+  ) : blackboard = ElearningService(
+          ElearningClient(fixture.session),
+          storage: storage,
+        );
+
+  @override
+  // ignore: overridden_fields
+  final ElearningService blackboard;
+}
 
 const _campusServiceWidgetIds = [
   HomeWidgetId.campusGrades,
@@ -62,17 +85,38 @@ const _campusServiceWidgetIds = [
   HomeWidgetId.campusPnpMinor,
 ];
 
+class _TrackedGradeService extends GradeService {
+  _TrackedGradeService(super.eams, super.storage, super.auth, super.bindings);
+
+  int requests = 0;
+
+  @override
+  Future<void> refresh(GradeScope scope) async {
+    requests++;
+    throw StateError('offline');
+  }
+}
+
 Future<void> _pumpAllCampusWidgets(
   WidgetTester tester, {
   required bool authenticated,
   required Brightness brightness,
+  bool openHome = false,
+  bool openAnnouncement = false,
+  double width = 800,
+  double textScale = 1,
 }) async {
-  tester.view.physicalSize = const Size(800, 3200);
+  tester.view.physicalSize = openHome ? const Size(320, 230) : Size(width, 3200);
   tester.view.devicePixelRatio = 1.0;
 
   FlutterSecureStorage.setMockInitialValues({});
   SharedPreferences.setMockInitialValues({});
   final storage = StorageService(await SharedPreferences.getInstance());
+  if (openHome) {
+    await storage.setHomeMobileLayout(
+      HomeMobileLayout(order: const [HomeWidgetId.quickActions, HomeWidgetId.campusGrades]),
+    );
+  }
   if (authenticated) {
     await storage.saveSession(
       UserSession(
@@ -84,8 +128,7 @@ Future<void> _pumpAllCampusWidgets(
     );
     await storage.saveThirdPartyAccount(FakeIdsClient.account('bound'));
     final owner = jsonEncode(['user', 'bound']);
-    final bbOwnerKey =
-        sha256.convert(utf8.encode(jsonEncode(['user', 'bound']))).toString();
+    final bbOwnerKey = sha256.convert(utf8.encode(jsonEncode(['user', 'bound']))).toString();
 
     await storage.saveGradeCache(
       owner,
@@ -152,7 +195,10 @@ Future<void> _pumpAllCampusWidgets(
         },
       ],
       'announcements': [
-        {'title': '第一次编程作业发布', 'text': '请注意截止时间'},
+        {
+          'title': _announcementTitle,
+          'text': openAnnouncement ? _announcementPreview : '请注意截止时间',
+        },
       ],
     });
 
@@ -220,8 +266,21 @@ Future<void> _pumpAllCampusWidgets(
   await tpAuth.initialize();
   final schedule = ScheduleService(storage, http, auth, tpAuth);
   final assignments = AssignmentService(storage, http, auth, tpAuth, schedule);
-  final clients = CampusClients(auth, tpAuth, storage: storage);
-  final grades = GradeService(clients.eams, storage, auth, tpAuth);
+  final announcementFixture = openAnnouncement
+      ? CampusFixture('https://elearning.shanghaitech.edu.cn:8443', (request) {
+          expect(request.uri.path, '/webapps/blackboard/execute/announcement');
+          return respond('''
+            <article class="announcement">
+              <h3>$_announcementTitle</h3>
+              <div class="announcementBody">$_announcementPreview$_announcementEnd</div>
+            </article>
+          ''');
+        })
+      : null;
+  final clients = announcementFixture == null
+      ? CampusClients(auth, tpAuth, storage: storage)
+      : _AnnouncementCampusClients(auth, tpAuth, storage, announcementFixture);
+  final grades = _TrackedGradeService(clients.eams, storage, auth, tpAuth);
   final studyPlan = StudyPlanService(
     clients.eams,
     storage,
@@ -249,24 +308,6 @@ Future<void> _pumpAllCampusWidgets(
   final theme = ThemeService(storage);
   final bind = EcardBindService();
   final update = UpdateService();
-
-  const todayCourse = Course(
-    name: '计算机图形学',
-    teachers: '张老师',
-    location: '信息学院 1A',
-    dayOfWeek: 1,
-    placement: CoursePlacement(
-      startPeriod: 3,
-      endPeriod: 4,
-      gridStart: 2.0,
-      gridEnd: 4.0,
-      usesCustomTime: false,
-      startTime: '10:00',
-      endTime: '11:40',
-      label: '10:00 – 11:40  (第3-4节)',
-    ),
-    weeksText: '1-16周',
-  );
 
   try {
     await tester.pumpWidget(
@@ -297,34 +338,50 @@ Future<void> _pumpAllCampusWidgets(
         child: MaterialApp(
           theme: theme.lightTheme,
           darkTheme: theme.darkTheme,
-          themeMode:
-              brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final id in _campusServiceWidgetIds)
-                    Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Builder(
-                        builder: (context) => buildCampusServiceHomeWidget(
-                          context,
-                          id,
-                          todayCourses: [todayCourse],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+          themeMode: brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
             ),
+            child: child!,
           ),
+          home: openHome
+              ? const HomePage()
+              : Scaffold(
+                  body: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final id in _campusServiceWidgetIds)
+                          Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Builder(
+                              builder: (context) => buildCampusServiceHomeWidget(
+                                context,
+                                id,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    if (openHome) {
+      final grade = find.byKey(const ValueKey('home.widget-campus_grades'));
+      expect(tester.getTopLeft(grade).dy, greaterThan(230));
+      expect(grades.requests, 1);
+      expect(find.text('GPA 3.87'), findsOneWidget);
+      expect(find.text('更新失败，请重试'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(grades.requests, 1);
+      return;
+    }
     for (final id in _campusServiceWidgetIds) {
       expect(find.byKey(ValueKey('home.widget-${id.key}')), findsOneWidget);
     }
@@ -336,12 +393,22 @@ Future<void> _pumpAllCampusWidgets(
       expect(find.text('通识核心课程'), findsOneWidget);
       expect(find.text('数据结构与算法'), findsOneWidget);
       expect(find.text('最新公告：第一次编程作业发布'), findsOneWidget);
-      expect(find.text('计算机图形学'), findsOneWidget);
+      expect(find.text('课程录播'), findsOneWidget);
       expect(find.text('算法导论'), findsOneWidget);
       expect(find.text('PDF'), findsNothing);
       expect(find.text('事假'), findsOneWidget);
       expect(find.text('国庆节'), findsOneWidget);
       expect(find.text('摄影艺术基础'), findsOneWidget);
+      if (openAnnouncement) {
+        await tester.tap(find.text('最新公告：$_announcementTitle'));
+        await tester.pumpAndSettle();
+        expect(announcementFixture!.requests, hasLength(1));
+        expect(
+          find.textContaining(_announcementEnd, findRichText: true),
+          findsWidgets,
+        );
+        expect(clients.blackboard.cachedAnnouncements.single.text, _announcementPreview);
+      }
     } else {
       expect(find.textContaining('登录'), findsWidgets);
     }
@@ -368,6 +435,26 @@ Future<void> _pumpAllCampusWidgets(
 }
 
 void main() {
+  testWidgets('opening a Home Blackboard announcement loads and shows its full text',
+      (tester) async {
+    await _pumpAllCampusWidgets(
+      tester,
+      authenticated: true,
+      brightness: Brightness.light,
+      openAnnouncement: true,
+    );
+  });
+
+  testWidgets('Home refreshes added cards below the viewport and shows retained data on failure',
+      (tester) async {
+    await _pumpAllCampusWidgets(
+      tester,
+      authenticated: true,
+      brightness: Brightness.dark,
+      openHome: true,
+    );
+  });
+
   testWidgets(
       'all 14 campus service Home widgets render cached data cleanly in light and dark modes',
       (tester) async {
@@ -375,6 +462,8 @@ void main() {
       tester,
       authenticated: true,
       brightness: Brightness.light,
+      width: 320,
+      textScale: 1.5,
     );
     await _pumpAllCampusWidgets(
       tester,
@@ -387,8 +476,7 @@ void main() {
       'HomePage widget gallery filters by keyword, adds campus service widgets, and persists on Mobile and Desktop Bento',
       (tester) async {
     const feedbackChannel = MethodChannel('techpie/feedback');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(feedbackChannel, (_) async => null);
 
     Future<void> runFlow(Size size, TargetPlatform platform, bool isBento) async {
@@ -405,8 +493,7 @@ void main() {
         final auth = AuthService(storage, http, uniAuth);
         final tpAuth = ThirdPartyAuthService(storage, http);
         final schedule = ScheduleService(storage, http, auth, tpAuth);
-        final assignments =
-            AssignmentService(storage, http, auth, tpAuth, schedule);
+        final assignments = AssignmentService(storage, http, auth, tpAuth, schedule);
         await tester.pumpWidget(
           TechPieApp(
             authService: auth,
@@ -451,8 +538,7 @@ void main() {
           findsNothing,
         );
 
-        await tester
-            .tap(find.byKey(const ValueKey('home.gallery-add-campus_grades')));
+        await tester.tap(find.byKey(const ValueKey('home.gallery-add-campus_grades')));
         await tester.pumpAndSettle();
         expect(find.text('已添加 5/${HomeWidgetId.values.length}'), findsOneWidget);
 

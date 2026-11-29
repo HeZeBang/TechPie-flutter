@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/elearning_models.dart';
 import 'package:techpie/models/user_session.dart';
+import 'package:techpie/pages/deadline_detail_sheet.dart';
 import 'package:techpie/pages/elearning_course_detail_page.dart';
 import 'package:techpie/pages/elearning_hub_page.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -255,6 +257,7 @@ void main() {
             {
               'id': 'col1',
               'name': '实验',
+              'contentId': 'calendar-item',
               'grading': {'due': '2030-02-03T02:00:00Z'},
             },
             {
@@ -282,11 +285,18 @@ void main() {
     expect(deadlines.map((item) => item.id), ['col1', 'personal:报告:1800000000', 'col2']);
     expect(deadlines.first.due.toUtc(), DateTime.utc(2030, 2, 3, 2));
     expect(deadlines.first.url, endsWith('GradableItem-col1'));
+    expect(
+      Assignment.fromJson(deadlines.first.toJson()).blackboardContent,
+      (courseId: 'c', contentId: 'calendar-item'),
+    );
     expect(deadlines[1].status, 'Closed');
+    expect(deadlines[1].blackboardContent, isNull);
     expect(deadlines.last.url, contains('content_id=item'));
+    expect(deadlines.last.blackboardContent, (courseId: 'c', contentId: 'item'));
   });
 
-  testWidgets('folder node detail renders body, attachments and child contents', (tester) async {
+  testWidgets('Blackboard shows folder and deadline contents with their attachments in the app',
+      (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     final storage = StorageService(await SharedPreferences.getInstance());
@@ -345,6 +355,21 @@ void main() {
           ],
         });
       }
+      if (path.endsWith('/courses/c/contents/assignment1')) {
+        return respond({
+          'id': 'assignment1',
+          'title': '原站作业',
+          'body': '<p>请提交实验报告正文。</p><p>请同时提交实验数据。</p>'
+              '<script>ignoredScript()</script>',
+        });
+      }
+      if (path.endsWith('/assignment1/attachments')) {
+        return respond({
+          'results': [
+            {'id': 'att2', 'fileName': 'experiment.pdf'},
+          ],
+        });
+      }
       if (path.endsWith('/announcements') || path.endsWith('/announcement')) {
         return respond('');
       }
@@ -381,20 +406,60 @@ void main() {
         updateService: update,
         campusCardService: card,
         ecardBindService: bind,
-        child: const MaterialApp(
-          home: ElearningCourseDetailPage(
-            course: BlackboardCourse('c', 'CS100', '导论', '秋'),
-            owner: (user: 'user', ids: 'bound'),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const ElearningCourseDetailPage(
+                          course: BlackboardCourse('c', 'CS100', '导论', '秋'),
+                          owner: (user: 'user', ids: 'bound'),
+                        ),
+                      ),
+                    ),
+                    child: const Text('课程课件'),
+                  ),
+                  TextButton(
+                    onPressed: () => openDeadlineDetails(
+                      context,
+                      Assignment(
+                        id: 'test-assignment',
+                        platform: 'blackboard',
+                        title: '作业待办',
+                        course: '导论',
+                        due: DateTime(2030),
+                        url: clients.blackboard.assignmentUrl('c', 'assignment1').toString(),
+                      ),
+                    ),
+                    child: const Text('待办入口'),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('课程课件'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('实验指导目录'));
     await tester.pumpAndSettle();
     expect(find.text('目录说明文字'), findsOneWidget);
     expect(find.text('folder_guide.pdf'), findsOneWidget);
     expect(find.text('子节点文档'), findsOneWidget);
+
+    Navigator.of(tester.element(find.text('子节点文档'))).popUntil((route) => route.isFirst);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('待办入口'));
+    await tester.pumpAndSettle();
+    expect(find.text('请提交实验报告正文。\n请同时提交实验数据。', findRichText: true), findsWidgets);
+    expect(find.textContaining('ignoredScript', findRichText: true), findsNothing);
+    expect(find.text('experiment.pdf'), findsOneWidget);
+    expect(find.text('截止时间'), findsOneWidget);
   });
 
   test(

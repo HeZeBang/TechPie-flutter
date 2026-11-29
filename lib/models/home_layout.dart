@@ -197,7 +197,7 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
   HomeWidgetId.campusElrcRecordings: HomeWidgetMeta(
     id: HomeWidgetId.campusElrcRecordings,
     title: '课程录播',
-    subtitle: 'ELRC 账号状态与今日课程录播快捷入口',
+    subtitle: '进入课程录播查找已发布的课堂回放',
     defaultDesktopColumn: HomeBentoColumn.secondary,
     group: HomeWidgetGroup.academics,
     featureId: 'elrc_recordings',
@@ -206,7 +206,7 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
   HomeWidgetId.campusEcourse: HomeWidgetMeta(
     id: HomeWidgetId.campusEcourse,
     title: 'E云课堂',
-    subtitle: '免密直达 E云课堂查看课程内容',
+    subtitle: '查看已同步的作业与截止时间',
     defaultDesktopColumn: HomeBentoColumn.secondary,
     group: HomeWidgetGroup.academics,
     featureId: 'ecourse',
@@ -215,7 +215,7 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
   HomeWidgetId.campusCourseCatalog: HomeWidgetMeta(
     id: HomeWidgetId.campusCourseCatalog,
     title: '本科课程目录',
-    subtitle: '近期搜索关键词与全校选课目录直达',
+    subtitle: '重新运行近期课程搜索，或进入本科课程目录',
     defaultDesktopColumn: HomeBentoColumn.secondary,
     group: HomeWidgetGroup.academics,
     featureId: 'course_catalog',
@@ -233,7 +233,7 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
   HomeWidgetId.campusOaGym: HomeWidgetMeta(
     id: HomeWidgetId.campusOaGym,
     title: '场馆预约',
-    subtitle: '体育场馆开放状态与各项目预约直达',
+    subtitle: '按运动项目查询场地和可预约时段',
     defaultDesktopColumn: HomeBentoColumn.secondary,
     group: HomeWidgetGroup.life,
     featureId: 'oa_gym',

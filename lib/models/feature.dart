@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../features/campus_card/app/app_providers.dart';
 import '../pages/academic_certificates_page.dart';
+import '../pages/assignments_page.dart';
 import '../pages/campus_card_page.dart';
 import '../pages/campus_jobs_page.dart';
 import '../pages/course_catalog_search_page.dart';
@@ -90,13 +91,15 @@ final featureEntries = <Feature>[
   Feature(
     id: 'ecourse',
     category: CampusServiceCategory.academics,
-    subtitle: '进入 E 云课堂查看课程内容',
+    subtitle: '查看作业与截止时间',
     keywords: const ['ecourse', 'classroom', 'yunketang'],
     pinnedByDefault: true,
     description: 'E云课堂',
-    mode: FeatureMode.webviewWithCookie,
-    url: 'https://ecourse.shanghaitech.edu.cn:8080/',
-    cookieType: CookieType.ecourse,
+    mode: FeatureMode.native,
+    nativeEntry: (context) => pushAdaptivePage<void>(
+      context,
+      builder: (_) => const AssignmentsPage(platformFilter: 'ecourse'),
+    ),
     icon: const Icon(TpIcons.classroom),
   ),
   Feature(
@@ -258,13 +261,6 @@ final featureEntries = <Feature>[
     icon: const Icon(TpIcons.document),
   ),
 ];
-
-final moreFeature = Feature(
-  id: 'more',
-  description: '更多',
-  mode: FeatureMode.native,
-  icon: const Icon(TpIcons.more),
-);
 
 /// Resolve saved IDs in display order and replace retired entries with defaults.
 List<Feature> homeQuickFeatures(List<String>? saved) {

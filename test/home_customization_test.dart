@@ -211,6 +211,7 @@ void main() {
           final finder = find.byKey(ValueKey('home.remove-${id.key}'));
           if (finder.evaluate().isNotEmpty) {
             await tester.ensureVisible(finder);
+            await tester.pumpAndSettle();
             await tester.tap(finder);
             await tester.pumpAndSettle();
             adaptiveFeedbackHostKey.currentState?.dismiss();
