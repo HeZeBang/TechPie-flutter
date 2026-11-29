@@ -324,7 +324,11 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   Future<void> _refresh(AssignmentService service) async {
-    await service.fetchAssignments();
+    if (widget.platformFilter != null && !service.loading) {
+      await service.fetchPlatform(widget.platformFilter!);
+    } else {
+      await service.fetchAssignments();
+    }
     if (!mounted) return;
     final hasError = service.error != null ||
         (widget.platformFilter != null &&
@@ -1553,7 +1557,7 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                       const SizedBox(width: TpTokens.space2),
                       Expanded(
                         child: Text(
-                          '${entry.key}: ${entry.value}',
+                          '${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}: ${entry.value}',
                           style: TpTypography.itemMeta(colors).copyWith(
                             color: colors.dangerRed,
                             fontWeight: FontWeight.w500,
@@ -1572,7 +1576,7 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                             ? null
                             : () => unawaited(_retryPlatform(entry.key)),
                         color: colors.dangerRed,
-                        tooltip: '重试 ${entry.key}',
+                        tooltip: '重试 ${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}',
                         constraints: const BoxConstraints.tightFor(
                           width: 36,
                           height: 36,
@@ -1596,6 +1600,7 @@ String _formatPlatformLabel(String platform) {
     'gradescope' => 'Gradescope',
     'hydro' => 'Hydro',
     'elearning' => 'eLearning',
+    'ecourse' => 'E 云课堂',
     'egate' => 'eGate',
     'exam' || 'custom' || '' => '',
     final other => other[0].toUpperCase() + other.substring(1),
