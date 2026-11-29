@@ -77,6 +77,7 @@ Widget buildCampusServiceHomeWidget(
       HomeWidgetId.campusOaGym => const _OaGymHomeWidget(),
       HomeWidgetId.campusStudentLeave => const _StudentLeaveHomeWidget(),
       HomeWidgetId.campusHolidayTravel => const _HolidayTravelHomeWidget(),
+      HomeWidgetId.campusCounseling => const _CounselingHomeWidget(),
       HomeWidgetId.campusActivities => const _ActivitiesHomeWidget(),
       HomeWidgetId.campusJobs => const _JobsHomeWidget(),
       HomeWidgetId.campusStudentAllowance => const _StudentAllowanceHomeWidget(),

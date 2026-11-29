@@ -460,3 +460,13 @@ class _ActivitiesHomeWidgetState extends State<_ActivitiesHomeWidget> {
     );
   }
 }
+
+class _CounselingHomeWidget extends StatelessWidget {
+  const _CounselingHomeWidget();
+
+  @override
+  Widget build(BuildContext context) => const _CampusServiceCard(
+        id: HomeWidgetId.campusCounseling,
+        child: SizedBox.shrink(),
+      );
+}

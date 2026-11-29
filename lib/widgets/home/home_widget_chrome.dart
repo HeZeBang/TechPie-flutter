@@ -29,6 +29,7 @@ IconData homeWidgetIcon(HomeWidgetId id) => switch (id) {
       HomeWidgetId.campusOaGym => TpIcons.gym,
       HomeWidgetId.campusStudentLeave => TpIcons.building,
       HomeWidgetId.campusHolidayTravel => TpIcons.luggage,
+      HomeWidgetId.campusCounseling => TpIcons.counseling,
       HomeWidgetId.campusActivities => TpIcons.scan,
       HomeWidgetId.campusJobs => TpIcons.briefcase,
       HomeWidgetId.campusStudentAllowance => TpIcons.allowance,

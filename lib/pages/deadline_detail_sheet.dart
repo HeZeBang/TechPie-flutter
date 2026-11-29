@@ -93,33 +93,68 @@ Future<void> openDeadlineDetails(
                   reference: blackboardContent,
                 ),
               ],
-              if (current.kind == DeadlineKind.assignment) ...[
+              if (current.kind == DeadlineKind.assignment && source != null) ...[
                 const SizedBox(height: TpTokens.space3),
-                AdaptiveButton(
-                  icon: TpIcons.edit,
-                  sfSymbol: 'pencil',
-                  label: '编辑 Deadline',
-                  height: 48,
-                  onPressed: () {
-                    if (service.identityEpoch == epoch) {
-                      unawaited(DeadlineEditorPage.open(context, deadline: current));
-                    }
-                  },
+                Row(
+                  children: [
+                    Expanded(
+                      child: AdaptiveButton(
+                        icon: TpIcons.edit,
+                        sfSymbol: 'pencil',
+                        label: '编辑 Deadline',
+                        height: 48,
+                        onPressed: () {
+                          if (service.identityEpoch == epoch) {
+                            unawaited(DeadlineEditorPage.open(context, deadline: current));
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space3),
+                    Expanded(
+                      child: AdaptiveButton(
+                        icon: TpIcons.externalLink,
+                        sfSymbol: 'arrow.up.right.square',
+                        label: '打开原网页',
+                        height: 48,
+                        onPressed: () {
+                          if (service.identityEpoch == epoch) {
+                            unawaited(_openSource(context, source));
+                          }
+                        },
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-              if (source != null) ...[
-                const SizedBox(height: TpTokens.space2),
-                AdaptiveButton(
-                  icon: TpIcons.externalLink,
-                  sfSymbol: 'arrow.up.right.square',
-                  label: '打开原网页',
-                  height: 48,
-                  onPressed: () {
-                    if (service.identityEpoch == epoch) {
-                      unawaited(_openSource(context, source));
-                    }
-                  },
-                ),
+              ] else ...[
+                if (current.kind == DeadlineKind.assignment) ...[
+                  const SizedBox(height: TpTokens.space3),
+                  AdaptiveButton(
+                    icon: TpIcons.edit,
+                    sfSymbol: 'pencil',
+                    label: '编辑 Deadline',
+                    height: 48,
+                    onPressed: () {
+                      if (service.identityEpoch == epoch) {
+                        unawaited(DeadlineEditorPage.open(context, deadline: current));
+                      }
+                    },
+                  ),
+                ],
+                if (source != null) ...[
+                  const SizedBox(height: TpTokens.space3),
+                  AdaptiveButton(
+                    icon: TpIcons.externalLink,
+                    sfSymbol: 'arrow.up.right.square',
+                    label: '打开原网页',
+                    height: 48,
+                    onPressed: () {
+                      if (service.identityEpoch == epoch) {
+                        unawaited(_openSource(context, source));
+                      }
+                    },
+                  ),
+                ],
               ],
             ],
           ),
