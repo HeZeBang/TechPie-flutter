@@ -101,6 +101,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   bool _refreshSyncScheduled = false;
   bool _homeActive = false;
   Object? _refreshIdentity;
+  int _campusCardBindingRevision = 0;
   List<HomeWidgetId> _refreshIds = [];
   bool _pendingEditAfterMobileDrag = false;
   bool _mobileDragEndedNaturally = false;
@@ -673,11 +674,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           .map((account) => '${account.platform.id}:${account.account}:${account.boundAt}')
           .join('|'),
     );
+    final cardBindingRevision = _campusCard.bindingRevision;
     if (_refreshIdentity != identity) {
       _refreshIdentity = identity;
       _autoRequested.clear();
       _homeRefresh.setIdentity(identity);
+    } else if (_campusCardBindingRevision != cardBindingRevision) {
+      _autoRequested.remove(HomeWidgetId.campusCard);
+      _homeRefresh.invalidate(HomeWidgetId.campusCard);
     }
+    _campusCardBindingRevision = cardBindingRevision;
     if (!active || !_homeActive) _autoRequested.clear();
     _homeActive = active;
 

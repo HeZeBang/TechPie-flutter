@@ -39,25 +39,6 @@ class _BlackboardHomeWidgetState extends State<_BlackboardHomeWidget> {
     }
   }
 
-  void _showAnnouncement(BuildContext context, BlackboardAnnouncement notice) {
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(notice.title),
-          content: Text(notice.text),
-          scrollable: true,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('关闭'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final sp = ServiceProvider.of(context);
@@ -115,9 +96,19 @@ class _BlackboardHomeWidgetState extends State<_BlackboardHomeWidget> {
                             ? notice.text
                             : null,
                         showDivider: preview.isNotEmpty,
-                        showChevron: notice.text.isNotEmpty,
-                        onTap:
-                            notice.text.isEmpty ? null : () => _showAnnouncement(context, notice),
+                        showChevron: true,
+                        onTap: () {
+                          final owner = blackboard!.client.session.identity();
+                          unawaited(
+                            pushAdaptivePage<void>(
+                              context,
+                              builder: (_) => ElearningHubPage(
+                                initialAnnouncement: notice,
+                                owner: owner,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     for (var i = 0; i < preview.length; i++)
                       TpListRow(

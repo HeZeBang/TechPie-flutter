@@ -50,6 +50,15 @@ class HomeRefreshCoordinator extends ChangeNotifier {
     notifyListeners();
   }
 
+  void invalidate(HomeWidgetId id) {
+    _snapshots.remove(id);
+    final request = _requests.remove(id);
+    if (request != null && _queue.remove(request)) {
+      request.completer.complete();
+    }
+    if (_statuses.remove(id) != null) notifyListeners();
+  }
+
   void register(HomeWidgetId id, Object owner, Future<void> Function() action) {
     (_registrations[id] ??= LinkedHashMap())[owner] = action;
   }

@@ -19,11 +19,13 @@ import 'package:techpie/services/academic_certificate_service.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
 import 'package:techpie/services/campus/campus_clients.dart';
+import 'package:techpie/services/campus/elearning_client.dart';
 import 'package:techpie/services/campus_card_service.dart';
 import 'package:techpie/services/course_catalog_service.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
+import 'package:techpie/services/elearning_service.dart';
 import 'package:techpie/services/grade_service.dart';
 import 'package:techpie/services/holiday_travel_service.dart';
 import 'package:techpie/services/http_client.dart';
@@ -43,7 +45,28 @@ import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/home/home_campus_service_widgets.dart';
 
+import 'campus/campus_fixture.dart';
 import 'support/fake_ids_client.dart';
+
+const _announcementTitle = '第一次编程作业发布';
+const _announcementEnd = '完整公告中的提交说明';
+final _announcementPreview = ('请注意截止时间' * 30).substring(0, 180);
+
+class _AnnouncementCampusClients extends CampusClients {
+  _AnnouncementCampusClients(
+    super.auth,
+    super.bindings,
+    StorageService storage,
+    CampusFixture fixture,
+  ) : blackboard = ElearningService(
+          ElearningClient(fixture.session),
+          storage: storage,
+        );
+
+  @override
+  // ignore: overridden_fields
+  final ElearningService blackboard;
+}
 
 const _campusServiceWidgetIds = [
   HomeWidgetId.campusGrades,
@@ -79,6 +102,7 @@ Future<void> _pumpAllCampusWidgets(
   required bool authenticated,
   required Brightness brightness,
   bool openHome = false,
+  bool openAnnouncement = false,
   double width = 800,
   double textScale = 1,
 }) async {
@@ -171,7 +195,10 @@ Future<void> _pumpAllCampusWidgets(
         },
       ],
       'announcements': [
-        {'title': '第一次编程作业发布', 'text': '请注意截止时间'},
+        {
+          'title': _announcementTitle,
+          'text': openAnnouncement ? _announcementPreview : '请注意截止时间',
+        },
       ],
     });
 
@@ -239,7 +266,20 @@ Future<void> _pumpAllCampusWidgets(
   await tpAuth.initialize();
   final schedule = ScheduleService(storage, http, auth, tpAuth);
   final assignments = AssignmentService(storage, http, auth, tpAuth, schedule);
-  final clients = CampusClients(auth, tpAuth, storage: storage);
+  final announcementFixture = openAnnouncement
+      ? CampusFixture('https://elearning.shanghaitech.edu.cn:8443', (request) {
+          expect(request.uri.path, '/webapps/blackboard/execute/announcement');
+          return respond('''
+            <article class="announcement">
+              <h3>$_announcementTitle</h3>
+              <div class="announcementBody">$_announcementPreview$_announcementEnd</div>
+            </article>
+          ''');
+        })
+      : null;
+  final clients = announcementFixture == null
+      ? CampusClients(auth, tpAuth, storage: storage)
+      : _AnnouncementCampusClients(auth, tpAuth, storage, announcementFixture);
   final grades = _TrackedGradeService(clients.eams, storage, auth, tpAuth);
   final studyPlan = StudyPlanService(
     clients.eams,
@@ -359,6 +399,16 @@ Future<void> _pumpAllCampusWidgets(
       expect(find.text('事假'), findsOneWidget);
       expect(find.text('国庆节'), findsOneWidget);
       expect(find.text('摄影艺术基础'), findsOneWidget);
+      if (openAnnouncement) {
+        await tester.tap(find.text('最新公告：$_announcementTitle'));
+        await tester.pumpAndSettle();
+        expect(announcementFixture!.requests, hasLength(1));
+        expect(
+          find.textContaining(_announcementEnd, findRichText: true),
+          findsWidgets,
+        );
+        expect(clients.blackboard.cachedAnnouncements.single.text, _announcementPreview);
+      }
     } else {
       expect(find.textContaining('登录'), findsWidgets);
     }
@@ -385,6 +435,16 @@ Future<void> _pumpAllCampusWidgets(
 }
 
 void main() {
+  testWidgets('opening a Home Blackboard announcement loads and shows its full text',
+      (tester) async {
+    await _pumpAllCampusWidgets(
+      tester,
+      authenticated: true,
+      brightness: Brightness.light,
+      openAnnouncement: true,
+    );
+  });
+
   testWidgets('Home refreshes added cards below the viewport and shows retained data on failure',
       (tester) async {
     await _pumpAllCampusWidgets(
