@@ -318,6 +318,46 @@ void main() {
     expect(service.visibleAssignments.map((item) => item.id), ['existing']);
   });
 
+  test('Blackboard refresh preserves a confirmed submission and content reference while its status is unknown', () async {
+    final newDue = DateTime.utc(2027, 1, 10);
+    String? nextStatus;
+    final fixture = await _identityFixture(
+      (_, __) => http.Response('not found', 404),
+      account: FakeIdsClient.account('20240001'),
+      cached: [
+        {
+          ..._assignmentJson(id: 'assignment', platform: 'blackboard', due: DateTime.utc(2027)),
+          'status': 'Submitted',
+        },
+      ],
+      blackboardDeadlines: () async => [
+        Assignment(
+          id: 'assignment',
+          platform: 'blackboard',
+          title: 'Homework',
+          course: 'Course',
+          due: newDue,
+          status: nextStatus,
+          blackboardContent: (courseId: 'c', contentId: 'item-1'),
+        ),
+      ],
+    );
+
+    await fixture.service.fetchPlatform('blackboard');
+    expect(fixture.service.assignments.single.status, 'Submitted');
+    expect(fixture.service.assignments.single.due, newDue);
+    expect(
+      fixture.service.assignments.single.blackboardContent,
+      (courseId: 'c', contentId: 'item-1'),
+    );
+    expect(fixture.storage.loadCachedAssignments().single['status'], 'Submitted');
+
+    nextStatus = 'Open';
+    await fixture.service.fetchPlatform('blackboard');
+    expect(fixture.service.assignments.single.status, 'Open');
+    expect(fixture.storage.loadCachedAssignments().single['status'], 'Open');
+  });
+
   for (final singlePlatform in [false, true]) {
     for (final expired in [false, true]) {
       test(
@@ -866,6 +906,7 @@ Future<
   http.Client? inner,
   FakeIdsClient? idsClient,
   DateTime Function()? now,
+  Future<List<Assignment>> Function()? blackboardDeadlines,
 }) async {
   SharedPreferences.setMockInitialValues({});
   FlutterSecureStorage.setMockInitialValues({});
@@ -912,6 +953,7 @@ Future<
     auth,
     thirdParty,
     schedule,
+    blackboardDeadlines: blackboardDeadlines,
     now: now ?? DateTime.now,
   )..loadCached();
   addTearDown(() {
