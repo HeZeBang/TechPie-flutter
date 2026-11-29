@@ -393,7 +393,7 @@ void main() {
         findsOneWidget,
       );
 
-      // Tapping sidebar brand returns to Home, and tapping "更多" in Quick Actions
+      // Tapping sidebar brand returns to Home, and opening All Services from Quick Actions
       // switches directly to the desktop Campus Services tab.
       await tester.tap(brandTile);
       await tester.pumpAndSettle();
@@ -401,7 +401,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey('home.quick-actions')),
-          matching: find.text('更多'),
+          matching: find.byKey(const ValueKey('home.quick-actions-all')),
         ),
       );
       await tester.pumpAndSettle();

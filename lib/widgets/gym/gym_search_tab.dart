@@ -13,7 +13,9 @@ import '../design_system/design_system.dart';
 import 'gym_shared.dart';
 
 class GymSearchTab extends StatefulWidget {
-  const GymSearchTab({super.key});
+  const GymSearchTab({super.key, this.initialSport});
+
+  final OaSport? initialSport;
 
   @override
   State<GymSearchTab> createState() => _GymSearchTabState();
@@ -24,7 +26,9 @@ class _GymSearchTabState extends State<GymSearchTab>
   DateTime _startDate = DateTime.now();
   DateTime _endDate = DateTime.now();
   RangeValues _timeRange = const RangeValues(18, 20);
-  final Set<OaSport> _sports = {};
+  late final Set<OaSport> _sports = {
+    if (widget.initialSport case final sport?) sport,
+  };
   final Set<String> _venues = {};
   List<OaCourtSearchResult> _results = [];
   bool _loading = false;

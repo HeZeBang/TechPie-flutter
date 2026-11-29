@@ -25,6 +25,69 @@ import 'support/fake_ids_client.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('a second full refresh shares the pending result', () async {
+    final response = Completer<http.Response>();
+    final requested = Completer<void>();
+    var requests = 0;
+    final fixture = await _identityFixture((_, __) {
+      requests++;
+      if (!requested.isCompleted) requested.complete();
+      return response.future;
+    });
+    final first = fixture.service.fetchAssignments();
+    await requested.future;
+    var secondCompleted = false;
+    final second = fixture.service.fetchAssignments().then((_) {
+      secondCompleted = true;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(secondCompleted, isFalse);
+    response.complete(http.Response('{"success":true,"data":[]}', 200));
+    await Future.wait([first, second]);
+    expect(requests, 1);
+  });
+
+  test('a new account refresh waits for fresh data after an old 401', () async {
+    final oldResponse = Completer<http.Response>();
+    final newResponse = Completer<http.Response>();
+    final oldRequested = Completer<void>();
+    final newRequested = Completer<void>();
+    var newRequests = 0;
+    final fixture = await _identityFixture((url, body) {
+      final token = body['token'];
+      if (url.path.endsWith('/deadlines/gradescope') && token == 'old-token') {
+        if (!oldRequested.isCompleted) oldRequested.complete();
+        return oldResponse.future;
+      }
+      if (url.path.endsWith('/deadlines/gradescope') && token == 'new-token') {
+        newRequests++;
+        if (!newRequested.isCompleted) newRequested.complete();
+        return newResponse.future;
+      }
+      return http.Response('', 401);
+    });
+    final service = fixture.service;
+    service.enableAutoRefetch();
+    final old = service.fetchAssignments();
+    await oldRequested.future;
+    await fixture.thirdParty.replaceAll([
+      _gradescopeAccount('new-account', 'new-token'),
+    ]);
+    var currentCompleted = false;
+    final current = service.fetchAssignments().then((_) {
+      currentCompleted = true;
+    });
+    oldResponse.complete(http.Response('', 401));
+    await old;
+    await newRequested.future;
+    expect(currentCompleted, isFalse);
+    expect(fixture.thirdParty.account(ThirdPartyPlatform.gradescope)?.account, 'new-account');
+    newResponse.complete(http.Response('{"success":true,"data":[]}', 200));
+    await current;
+    expect(newRequests, 1);
+    expect(service.platformErrors, isEmpty);
+  });
+
   test('custom changes persist independently of an in-flight refresh', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();

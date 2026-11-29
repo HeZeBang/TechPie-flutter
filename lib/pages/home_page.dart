@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../features/campus_card/app/app_providers.dart';
+import '../features/campus_card/domain/ports/card_ports.dart';
 import '../models/assignment.dart';
 import '../models/course.dart';
 import '../models/custom_course.dart';
@@ -28,16 +29,19 @@ import '../utils/today_courses.dart';
 import '../utils/user_display_name.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
+import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_slider.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_shell/app_shell.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/app_shell/desktop/desktop_shell.dart';
+import '../widgets/course_detail_panel.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/home/home_bento_editor.dart';
 import '../widgets/home/home_campus_service_widgets.dart';
 import '../widgets/home/home_mobile_reorder_list.dart';
+import '../widgets/home/home_refresh_coordinator.dart';
 import '../widgets/home/home_widget_chrome.dart';
 import '../widgets/home/home_widget_gallery_sheet.dart';
 import '../widgets/page_refresh.dart';
@@ -47,9 +51,15 @@ import 'campus_card_page.dart';
 import 'campus_feature_navigation.dart';
 import 'campus_services_page.dart';
 import 'custom_deadline_editor_page.dart';
+import 'third_party_accounts_page.dart';
+
+part 'home_course_and_deadline_previews.dart';
+part 'home_payment_and_shortcuts.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.refreshCoordinator});
+
+  final HomeRefreshCoordinator? refreshCoordinator;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -62,6 +72,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   late ThirdPartyAuthService _tpAuth;
   late CampusCardService _campusCard;
   List<Course> _todayCourses = [];
+  int? _coursePreviewRevision;
   ({DateTime date, List<Course> courses})? _nextCourseDay;
   bool _initialized = false;
   bool _animationsEnabled = true;
@@ -84,6 +95,13 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   HomeMobileLayout _mobileLayout = HomeMobileLayout.defaults();
   HomeDesktopLayout _desktopLayout = HomeDesktopLayout.defaults();
   bool _isEditing = false;
+  late final HomeRefreshCoordinator _homeRefresh =
+      widget.refreshCoordinator ?? HomeRefreshCoordinator();
+  final Set<HomeWidgetId> _autoRequested = {};
+  bool _refreshSyncScheduled = false;
+  bool _homeActive = false;
+  Object? _refreshIdentity;
+  List<HomeWidgetId> _refreshIds = [];
   bool _pendingEditAfterMobileDrag = false;
   bool _mobileDragEndedNaturally = false;
   final ValueNotifier<HomeGalleryState> _galleryState = ValueNotifier(
@@ -125,6 +143,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       _storage = sp.storageService;
       _mobileLayout = _storage.homeMobileLayout;
       _desktopLayout = _storage.homeDesktopLayout;
+      _homeRefresh.addListener(_onHomeRefreshChanged);
       _schedule.addListener(_rebuild);
       _assignments.addListener(_onAssignmentsChanged);
       _auth.addListener(_onAuthChanged);
@@ -146,6 +165,15 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _homeRefresh.removeListener(_onHomeRefreshChanged);
+    for (final id in const [
+      HomeWidgetId.todayCourses,
+      HomeWidgetId.deadlines,
+      HomeWidgetId.campusCard,
+    ]) {
+      _homeRefresh.unregister(id, this);
+    }
+    if (widget.refreshCoordinator == null) _homeRefresh.dispose();
     _refreshTimer?.cancel();
     _schedule.removeListener(_rebuild);
     _assignments.removeListener(_onAssignmentsChanged);
@@ -162,8 +190,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   bool _handleHardwareKey(KeyEvent event) {
     if (!mounted || !_isEditing) return false;
-    if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.escape) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
       return false;
     }
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
@@ -183,8 +210,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     if (!mounted || _isEditing) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _isEditing) return;
-      final isBento =
-          MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
+      final isBento = MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
       _enterEditMode(isBento);
     });
   }
@@ -255,15 +281,13 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   }
 
   void _handleMobileDragProxyDisposed() {
-    final shouldEnterEdit =
-        _pendingEditAfterMobileDrag && _mobileDragEndedNaturally;
+    final shouldEnterEdit = _pendingEditAfterMobileDrag && _mobileDragEndedNaturally;
     _pendingEditAfterMobileDrag = false;
     _mobileDragEndedNaturally = false;
     if (!shouldEnterEdit || !mounted || _isEditing) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _isEditing) return;
-      final isBento =
-          MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
+      final isBento = MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
       if (!isBento) {
         _enterEditMode(false);
       }
@@ -275,9 +299,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     int index,
     Animation<double> animation,
   ) {
-    final id = (index >= 0 && index < _mobileLayout.order.length)
-        ? _mobileLayout.order[index]
-        : null;
+    final id =
+        (index >= 0 && index < _mobileLayout.order.length) ? _mobileLayout.order[index] : null;
     return HomeMobileDragProxy(
       key: id == null ? null : ValueKey('home.mobile-drag-proxy-${id.key}'),
       animation: animation,
@@ -378,10 +401,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         context: context,
         stateListenable: _galleryState,
         onAddWidget: (id) => _addWidget(id, isBento: isBento),
-        onRemoveWidget: (id) =>
-            _removeWidget(id, isBento: isBento, showFeedback: false),
-        onChangeCampusCardStyle: (style) =>
-            _setCampusCardStyle(style, isBento: isBento),
+        onRemoveWidget: (id) => _removeWidget(id, isBento: isBento, showFeedback: false),
+        onChangeCampusCardStyle: (style) => _setCampusCardStyle(style, isBento: isBento),
         onResetDefaults: () => _resetLayout(isBento),
       ),
     );
@@ -456,10 +477,11 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   void _doRebuild() {
     final now = _now;
     final newCourses = coursesOnDay(_schedule, _assignments, now);
-    final nextCourseDay = newCourses.isEmpty ? _findNextCourseDay(now) : null;
+    final nextCourseDay = _findNextCourseDay(now);
 
     final previousCount = _todayCourses.length;
     setState(() {
+      _coursePreviewRevision = _schedule.campusAccountRevision;
       _todayCourses = newCourses;
       _nextCourseDay = nextCourseDay;
     });
@@ -522,14 +544,12 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final start = _parseMinutes(course.startTime);
     final end = _parseMinutes(course.endTime);
     if (start != null && end != null) {
-      if (nowMinutes > end) return _CourseStatus.past;
-      if (nowMinutes >= start && nowMinutes <= end) {
+      if (nowMinutes >= end) return _CourseStatus.past;
+      if (nowMinutes >= start) {
         return _CourseStatus.ongoing;
       }
       final diff = start - nowMinutes;
-      return diff > 0 && diff <= 15
-          ? _CourseStatus.soon
-          : _CourseStatus.upcoming;
+      return diff > 0 && diff <= 15 ? _CourseStatus.soon : _CourseStatus.upcoming;
     }
     return _CourseStatus.upcoming;
   }
@@ -626,19 +646,99 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     }
   }
 
-  Future<void> _refreshHome() async {
-    final sp = ServiceProvider.of(context);
-    final tasks = <Future<void>>[
-      sp.campusCardService.refreshAccount(),
+  void _onHomeRefreshChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _scheduleHomeRefreshSync({required bool isBento, required bool active}) {
+    if (_refreshSyncScheduled) return;
+    _refreshSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshSyncScheduled = false;
+      if (!mounted) return;
+      _syncHomeRefresh(isBento: isBento, active: active);
+    });
+  }
+
+  void _syncHomeRefresh({required bool isBento, required bool active}) {
+    final ids = isBento
+        ? {..._desktopLayout.primary, ..._desktopLayout.secondary}
+        : _mobileLayout.order.toSet();
+    final identity = (
+      user: _auth.session?.userId,
+      assignmentIdentity: _assignments.identityEpoch,
+      idsAccount: _tpAuth.idsAccount?.account,
+      idsBoundAt: _tpAuth.idsAccount?.boundAt,
+      sources: _tpAuth.accounts
+          .map((account) => '${account.platform.id}:${account.account}:${account.boundAt}')
+          .join('|'),
+    );
+    if (_refreshIdentity != identity) {
+      _refreshIdentity = identity;
+      _autoRequested.clear();
+      _homeRefresh.setIdentity(identity);
+    }
+    if (!active || !_homeActive) _autoRequested.clear();
+    _homeActive = active;
+
+    final needsDeadlines = ids.contains(HomeWidgetId.deadlines) ||
+        (_assignments.supportsEcourseSync &&
+            _tpAuth.hasIdsBinding &&
+            ids.contains(HomeWidgetId.campusEcourse));
+    final refreshers = <HomeWidgetId, Future<void> Function()>{
+      if (_auth.isLoggedIn && _tpAuth.hasIdsBinding)
+        HomeWidgetId.todayCourses: () async {
+          await _schedule.fetchAll();
+          if (_schedule.error != null) throw StateError(_schedule.error!);
+        },
+      if (_auth.isLoggedIn && _tpAuth.boundPlatforms.isNotEmpty && needsDeadlines)
+        HomeWidgetId.deadlines: () async {
+          await _assignments.fetchAssignments();
+          if (_assignments.error != null || _assignments.platformErrors.isNotEmpty) {
+            throw StateError('待办同步失败');
+          }
+        },
+      if (_campusCard.configured)
+        HomeWidgetId.campusCard: () async {
+          final cards = _campusCard.runtime.cards;
+          if (cards is CacheFirstCardRepository) {
+            await cards.refreshCard();
+          } else {
+            await cards.currentCard();
+          }
+        },
+    };
+    final core = [
+      HomeWidgetId.todayCourses,
+      HomeWidgetId.deadlines,
+      HomeWidgetId.campusCard,
     ];
-    if (sp.thirdPartyAuthService.hasIdsBinding) {
-      tasks.add(sp.scheduleService.fetchAll());
+    for (final id in core) {
+      final action = refreshers[id];
+      if (action != null && (ids.contains(id) || id == HomeWidgetId.deadlines)) {
+        _homeRefresh.register(id, this, action);
+      } else {
+        _homeRefresh.unregister(id, this);
+      }
     }
-    if (sp.authService.isLoggedIn ||
-        sp.thirdPartyAuthService.boundPlatforms.isNotEmpty) {
-      tasks.add(sp.assignmentService.fetchAssignments());
-    }
-    await Future.wait(tasks);
+
+    _refreshIds = [
+      ...core.where((id) => id == HomeWidgetId.deadlines ? needsDeadlines : ids.contains(id)),
+      ...ids.where((id) => !core.contains(id)),
+    ];
+    _autoRequested.removeWhere((id) => !_refreshIds.contains(id));
+    if (!active) return;
+    final newRequests = [
+      for (final id in _refreshIds)
+        if (_homeRefresh.canRefresh(id) && _autoRequested.add(id)) id,
+    ];
+    if (newRequests.isNotEmpty) unawaited(_homeRefresh.refresh(newRequests));
+  }
+
+  Future<void> _refreshHome() => _homeRefresh.refresh(_refreshIds);
+
+  void _retryHomeWidget(HomeWidgetId id) {
+    unawaited(_homeRefresh.refresh([id]));
   }
 
   // ── Build ──
@@ -648,7 +748,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     // Subscribe to TickerMode so switching back to Home after toggling
     // privacy blur or debug mode in Settings immediately refreshes the view.
     // ignore: deprecated_member_use
-    TickerMode.of(context);
+    final active = TickerMode.of(context);
     final colors = context.tpColors;
     final sp = ServiceProvider.of(context);
     final auth = sp.authService;
@@ -658,15 +758,13 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final isDebug = storage.debugMode;
     final now = _now;
     final week = _resolvedWeek(now);
-    final dateSubtitle =
-        '${now.month}月${now.day}日 星期${_dayLabels[now.weekday - 1]}'
+    final dateSubtitle = '${now.month}月${now.day}日 星期${_dayLabels[now.weekday - 1]}'
         '${week > 0 ? ' · 第 $week 周' : ''}';
 
-    final isBento =
-        MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
-    final horizontalPadding = isBento
-        ? TpTokens.pageHorizontalPaddingWide
-        : TpTokens.pageHorizontalPadding;
+    final isBento = MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
+    _scheduleHomeRefreshSync(isBento: isBento, active: active);
+    final horizontalPadding =
+        isBento ? TpTokens.pageHorizontalPaddingWide : TpTokens.pageHorizontalPadding;
 
     final showHeaderAvatar = !(usesDesktopSidebarShell(context) &&
         context.findAncestorWidgetOfExactType<DesktopShell>() != null);
@@ -729,9 +827,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               ],
             ),
     );
-    final effectiveCardStyle = isBento
-        ? _desktopLayout.campusCardStyle
-        : _mobileLayout.campusCardStyle;
+    final effectiveCardStyle =
+        isBento ? _desktopLayout.campusCardStyle : _mobileLayout.campusCardStyle;
 
     HomeWidgetSize sizeOf(HomeWidgetId id) =>
         isBento ? _desktopLayout.sizeOf(id) : _mobileLayout.sizeOf(id);
@@ -742,781 +839,219 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               storage,
               expandedCard: effectiveCardStyle == HomeCampusCardStyle.full,
             ),
-          HomeWidgetId.todayCourses =>
-              _buildTodayClasses(colors, auth.isLoggedIn, sizeOf(id)),
+          HomeWidgetId.todayCourses => _buildTodayClasses(colors, auth.isLoggedIn, sizeOf(id)),
           HomeWidgetId.deadlines => _buildPendingAssignments(colors, sizeOf(id)),
           HomeWidgetId.quickActions => _buildQuickActions(sizeOf(id)),
           _ => buildCampusServiceHomeWidget(
               context,
               id,
-              todayCourses: _todayCourses,
               size: sizeOf(id),
             ),
         };
 
     final debugPanel = isDebug ? _buildDebugPanel(colors) : null;
     final maxBodyWidth = isBento ? 1120.0 : TpTokens.singleColumnMaxWidth;
-    final isLayoutEmpty =
-        isBento ? _desktopLayout.isEmpty : _mobileLayout.isEmpty;
+    final isLayoutEmpty = isBento ? _desktopLayout.isEmpty : _mobileLayout.isEmpty;
 
-    return PopScope(
-      canPop: !_isEditing,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _isEditing) {
-          _exitEditMode();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: colors.canvas,
-        body: SafeArea(
-          bottom: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final sidePad = math.max(
-                horizontalPadding,
-                (constraints.maxWidth - maxBodyWidth) / 2,
-              );
-              final topPad = isBento ? TpTokens.space5 : TpTokens.space3;
-              final bottomPad = AppShellMetrics.bottomContentPaddingOf(context);
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_isEditing)
-                    Padding(
-                      key: const ValueKey('home.edit-bar-slot'),
-                      padding: EdgeInsets.fromLTRB(
-                        sidePad,
-                        topPad,
-                        sidePad,
-                        TpTokens.space2,
-                      ),
-                      child: _HomeEditBar(
-                        isBento: isBento,
-                        onOpenGallery: () => _openWidgetGallery(isBento),
-                        onDone: _exitEditMode,
-                      ),
-                    ),
-                  Expanded(
-                    key: const ValueKey('home.scroll-body'),
-                    child: PageRefreshIndicator(
-                      onRefresh: _refreshHome,
-                      child: CustomScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(
-                              sidePad,
-                              _isEditing ? TpTokens.space1 : topPad,
-                              sidePad,
-                              0,
-                            ),
-                            sliver: SliverToBoxAdapter(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  header,
-                                  SizedBox(
-                                    height: isBento
-                                        ? TpTokens.space4
-                                        : TpTokens.sectionGap,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      if (isLayoutEmpty)
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            sidePad,
-                            0,
-                            sidePad,
-                            debugPanel != null ? TpTokens.sectionGap : bottomPad,
-                          ),
-                          sliver: SliverToBoxAdapter(
-                            child: TpStateCard.empty(
-                              key: const ValueKey('home.empty-widgets'),
-                              icon: TpIcons.dashboard,
-                              title: '主页暂无组件',
-                              message: '可从组件库重新添加所需模块，或一键恢复默认布局。',
-                              primaryActionLabel: '添加组件',
-                              primaryActionIcon: TpIcons.add,
-                              primaryActionSfSymbol: 'plus',
-                              onPrimaryAction: () => _openWidgetGallery(isBento),
-                              secondaryActionLabel: '恢复默认',
-                              secondaryActionIcon: TpIcons.reset,
-                              secondaryActionSfSymbol: 'arrow.counterclockwise',
-                              onSecondaryAction: () => _resetLayout(isBento),
-                            ),
-                          ),
-                        )
-                      else if (isBento)
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            sidePad,
-                            0,
-                            sidePad,
-                            bottomPad,
-                          ),
-                          sliver: SliverToBoxAdapter(
-                            child: HomeBentoEditor(
-                              layout: _desktopLayout,
-                              isEditing: _isEditing,
-                              cardBuilder: buildWidgetCard,
-                              onMoveToSlot: (id, col, slot) =>
-                                  _updateDesktopLayout(
-                                _desktopLayout.moveToSlot(id, col, slot),
-                              ),
-                              onMoveBy: (id, delta) => _updateDesktopLayout(
-                                _desktopLayout.moveBy(id, delta),
-                              ),
-                              onSwapColumn: (id) => _updateDesktopLayout(
-                                _desktopLayout.swapColumn(id),
-                              ),
-                              onRemove: (id) => _removeWidget(id, isBento: true),
-                              onEnterEditMode: () => _enterEditMode(true),
-                              onCampusCardStyleChanged: (style) =>
-                                  _setCampusCardStyle(style, isBento: true),
-                              onWidgetSizeChanged: (id, size) =>
-                                  _setWidgetSize(id, size, isBento: true),
-                              onConfigureQuickActions: () =>
-                                  _openQuickActionsEditor(storage),
-                              footerWidget: debugPanel,
-                            ),
-                          ),
-                        )
-                      else
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            sidePad,
-                            0,
-                            sidePad,
-                            debugPanel != null ? 0 : bottomPad,
-                          ),
-                          sliver: SliverToBoxAdapter(
-                            child: HomeMobileReorderList(
-                              itemCount: _mobileLayout.order.length,
-                              onReorder: _onMobileReorder,
-                              onReorderStart: _onMobileReorderStart,
-                              onReorderEnd: _onMobileReorderEnd,
-                              proxyDecorator: _buildMobileReorderProxy,
-                              itemBuilder: (context, index) {
-                              final id = _mobileLayout.order[index];
-                              final isLast =
-                                  index == _mobileLayout.order.length - 1;
-                              return Padding(
-                                key: ValueKey('home.mobile-item-${id.key}'),
-                                padding: EdgeInsets.only(
-                                  bottom: isLast ? 0 : TpTokens.sectionGap,
-                                ),
-                                child: HomeEditableCardFrame(
-                                  id: id,
-                                  index: index,
-                                  itemCount: _mobileLayout.order.length,
-                                  isEditing: _isEditing,
-                                  isDesktopMode: false,
-                                  enableReorderDragHandle: _isEditing,
-                                  campusCardStyle:
-                                      id == HomeWidgetId.campusCard
-                                          ? _mobileLayout.campusCardStyle
-                                          : null,
-                                  onCampusCardStyleChanged: (style) =>
-                                      _setCampusCardStyle(
-                                    style,
-                                    isBento: false,
-                                  ),
-                                  widgetSize: sizeOf(id),
-                                  onSizeChanged: (size) =>
-                                      _setWidgetSize(id, size, isBento: false),
-                                  onConfigureQuickActions:
-                                      id == HomeWidgetId.quickActions
-                                          ? () =>
-                                              _openQuickActionsEditor(storage)
-                                          : null,
-                                  onEnterEditMode: () => _enterEditMode(false),
-                                  onRemove: () =>
-                                      _removeWidget(id, isBento: false),
-                                  child: buildWidgetCard(id),
-                                ),
-                              );
-                            },
-                            ),
-                          ),
-                        ),
-                      if (debugPanel != null && (!isBento || isLayoutEmpty))
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            sidePad,
-                            TpTokens.sectionGap,
-                            sidePad,
-                            bottomPad,
-                          ),
-                          sliver: SliverToBoxAdapter(child: debugPanel),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCampusCardStrip(
-    CampusCardService campusCard,
-    StorageService storage, {
-    required bool expandedCard,
-  }) {
-    return ListenableBuilder(
-      listenable: campusCard,
-      builder: (context, _) {
-        final balance = campusCard.cachedBalance;
-        final balanceText =
-            balance == null ? null : '¥ ${balance.toYuanFixed()}';
-        return TpCampusCardStrip(
-          configured: campusCard.configured,
-          balanceText: balanceText,
-          hideBalance: storage.hideCampusCardBalance,
-          onToggleHideBalance: () {
-            unawaited(AppHaptics.play(AppHaptics.selection));
-            unawaited(
-              storage.setHideCampusCardBalance(!storage.hideCampusCardBalance),
-            );
-            setState(() {});
-          },
-          expandedCard: expandedCard,
-          onOpenPayCode: () {
-            unawaited(AppHaptics.play(AppHaptics.lightImpact));
-            unawaited(
-              pushAdaptivePage<void>(
-                context,
-                builder: (_) => const CampusCardPage(
-                  entry: CampusCardEntry.paymentCode,
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildQuickActions(HomeWidgetSize size) {
-    final storage = ServiceProvider.of(context).storageService;
-    return TpCard(
-      key: const ValueKey('home.quick-actions'),
-      title: '快捷功能',
-      child: AppCard(
-        features: [...homeQuickFeatures(storage.pinnedQuickFeatureIds), moreFeature],
-        rows: size == HomeWidgetSize.small ? 1 : 2,
-        columns: size == HomeWidgetSize.medium ? 2 : 3,
-        onFeatureTap: (feature) async {
-          if (feature != moreFeature) {
-            await openCampusFeature(context, feature);
-            return;
+    return HomeRefreshScope(
+      coordinator: _homeRefresh,
+      child: PopScope(
+        canPop: !_isEditing,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _isEditing) {
+            _exitEditMode();
           }
-          await _openMoreCampusServices(storage);
         },
-      ),
-    );
-  }
+        child: Scaffold(
+          backgroundColor: colors.canvas,
+          body: SafeArea(
+            bottom: false,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final sidePad = math.max(
+                  horizontalPadding,
+                  (constraints.maxWidth - maxBodyWidth) / 2,
+                );
+                final topPad = isBento ? TpTokens.space5 : TpTokens.space3;
+                final bottomPad = AppShellMetrics.bottomContentPaddingOf(context);
 
-  Widget _buildTodayClasses(
-    TpColors colors,
-    bool isLoggedIn,
-    HomeWidgetSize size,
-  ) {
-    final String trailingText;
-    Widget content;
-    if (!isLoggedIn) {
-      trailingText = '未登录';
-      content = _buildCompactEmpty(
-        key: const ValueKey('not-logged-in'),
-        colors: colors,
-        icon: TpIcons.login,
-        useBrandAccent: true,
-        title: '登录以查看今日课程',
-        subtitle: '连接你的教务系统账号',
-        actionLabel: '登录',
-        actionSfSymbol: 'person.crop.circle.badge.checkmark',
-        footer: const PrivacyNotice(),
-        onTap: () async {
-          await startUniAuthLogin(context);
-          if (!mounted) return;
-          setState(() {});
-        },
-      );
-    } else if (_todayCourses.isEmpty && _nextCourseDay == null) {
-      trailingText = '今日无课';
-      content = _buildCompactEmpty(
-        key: ValueKey('no-courses-${_now.weekday}'),
-        colors: colors,
-        icon: TpIcons.sun,
-        title: '今天没有课程',
-        subtitle: '近期没有已同步的后续课程',
-      );
-    } else {
-      final upcoming = _todayCourses.isEmpty ? _nextCourseDay : null;
-      trailingText = upcoming == null ? '${_todayCourses.length} 节' : '今日无课';
-      content = _buildCourseContent(
-        colors,
-        date: upcoming?.date ?? _now,
-        courses: upcoming?.courses ?? _todayCourses,
-        isToday: upcoming == null,
-        size: size,
-      );
-    }
-
-    return TpCard(
-      key: const ValueKey('home.today-courses'),
-      title: '今日课程',
-      trailing: Text(trailingText),
-      child: AnimatedSize(
-        duration: appAnimationDuration(context, TpTokens.durationSlow),
-        curve: appAnimationCurve(Curves.easeOutCubic),
-        alignment: Alignment.topCenter,
-        child: AnimatedSwitcher(
-          duration: appAnimationDuration(context, TpTokens.durationNormal),
-          switchInCurve: appAnimationCurve(Curves.easeOutCubic),
-          switchOutCurve: appAnimationCurve(
-            Curves.easeInCubic,
-            iosCurve: Curves.easeInOut,
-          ),
-          transitionBuilder: (child, animation) =>
-              FadeTransition(opacity: animation, child: child),
-          child: content,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCourseContent(
-    TpColors colors, {
-    required DateTime date,
-    required List<Course> courses,
-    required bool isToday,
-    required HomeWidgetSize size,
-  }) {
-    final limit = switch (size) {
-      HomeWidgetSize.small => 1,
-      HomeWidgetSize.medium => 3,
-      HomeWidgetSize.large => courses.length,
-    };
-    var start = 0;
-    if (isToday && courses.length > limit) {
-      final next = courses.indexWhere(
-        (course) => _courseStatus(course) != _CourseStatus.past,
-      );
-      start = next < 0 ? courses.length - limit : next;
-    }
-    final end = math.min(start + limit, courses.length);
-    final hasStagger =
-        isToday && _staggerController != null && _itemSlides.length == courses.length;
-
-    return Padding(
-      key: ValueKey('courses-${date.year}-${date.month}-${date.day}'),
-      padding: const EdgeInsets.only(bottom: TpTokens.space1),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!isToday)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: TpTokens.cardPaddingHorizontal,
-                vertical: TpTokens.space1,
-              ),
-              child: Text(
-                '下一次上课 · ${date.month}月${date.day}日 星期${_dayLabels[date.weekday - 1]}',
-                style: TpTypography.itemMeta(colors),
-              ),
-            ),
-          for (var i = start; i < end; i++)
-            if (hasStagger)
-              AnimatedBuilder(
-                animation: _staggerController!,
-                builder: (context, child) => Transform.translate(
-                    offset: Offset(0, _itemSlides[i].value),
-                    child: Opacity(opacity: _itemFades[i].value, child: child),
-                ),
-                child: _buildCourseItem(
-                  colors,
-                  courses[i],
-                  isToday: isToday,
-                  showTeacher: size == HomeWidgetSize.large,
-                  showDivider: i < end - 1,
-                ),
-              )
-            else
-              _buildCourseItem(
-                colors,
-                courses[i],
-                isToday: isToday,
-                showTeacher: size == HomeWidgetSize.large,
-                showDivider: i < end - 1,
-              ),
-          if (end - start < courses.length)
-            _buildCardFooter(
-              colors,
-              '查看课表',
-              () => appShellPendingTab.value = 1,
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCourseItem(
-    TpColors colors,
-    Course course, {
-    required bool isToday,
-    required bool showTeacher,
-    required bool showDivider,
-  }) {
-    final status = isToday ? _courseStatus(course) : _CourseStatus.upcoming;
-    final isActive = status == _CourseStatus.ongoing;
-    final isSoon = status == _CourseStatus.soon;
-    final isPast = status == _CourseStatus.past;
-
-    final isExam = course.source is ExamCourseSource;
-    final barColor = isExam ? colors.dangerRed : course.color.accentColor(colors.brightness);
-
-    final teachers = course.teachers?.trim() ?? '';
-    final subtitle = [
-      course.timeLabel,
-      if (course.location.isNotEmpty) course.location,
-      if (showTeacher && teachers.isNotEmpty) teachers,
-    ].join(' · ');
-
-    Widget? trailing;
-    if (isActive) {
-      trailing = const TpBadge(label: '进行中', tone: TpBadgeTone.brand);
-    } else if (isSoon) {
-      trailing = const TpBadge(label: '即将开始', tone: TpBadgeTone.success);
-    } else if (isExam) {
-      trailing = const TpBadge(label: '考试', tone: TpBadgeTone.danger);
-    }
-
-    return TpAccentRow(
-      accentColor: barColor,
-      title: course.name,
-      subtitle: subtitle,
-      trailing: trailing,
-      boldTitle: isActive,
-      opacity: isPast ? 0.45 : 1.0,
-      showDivider: showDivider,
-      onTap: () => appShellPendingTab.value = 1,
-    );
-  }
-
-  static DateTime _activeDueOf(Assignment a, DateTime now) =>
-      (a.effectiveLateDue != null && a.due.isBefore(now))
-          ? a.effectiveLateDue!
-          : a.due;
-
-  List<Assignment> _activePendingAssignments(DateTime now) {
-    return _assignments.visibleAssignments
-        .where(
-          (a) =>
-              !_assignments.isCompleted(a) &&
-              !a.isExpiredAt(now) &&
-              (!a.canBeOverdue || !a.effectiveDue.isBefore(now)),
-        )
-        .toList()
-      ..sort((a, b) => _activeDueOf(a, now).compareTo(_activeDueOf(b, now)));
-  }
-
-  Widget _buildPendingAssignments(TpColors colors, HomeWidgetSize size) {
-    final now = _now;
-    final pending = _activePendingAssignments(now);
-
-    final limit = switch (size) {
-      HomeWidgetSize.small => 1,
-      HomeWidgetSize.medium => 3,
-      HomeWidgetSize.large => 6,
-    };
-    final showCount = math.min(pending.length, limit);
-    final overflow = pending.length - showCount;
-    final urgentOverflow = pending.skip(showCount).where((assignment) {
-      final remaining = _activeDueOf(assignment, now).difference(now);
-      return DeadlineUrgency.fromRemaining(
-            remaining,
-            needsAttention: assignment.due.isBefore(now),
-          ) ==
-          DeadlineUrgency.urgent;
-    }).length;
-    final overflowLabel = urgentOverflow == 0
-        ? '另有 $overflow 项'
-        : '另有 $overflow 项（$urgentOverflow 项需关注）';
-
-    final String trailingText =
-        pending.isEmpty ? '0 项' : '${pending.length} 项待完成';
-
-    Widget content;
-    if (pending.isEmpty) {
-      content = _buildCompactEmpty(
-        key: const ValueKey('no-pending'),
-        colors: colors,
-        icon: TpIcons.checkCircle,
-        title: '没有待办事项',
-        subtitle: 'All caught up!',
-      );
-    } else {
-      content = Padding(
-        key: ValueKey('pending-${pending.length}-${now.day}-${now.hour}'),
-        padding: const EdgeInsets.only(bottom: TpTokens.space1),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < showCount; i++)
-              _buildPendingItem(
-                colors,
-                pending[i],
-                now,
-                showDivider: i < showCount - 1,
-              ),
-            if (overflow > 0)
-              _buildCardFooter(
-                colors,
-                '查看全部 · $overflowLabel',
-                () => appShellPendingDeadlines.value = true,
-              ),
-          ],
-        ),
-      );
-    }
-
-    return TpCard(
-      key: const ValueKey('home.deadlines'),
-      title: 'Deadlines',
-      trailing: Text(trailingText),
-      child: AnimatedSize(
-        duration: appAnimationDuration(context, TpTokens.durationSlow),
-        curve: appAnimationCurve(Curves.easeOutCubic),
-        alignment: Alignment.topCenter,
-        child: AnimatedSwitcher(
-          duration: appAnimationDuration(context, TpTokens.durationNormal),
-          switchInCurve: appAnimationCurve(Curves.easeOutCubic),
-          switchOutCurve: appAnimationCurve(
-            Curves.easeInCubic,
-            iosCurve: Curves.easeInOut,
-          ),
-          transitionBuilder: (child, animation) =>
-              FadeTransition(opacity: animation, child: child),
-          child: content,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCardFooter(TpColors colors, String label, VoidCallback onTap) {
-    return TpTapSurface(
-      style: TpTapFeedbackStyle.row,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TpTypography.cardMeta(colors).copyWith(color: colors.brandInk),
-              ),
-            ),
-            const SizedBox(width: TpTokens.space1),
-            Icon(TpIcons.chevronRight, size: TpTokens.iconXs, color: colors.brandInk),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static String _formatPlatformLabel(String raw) => switch (raw.toLowerCase()) {
-        'blackboard' => 'Blackboard',
-        'gradescope' => 'Gradescope',
-        'hydro' => 'Hydro',
-        'custom' => '自定义',
-        _ => raw,
-      };
-
-  Widget _buildPendingItem(
-    TpColors colors,
-    Assignment a,
-    DateTime now, {
-    required bool showDivider,
-  }) {
-    final isExamInProgress = a is ExamAssignment && a.isInProgressAt(now);
-    final inLateWindow = a.effectiveLateDue != null && a.due.isBefore(now);
-    final activeDue = inLateWindow ? a.effectiveLateDue! : a.due;
-    final remaining = activeDue.difference(now);
-    final needsAttention = isExamInProgress || inLateWindow;
-    final urgency = DeadlineUrgency.fromRemaining(
-      remaining,
-      needsAttention: needsAttention,
-    );
-    final barColor = urgency.color(colors);
-    final dueLabel = isExamInProgress
-        ? '考试中'
-        : (inLateWindow ? '迟交${_dueLabel(activeDue, now)}' : _dueLabel(activeDue, now));
-    final progress = needsAttention ? 1.0 : deadlineUrgencyProgress(remaining);
-    final detail = switch (a) {
-      ExamAssignment(:final location) => location.trim(),
-      CustomDeadline(:final course, :final location) => [
-          if (course.isNotEmpty) course,
-          if (location.isNotEmpty) location,
-        ].join(' · '),
-      _ => [
-          if (a.platform.isNotEmpty) _formatPlatformLabel(a.platform),
-          if (a.course.isNotEmpty) a.course,
-        ].join(' · '),
-    };
-
-    return TpProgressRow(
-      title: a.title,
-      subtitle: detail,
-      trailingLabel: dueLabel,
-      progress: progress,
-      color: barColor,
-      trailingColor: urgency == DeadlineUrgency.scheduled ? colors.textMuted : barColor,
-      highlightTrailing: urgency == DeadlineUrgency.urgent,
-      showDivider: showDivider,
-      onTap: () => unawaited(
-        a is CustomDeadline
-            ? CustomDeadlineEditorPage.open(context, deadline: a)
-            : _openAssignmentUrl(a),
-      ),
-    );
-  }
-
-  static String _dueLabel(DateTime due, DateTime now) {
-    final diff = due.difference(now);
-    if (diff.inDays >= 3) {
-      return '剩余 ${diff.inDays} 天';
-    }
-    if (diff.inDays >= 1) {
-      final remHours = diff.inHours % 24;
-      return remHours > 0
-          ? '剩余 ${diff.inDays} 天 $remHours 小时'
-          : '剩余 ${diff.inDays} 天';
-    }
-    if (diff.inHours >= 1) return '剩余 ${diff.inHours} 小时';
-    final minutes = diff.inMinutes;
-    if (minutes >= 1) return '剩余 $minutes 分钟';
-    return '剩余不到 1 分钟';
-  }
-
-  Future<void> _openAssignmentUrl(Assignment a) async {
-    final url = a.url;
-    if (url == null || url.isEmpty) {
-      final itemLabel = a.kind == DeadlineKind.exam ? '考试' : '作业';
-      showAdaptiveFeedback(
-        context: context,
-        message: '该$itemLabel没有可打开的链接',
-        style: AdaptiveFeedbackStyle.info,
-      );
-      return;
-    }
-    final uri = Uri.tryParse(url);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Widget _buildCompactEmpty({
-    required Key key,
-    required TpColors colors,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    bool useBrandAccent = false,
-    Widget? leading,
-    String? actionLabel,
-    String? actionSfSymbol,
-    VoidCallback? onTap,
-    Widget? footer,
-  }) {
-    final resolvedBadge = leading ??
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: useBrandAccent ? colors.brandSoft : colors.surfaceSubtle,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            icon,
-            size: TpTokens.iconS + 1,
-            color: useBrandAccent ? colors.brandInk : colors.textMuted,
-          ),
-        );
-
-    return Padding(
-      key: key,
-      padding: const EdgeInsets.fromLTRB(
-        TpTokens.cardPaddingHorizontal,
-        TpTokens.space1,
-        TpTokens.cardPaddingHorizontal,
-        TpTokens.cardPaddingVertical,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              resolvedBadge,
-              const SizedBox(width: TpTokens.space3),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      title,
-                      style: TpTypography.itemTitle(colors),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: TpTypography.itemMeta(colors),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    if (_isEditing)
+                      Padding(
+                        key: const ValueKey('home.edit-bar-slot'),
+                        padding: EdgeInsets.fromLTRB(
+                          sidePad,
+                          topPad,
+                          sidePad,
+                          TpTokens.space2,
+                        ),
+                        child: _HomeEditBar(
+                          isBento: isBento,
+                          onOpenGallery: () => _openWidgetGallery(isBento),
+                          onDone: _exitEditMode,
+                        ),
+                      ),
+                    Expanded(
+                      key: const ValueKey('home.scroll-body'),
+                      child: PageRefreshIndicator(
+                        onRefresh: _refreshHome,
+                        child: CustomScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          slivers: [
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                sidePad,
+                                _isEditing ? TpTokens.space1 : topPad,
+                                sidePad,
+                                0,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    header,
+                                    SizedBox(
+                                      height: isBento ? TpTokens.space4 : TpTokens.sectionGap,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (isLayoutEmpty)
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  sidePad,
+                                  0,
+                                  sidePad,
+                                  debugPanel != null ? TpTokens.sectionGap : bottomPad,
+                                ),
+                                sliver: SliverToBoxAdapter(
+                                  child: TpStateCard.empty(
+                                    key: const ValueKey('home.empty-widgets'),
+                                    icon: TpIcons.dashboard,
+                                    title: '主页暂无组件',
+                                    message: '可从组件库重新添加所需模块，或一键恢复默认布局。',
+                                    primaryActionLabel: '添加组件',
+                                    primaryActionIcon: TpIcons.add,
+                                    primaryActionSfSymbol: 'plus',
+                                    onPrimaryAction: () => _openWidgetGallery(isBento),
+                                    secondaryActionLabel: '恢复默认',
+                                    secondaryActionIcon: TpIcons.reset,
+                                    secondaryActionSfSymbol: 'arrow.counterclockwise',
+                                    onSecondaryAction: () => _resetLayout(isBento),
+                                  ),
+                                ),
+                              )
+                            else if (isBento)
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  sidePad,
+                                  0,
+                                  sidePad,
+                                  bottomPad,
+                                ),
+                                sliver: SliverToBoxAdapter(
+                                  child: HomeBentoEditor(
+                                    layout: _desktopLayout,
+                                    isEditing: _isEditing,
+                                    cardBuilder: buildWidgetCard,
+                                    onMoveToSlot: (id, col, slot) => _updateDesktopLayout(
+                                      _desktopLayout.moveToSlot(id, col, slot),
+                                    ),
+                                    onMoveBy: (id, delta) => _updateDesktopLayout(
+                                      _desktopLayout.moveBy(id, delta),
+                                    ),
+                                    onSwapColumn: (id) => _updateDesktopLayout(
+                                      _desktopLayout.swapColumn(id),
+                                    ),
+                                    onRemove: (id) => _removeWidget(id, isBento: true),
+                                    onEnterEditMode: () => _enterEditMode(true),
+                                    onCampusCardStyleChanged: (style) =>
+                                        _setCampusCardStyle(style, isBento: true),
+                                    onWidgetSizeChanged: (id, size) =>
+                                        _setWidgetSize(id, size, isBento: true),
+                                    onConfigureQuickActions: () => _openQuickActionsEditor(storage),
+                                    footerWidget: debugPanel,
+                                  ),
+                                ),
+                              )
+                            else
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  sidePad,
+                                  0,
+                                  sidePad,
+                                  debugPanel != null ? 0 : bottomPad,
+                                ),
+                                sliver: SliverToBoxAdapter(
+                                  child: HomeMobileReorderList(
+                                    itemCount: _mobileLayout.order.length,
+                                    onReorder: _onMobileReorder,
+                                    onReorderStart: _onMobileReorderStart,
+                                    onReorderEnd: _onMobileReorderEnd,
+                                    proxyDecorator: _buildMobileReorderProxy,
+                                    itemBuilder: (context, index) {
+                                      final id = _mobileLayout.order[index];
+                                      final isLast = index == _mobileLayout.order.length - 1;
+                                      return Padding(
+                                        key: ValueKey('home.mobile-item-${id.key}'),
+                                        padding: EdgeInsets.only(
+                                          bottom: isLast ? 0 : TpTokens.sectionGap,
+                                        ),
+                                        child: HomeEditableCardFrame(
+                                          id: id,
+                                          index: index,
+                                          itemCount: _mobileLayout.order.length,
+                                          isEditing: _isEditing,
+                                          isDesktopMode: false,
+                                          enableReorderDragHandle: _isEditing,
+                                          campusCardStyle: id == HomeWidgetId.campusCard
+                                              ? _mobileLayout.campusCardStyle
+                                              : null,
+                                          onCampusCardStyleChanged: (style) => _setCampusCardStyle(
+                                            style,
+                                            isBento: false,
+                                          ),
+                                          widgetSize: sizeOf(id),
+                                          onSizeChanged: (size) =>
+                                              _setWidgetSize(id, size, isBento: false),
+                                          onConfigureQuickActions: id == HomeWidgetId.quickActions
+                                              ? () => _openQuickActionsEditor(storage)
+                                              : null,
+                                          onEnterEditMode: () => _enterEditMode(false),
+                                          onRemove: () => _removeWidget(id, isBento: false),
+                                          child: buildWidgetCard(id),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                            if (debugPanel != null && (!isBento || isLayoutEmpty))
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                  sidePad,
+                                  TpTokens.sectionGap,
+                                  sidePad,
+                                  bottomPad,
+                                ),
+                                sliver: SliverToBoxAdapter(child: debugPanel),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
-                ),
-              ),
-            ],
-          ),
-          if (onTap != null && actionLabel != null) ...[
-            const SizedBox(height: TpTokens.space3),
-            AdaptiveButton(
-              label: actionLabel,
-              icon: icon,
-              sfSymbol: actionSfSymbol ?? 'arrow.right',
-              role: AdaptiveButtonRole.prominent,
-              height: 44,
-              onPressed: onTap,
-              accessibilityLabel: actionLabel,
+                );
+              },
             ),
-          ],
-          if (footer != null) ...[
-            const SizedBox(height: TpTokens.space3),
-            footer,
-          ],
-        ],
+          ),
+        ),
       ),
     );
   }
-
-  // ── Debug Panel ──
 
   static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -1524,8 +1059,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final now = _now;
     final minutes = now.hour * 60.0 + now.minute;
     final isOverriding = _debugNow != null;
-    final timeFormatted =
-        '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
+    final timeFormatted = '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
         '${(minutes.toInt() % 60).toString().padLeft(2, '0')}';
 
     return TpCard(
@@ -1537,9 +1071,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             icon: TpIcons.bug,
             iconColor: colors.dangerRed,
             title: 'Debug: Time Override',
-            subtitle: isOverriding
-                ? '周${_dayLabels[now.weekday - 1]} $timeFormatted'
-                : 'Real time',
+            subtitle: isOverriding ? '周${_dayLabels[now.weekday - 1]} $timeFormatted' : 'Real time',
             trailing: Icon(
               _debugPanelExpanded ? TpIcons.close : TpIcons.sliders,
               size: TpTokens.iconS,
@@ -1551,9 +1083,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           ),
           AnimatedCrossFade(
             duration: appAnimationDuration(context, TpTokens.durationNormal),
-            crossFadeState: _debugPanelExpanded
-                ? CrossFadeState.showSecond
-                : CrossFadeState.showFirst,
+            crossFadeState:
+                _debugPanelExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
             firstChild: const SizedBox(width: double.infinity),
             secondChild: Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -1741,8 +1272,7 @@ class _HomeEditBar extends StatelessWidget {
                     children: [
                       Text(
                         '编辑主页',
-                        style: TpTypography.itemTitle(colors)
-                            .copyWith(fontSize: 13.5),
+                        style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1756,8 +1286,7 @@ class _HomeEditBar extends StatelessWidget {
                   )
                 : Text(
                     '编辑主页',
-                    style: TpTypography.itemTitle(colors)
-                        .copyWith(fontSize: 14),
+                    style: TpTypography.itemTitle(colors).copyWith(fontSize: 14),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

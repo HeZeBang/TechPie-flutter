@@ -207,7 +207,8 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final now = DateTime.now();
       final monday = DateUtils.addDaysToDate(now, 1 - now.weekday);
-      final examDue = now.add(const Duration(days: 20));
+      // Keep this fixture's exam on a weekday regardless of when the test runs.
+      final examDue = DateUtils.addDaysToDate(monday, 18);
       const earlierCourse = '本周较早的课程';
 
       final termCalendar = TermCalendar(
@@ -567,7 +568,7 @@ void main() {
     await tester.pumpWidget(host.widget);
     await tester.pumpAndSettle();
     final quick = find.byKey(const ValueKey('home.quick-actions'));
-    await tester.tap(find.descendant(of: quick, matching: find.text('更多')));
+    await tester.tap(find.descendant(of: quick, matching: find.byKey(const ValueKey('home.quick-actions-all'))));
     await tester.pumpAndSettle();
     expect(find.text('校园服务中心'), findsOneWidget);
     await tester.tap(find.byTooltip('编辑首页快捷'));

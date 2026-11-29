@@ -259,13 +259,6 @@ final featureEntries = <Feature>[
   ),
 ];
 
-final moreFeature = Feature(
-  id: 'more',
-  description: '更多',
-  mode: FeatureMode.native,
-  icon: const Icon(TpIcons.more),
-);
-
 /// Resolve saved IDs in display order and replace retired entries with defaults.
 List<Feature> homeQuickFeatures(List<String>? saved) {
   final available = {

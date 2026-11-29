@@ -24,8 +24,13 @@ import '../widgets/page_refresh.dart';
 import 'generic_webview_page.dart';
 
 class PnpMinorPage extends StatelessWidget {
-  const PnpMinorPage({super.key, this.service});
+  const PnpMinorPage({
+    super.key,
+    this.service,
+    this.initialTab = AcademicApplicationTab.pnp,
+  });
   final PnpMinorService? service;
+  final AcademicApplicationTab initialTab;
 
   @override
   Widget build(BuildContext context) {
@@ -61,22 +66,30 @@ class PnpMinorPage extends StatelessWidget {
     }
     return ListenableBuilder(
       listenable: data,
-      builder: (context, _) =>
-          _Applications(key: ValueKey(data.generation), service: data),
+      builder: (context, _) => _Applications(
+        key: ValueKey(data.generation),
+        service: data,
+        initialTab: initialTab,
+      ),
     );
   }
 }
 
 class _Applications extends StatefulWidget {
-  const _Applications({super.key, required this.service});
+  const _Applications({
+    super.key,
+    required this.service,
+    required this.initialTab,
+  });
   final PnpMinorService service;
+  final AcademicApplicationTab initialTab;
 
   @override
   State<_Applications> createState() => _ApplicationsState();
 }
 
 class _ApplicationsState extends State<_Applications> {
-  AcademicApplicationTab tab = AcademicApplicationTab.pnp;
+  late AcademicApplicationTab tab = widget.initialTab;
   bool busy = false;
   String? error;
   int _request = 0;

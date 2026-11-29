@@ -36,7 +36,10 @@ import 'hidden_assignments_page.dart';
 import 'third_party_accounts_page.dart';
 
 class AssignmentsPage extends StatefulWidget {
-  const AssignmentsPage({super.key});
+  const AssignmentsPage({super.key, this.platformFilter});
+
+  /// Overrides the tab's saved filters for this page instance only.
+  final String? platformFilter;
 
   @override
   State<AssignmentsPage> createState() => _AssignmentsPageState();
@@ -103,8 +106,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final sp = ServiceProvider.of(context);
     if (!_filterPrefsLoaded) {
       _filterPrefsLoaded = true;
-      _showAssignments = sp.storageService.deadlinesShowAssignments;
-      _showExams = sp.storageService.deadlinesShowExams;
+      if (widget.platformFilter != null) {
+        _showExams = false;
+      } else {
+        _showAssignments = sp.storageService.deadlinesShowAssignments;
+        _showExams = sp.storageService.deadlinesShowExams;
+      }
     }
     final service = sp.assignmentService;
     if (!identical(_assignmentService, service)) {
@@ -315,7 +322,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   Future<void> _refresh(AssignmentService service) async {
     await service.fetchAssignments();
     if (!mounted) return;
-    final hasError = service.error != null;
+    final hasError = service.error != null ||
+        (widget.platformFilter != null &&
+            service.platformErrors.containsKey(widget.platformFilter));
     showAdaptiveFeedback(
       context: context,
       message: hasError ? '刷新失败' : '已刷新',
@@ -337,8 +346,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       listenable: assignmentService,
       builder: (context, _) {
         final now = DateTime.now();
+        final platformFilter = widget.platformFilter;
         final allVisible = assignmentService.visibleAssignments
-            .where((a) => !a.isExpiredAt(now))
+            .where(
+              (a) =>
+                  !a.isExpiredAt(now) &&
+                  (platformFilter == null || a.platform == platformFilter),
+            )
             .toList();
         final visible = _filterAssignments(allVisible);
         return AdaptiveNavigationScaffold(
@@ -376,6 +390,37 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     DeadlineReminderService? reminders,
     List<Assignment> visible,
   ) {
+    final platformFilter = widget.platformFilter;
+    if (platformFilter != null) {
+      final title = platformFilter == 'ecourse'
+          ? 'E 云课堂作业'
+          : '${_formatPlatformLabel(platformFilter)}作业';
+      return AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
+          title: title,
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              title: '返回',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回',
+              placementGroup: 'leading-main',
+            ),
+          ],
+          onItemPressed: (_) => unawaited(maybePopAdaptivePage<void>(context)),
+        ),
+        material: () => BlurredAppBar(
+          title: Text(title),
+          actions: [
+            if (isDesktop())
+              PageRefreshButton(
+                onRefresh: () => _refresh(service),
+                refreshing: service.loading,
+              ),
+          ],
+        ),
+      );
+    }
     final canManageReminders = reminders != null && visible.isNotEmpty;
     return AdaptiveNavigationScaffold.adaptiveBar(
       ios: () => IosNativeNavigationBar(
@@ -804,7 +849,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     List<Assignment> filtered,
     double topInset,
   ) {
-    final banner = _PlatformErrorsBanner(service: service);
+    final banner = _PlatformErrorsBanner(
+      service: service,
+      platformFilter: widget.platformFilter,
+    );
 
     if (allVisible.isEmpty) {
       return Column(
@@ -852,17 +900,16 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
   Widget _emptyState(BuildContext context, AssignmentService service) {
     final colors = context.tpColors;
-    final hasSources = ServiceProvider.of(context)
-        .thirdPartyAuthService
-        .boundPlatforms
-        .isNotEmpty;
+    final accounts = ServiceProvider.of(context).thirdPartyAuthService;
+    final ecourse = widget.platformFilter == 'ecourse';
+    final hasSources = ecourse ? accounts.hasIdsBinding : accounts.boundPlatforms.isNotEmpty;
     final title = !hasSources
-        ? '连接课程平台以获取Deadlines'
+        ? (ecourse ? '绑定校园账号后查看作业' : '连接课程平台以获取Deadlines')
         : service.loading
             ? '正在同步截止日期…'
             : !service.hasCachedData
                 ? '尚未成功同步截止日期'
-                : '近期暂无待办截止事项';
+                : (ecourse ? '暂无 E 云课堂作业' : '近期暂无待办截止事项');
 
     return TpCard(
       padding: const EdgeInsets.symmetric(
@@ -895,7 +942,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           if (!hasSources) ...[
             const SizedBox(height: TpTokens.space2),
             Text(
-              '绑定 eGate / Gradescope / Hydro 后将自动聚合全部作业与考试截止时间',
+              ecourse
+                  ? '通过校园账号同步 E 云课堂作业'
+                  : '绑定 eGate / Gradescope / Hydro 后将自动聚合全部作业与考试截止时间',
               style: TpTypography.itemMeta(colors),
               textAlign: TextAlign.center,
             ),
@@ -1428,8 +1477,10 @@ class _SectionToggleRow extends StatelessWidget {
 }
 
 class _PlatformErrorsBanner extends StatefulWidget {
+  const _PlatformErrorsBanner({required this.service, this.platformFilter});
+
   final AssignmentService service;
-  const _PlatformErrorsBanner({required this.service});
+  final String? platformFilter;
 
   @override
   State<_PlatformErrorsBanner> createState() => _PlatformErrorsBannerState();
@@ -1454,7 +1505,9 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final errors = widget.service.platformErrors;
+    final filter = widget.platformFilter;
+    final errors = widget.service.platformErrors.entries
+        .where((entry) => filter == null || entry.key == filter);
     if (errors.isEmpty) return const SizedBox.shrink();
     final colors = context.tpColors;
 
@@ -1469,7 +1522,7 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final entry in errors.entries)
+            for (final entry in errors)
               Padding(
                 padding: const EdgeInsets.only(bottom: TpTokens.space2),
                 child: TpCard(

@@ -35,9 +35,15 @@ typedef CertificateFileShareFn = Future<CampusFileOpenResult> Function({
 });
 
 class AcademicCertificatesPage extends StatelessWidget {
-  const AcademicCertificatesPage({super.key, this.service, this.onShareFile});
+  const AcademicCertificatesPage({
+    super.key,
+    this.service,
+    this.onShareFile,
+    this.initialKind = CertificateKind.transcript,
+  });
   final AcademicCertificateService? service;
   final CertificateFileShareFn? onShareFile;
+  final CertificateKind initialKind;
 
   @override
   Widget build(BuildContext context) {
@@ -77,6 +83,7 @@ class AcademicCertificatesPage extends StatelessWidget {
         key: ValueKey(s.generation),
         service: s,
         onShareFile: onShareFile,
+        initialKind: initialKind,
       ),
     );
   }
@@ -86,18 +93,20 @@ class _Certificates extends StatefulWidget {
   const _Certificates({
     super.key,
     required this.service,
+    required this.initialKind,
     this.onShareFile,
   });
 
   final AcademicCertificateService service;
   final CertificateFileShareFn? onShareFile;
+  final CertificateKind initialKind;
 
   @override
   State<_Certificates> createState() => _CertificatesState();
 }
 
 class _CertificatesState extends State<_Certificates> {
-  var kind = CertificateKind.transcript;
+  late CertificateKind kind = widget.initialKind;
   bool busy = false;
   String? _activeDownloadKey;
   String? error;
