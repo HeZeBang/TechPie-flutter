@@ -31,6 +31,7 @@ enum HomeWidgetId {
   campusOaGym('campus_oa_gym'),
   campusStudentLeave('campus_student_leave'),
   campusHolidayTravel('campus_holiday_travel'),
+  campusCounseling('campus_counseling'),
   campusActivities('campus_egate_xshd'),
   campusJobs('campus_jobs'),
   campusStudentAllowance('campus_student_allowance'),
@@ -256,6 +257,15 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
     group: HomeWidgetGroup.life,
     featureId: 'holiday_travel',
     keywords: ['节假日', '离校', '返校', 'travel', 'holiday'],
+  ),
+  HomeWidgetId.campusCounseling: HomeWidgetMeta(
+    id: HomeWidgetId.campusCounseling,
+    title: '心理咨询',
+    subtitle: '查看排班与个人预约（不持久化个人记录）',
+    defaultDesktopColumn: HomeBentoColumn.secondary,
+    group: HomeWidgetGroup.life,
+    featureId: 'counseling',
+    keywords: ['心理', '咨询', '辅导', 'counseling', 'xin li', 'zi xun', '预约'],
   ),
   HomeWidgetId.campusActivities: HomeWidgetMeta(
     id: HomeWidgetId.campusActivities,
