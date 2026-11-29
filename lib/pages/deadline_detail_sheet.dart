@@ -12,7 +12,7 @@ import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/design_system/design_system.dart';
-import 'custom_deadline_editor_page.dart';
+import 'deadline_editor_page.dart';
 import 'elearning_course_detail_page.dart';
 
 Future<void> openDeadlineDetails(
@@ -20,35 +20,16 @@ Future<void> openDeadlineDetails(
   Assignment assignment,
 ) async {
   if (assignment is CustomDeadline) {
-    await CustomDeadlineEditorPage.open(context, deadline: assignment);
+    await DeadlineEditorPage.open(context, deadline: assignment);
     return;
   }
 
   final services = ServiceProvider.of(context);
   final service = services.assignmentService;
   final blackboard = services.campusClients?.blackboard;
-  final blackboardContent = blackboard?.assignmentContent(assignment);
   final epoch = service.identityEpoch;
-  final uri = Uri.tryParse(assignment.url ?? '');
-  final source =
-      uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty
-          ? uri
-          : null;
   final timeFormat = DateFormat('yyyy年M月d日 HH:mm');
   String time(DateTime value) => timeFormat.format(value.toLocal());
-  final fields = <(String, String)>[
-    if (assignment.course.trim().isNotEmpty) ('课程', assignment.course),
-    if (assignment case final ExamAssignment exam) ...[
-      ('开始时间', time(exam.due)),
-      if (exam.endTime.isAfter(exam.due)) ('结束时间', time(exam.endTime)),
-      if (exam.location.trim().isNotEmpty) ('考试地点', exam.location),
-      if (exam.batchName.trim().isNotEmpty) ('考试批次', exam.batchName),
-    ] else ...[
-      ('截止时间', time(assignment.due)),
-      if (assignment.effectiveLateDue case final DateTime lateDue)
-        if (lateDue.isAfter(assignment.due)) ('迟交截止时间', time(lateDue)),
-    ],
-  ];
 
   await AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
@@ -61,6 +42,30 @@ Future<void> openDeadlineDetails(
             child: Text('账号已切换，请重新打开详情'),
           );
         }
+        final current = switch (assignment.kind) {
+          DeadlineKind.assignment => service.findImportedDeadline(assignment) ?? assignment,
+          _ => assignment,
+        };
+        final blackboardContent = blackboard?.assignmentContent(current);
+        final uri = Uri.tryParse(current.url ?? '');
+        final source =
+            uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty
+                ? uri
+                : null;
+        final fields = <(String, String)>[
+          if (current.course.trim().isNotEmpty) ('课程', current.course),
+          if (current case final ExamAssignment exam) ...[
+            ('开始时间', time(exam.due)),
+            if (exam.endTime.isAfter(exam.due)) ('结束时间', time(exam.endTime)),
+            if (exam.location.trim().isNotEmpty) ('考试地点', exam.location),
+            if (exam.batchName.trim().isNotEmpty) ('考试批次', exam.batchName),
+          ] else ...[
+            ('截止时间', time(current.due)),
+            if (current.effectiveLateDue case final DateTime lateDue)
+              if (lateDue.isAfter(current.due)) ('迟交截止时间', time(lateDue)),
+          ],
+          if (current.notes.trim().isNotEmpty) ('备注', current.notes.trim()),
+        ];
         return SingleChildScrollView(
           padding: padding,
           child: Column(
@@ -70,16 +75,16 @@ Future<void> openDeadlineDetails(
               Semantics(
                 header: true,
                 child: Text(
-                  assignment.title,
+                  current.title,
                   style: TpTypography.cardTitle(context.tpColors).copyWith(fontSize: 20),
                 ),
               ),
               const SizedBox(height: TpTokens.space3),
               for (final (label, value) in fields) TpListRow(title: label, subtitle: value),
-              if (assignment.kind == DeadlineKind.assignment)
+              if (current.kind == DeadlineKind.assignment)
                 TpListRow(
                   title: '状态',
-                  subtitle: service.isCompleted(assignment) ? '已完成' : '待完成',
+                  subtitle: service.isCompleted(current) ? '已完成' : '待完成',
                 ),
               if (blackboardContent != null) ...[
                 const SizedBox(height: TpTokens.space3),
@@ -88,8 +93,22 @@ Future<void> openDeadlineDetails(
                   reference: blackboardContent,
                 ),
               ],
-              if (source != null) ...[
+              if (current.kind == DeadlineKind.assignment) ...[
                 const SizedBox(height: TpTokens.space3),
+                AdaptiveButton(
+                  icon: TpIcons.edit,
+                  sfSymbol: 'pencil',
+                  label: '编辑 Deadline',
+                  height: 48,
+                  onPressed: () {
+                    if (service.identityEpoch == epoch) {
+                      unawaited(DeadlineEditorPage.open(context, deadline: current));
+                    }
+                  },
+                ),
+              ],
+              if (source != null) ...[
+                const SizedBox(height: TpTokens.space2),
                 AdaptiveButton(
                   icon: TpIcons.externalLink,
                   sfSymbol: 'arrow.up.right.square',
