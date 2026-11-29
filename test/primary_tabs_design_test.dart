@@ -728,7 +728,7 @@ void main() {
 
       expect(
         requests,
-        [Uri.parse('https://itunes.apple.com/lookup?id=6771316576')],
+        [Uri.parse('https://itunes.apple.com/lookup?id=6771316576&country=cn')],
       );
       expect(alertTitles, ['发现新版本 1.1.1']);
       expect(openedUrls, ['itms-apps://apps.apple.com/app/id6771316576']);

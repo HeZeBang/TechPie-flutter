@@ -83,6 +83,11 @@ class IslandBridge(
         result.success(generation)
     }
 
+    fun onPermissionGranted() {
+        probe.refresh()
+        channel.invokeMethod("permissionGranted", null)
+    }
+
     fun dispose() {
         channel.setMethodCallHandler(null)
     }
@@ -97,7 +102,12 @@ class IslandBridge(
         // The native probe is authoritative. Keep the backend choice tied to
         // the device's actual capability so callers cannot force HyperOS
         // focus extras on a device that does not support them.
-        val backend = probe.snapshot().backend
+        val snapshot = probe.snapshot()
+        if (!snapshot.postNotifications) {
+            result.success("unposted")
+            return
+        }
+        val backend = snapshot.backend
         try {
             val generation = call.argument<Number>("generation")?.toLong()
                 ?: IslandAlarms.currentGeneration(appContext)

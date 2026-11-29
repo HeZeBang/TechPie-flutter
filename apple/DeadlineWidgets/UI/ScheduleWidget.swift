@@ -61,14 +61,20 @@ struct ScheduleProvider: TimelineProvider {
   func getTimeline(in context: Context, completion: @escaping (Timeline<ScheduleEntry>) -> Void) {
     let now = Date()
     let state = ScheduleSnapshotStore.configured()?.read() ?? .notSynced
-    let mode = WidgetPreferenceStore.configured()?.scheduleDayMode(at: now) ?? .auto
+    let preferenceStore = WidgetPreferenceStore.configured()
     let dates: [Date]
     if case .ready(let snapshot) = state {
       dates = ScheduleWidgetResolver.timelineDates(snapshot: snapshot, after: now)
     } else {
       dates = [now, now.addingTimeInterval(3600 * 6)]
     }
-    let entries = dates.map { ScheduleEntry(date: $0, state: state, mode: mode) }
+    let entries = dates.map {
+      ScheduleEntry(
+        date: $0,
+        state: state,
+        mode: preferenceStore?.scheduleDayMode(at: $0) ?? .auto
+      )
+    }
     completion(Timeline(entries: entries, policy: .atEnd))
   }
 

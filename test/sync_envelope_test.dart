@@ -129,6 +129,61 @@ void main() {
       expect(SyncEnvelope.decode('not json'), isNull);
       expect(SyncEnvelope.decode('123'), isNull);
     });
+
+    test('unknown future platform IDs are skipped instead of corrupting gradescope', () {
+      expect(
+        () => ThirdPartyAccount.fromJson({
+          'platform': 'canvas_future',
+          'account': 'future@school.edu',
+          'token': 'future-tok',
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => SyncTombstone.fromJson({
+          'platform': 'canvas_future',
+          'deletedAt': '2026-01-02T00:00:00.000Z',
+          'deviceId': 'devFuture',
+        }),
+        throwsFormatException,
+      );
+
+      final encoded = jsonEncode({
+        'v': SyncSchema.current,
+        'accounts': [
+          {
+            'platform': 'canvas_future',
+            'account': 'future@school.edu',
+            'token': 'future-tok',
+            'boundAt': '2026-01-05T00:00:00.000Z',
+            'updatedAt': '2026-01-05T00:00:00.000Z',
+            'deviceId': 'devFuture',
+          },
+          {
+            'platform': 'gradescope',
+            'account': 'real@school.edu',
+            'token': 'real-gs-tok',
+            'boundAt': '2026-01-01T00:00:00.000Z',
+            'updatedAt': '2026-01-01T00:00:00.000Z',
+            'deviceId': 'devA',
+          },
+        ],
+        'tombstones': [
+          {
+            'platform': 'moodle_future',
+            'deletedAt': '2026-01-10T00:00:00.000Z',
+            'deviceId': 'devFuture',
+          },
+        ],
+      });
+
+      final decoded = SyncEnvelope.decode(encoded);
+      expect(decoded, isNotNull);
+      expect(decoded!.accounts, hasLength(1));
+      expect(decoded.accounts.single.platform, ThirdPartyPlatform.gradescope);
+      expect(decoded.accounts.single.token, 'real-gs-tok');
+      expect(decoded.tombstones, isEmpty);
+    });
   });
 
   group('SyncEnvelope.mergeWith (LWW)', () {

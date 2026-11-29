@@ -392,6 +392,26 @@ class ScheduleService extends ChangeNotifier {
     _error = null;
   }
 
+  /// Clear in-memory timetable state and abort any pending/in-flight fetch on
+  /// primary-account logout so widgets never re-publish a signed-out user's
+  /// schedule on the next app resume.
+  void clearOnLogout() {
+    _pendingFetch?.cancel();
+    _pendingFetch = null;
+    _accountRevision++;
+    _projectId = null;
+    eams.session.reset();
+    _identityForAccount = null;
+    _identityForSession = null;
+    _identityResolved = false;
+    _graduateIdentity = false;
+    _identityLabel = null;
+    _identityWarning = null;
+    _lastFetch = null;
+    _clearSchedule();
+    notifyListeners();
+  }
+
   void _restoreCachedSchedule(CampusScheduleSource source, {bool onStartup = false}) {
     _clearSchedule();
     final owner = _campusAccount();
