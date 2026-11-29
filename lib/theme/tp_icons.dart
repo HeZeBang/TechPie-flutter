@@ -44,6 +44,7 @@ abstract final class TpIcons {
   static const IconData trophy = LucideIcons.trophy;
   static const IconData circleDot = LucideIcons.circle_dot;
   static const IconData gitBranch = LucideIcons.git_branch;
+  static const IconData counseling = LucideIcons.hand_heart;
 
   // Account, privacy & settings.
   static const IconData login = LucideIcons.log_in;
