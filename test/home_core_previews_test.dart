@@ -226,7 +226,13 @@ void main() {
       final preview = find.text('Upcoming exam');
       await tester.ensureVisible(preview);
       await tester.tap(preview);
-      expect(appShellPendingDeadlines.value, isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('考试地点'), findsOneWidget);
+      expect(find.text('Room 201'), findsOneWidget);
+      expect(find.text('开始时间'), findsOneWidget);
+      expect(find.text('结束时间'), findsOneWidget);
+      expect(appShellPendingDeadlines.value, isFalse);
+      expect(tester.takeException(), isNull);
     });
   }
 }

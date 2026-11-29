@@ -492,11 +492,7 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       trailingColor: urgency == DeadlineUrgency.scheduled ? colors.textMuted : barColor,
       highlightTrailing: urgency == DeadlineUrgency.urgent,
       showDivider: showDivider,
-      onTap: () => unawaited(
-        a is CustomDeadline
-            ? CustomDeadlineEditorPage.open(context, deadline: a)
-            : _openAssignmentUrl(a),
-      ),
+      onTap: () => unawaited(openDeadlineDetails(context, a)),
     );
   }
 
@@ -513,18 +509,6 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
     final minutes = diff.inMinutes;
     if (minutes >= 1) return '剩余 $minutes 分钟';
     return '剩余不到 1 分钟';
-  }
-
-  Future<void> _openAssignmentUrl(Assignment a) async {
-    final uri = Uri.tryParse(a.url ?? '');
-    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty) {
-      try {
-        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-      } on PlatformException {
-        // The item remains reachable from the Deadlines tab.
-      }
-    }
-    if (mounted) _openAllDeadlines();
   }
 
   Widget _buildCompactEmpty({

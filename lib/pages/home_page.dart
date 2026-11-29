@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../features/campus_card/app/app_providers.dart';
 import '../features/campus_card/domain/ports/card_ports.dart';
@@ -50,7 +49,7 @@ import '../widgets/uni_auth_login.dart';
 import 'campus_card_page.dart';
 import 'campus_feature_navigation.dart';
 import 'campus_services_page.dart';
-import 'custom_deadline_editor_page.dart';
+import 'deadline_detail_sheet.dart';
 import 'third_party_accounts_page.dart';
 
 part 'home_course_and_deadline_previews.dart';

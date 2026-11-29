@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/catalog_course.dart';
 import 'package:techpie/models/home_layout.dart';
+import 'package:techpie/pages/generic_webview_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
 import 'package:techpie/services/campus_card_service.dart';
@@ -163,12 +165,19 @@ Future<StorageService> _pump(
 }
 
 void main() {
-  testWidgets('Ecourse without the sync capability keeps its single entry', (tester) async {
+  testWidgets('Ecourse opens in the app even if sync is unavailable', (tester) async {
     await _pump(tester, HomeWidgetId.campusEcourse, ecourseSupported: false);
 
     expect(find.byKey(const ValueKey('home.widget-campus_ecourse')), findsOneWidget);
     expect(find.textContaining('未交'), findsNothing);
     expect(find.text('尚未同步 E 云课堂作业'), findsNothing);
+
+    await tester.tap(find.text('E云课堂'));
+    await tester.pumpAndSettle();
+    expect(find.text('E 云课堂作业'), findsOneWidget);
+    expect(find.text('暂无法同步 E 云课堂作业'), findsOneWidget);
+    expect(find.text('打开 E 云课堂网页'), findsOneWidget);
+    expect(find.byType(GenericWebViewPage), findsNothing);
   });
 
   testWidgets('history keyword opens and runs the existing catalog search', (tester) async {
@@ -194,6 +203,15 @@ void main() {
   testWidgets('Ecourse preview prioritizes outstanding work and opens a local source filter',
       (tester) async {
     final now = DateTime.now();
+    const sourceUrl = 'https://example.test/assignment';
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final launches = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      launches.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
 
     Assignment item(String title, int days, {String platform = 'ecourse', String? status}) =>
         Assignment(
@@ -203,6 +221,7 @@ void main() {
           course: '课程名称',
           due: now.add(Duration(days: days)),
           status: status,
+          url: sourceUrl,
         );
 
     final hidden = item('已忽略的作业', 1);
@@ -225,6 +244,17 @@ void main() {
     expect(find.text('已经提交的作业'), findsNothing);
     expect(find.text('Blackboard 作业'), findsNothing);
     expect(find.text('已忽略的作业'), findsNothing);
+    await tester.tap(find.text('即将截止的作业'));
+    await tester.pumpAndSettle();
+    expect(find.text('截止时间'), findsOneWidget);
+    expect(find.text('待完成'), findsOneWidget);
+    expect(launches, isEmpty);
+    await tester.tap(find.text('打开原网页'));
+    await tester.pumpAndSettle();
+    expect(launches, [sourceUrl]);
+    Navigator.of(tester.element(find.text('截止时间'))).pop();
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('查看全部'));
     await tester.pumpAndSettle();
     expect(find.text('E 云课堂作业'), findsOneWidget);
@@ -232,5 +262,9 @@ void main() {
     expect(find.text('Blackboard 作业'), findsNothing);
     expect(find.text('已忽略的作业'), findsNothing);
     expect(storage.deadlinesShowAssignments, isFalse);
+    await tester.tap(find.text('即将截止的作业'));
+    await tester.pumpAndSettle();
+    expect(find.text('截止时间'), findsOneWidget);
+    expect(launches, [sourceUrl]);
   });
 }

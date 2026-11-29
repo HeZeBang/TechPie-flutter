@@ -206,7 +206,7 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
   HomeWidgetId.campusEcourse: HomeWidgetMeta(
     id: HomeWidgetId.campusEcourse,
     title: 'E云课堂',
-    subtitle: '查看已同步的作业与截止时间，或进入 E 云课堂',
+    subtitle: '查看已同步的作业与截止时间',
     defaultDesktopColumn: HomeBentoColumn.secondary,
     group: HomeWidgetGroup.academics,
     featureId: 'ecourse',

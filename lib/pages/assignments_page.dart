@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/assignment.dart';
 import '../models/assignment_overrides.dart';
+import '../models/feature.dart';
 import '../services/assignment_service.dart';
 import '../services/deadline_reminder_service.dart';
 import '../services/service_provider.dart';
@@ -32,6 +32,8 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/swipeable_card.dart';
 import 'custom_deadline_editor_page.dart';
+import 'deadline_detail_sheet.dart';
+import 'generic_webview_page.dart';
 import 'hidden_assignments_page.dart';
 import 'third_party_accounts_page.dart';
 
@@ -48,6 +50,8 @@ class AssignmentsPage extends StatefulWidget {
 enum _SelectionPurpose { manage, reminders }
 
 class _AssignmentsPageState extends State<AssignmentsPage> {
+  static const _ecourseWebLabel = '打开 E 云课堂网页';
+
   bool _pastCollapsed = true;
   bool _completedCollapsed = true;
   _SelectionPurpose? _selectionPurpose;
@@ -335,6 +339,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     );
   }
 
+  void _openEcourseWebsite(BuildContext context) {
+    unawaited(
+      pushAdaptivePage<void>(
+        context,
+        builder: (_) => const GenericWebViewPage(
+          title: 'E 云课堂',
+          url: 'https://ecourse.shanghaitech.edu.cn:8080/',
+          cookieType: CookieType.ecourse,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final services = ServiceProvider.of(context);
@@ -392,7 +409,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   ) {
     final platformFilter = widget.platformFilter;
     if (platformFilter != null) {
-      final title = platformFilter == 'ecourse'
+      final ecourse = platformFilter == 'ecourse';
+      final showEcourseWebsite = ecourse && visible.isNotEmpty;
+      final title = ecourse
           ? 'E 云课堂作业'
           : '${_formatPlatformLabel(platformFilter)}作业';
       return AdaptiveNavigationScaffold.adaptiveBar(
@@ -407,11 +426,31 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               placementGroup: 'leading-main',
             ),
           ],
-          onItemPressed: (_) => unawaited(maybePopAdaptivePage<void>(context)),
+          trailingItems: [
+            if (showEcourseWebsite)
+              const IosNativeNavigationBarItem(
+                id: 'ecourse-web',
+                sfSymbol: 'safari',
+                accessibilityLabel: _ecourseWebLabel,
+              ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'ecourse-web') {
+              _openEcourseWebsite(context);
+            } else if (id == 'back') {
+              unawaited(maybePopAdaptivePage<void>(context));
+            }
+          },
         ),
         material: () => BlurredAppBar(
           title: Text(title),
           actions: [
+            if (showEcourseWebsite)
+              IconButton(
+                tooltip: _ecourseWebLabel,
+                onPressed: () => _openEcourseWebsite(context),
+                icon: const Icon(TpIcons.globe),
+              ),
             if (isDesktop())
               PageRefreshButton(
                 onRefresh: () => _refresh(service),
@@ -903,13 +942,16 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final accounts = ServiceProvider.of(context).thirdPartyAuthService;
     final ecourse = widget.platformFilter == 'ecourse';
     final hasSources = ecourse ? accounts.hasIdsBinding : accounts.boundPlatforms.isNotEmpty;
-    final title = !hasSources
-        ? (ecourse ? '绑定校园账号后查看作业' : '连接课程平台以获取Deadlines')
-        : service.loading
-            ? '正在同步截止日期…'
-            : !service.hasCachedData
-                ? '尚未成功同步截止日期'
-                : (ecourse ? '暂无 E 云课堂作业' : '近期暂无待办截止事项');
+    final ecourseUnavailable = ecourse && !service.supportsEcourseSync;
+    final title = switch (
+        (ecourseUnavailable, hasSources, service.loading, service.hasCachedData)) {
+      (true, _, _, _) => '暂无法同步 E 云课堂作业',
+      (_, false, _, _) =>
+        ecourse ? '绑定校园账号后查看作业' : '连接课程平台以获取Deadlines',
+      (_, _, true, _) => '正在同步截止日期…',
+      (_, _, _, false) => '尚未成功同步截止日期',
+      _ => ecourse ? '暂无 E 云课堂作业' : '近期暂无待办截止事项',
+    };
 
     return TpCard(
       padding: const EdgeInsets.symmetric(
@@ -939,7 +981,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             style: TpTypography.cardTitle(colors).copyWith(fontSize: 16),
             textAlign: TextAlign.center,
           ),
-          if (!hasSources) ...[
+          if (!hasSources && !ecourseUnavailable) ...[
             const SizedBox(height: TpTokens.space2),
             Text(
               ecourse
@@ -963,7 +1005,17 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               ),
             ),
           ],
-          if (service.error != null) ...[
+          if (ecourse) ...[
+            const SizedBox(height: TpTokens.space4),
+            AdaptiveButton(
+              icon: TpIcons.globe,
+              sfSymbol: 'safari',
+              label: _ecourseWebLabel,
+              height: 48,
+              onPressed: () => _openEcourseWebsite(context),
+            ),
+          ],
+          if (service.error != null && !ecourseUnavailable) ...[
             const SizedBox(height: TpTokens.space3),
             Text(
               service.error!,
@@ -1270,7 +1322,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       selected: selected,
       selectionMode: _selectionMode && !_loadingReminders,
       showDivider: !isLast,
-      onTap: () => unawaited(_onTapItem(context, service, a, selectionKey)),
+      onTap: () {
+        if (_selectionMode) {
+          _toggleSelection(selectionKey);
+        } else {
+          unawaited(openDeadlineDetails(context, a));
+        }
+      },
       onLongPress: _selectionMode
           ? null
           : () => _enterSelectionWith(service, key, epoch),
@@ -1350,54 +1408,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         if (epoch == service.identityEpoch) unawaited(service.unhide(key));
       },
     );
-  }
-
-  Future<void> _onTapItem(
-    BuildContext context,
-    AssignmentService service,
-    Assignment a,
-    String key,
-  ) async {
-    if (_selectionMode) {
-      _toggleSelection(key);
-      return;
-    }
-    if (a is CustomDeadline) {
-      await CustomDeadlineEditorPage.open(context, deadline: a);
-      return;
-    }
-    final url = a.url;
-    if (url == null || url.isEmpty) {
-      final itemLabel = a.kind == DeadlineKind.exam ? '考试' : '作业';
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开$itemLabel',
-        iosMessage: '这个$itemLabel没有可打开的链接。',
-        feedbackMessage: '该$itemLabel没有链接',
-      );
-      return;
-    }
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开作业',
-        iosMessage: '链接格式无效。',
-        feedbackMessage: '链接无法解析',
-        style: AdaptiveFeedbackStyle.error,
-      );
-      return;
-    }
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开作业',
-        iosMessage: '目前无法打开这个链接。',
-        feedbackMessage: '无法打开链接',
-        style: AdaptiveFeedbackStyle.error,
-      );
-    }
   }
 }
 

@@ -143,15 +143,6 @@ class _ElrcRecordingsHomeWidget extends StatelessWidget {
 class _EcourseHomeWidget extends StatelessWidget {
   const _EcourseHomeWidget();
 
-  void _openAssignments(BuildContext context) {
-    unawaited(
-      pushAdaptivePage<void>(
-        context,
-        builder: (_) => const AssignmentsPage(platformFilter: 'ecourse'),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final sp = ServiceProvider.of(context);
@@ -213,12 +204,12 @@ class _EcourseHomeWidget extends StatelessWidget {
                         ].join(' · '),
                         showChevron: true,
                         showDivider: true,
-                        onTap: () => _openAssignments(context),
+                        onTap: () => unawaited(openDeadlineDetails(context, item)),
                       ),
                     TpListRow(
                       title: '查看全部',
                       showChevron: true,
-                      onTap: () => _openAssignments(context),
+                      onTap: () => _openCampusWidgetFeature(context, HomeWidgetId.campusEcourse),
                     ),
                   ],
                 ),
