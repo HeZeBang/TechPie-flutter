@@ -23,6 +23,7 @@ import '../../pages/course_catalog_search_page.dart';
 import '../../pages/deadline_detail_sheet.dart';
 import '../../pages/egate_app_page.dart';
 import '../../pages/elearning_hub_page.dart';
+import '../../pages/library_reservation_page.dart';
 import '../../pages/oa_gym_page.dart';
 import '../../pages/pnp_minor_page.dart';
 import '../../services/academic_certificate_service.dart';
@@ -30,6 +31,7 @@ import '../../services/campus/campus_errors.dart';
 import '../../services/campus_job_service.dart';
 import '../../services/egate_app_service.dart';
 import '../../services/grade_service.dart';
+import '../../services/library_reservation_service.dart';
 import '../../services/oa_gym_service.dart';
 import '../../services/pnp_minor_service.dart';
 import '../../services/service_provider.dart';
@@ -78,6 +80,7 @@ Widget buildCampusServiceHomeWidget(
       HomeWidgetId.campusStudentLeave => const _StudentLeaveHomeWidget(),
       HomeWidgetId.campusHolidayTravel => const _HolidayTravelHomeWidget(),
       HomeWidgetId.campusCounseling => const _CounselingHomeWidget(),
+      HomeWidgetId.campusLibrary => const _LibraryReservationHomeWidget(),
       HomeWidgetId.campusActivities => const _ActivitiesHomeWidget(),
       HomeWidgetId.campusJobs => const _JobsHomeWidget(),
       HomeWidgetId.campusStudentAllowance => const _StudentAllowanceHomeWidget(),

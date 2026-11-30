@@ -142,6 +142,7 @@ class UsageTelemetry extends ChangeNotifier {
     'holiday_travel',
     'campus_jobs',
     'counseling',
+    'library_reservation',
     'more',
   };
 
