@@ -76,7 +76,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   String? _bindingOwner;
   bool _campusAttempted = false;
 
-  bool get _supportsEmbeddedPlayback => isApplePlatform() || isAndroid();
+  bool get _supportsEmbeddedPlayback =>
+      isApplePlatform() || isAndroid() || isOhos();
 
   @override
   void didChangeDependencies() {
@@ -577,15 +578,30 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   String _courseSubtitle(ElrcCourse course) {
-    final parts = <String>[
-      if (course.courseNo != null && course.courseNo!.isNotEmpty)
-        course.courseNo!,
-      if (course.schoolYear != null && course.schoolYear!.isNotEmpty)
-        course.semester != null && course.semester!.isNotEmpty
-            ? '${course.schoolYear} · ${course.semester}'
-            : course.schoolYear!,
-      if (course.description.isNotEmpty) course.description,
+    final descriptionParts = [
+      for (final raw in course.description.split('·'))
+        if (raw.trim().isNotEmpty) raw.trim(),
     ];
+    final seen = <String>{};
+    final parts = <String>[];
+    void addUnique(String? value) {
+      final trimmed = value?.trim() ?? '';
+      if (trimmed.isEmpty || !seen.add(trimmed)) return;
+      parts.add(trimmed);
+    }
+
+    addUnique(course.courseNo);
+    for (final part in descriptionParts) {
+      addUnique(part);
+    }
+    final year = course.schoolYear?.trim() ?? '';
+    final sem = course.semester?.trim() ?? '';
+    final hasYearInDesc = year.isNotEmpty &&
+        descriptionParts.any((part) => part.contains(year));
+    if (!hasYearInDesc) {
+      if (year.isNotEmpty) addUnique(year);
+      if (sem.isNotEmpty) addUnique(sem);
+    }
     return parts.join(' · ');
   }
 

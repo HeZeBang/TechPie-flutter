@@ -59,7 +59,7 @@ class CampusSessionHandle {
 /// The session node an app feature authenticates against.
 SessionNode _nodeFor(ThirdPartyAuthService tpAuth, CookieType cookieType) =>
     switch (cookieType) {
-      CookieType.ecourse => tpAuth.idsNode,
+      CookieType.ecourse => tpAuth.sessionTree.ecourse,
       CookieType.eams => tpAuth.eamsNode,
       CookieType.elearning => tpAuth.elearningNode,
       CookieType.egateApp => tpAuth.egateAppNode,

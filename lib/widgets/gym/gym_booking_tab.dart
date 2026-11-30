@@ -31,6 +31,7 @@ class _GymBookingTabState extends State<GymBookingTab>
   bool _submitting = false;
   String? _error;
   String? _result;
+  bool _resultAllSuccess = true;
   int _availabilityRequest = 0;
   bool _initialized = false;
 
@@ -121,6 +122,7 @@ class _GymBookingTabState extends State<GymBookingTab>
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     if (_selectedCourts.isEmpty) {
       setState(
         () => _error = _selectedSlots.isEmpty ? '请选择有效时间段' : '请先选择可预约场地',
@@ -158,12 +160,13 @@ class _GymBookingTabState extends State<GymBookingTab>
         ),
       ],
     );
-    if (!mounted || confirmed != true) return;
+    if (!mounted || confirmed != true || _submitting) return;
 
     setState(() {
       _submitting = true;
       _error = null;
       _result = null;
+      _resultAllSuccess = true;
     });
 
     final service = ServiceProvider.of(context).oaGymService;
@@ -195,6 +198,7 @@ class _GymBookingTabState extends State<GymBookingTab>
       if (!mounted) return;
       setState(() {
         _result = messages.join('\n');
+        _resultAllSuccess = allSuccess;
         if (allSuccess) _selectedCourts.clear();
       });
       await _refreshAvailability(preserveResult: true);
@@ -204,6 +208,7 @@ class _GymBookingTabState extends State<GymBookingTab>
       if (messages.isNotEmpty) {
         setState(() {
           _result = messages.join('\n');
+          _resultAllSuccess = allSuccess;
           _selectedCourts.clear();
         });
         await _refreshAvailability(preserveResult: true);
@@ -336,13 +341,19 @@ class _GymBookingTabState extends State<GymBookingTab>
                             Expanded(
                               child: Text(
                                 '预约日期',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TpTypography.itemTitle(colors)
                                     .copyWith(fontWeight: FontWeight.w500),
                               ),
                             ),
-                            Text(
-                              _dateString,
-                              style: TpTypography.itemMeta(colors),
+                            Flexible(
+                              child: Text(
+                                _dateString,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TpTypography.itemMeta(colors),
+                              ),
                             ),
                             const SizedBox(width: TpTokens.space1),
                             Icon(
@@ -356,14 +367,16 @@ class _GymBookingTabState extends State<GymBookingTab>
                     ),
                     Divider(height: 1, thickness: 0.5, color: colors.divider),
                     const SizedBox(height: TpTokens.space3),
-                    Row(
+                    Wrap(
+                      spacing: TpTokens.space2,
+                      runSpacing: TpTokens.space1,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           '时间段',
                           style: TpTypography.itemTitle(colors)
                               .copyWith(fontSize: 14),
                         ),
-                        const SizedBox(width: TpTokens.space2),
                         Text(
                           oaEndpointRangeLabel(_startHour, _endHour),
                           style: TpTypography.itemMeta(colors),
@@ -427,7 +440,7 @@ class _GymBookingTabState extends State<GymBookingTab>
                 const SizedBox(height: TpTokens.sectionGap),
               ],
               if (_result != null) ...[
-                GymMessageCard(message: _result!, isError: false),
+                GymMessageCard(message: _result!, isError: !_resultAllSuccess),
                 const SizedBox(height: TpTokens.sectionGap),
               ],
               if (_checking)
@@ -438,9 +451,11 @@ class _GymBookingTabState extends State<GymBookingTab>
                     children: [
                       const AdaptiveActivityIndicator(size: 18, strokeWidth: 2),
                       const SizedBox(width: TpTokens.space3),
-                      Text(
-                        '正在查询 ${_availability.length}/${_sports.length * _selectedSlots.length} 个时段',
-                        style: TpTypography.itemMeta(colors),
+                      Flexible(
+                        child: Text(
+                          '正在查询 ${_availability.length}/${_sports.length * _selectedSlots.length} 个时段',
+                          style: TpTypography.itemMeta(colors),
+                        ),
                       ),
                     ],
                   ),
@@ -542,7 +557,10 @@ class _AvailabilitySlot extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     time.range,
@@ -551,7 +569,6 @@ class _AvailabilitySlot extends StatelessWidget {
                       fontFeatures: TpTypography.tabularFigures,
                     ),
                   ),
-                  const SizedBox(width: TpTokens.space2),
                   TpBadge(label: badgeLabel, tone: badgeTone),
                 ],
               ),

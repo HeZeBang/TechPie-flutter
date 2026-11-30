@@ -65,6 +65,7 @@ class _AccountActivities extends StatefulWidget {
 }
 
 class _EgateAppPageState extends State<_AccountActivities> {
+  final _discoveryKey = GlobalKey<EgateDiscoveryState>();
   bool _loading = false;
   bool _submitting = false;
   String? _error;
@@ -113,7 +114,10 @@ class _EgateAppPageState extends State<_AccountActivities> {
     );
   }
 
-  Future<void> _refresh(EgateAppService service) async {
+  Future<void> _refresh(
+    EgateAppService service, {
+    bool refreshDiscovery = false,
+  }) async {
     final sp = ServiceProvider.of(context);
     final requestIdentity = _currentIdentity(sp);
     if (requestIdentity == null) return;
@@ -138,6 +142,8 @@ class _EgateAppPageState extends State<_AccountActivities> {
             setState(() {});
           }
         }),
+        if (refreshDiscovery && _discoveryKey.currentState != null)
+          _discoveryKey.currentState!.refresh(),
       ]);
     } catch (e) {
       if (!isCurrent()) return;
@@ -313,7 +319,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
               ListenableBuilder(
                 listenable: Listenable.merge([auth, tpAuth]),
                 builder: (context, _) => PageRefreshButton(
-                  onRefresh: () => _refresh(service),
+                  onRefresh: () => _refresh(service, refreshDiscovery: true),
                   enabled: auth.isLoggedIn && tpAuth.hasIdsBinding,
                   refreshing: _loading,
                 ),
@@ -423,7 +429,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
           final effectiveMessage = _message ?? service.signMessage;
 
           return PageRefreshIndicator(
-            onRefresh: () async => _refresh(service),
+            onRefresh: () async => _refresh(service, refreshDiscovery: true),
             child: ListView(
               padding: EdgeInsets.fromLTRB(
                 TpTokens.pageHorizontalPadding,
@@ -538,6 +544,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
                       Offstage(
                         offstage: !_discover,
                         child: EgateDiscovery(
+                          key: _discoveryKey,
                           service: service,
                           onChanged: () => _refresh(service),
                         ),

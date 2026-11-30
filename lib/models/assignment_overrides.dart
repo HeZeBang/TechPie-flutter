@@ -7,6 +7,7 @@ typedef AssignmentEdit = ({
   String? notes,
   DateTime? due,
   DateTime? lateDue,
+  bool clearLateDue,
 });
 
 /// Local user-side overrides on top of the deadline data we fetch from
@@ -62,7 +63,7 @@ class AssignmentOverrides {
       course: edit.course ?? source.course,
       notes: edit.notes ?? source.notes,
       due: edit.due ?? source.due,
-      lateDue: edit.lateDue ?? source.lateDue,
+      lateDue: edit.clearLateDue ? null : (edit.lateDue ?? source.lateDue),
       status: source.status,
       url: source.url,
       blackboardContent: source.blackboardContent,
@@ -93,6 +94,7 @@ class AssignmentOverrides {
                 if (value.notes != null) 'notes': value.notes,
                 if (value.due != null) 'due': value.due!.millisecondsSinceEpoch,
                 if (value.lateDue != null) 'lateDue': value.lateDue!.millisecondsSinceEpoch,
+                if (value.clearLateDue) 'clearLateDue': true,
               },
           },
         if (reminderCompletions.isNotEmpty) 'reminderCompletions': reminderCompletions,
@@ -140,6 +142,7 @@ class AssignmentOverrides {
                 notes: _readString(values['notes']),
                 due: _readDate(values['due']),
                 lateDue: _readDate(values['lateDue']),
+                clearLateDue: values['clearLateDue'] == true,
               ),
       },
       reminderRemovals: {

@@ -107,7 +107,11 @@ class AssignmentService extends ChangeNotifier {
 
   bool hasImportedDeadlineSourceEdit(Assignment assignment) {
     final edit = _overrides.edits[_importedEditKey(assignment)];
-    return edit?.title != null || edit?.course != null || edit?.due != null || edit?.lateDue != null;
+    return edit?.title != null ||
+        edit?.course != null ||
+        edit?.due != null ||
+        edit?.lateDue != null ||
+        (edit?.clearLateDue ?? false);
   }
 
   void _rebuildAssignments() {
@@ -533,23 +537,54 @@ class AssignmentService extends ChangeNotifier {
           return (original?.isAtSameMomentAs(input) ?? false) ? null : input.toLocal();
         }
 
+        final nextDue = editedTime(due, source.due, previous?.due);
+        final effectiveDue = nextDue ?? source.due;
+        DateTime? nextLateDue;
+        bool nextClearLateDue;
+        if (clearLateDue) {
+          nextLateDue = null;
+          nextClearLateDue = source.lateDue != null;
+        } else if (lateDue != null) {
+          nextLateDue = editedTime(lateDue, source.lateDue, previous?.lateDue);
+          nextClearLateDue = false;
+        } else {
+          nextLateDue = previous?.lateDue;
+          nextClearLateDue = previous?.clearLateDue ?? false;
+          final candidateLate = nextClearLateDue ? null : (nextLateDue ?? source.lateDue);
+          if (source.supportsLateDue &&
+              due != null &&
+              candidateLate != null &&
+              candidateLate.isBefore(effectiveDue)) {
+            nextLateDue = null;
+            nextClearLateDue = source.lateDue != null;
+          }
+        }
+
         final edit = (
           title: editedText(title, source.title, previous?.title),
           course: editedText(course, source.course, previous?.course),
           notes: editedText(notes, source.notes, previous?.notes),
-          due: editedTime(due, source.due, previous?.due),
-          lateDue: clearLateDue && source.lateDue == null
-              ? null
-              : editedTime(lateDue, source.lateDue, previous?.lateDue),
+          due: nextDue,
+          lateDue: nextLateDue,
+          clearLateDue: nextClearLateDue,
         );
-        final effectiveLateDue = edit.lateDue ?? source.lateDue;
+        final effectiveLateDue =
+            edit.clearLateDue ? null : (edit.lateDue ?? source.lateDue);
         if (source.supportsLateDue &&
             (due != null || lateDue != null) &&
             effectiveLateDue != null &&
-            effectiveLateDue.isBefore(edit.due ?? source.due)) {
+            effectiveLateDue.isBefore(effectiveDue)) {
           throw ArgumentError('迟交截止时间不能早于普通截止时间');
         }
-        return edit == (title: null, course: null, notes: null, due: null, lateDue: null)
+        return edit ==
+                (
+                  title: null,
+                  course: null,
+                  notes: null,
+                  due: null,
+                  lateDue: null,
+                  clearLateDue: false,
+                )
             ? null
             : edit;
       });
@@ -558,7 +593,14 @@ class AssignmentService extends ChangeNotifier {
       _changeImportedDeadlineEdit(assignment, epoch, (_, previous) {
         final notes = previous?.notes;
         if (notes == null) return null;
-        return (title: null, course: null, notes: notes, due: null, lateDue: null);
+        return (
+          title: null,
+          course: null,
+          notes: notes,
+          due: null,
+          lateDue: null,
+          clearLateDue: false,
+        );
       });
 
   Future<void> _changeImportedDeadlineEdit(
@@ -1278,7 +1320,6 @@ class AssignmentService extends ChangeNotifier {
       if (resp == null || !_hasRefreshIdentity(epoch)) return null;
       if (resp.statusCode == 401) {
         _platformErrors['gradescope'] = 'token 已失效，请重新绑定';
-        await _tpAuth.unbind(ThirdPartyPlatform.gradescope);
         return null;
       }
       return _parseDeadlinesResponse(resp, 'gradescope');
@@ -1301,7 +1342,7 @@ class AssignmentService extends ChangeNotifier {
     final node = _tpAuth.hydroNode;
     if (!node.isAvailable) return null;
 
-    final all = <Assignment>[];
+    final byDomain = <(String, List<Assignment>)>[];
     var hadError = false;
     for (final domain in domains) {
       final url = '${origin.replaceAll(RegExp(r'/+$'), '')}/d/$domain';
@@ -1326,12 +1367,12 @@ class AssignmentService extends ChangeNotifier {
         if (resp == null || !_hasRefreshIdentity(epoch)) return null;
         if (resp.statusCode == 401) {
           _platformErrors['hydro'] = 'token 已失效，请重新绑定';
-          await _tpAuth.unbind(ThirdPartyPlatform.hydro);
-          return null;
+          hadError = true;
+          break;
         }
         final items = _parseDeadlinesResponse(resp, 'hydro');
         if (items != null) {
-          all.addAll(items);
+          byDomain.add((domain, items));
         } else {
           hadError = true;
         }
@@ -1341,7 +1382,48 @@ class AssignmentService extends ChangeNotifier {
         hadError = true;
       }
     }
-    if (hadError) return null;
+
+    final rawIdDomains = <String, Set<String>>{};
+    for (final (domain, items) in byDomain) {
+      for (final item in items) {
+        rawIdDomains.putIfAbsent(item.id, () => <String>{}).add(domain);
+      }
+    }
+    final existingHydroIds = {
+      for (final a in _remoteAssignments)
+        if (a.platform.toLowerCase() == 'hydro') a.id,
+    };
+
+    final all = <Assignment>[];
+    for (final (domain, items) in byDomain) {
+      for (final item in items) {
+        final prefixedId = '$domain:${item.id}';
+        final needsPrefix = !item.id.startsWith('$domain:') &&
+            ((rawIdDomains[item.id]?.length ?? 0) > 1 ||
+                existingHydroIds.contains(prefixedId));
+        if (!needsPrefix) {
+          all.add(item);
+        } else {
+          all.add(
+            Assignment(
+              id: prefixedId,
+              platform: item.platform,
+              kind: item.kind,
+              title: item.title,
+              course: item.course,
+              notes: item.notes,
+              due: item.due,
+              lateDue: item.lateDue,
+              status: item.status,
+              url: item.url,
+              blackboardContent: item.blackboardContent,
+            ),
+          );
+        }
+      }
+    }
+
+    if (hadError && all.isEmpty) return null;
     return all;
   }
 

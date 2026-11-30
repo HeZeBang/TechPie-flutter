@@ -81,9 +81,12 @@ class TpCard extends StatelessWidget {
                 ),
                 if (trailing != null) ...[
                   const SizedBox(width: TpTokens.space2),
-                  DefaultTextStyle(
-                    style: TpTypography.cardMeta(colors),
-                    child: trailing!,
+                  Flexible(
+                    flex: 0,
+                    child: DefaultTextStyle(
+                      style: TpTypography.cardMeta(colors),
+                      child: trailing!,
+                    ),
                   ),
                 ],
               ],

@@ -19,11 +19,6 @@ Future<void> openDeadlineDetails(
   BuildContext context,
   Assignment assignment,
 ) async {
-  if (assignment is CustomDeadline) {
-    await DeadlineEditorPage.open(context, deadline: assignment);
-    return;
-  }
-
   final services = ServiceProvider.of(context);
   final service = services.assignmentService;
   final blackboard = services.campusClients?.blackboard;
@@ -42,18 +37,30 @@ Future<void> openDeadlineDetails(
             child: Text('账号已切换，请重新打开详情'),
           );
         }
-        final current = switch (assignment.kind) {
-          DeadlineKind.assignment => service.findImportedDeadline(assignment) ?? assignment,
+        final current = switch (assignment) {
+          CustomDeadline(:final id) => service.findCustomDeadline(id),
+          Assignment(kind: DeadlineKind.assignment) =>
+            service.findImportedDeadline(assignment) ?? assignment,
           _ => assignment,
         };
+        if (current == null) {
+          return const Padding(
+            padding: EdgeInsets.all(TpTokens.space5),
+            child: Text('此 Deadline 已不存在'),
+          );
+        }
         final blackboardContent = blackboard?.assignmentContent(current);
         final uri = Uri.tryParse(current.url ?? '');
         final source =
             uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty
                 ? uri
                 : null;
+        final canEdit = current.kind != DeadlineKind.exam;
         final fields = <(String, String)>[
           if (current.course.trim().isNotEmpty) ('课程', current.course),
+          if (current case CustomDeadline(:final location)
+              when location.trim().isNotEmpty)
+            ('地点', location.trim()),
           if (current case final ExamAssignment exam) ...[
             ('开始时间', time(exam.due)),
             if (exam.endTime.isAfter(exam.due)) ('结束时间', time(exam.endTime)),
@@ -81,7 +88,7 @@ Future<void> openDeadlineDetails(
               ),
               const SizedBox(height: TpTokens.space3),
               for (final (label, value) in fields) TpListRow(title: label, subtitle: value),
-              if (current.kind == DeadlineKind.assignment)
+              if (canEdit)
                 TpListRow(
                   title: '状态',
                   subtitle: service.isCompleted(current) ? '已完成' : '待完成',
@@ -93,7 +100,7 @@ Future<void> openDeadlineDetails(
                   reference: blackboardContent,
                 ),
               ],
-              if (current.kind == DeadlineKind.assignment && source != null) ...[
+              if (canEdit && source != null) ...[
                 const SizedBox(height: TpTokens.space3),
                 Row(
                   children: [
@@ -127,7 +134,7 @@ Future<void> openDeadlineDetails(
                   ],
                 ),
               ] else ...[
-                if (current.kind == DeadlineKind.assignment) ...[
+                if (canEdit) ...[
                   const SizedBox(height: TpTokens.space3),
                   AdaptiveButton(
                     icon: TpIcons.edit,

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../models/assignment.dart';
@@ -97,47 +99,61 @@ class IcsExportService {
     List<CustomCourse> customCourses = const [],
     List<ExamAssignment> exams = const [],
   }) {
-    final buffer = StringBuffer()
-      ..writeln('BEGIN:VCALENDAR')
-      ..writeln('VERSION:2.0')
-      ..writeln('PRODID:-//TechPie//Schedule Export//CN')
-      ..writeln('CALSCALE:GREGORIAN')
-      ..writeln('METHOD:PUBLISH')
-      ..writeln('X-WR-CALNAME:${_escapeText(calendarName)}')
-      ..writeln('X-WR-TIMEZONE:Asia/Shanghai');
+    final lines = <String>[
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//TechPie//Schedule Export//CN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'X-WR-CALNAME:${_escapeText(calendarName)}',
+      'X-WR-TIMEZONE:Asia/Shanghai',
+      'BEGIN:VTIMEZONE',
+      'TZID:Asia/Shanghai',
+      'BEGIN:STANDARD',
+      'TZOFFSETFROM:+0800',
+      'TZOFFSETTO:+0800',
+      'TZNAME:CST',
+      'DTSTART:19700101T000000',
+      'END:STANDARD',
+      'END:VTIMEZONE',
+    ];
 
     for (final event in _expandCalendarEvents(table, termBegin, customCourses, exams)) {
-      buffer.writeln('BEGIN:VEVENT');
-      buffer.writeln('UID:${_buildUid(event)}');
-      buffer.writeln(
+      lines.add('BEGIN:VEVENT');
+      lines.add('UID:${_buildUid(event)}');
+      lines.add(
         'DTSTAMP:${_formatUtcTimestamp(DateTime.now().toUtc())}',
       );
-      buffer.writeln(
+      lines.add(
         'DTSTART;TZID=Asia/Shanghai:${_formatDateTimeForIcs(event.startDateTime)}',
       );
-      buffer.writeln(
+      lines.add(
         'DTEND;TZID=Asia/Shanghai:${_formatDateTimeForIcs(event.endDateTime)}',
       );
-      buffer.writeln('SUMMARY:${_escapeText(event.name)}');
-      buffer.writeln('LOCATION-TYPE:SCHOOL');
-      buffer.writeln('LOCATION:${_escapeText(event.location)}');
+      lines.add('SUMMARY:${_escapeText(event.name)}');
+      lines.add('LOCATION-TYPE:SCHOOL');
+      lines.add('LOCATION:${_escapeText(event.location)}');
       final structuredLocation = event.structuredLocation;
       if (structuredLocation != null) {
-        buffer.writeln(
+        lines.add(
           'GEO:${structuredLocation.latitude};${structuredLocation.longitude}',
         );
-        buffer.writeln(
+        lines.add(
           'X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-ADDRESS="${_escapeAppleText(_structuredLocationAddress)}";X-APPLE-RADIUS=200;X-TITLE="${_escapeAppleText(structuredLocation.title)}":geo:${structuredLocation.latitude},${structuredLocation.longitude}',
         );
       }
       if (event.teachers.trim().isNotEmpty) {
-        buffer.writeln('DESCRIPTION:${_escapeText(event.teachers)}');
+        lines.add('DESCRIPTION:${_escapeText(event.teachers)}');
       }
-      buffer.writeln('SEQUENCE:0');
-      buffer.writeln('END:VEVENT');
+      lines.add('SEQUENCE:0');
+      lines.add('END:VEVENT');
     }
 
-    buffer.writeln('END:VCALENDAR');
+    lines.add('END:VCALENDAR');
+    final buffer = StringBuffer();
+    for (final line in lines) {
+      _writeFoldedLine(buffer, line);
+    }
     return buffer.toString();
   }
 
@@ -263,10 +279,16 @@ class IcsExportService {
       final end = exam.lateDue;
       if (end == null || !end.isAfter(exam.due)) continue;
       final classroom = exam.location.trim();
+      final examDesc = <String>[
+        if (exam.course.trim().isNotEmpty) exam.course.trim(),
+        if (exam.batchName.trim().isNotEmpty &&
+            !exam.course.contains(exam.batchName.trim()))
+          exam.batchName.trim(),
+      ].join(' · ');
       yield _CalendarEventData(
         name: exam.title,
         classroom: classroom,
-        teachers: exam.batchName,
+        teachers: examDesc,
         uidSeed: 'exam-${exam.id}',
         startDateTime: exam.due,
         endDateTime: end,
@@ -296,16 +318,57 @@ class IcsExportService {
         '${date.second.toString().padLeft(2, '0')}Z';
   }
 
+  void _writeFoldedLine(StringBuffer buffer, String line) {
+    if (utf8.encode(line).length <= 75) {
+      buffer
+        ..write(line)
+        ..write('\r\n');
+      return;
+    }
+    var segment = StringBuffer();
+    var octets = 0;
+    var limit = 75;
+    var first = true;
+    for (final rune in line.runes) {
+      final ch = String.fromCharCode(rune);
+      final chOctets = utf8.encode(ch).length;
+      if (octets > 0 && octets + chOctets > limit) {
+        if (!first) buffer.write(' ');
+        buffer
+          ..write(segment)
+          ..write('\r\n');
+        segment = StringBuffer();
+        octets = 0;
+        first = false;
+        limit = 74;
+      }
+      segment.write(ch);
+      octets += chOctets;
+    }
+    if (octets > 0) {
+      if (!first) buffer.write(' ');
+      buffer
+        ..write(segment)
+        ..write('\r\n');
+    }
+  }
+
   String _escapeText(String value) {
     return value
-        .replaceAll(r'', r'')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAll(r'\', r'\\')
         .replaceAll(';', r'\;')
         .replaceAll(',', r'\,')
         .replaceAll('\n', r'\n');
   }
 
   String _escapeAppleText(String value) {
-    return value.replaceAll(r'', r'').replaceAll('"', r'\"');
+    return value
+        .replaceAll('\r\n', ' ')
+        .replaceAll('\r', ' ')
+        .replaceAll('\n', ' ')
+        .replaceAll('"', '');
   }
 }
 

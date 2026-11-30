@@ -110,8 +110,20 @@ class EamsClient {
             rethrow;
           }
           checkStatus(r);
-          if (_text(r) && EamsHtmlParser.isLoginPage(CampusHttp.text(r))) {
-            throw CampusRequestException.expired;
+          if (_text(r)) {
+            final body = CampusHttp.text(r);
+            if (EamsHtmlParser.isLoginPage(body)) {
+              throw CampusRequestException.expired;
+            }
+            if (!body.contains('gridtable') &&
+                RegExp(
+                  '没有权限|无权限|无权访问|未找到学生|没有对应的学生|非本科生|不存在对应的学生',
+                ).hasMatch(body)) {
+              throw const CampusRequestException(
+                CampusErrorKind.forbidden,
+                '当前账号暂无本科教务系统访问权限（研究生请前往 eGate 研究生系统查看）',
+              );
+            }
           }
           return r;
         }

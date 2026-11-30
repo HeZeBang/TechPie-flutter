@@ -469,9 +469,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
     final colors = context.tpColors;
     final date = isLate ? _lateDate : _date;
     final time = isLate ? _lateTime : _time;
-    final canClearLate = isLate &&
-        (date != null || time != null) &&
-        _imported?.lateDue == null;
+    final canClearLate = isLate && (date != null || time != null);
     return TpCard(
       child: Column(
         children: [
@@ -519,6 +517,7 @@ class DeadlineEditButton extends StatelessWidget {
   const DeadlineEditButton({super.key, required this.assignment});
 
   static const double desktopSize = 32;
+  static const double mobileSize = 48;
   static const double _editMenuWidth = 64;
   static const double _editMenuItemHeight = 40;
 
@@ -536,6 +535,7 @@ class DeadlineEditButton extends StatelessWidget {
 
     if (isDesktop()) {
       return SizedBox.square(
+        key: ValueKey((epoch, assignment.platform, assignment.id)),
         dimension: desktopSize,
         child: IconButton(
           icon: const Icon(TpIcons.edit, size: 15),

@@ -518,7 +518,7 @@ class _LeaveEditorState extends State<_LeaveEditor> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (error != null)
-                Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                Text(error!, style: TextStyle(color: context.tpColors.dangerRed)),
               FilledButton(
                 onPressed: busy
                     ? null
