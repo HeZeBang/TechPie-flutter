@@ -46,7 +46,10 @@ List<Course> coursesOnDay(
   );
   final all = withExamCourses(
     withCustom,
-    examsForSemester(assignments.assignments, schedule.selectedSemesterId),
+    examsForSemester(
+      assignments.visibleAssignments,
+      schedule.selectedSemesterId,
+    ),
     week,
     begin,
     periods: periods,

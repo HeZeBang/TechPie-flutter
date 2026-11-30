@@ -4,7 +4,7 @@ import '../features/glance/presentation/glance_payment_card.dart';
 import '../features/glance/presentation/live_glance_shell.dart';
 import '../models/screen_form_factor.dart';
 import '../services/service_provider.dart';
-import '../theme/tp_icons.dart';
+import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/blurred_app_bar.dart';
 
 /// Fixed-size preview so the layouts can be checked on a normal phone.
@@ -18,9 +18,8 @@ class GlancePreviewPage extends StatefulWidget {
 }
 
 class _GlancePreviewPageState extends State<GlancePreviewPage> {
-  late GlanceSurface _surface = widget.surface == GlanceSurface.rear
-      ? GlanceSurface.rear
-      : GlanceSurface.cover;
+  late GlanceSurface _surface =
+      widget.surface == GlanceSurface.rear ? GlanceSurface.rear : GlanceSurface.cover;
 
   @override
   Widget build(BuildContext context) {
@@ -46,25 +45,14 @@ class _GlancePreviewPageState extends State<GlancePreviewPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
-                    child: SegmentedButton<GlanceSurface>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(
-                          value: GlanceSurface.cover,
-                          label: Text('外屏'),
-                          icon: Icon(TpIcons.smartphone, size: 16),
-                        ),
-                        ButtonSegment(
-                          value: GlanceSurface.rear,
-                          label: Text('背屏'),
-                          icon: Icon(TpIcons.smartphone, size: 16),
-                        ),
-                      ],
-                      selected: {_surface},
-                      onSelectionChanged: (selection) {
-                        if (selection.isEmpty) return;
-                        setState(() => _surface = selection.first);
-                      },
+                    child: AdaptiveSegmentedControl(
+                      value: cover ? 0 : 1,
+                      segments: const ['外屏', '背屏'],
+                      shrinkWrap: true,
+                      semanticLabel: '小屏预览类型',
+                      onChanged: (index) => setState(
+                        () => _surface = index == 0 ? GlanceSurface.cover : GlanceSurface.rear,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -119,8 +107,7 @@ class _GlancePreviewPageState extends State<GlancePreviewPage> {
                             assignmentService: services.assignmentService,
                             authService: services.authService,
                             consumeEntry: false,
-                            paymentBuilder: (_) =>
-                                const GlancePaymentPreviewCard(),
+                            paymentBuilder: (_) => const GlancePaymentPreviewCard(),
                           ),
                         ),
                       ),

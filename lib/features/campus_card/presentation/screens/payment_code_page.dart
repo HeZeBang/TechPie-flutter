@@ -175,9 +175,11 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
     }
     final revision = ++_activityRevision;
     if (defer) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_applyActivity(revision));
-      });
+      unawaited(
+        Future<void>.microtask(() {
+          unawaited(_applyActivity(revision));
+        }),
+      );
     } else {
       // Backgrounding may stop frame delivery, so release resources now.
       unawaited(_applyActivity(revision));
@@ -187,7 +189,10 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
   Future<void> _applyActivity(int revision) async {
     if (!mounted || revision != _activityRevision) return;
     if (_active) {
-      await ref.read(manualOfflineModeProvider.notifier).restored;
+      final offlineMode = ref.read(manualOfflineModeProvider.notifier);
+      if (!offlineMode.isRestored) {
+        await offlineMode.restored;
+      }
       if (!mounted || revision != _activityRevision) return;
       await _paymentCodes.enter(online: !ref.read(manualOfflineModeProvider));
     } else {
@@ -587,11 +592,13 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
         !_offline &&
         !_offlineBusy &&
         _offlineError == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _active) {
-          unawaited(_generateOffline(card, switching: true, automatic: true));
-        }
-      });
+      unawaited(
+        Future<void>.microtask(() {
+          if (mounted && _active) {
+            unawaited(_generateOffline(card, switching: true, automatic: true));
+          }
+        }),
+      );
     }
 
     final transactionPage = transactions.valueOrNull;
@@ -805,7 +812,7 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                 sliver: switch (transactions) {
                   AsyncData(:final value) => TransactionList(
                       showAllRecords: showAllRecords,
-                      aliases: ref.watch(merchantAliasConfigProvider),
+                      aliases: ref.watch(effectiveMerchantAliasConfigProvider),
                       items: value.items
                           .where(
                             (record) =>

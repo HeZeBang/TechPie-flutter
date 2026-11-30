@@ -25,6 +25,255 @@ import 'support/fake_ids_client.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('a second full refresh shares the pending result', () async {
+    final response = Completer<http.Response>();
+    final requested = Completer<void>();
+    var requests = 0;
+    final fixture = await _identityFixture((_, __) {
+      requests++;
+      if (!requested.isCompleted) requested.complete();
+      return response.future;
+    });
+    final first = fixture.service.fetchAssignments();
+    await requested.future;
+    var secondCompleted = false;
+    final second = fixture.service.fetchAssignments().then((_) {
+      secondCompleted = true;
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(secondCompleted, isFalse);
+    response.complete(http.Response('{"success":true,"data":[]}', 200));
+    await Future.wait([first, second]);
+    expect(requests, 1);
+  });
+
+  test('a new account refresh waits for fresh data after an old 401', () async {
+    final oldResponse = Completer<http.Response>();
+    final newResponse = Completer<http.Response>();
+    final oldRequested = Completer<void>();
+    final newRequested = Completer<void>();
+    var newRequests = 0;
+    final fixture = await _identityFixture((url, body) {
+      final token = body['token'];
+      if (url.path.endsWith('/deadlines/gradescope') && token == 'old-token') {
+        if (!oldRequested.isCompleted) oldRequested.complete();
+        return oldResponse.future;
+      }
+      if (url.path.endsWith('/deadlines/gradescope') && token == 'new-token') {
+        newRequests++;
+        if (!newRequested.isCompleted) newRequested.complete();
+        return newResponse.future;
+      }
+      return http.Response('', 401);
+    });
+    final service = fixture.service;
+    service.enableAutoRefetch();
+    final old = service.fetchAssignments();
+    await oldRequested.future;
+    await fixture.thirdParty.replaceAll([
+      _gradescopeAccount('new-account', 'new-token'),
+    ]);
+    var currentCompleted = false;
+    final current = service.fetchAssignments().then((_) {
+      currentCompleted = true;
+    });
+    oldResponse.complete(http.Response('', 401));
+    await old;
+    await newRequested.future;
+    expect(currentCompleted, isFalse);
+    expect(fixture.thirdParty.account(ThirdPartyPlatform.gradescope)?.account, 'new-account');
+    newResponse.complete(http.Response('{"success":true,"data":[]}', 200));
+    await current;
+    expect(newRequests, 1);
+    expect(service.platformErrors, isEmpty);
+  });
+
+  test('publishes all deadlines before the Gradescope score lookup finishes', () async {
+    final scoreRequested = Completer<void>();
+    final scoreResponse = Completer<http.Response>();
+    final assignment = {
+      ..._assignmentJson(
+        id: 'gradescope-deadline',
+        platform: 'Gradescope',
+        due: DateTime.utc(2027),
+      ),
+      'status': 'Submitted',
+      'notes': 'Course note',
+      'url': 'https://www.gradescope.com/courses/17/assignments/21',
+    };
+    final fixture = await _identityFixture(
+      (url, _) {
+        if (url.path.endsWith('/deadlines/gradescope')) {
+          return _deadlineResponse([assignment]);
+        }
+        return http.Response('', 404);
+      },
+      account: FakeIdsClient.account('20240001'),
+      additionalAccounts: [_gradescopeAccount('old-account', 'old-token')],
+      idsClient: FakeIdsClient(),
+      blackboardDeadlines: () async => [
+        Assignment(
+          id: 'blackboard-ready',
+          platform: 'blackboard',
+          due: DateTime.utc(2027),
+          title: 'Blackboard assignment',
+          course: 'Course',
+        ),
+      ],
+      inner: MockClient((request) async {
+        expect(request.url.host, 'www.gradescope.com');
+        expect(request.url.path, '/api/mobile/v1/courses/17/assignments');
+        expect(request.headers['access-token'], 'old-token');
+        scoreRequested.complete();
+        return scoreResponse.future;
+      }),
+    );
+
+    final service = fixture.service;
+    await service.fetchAssignments().timeout(const Duration(seconds: 5));
+    await scoreRequested.future;
+    expect(service.loading, isFalse);
+    expect(service.assignments.map((item) => item.id), contains('blackboard-ready'));
+    expect(service.assignments.singleWhere((item) => item.id == assignment['id']).status, 'Submitted');
+
+    scoreResponse.complete(_gradescopeScoreResponse(17, 21, '0.0'));
+    await pumpEventQueue();
+
+    final result = service.assignments.singleWhere((item) => item.id == assignment['id']);
+    expect(result.graded, isTrue);
+    expect(result.score, '0 / 20');
+    expect(result.notes, 'Course note');
+    final cached = fixture.storage.loadCachedAssignments().singleWhere((item) => item['id'] == result.id);
+    expect(cached['score'], '0 / 20');
+
+    final editedDue = DateTime.utc(2027, 1, 2);
+    await service.saveImportedDeadlineEdit(result, epoch: service.identityEpoch, due: editedDue);
+    final edited = service.assignments.singleWhere((item) => item.id == result.id);
+    expect(edited.due.toUtc(), editedDue);
+    expect(edited.score, '0 / 20');
+  });
+
+  test('keeps failed Gradescope courses and clears unpublished or withdrawn scores', () async {
+    final refreshedDue = DateTime.utc(2027, 1, 2);
+    final incoming = [
+      for (final course in [17, 18, 19])
+        {
+          ..._assignmentJson(id: '$course', platform: 'Gradescope', due: refreshedDue),
+          'status': course == 19 ? 'Graded' : 'Submitted',
+          'url': 'https://www.gradescope.com/courses/$course/assignments/21',
+          if (course == 19) 'score': '18 / 20',
+        },
+    ];
+    final requestedCourses = <String>[];
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse(incoming),
+      cached: [
+        for (final item in incoming)
+          {
+            ...item,
+            'due': DateTime.utc(2027).millisecondsSinceEpoch ~/ 1000,
+            'status': 'Graded',
+            'score': '0 / 20',
+          },
+      ],
+      inner: MockClient((request) async {
+        final course = request.url.pathSegments[4];
+        requestedCourses.add(course);
+        return switch (course) {
+          '17' => http.Response('', 503),
+          '18' => _gradescopeScoreResponse(18, 21, '0.0', published: false),
+          _ => throw StateError('Unexpected course: $course'),
+        };
+      }),
+    );
+
+    await fixture.service.fetchPlatform('gradescope');
+    await pumpEventQueue();
+
+    expect(requestedCourses, unorderedEquals(['17', '18']));
+    final byId = {for (final item in fixture.service.assignments) item.id: item};
+    expect((byId['17']!.status, byId['17']!.score), ('Graded', '0 / 20'));
+    expect((byId['18']!.status, byId['18']!.score), ('Submitted', null));
+    expect((byId['19']!.status, byId['19']!.score), ('Graded', '18 / 20'));
+    expect(byId['17']!.due.toUtc(), refreshedDue);
+    final cachedById = {
+      for (final item in fixture.storage.loadCachedAssignments()) item['id']: item,
+    };
+    expect(cachedById['17']!['score'], '0 / 20');
+    expect(cachedById['18']!['score'], isNull);
+  });
+
+  test('a delayed Gradescope grade cannot overwrite a newer refresh', () async {
+    final oldResponse = Completer<http.Response>();
+    final oldRequested = Completer<void>();
+    var refreshes = 0;
+    final assignment = {
+      ..._assignmentJson(id: 'gs-21', platform: 'gradescope', due: DateTime.utc(2027)),
+      'status': 'Submitted',
+      'url': 'https://www.gradescope.com/courses/17/assignments/21',
+    };
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse([
+        ++refreshes == 1 ? assignment : {...assignment, 'status': 'Graded', 'score': '18 / 20'},
+      ]),
+      inner: MockClient((_) {
+        oldRequested.complete();
+        return oldResponse.future;
+      }),
+    );
+    final service = fixture.service;
+    await service.fetchPlatform('gradescope');
+    await oldRequested.future;
+    await service.fetchPlatform('gradescope');
+    oldResponse.complete(_gradescopeScoreResponse(17, 21, '0.0'));
+    await pumpEventQueue();
+
+    expect(service.assignments.singleWhere((item) => item.id == 'gs-21').score, '18 / 20');
+    expect(fixture.storage.loadCachedAssignments().singleWhere((item) => item['id'] == 'gs-21')['score'], '18 / 20');
+  });
+
+  test('clears cached Gradescope score when refreshed assignment URL cannot query scores', () async {
+    final refreshedDue = DateTime.utc(2027, 1, 2);
+    final incoming = [
+      {
+        ..._assignmentJson(id: 'missing-url', platform: 'Gradescope', due: refreshedDue),
+        'status': 'Submitted',
+      },
+      {
+        ..._assignmentJson(id: 'external-url', platform: 'Gradescope', due: refreshedDue),
+        'status': 'Submitted',
+        'url': 'https://example.com/courses/17/assignments/21',
+      },
+    ];
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse(incoming),
+      cached: [
+        for (final item in incoming)
+          {
+            ...item,
+            'due': DateTime.utc(2027).millisecondsSinceEpoch ~/ 1000,
+            'status': 'Graded',
+            'score': '15 / 20',
+          },
+      ],
+      inner: MockClient((request) async {
+        fail('Unexpected direct Gradescope request to ${request.url}');
+      }),
+    );
+
+    await fixture.service.fetchPlatform('gradescope');
+    await pumpEventQueue();
+
+    final byId = {for (final item in fixture.service.assignments) item.id: item};
+    expect((byId['missing-url']!.status, byId['missing-url']!.score), ('Submitted', null));
+    expect((byId['external-url']!.status, byId['external-url']!.score), ('Submitted', null));
+    final cachedById = {
+      for (final item in fixture.storage.loadCachedAssignments()) item['id']: item,
+    };
+    expect(cachedById['missing-url']!['score'], isNull);
+    expect(cachedById['external-url']!['score'], isNull);
+  });
+
   test('custom changes persist independently of an in-flight refresh', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();
@@ -123,6 +372,176 @@ void main() {
       fixture.storage.loadCachedAssignments().map((a) => a['platform']),
       ['gradescope'],
     );
+  });
+
+  test('refresh imports submitted and pending Ecourse deadlines and preserves them on failure', () async {
+    var failRefresh = false;
+    var expireSession = true;
+    final pages = <String>[];
+    final ids = _EcourseIdsClient();
+    final client = MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.followRedirects, isFalse);
+      expect(request.url.origin, 'https://ecourse.shanghaitech.edu.cn');
+      expect(request.headers['cookie'], 'session=ecourse-mock');
+      final page = request.url.queryParameters['page'];
+      final key = '${request.url.path}:$page';
+      pages.add(key);
+      if (expireSession) {
+        expireSession = false;
+        return http.Response('', 302);
+      }
+      if (failRefresh && key == '/api/courses/102/homework-activities:1') {
+        return http.Response('', 503);
+      }
+      if (key == '/api/courses/103/homework-activities:1') {
+        return http.Response('', 403);
+      }
+      final response = switch (key) {
+        '/api/my-courses:1' => {
+            'page': 1,
+            'pages': 2,
+            'courses': [
+              {'id': 101, 'name': '实验课'},
+            ],
+          },
+        '/api/my-courses:2' => {
+            'page': 2,
+            'pages': 2,
+            'courses': [
+              {'id': 102, 'name': 'Empty course'},
+              {'id': 103, 'name': 'Archived restricted course'},
+            ],
+          },
+        '/api/courses/101/homework-activities:1' => {
+            'page': 1,
+            'pages': 2,
+            'homework_activities': [
+              {
+                'id': 201,
+                'title': '已交作业',
+                'end_time': '2026-12-03T15:59:00Z',
+                'deadline': '2026-12-03T15:59:00Z',
+                'submitted': true,
+                'submitted_status': '',
+              },
+              {
+                'id': 299,
+                'title': '旧学期遗留作业',
+                'end_time': '2025-05-01T15:59:00Z',
+                'deadline': '2025-05-01T15:59:00Z',
+                'submitted': false,
+                'submitted_status': '',
+              },
+            ],
+          },
+        '/api/courses/101/homework-activities:2' => {
+            'page': 2,
+            'pages': 2,
+            'homework_activities': [
+              {
+                'id': 202,
+                'title': '待交作业',
+                'end_time': null,
+                'deadline': '2026-12-04T15:59:00Z',
+                'submitted': false,
+                'submitted_status': '',
+                'is_closed': true,
+              },
+            ],
+          },
+        '/api/courses/102/homework-activities:1' => {
+            'end': 0,
+            'homework_activities': <Object?>[],
+            'page': 0,
+            'page_size': 20,
+            'pages': 0,
+            'start': 0,
+            'total': 0,
+          },
+        _ => throw StateError('Unexpected Ecourse request: $key'),
+      };
+      return http.Response.bytes(utf8.encode(jsonEncode(response)), 200);
+    });
+    final fixture = await _identityFixture(
+      (_, __) => http.Response('', 503),
+      account: FakeIdsClient.account('20240001'),
+      cached: [_assignmentJson(id: 'existing', platform: 'gradescope', due: DateTime.utc(2027))],
+      inner: client,
+      idsClient: ids,
+      now: () => DateTime.utc(2026, 11, 29),
+    );
+    final service = fixture.service;
+
+    await service.fetchAssignments();
+
+    expect(ids.ecourseMints, 2);
+    expect(pages, [
+      '/api/my-courses:1',
+      '/api/my-courses:1',
+      '/api/my-courses:2',
+      '/api/courses/101/homework-activities:1',
+      '/api/courses/101/homework-activities:2',
+      '/api/courses/102/homework-activities:1',
+      '/api/courses/103/homework-activities:1',
+    ]);
+    final assignments = service.visibleAssignments.where((item) => item.platform == 'ecourse').toList();
+    expect(assignments.map((item) => item.id), ['101:201', '101:202']);
+    expect(assignments.first.title, '已交作业');
+    expect(assignments.first.course, '实验课');
+    expect(assignments.first.due.toUtc(), DateTime.utc(2026, 12, 3, 15, 59));
+    expect(service.isCompleted(assignments.first), isTrue);
+    expect(assignments.last.due.toUtc(), DateTime.utc(2026, 12, 4, 15, 59));
+    expect(service.isCompleted(assignments.last), isFalse);
+    expect(service.platformErrors, isNot(contains('ecourse')));
+
+    failRefresh = true;
+    await service.fetchPlatform('ecourse');
+    expect(service.platformErrors, contains('ecourse'));
+    expect(service.visibleAssignments.map((item) => item.id), ['101:201', '101:202', 'existing']);
+
+    await fixture.thirdParty.unbind(ThirdPartyPlatform.ids);
+    expect(service.visibleAssignments.map((item) => item.id), ['existing']);
+  });
+
+  test('Blackboard refresh preserves a confirmed submission and content reference while its status is unknown', () async {
+    final newDue = DateTime.utc(2027, 1, 10);
+    String? nextStatus;
+    final fixture = await _identityFixture(
+      (_, __) => http.Response('not found', 404),
+      account: FakeIdsClient.account('20240001'),
+      cached: [
+        {
+          ..._assignmentJson(id: 'assignment', platform: 'blackboard', due: DateTime.utc(2027)),
+          'status': 'Submitted',
+        },
+      ],
+      blackboardDeadlines: () async => [
+        Assignment(
+          id: 'assignment',
+          platform: 'blackboard',
+          title: 'Homework',
+          course: 'Course',
+          due: newDue,
+          status: nextStatus,
+          blackboardContent: (courseId: 'c', contentId: 'item-1'),
+        ),
+      ],
+    );
+
+    await fixture.service.fetchPlatform('blackboard');
+    expect(fixture.service.assignments.single.status, 'Submitted');
+    expect(fixture.service.assignments.single.due, newDue);
+    expect(
+      fixture.service.assignments.single.blackboardContent,
+      (courseId: 'c', contentId: 'item-1'),
+    );
+    expect(fixture.storage.loadCachedAssignments().single['status'], 'Submitted');
+
+    nextStatus = 'Open';
+    await fixture.service.fetchPlatform('blackboard');
+    expect(fixture.service.assignments.single.status, 'Open');
+    expect(fixture.storage.loadCachedAssignments().single['status'], 'Open');
   });
 
   for (final singlePlatform in [false, true]) {
@@ -305,6 +724,74 @@ void main() {
     expect(service.isCompleted(service.assignments.single), isTrue);
   });
 
+  test('imported edits survive refresh and reload within their source binding', () async {
+    final originalDue = DateTime.utc(2027, 1, 4, 12, 30, 45);
+    final originalLateDue = originalDue.add(const Duration(days: 1));
+    final editedDue = originalDue.add(const Duration(hours: 2));
+    final initial = {
+      ..._assignmentJson(id: 'same-id', platform: 'gradescope', due: originalDue),
+      'lateDue': originalLateDue.millisecondsSinceEpoch ~/ 1000,
+      'url': 'https://example.test/assignment/same-id',
+    };
+    final latest = {
+      ...initial,
+      'title': 'Updated by source',
+      'due': originalDue.subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000,
+      'status': 'Submitted',
+    };
+    final fixture = await _identityFixture(
+      (_, __) => http.Response(
+        jsonEncode({'success': true, 'data': [latest]}),
+        200,
+      ),
+      cached: [initial],
+    );
+    final service = fixture.service;
+    final original = service.assignments.single;
+    final oldEpoch = service.identityEpoch;
+    await expectLater(
+      service.saveImportedDeadlineEdit(
+        original,
+        epoch: oldEpoch,
+        lateDue: originalDue.subtract(const Duration(minutes: 1)),
+      ),
+      throwsArgumentError,
+    );
+    await service.saveImportedDeadlineEdit(original, epoch: oldEpoch, notes: 'Bring notes');
+    expect(service.assignments.single.due.toUtc(), originalDue);
+    expect(service.hasImportedDeadlineSourceEdit(original), isFalse);
+    await service.saveImportedDeadlineEdit(original, epoch: oldEpoch, due: editedDue);
+    expect(service.hasImportedDeadlineSourceEdit(original), isTrue);
+
+    await service.fetchPlatform('gradescope');
+    service.loadCached();
+    final edited = service.assignments.single;
+    expect(edited.due.toUtc(), editedDue);
+    expect(edited.title, 'Updated by source');
+    expect(edited.notes, 'Bring notes');
+    expect(edited.url, original.url);
+    expect(edited.effectiveLateDue?.toUtc(), originalLateDue);
+    expect(service.isCompleted(edited), isTrue);
+    expect(fixture.storage.loadCachedAssignments().single, isNot(contains('notes')));
+
+    await fixture.thirdParty.replaceAll([_gradescopeAccount('new-account', 'new-token')]);
+    await service.fetchPlatform('gradescope');
+    expect(service.hasImportedDeadlineSourceEdit(service.assignments.single), isFalse);
+    await expectLater(
+      service.saveImportedDeadlineEdit(original, epoch: oldEpoch, title: 'Stale draft'),
+      throwsStateError,
+    );
+
+    await fixture.thirdParty.replaceAll([_gradescopeAccount('old-account', 'old-token')]);
+    await service.fetchPlatform('gradescope');
+    expect(service.assignments.single.due.toUtc(), editedDue);
+    await service.restoreImportedDeadline(edited, epoch: service.identityEpoch);
+    service.loadCached();
+    expect(service.assignments.single.due.millisecondsSinceEpoch ~/ 1000, latest['due']);
+    expect(service.assignments.single.notes, 'Bring notes');
+    expect(service.hasImportedDeadlineSourceEdit(service.assignments.single), isFalse);
+  });
+
   test('scopes matching legacy reminder completions and keeps manual overrides', () async {
     final fixture = await _identityFixture(
       (_, __) => http.Response(
@@ -478,6 +965,9 @@ void main() {
     await auth.loadSession();
     await tpAuth.initialize();
 
+    String? blackboardStatus = 'Graded';
+    String? blackboardScore = '0 / 10';
+    var scoreLookupFailed = false;
     final service = AssignmentService(
       storage,
       httpClient,
@@ -486,8 +976,15 @@ void main() {
       schedule,
       blackboardDeadlines: () async => [
         for (final id in ['blackboard-new', 'stable-legacy'])
-          Assignment.fromJson(
-            _assignmentJson(id: id, platform: 'blackboard', due: DateTime.utc(2026, 1, 5)),
+          Assignment(
+            id: id,
+            platform: 'blackboard',
+            title: 'Assignment',
+            course: 'Course',
+            due: DateTime.utc(2026, 1, blackboardScore == null ? 7 : 5),
+            status: blackboardStatus,
+            score: blackboardScore,
+            scoreLookupFailed: scoreLookupFailed,
           ),
       ],
     )..loadCached();
@@ -499,6 +996,7 @@ void main() {
     await service.fetchAssignments();
 
     final refreshed = service.assignments.singleWhere((a) => a.id == previous.id);
+    expect(refreshed.score, '0 / 10');
     expect(service.reminderKeyFor(refreshed), reminderKey);
     expect(service.isCompleted(refreshed), isTrue);
     expect(service.isHidden(refreshed), isTrue);
@@ -514,8 +1012,28 @@ void main() {
 
     final cachedIds =
         storage.loadCachedAssignments().map((a) => a['id']).toList();
+    final cachedGrade = storage.loadCachedAssignments().singleWhere((a) => a['id'] == previous.id);
+    expect(Assignment.fromJson(cachedGrade).score, '0 / 10');
     expect(cachedIds, containsAll(['blackboard-new', 'gradescope-old']));
     expect(cachedIds, isNot(contains('blackboard-old')));
+
+    blackboardScore = null;
+    scoreLookupFailed = true;
+    await service.fetchPlatform('blackboard');
+    final partiallyRefreshed = service.assignments.singleWhere((a) => a.id == previous.id);
+    expect(partiallyRefreshed.status, 'Graded');
+    expect(partiallyRefreshed.score, '0 / 10');
+    expect(partiallyRefreshed.due.toUtc(), DateTime.utc(2026, 1, 7));
+
+    blackboardStatus = null;
+    scoreLookupFailed = false;
+    await service.fetchPlatform('blackboard');
+    expect(service.assignments.singleWhere((a) => a.id == previous.id).score, '0 / 10');
+
+    blackboardStatus = 'Graded';
+    await service.fetchPlatform('blackboard');
+    expect(service.assignments.singleWhere((a) => a.id == previous.id).score, isNull);
+    expect(storage.loadCachedAssignments().singleWhere((a) => a['id'] == previous.id)['score'], isNull);
   });
 
   test('fetches exam table as exam deadlines', () async {
@@ -621,7 +1139,7 @@ Map<String, dynamic> _assignmentJson({
     };
 
 class _AssignmentHttpClient extends LoggingHttpClient {
-  _AssignmentHttpClient(this._handler) : super(DebugLogger());
+  _AssignmentHttpClient(this._handler, {http.Client? inner}) : super(DebugLogger(), inner: inner);
 
   final FutureOr<http.Response> Function(Uri url, Map<String, dynamic> body)
       _handler;
@@ -641,6 +1159,39 @@ class _AssignmentHttpClient extends LoggingHttpClient {
   }
 }
 
+class _EcourseIdsClient extends FakeIdsClient {
+  int ecourseMints = 0;
+
+  @override
+  Future<String> mintCookie(String nodeId, Map<String, dynamic> root) async {
+    if (nodeId != 'ecourse') return super.mintCookie(nodeId, root);
+    ecourseMints++;
+    return 'session=ecourse-mock';
+  }
+}
+
+http.Response _deadlineResponse(List<Map<String, Object?>> items) =>
+    http.Response(jsonEncode({'success': true, 'data': items}), 200);
+
+http.Response _gradescopeScoreResponse(
+  int course,
+  int assignment,
+  String score, {
+  bool published = true,
+}) =>
+    http.Response(
+      jsonEncode([
+        {
+          'id': assignment,
+          'course_id': course,
+          'total_points': 20.0,
+          'published': published,
+          'submission': {'assignment_id': assignment, 'graded': true, 'score': score},
+        },
+      ]),
+      200,
+    );
+
 ThirdPartyAccount _gradescopeAccount(String account, String token) =>
     ThirdPartyAccount(
       platform: ThirdPartyPlatform.gradescope,
@@ -658,7 +1209,12 @@ Future<
     })> _identityFixture(
   FutureOr<http.Response> Function(Uri, Map<String, dynamic>) handler, {
   ThirdPartyAccount? account,
+  List<ThirdPartyAccount> additionalAccounts = const [],
   List<Map<String, dynamic>>? cached,
+  http.Client? inner,
+  FakeIdsClient? idsClient,
+  DateTime Function()? now,
+  Future<List<Assignment>> Function()? blackboardDeadlines,
 }) async {
   SharedPreferences.setMockInitialValues({});
   FlutterSecureStorage.setMockInitialValues({});
@@ -679,6 +1235,9 @@ Future<
   await storage.saveThirdPartyAccount(
     account ?? _gradescopeAccount('old-account', 'old-token'),
   );
+  for (final additional in additionalAccounts) {
+    await storage.saveThirdPartyAccount(additional);
+  }
   await storage.saveCachedAssignments(
     cached ?? [
       _assignmentJson(
@@ -693,14 +1252,21 @@ Future<
       ),
     ],
   );
-  final client = _AssignmentHttpClient(handler);
+  final client = _AssignmentHttpClient(handler, inner: inner);
   final auth = AuthService(storage, client, UniAuthService());
-  final thirdParty = ThirdPartyAuthService(storage, client);
+  final thirdParty = ThirdPartyAuthService(storage, client, idsClient: idsClient);
   await auth.loadSession();
   await thirdParty.initialize();
   final schedule = ScheduleService(storage, client, auth, thirdParty);
-  final service = AssignmentService(storage, client, auth, thirdParty, schedule)
-    ..loadCached();
+  final service = AssignmentService(
+    storage,
+    client,
+    auth,
+    thirdParty,
+    schedule,
+    blackboardDeadlines: blackboardDeadlines,
+    now: now ?? DateTime.now,
+  )..loadCached();
   addTearDown(() {
     service.dispose();
     schedule.dispose();

@@ -617,6 +617,110 @@ void main() {
       expect(fx.auth.session?.geekpieRefreshToken, 'rt-2');
     });
   });
+
+  test('multi-device push preserves remote Gradescope and Hydro bindings and adopts them locally',
+      () async {
+    // Device A binds Gradescope and sets up cloud sync.
+    final devA = await _Fixture.withSession();
+    await devA.tpAuth.replaceAll([
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.gradescope,
+        account: 'alice@shanghaitech.edu.cn',
+        token: 'gs-token-devA',
+        boundAt: DateTime.utc(2026, 2, 1),
+        updatedAt: DateTime.utc(2026, 2, 1),
+        deviceId: 'devA',
+      ),
+    ]);
+    expect((await devA.sync.setupWithMasterPassword('pw')).ok, isTrue);
+
+    // Device B restores, then Device A updates Gradescope to a newer token and pushes,
+    // while Device B binds Hydro offline and pushes BEFORE pulling.
+    final devB = await _Fixture.withSession(server: devA.server);
+    expect((await devB.sync.restoreWithMasterPassword('pw')).ok, isTrue);
+
+    await devA.tpAuth.replaceAll([
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.gradescope,
+        account: 'alice@shanghaitech.edu.cn',
+        token: 'gs-token-devA-v2',
+        boundAt: DateTime.utc(2026, 2, 1),
+        updatedAt: DateTime.utc(2026, 2, 5),
+        deviceId: 'devA',
+      ),
+    ]);
+    expect((await devA.sync.push()).ok, isTrue);
+
+    // Device B only has Hydro locally (simulate offline bind without Gradescope).
+    await devB.tpAuth.replaceAll([
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.hydro,
+        account: 'alice_hydro',
+        token: 'hydro-sid-devB',
+        hydroOrigin: 'https://acm.shanghaitech.edu.cn',
+        hydroDomains: const ['cs101'],
+        boundAt: DateTime.utc(2026, 2, 6),
+        updatedAt: DateTime.utc(2026, 2, 6),
+        deviceId: 'devB',
+      ),
+    ]);
+    expect((await devB.sync.push()).ok, isTrue);
+
+    // Cloud blob MUST retain BOTH Gradescope (v2) and Hydro, and Device B adopts Gradescope locally!
+    final plain = (await SyncCrypto.decryptWithSalt(
+      devA.server.properties['techpie_sync']!,
+      'pw',
+    ))!;
+    final cloud = SyncEnvelope.decode(plain)!;
+    expect(
+      cloud.accounts.map((a) => a.platform).toSet(),
+      {ThirdPartyPlatform.gradescope, ThirdPartyPlatform.hydro},
+    );
+    expect(
+      devB.tpAuth.account(ThirdPartyPlatform.gradescope)?.token,
+      'gs-token-devA-v2',
+    );
+    expect(
+      devB.tpAuth.account(ThirdPartyPlatform.hydro)?.token,
+      'hydro-sid-devB',
+    );
+  });
+
+  test('probeRemoteBackup surfaces needsRestore on a fresh device and clearLocalStateOnLogout isolates users',
+      () async {
+    final devA = await _Fixture.withSession();
+    await devA.tpAuth.replaceAll([
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.gradescope,
+        account: 'alice@b',
+        token: 'gs-a',
+        boundAt: DateTime.utc(2026),
+      ),
+    ]);
+    expect((await devA.sync.setupWithMasterPassword('pw')).ok, isTrue);
+
+    // Fresh device logs in: sync is not enabled yet, probeRemoteBackup detects backup.
+    final fresh = await _Fixture.withSession(server: devA.server);
+    expect(fresh.sync.enabled, isFalse);
+    expect(fresh.sync.needsRestore, isFalse);
+    expect(await fresh.sync.probeRemoteBackup(), isTrue);
+    expect(fresh.sync.needsRestore, isTrue);
+    expect(fresh.sync.enabled, isFalse);
+
+    // Restoring clears needsRestore and enables sync.
+    expect((await fresh.sync.restoreWithMasterPassword('pw')).ok, isTrue);
+    expect(fresh.sync.needsRestore, isFalse);
+    expect(fresh.sync.enabled, isTrue);
+    expect(fresh.sync.hasLocalKey, isTrue);
+
+    // Logout clears local key & sync_enabled without deleting Casdoor's backup.
+    await fresh.sync.clearLocalStateOnLogout();
+    expect(fresh.sync.enabled, isFalse);
+    expect(fresh.sync.hasLocalKey, isFalse);
+    expect(fresh.sync.needsRestore, isFalse);
+    expect(await fresh.storage.loadSyncMasterKey(), isNull);
+    expect(devA.server.properties['techpie_sync'], isNotNull);
+  });
 }
 
 // ---------------------------------------------------------------------------

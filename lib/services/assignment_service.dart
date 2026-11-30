@@ -15,6 +15,8 @@ import '../models/third_party_account.dart';
 import 'api_base_url.dart';
 import 'auth_service.dart';
 import 'campus/eams_schedule_parser.dart';
+import 'ecourse_client.dart';
+import 'gradescope_scores.dart';
 import 'http_client.dart';
 import 'schedule_service.dart';
 import 'session/session_tree.dart';
@@ -50,7 +52,11 @@ class AssignmentService extends ChangeNotifier {
   AssignmentOverrides _overrides = AssignmentOverrides();
   int _reminderChangesRevision = 0;
   bool _loading = false;
+  Completer<void>? _refreshCompletion;
+  bool _refreshingAll = false;
+  int? _refreshEpoch;
   int _identityEpoch = 0;
+  int _gradescopeRefresh = 0;
   bool _hasCachedData = false;
   bool _cacheHydrated = false;
   bool _refetchPending = false;
@@ -76,6 +82,9 @@ class AssignmentService extends ChangeNotifier {
 
   bool get loading => _loading;
   int get identityEpoch => _identityEpoch;
+
+  bool get supportsEcourseSync =>
+      _sourcePlatform('ecourse') == ThirdPartyPlatform.ids.id;
   int get reminderChangesRevision => _reminderChangesRevision;
   bool get hasCachedData => _hasCachedData || _customDeadlines != null;
   String? get customDeadlineOwner => _primaryIdentity;
@@ -90,10 +99,31 @@ class AssignmentService extends ChangeNotifier {
 
   CustomDeadline? findCustomDeadline(String id) => _customDeadlines?[id];
 
+  Assignment? findImportedDeadline(Assignment assignment) =>
+      _assignments.where((item) => _sameImportedDeadline(item, assignment)).firstOrNull;
+
+  static bool _sameImportedDeadline(Assignment item, Assignment assignment) =>
+      item.kind == DeadlineKind.assignment &&
+      item.id == assignment.id &&
+      item.platform.toLowerCase() == assignment.platform.toLowerCase();
+
+  bool hasImportedDeadlineSourceEdit(Assignment assignment) {
+    final edit = _overrides.edits[_importedEditKey(assignment)];
+    return edit?.title != null ||
+        edit?.course != null ||
+        edit?.due != null ||
+        edit?.lateDue != null ||
+        (edit?.clearLateDue ?? false);
+  }
+
   void _rebuildAssignments() {
     _assignments = List.unmodifiable(
       <Assignment>[
-        ..._remoteAssignments,
+        for (final source in _remoteAssignments)
+          if (source.kind == DeadlineKind.assignment && _overrides.edits.isNotEmpty)
+            _overrides.applyEdit(source, _importedEditKey(source))
+          else
+            source,
         ...?_customDeadlines?.values,
       ]..sort((a, b) => a.due.compareTo(b.due)),
     );
@@ -112,6 +142,15 @@ class AssignmentService extends ChangeNotifier {
 
   String reminderKeyFor(Assignment assignment) =>
       _hash(scopedKeyFor(assignment));
+
+  String _importedEditKey(Assignment assignment) {
+    final platform = assignment.platform.toLowerCase();
+    return _hash(_scopedAssignmentKey('$platform:${assignment.id}', platform));
+  }
+
+  // A reminder can have pending detail and completion changes at the same time.
+  String _importedReminderEditKey(Assignment assignment) =>
+      'edit:${_importedEditKey(assignment)}';
 
   String? _reminderKeyForOverride(String key) {
     final separator = key.indexOf(':');
@@ -151,11 +190,16 @@ class AssignmentService extends ChangeNotifier {
   Future<({Map<String, DeadlineReminderChange> changes, Duration? nextRemoval})>
       readReminderSyncWork() => _writes.protect(() async => reminderSyncWork);
 
-  Map<String, CustomDeadline> get pendingReminderEdits => {
+  Map<String, Assignment> get pendingReminderEdits => {
         if (_customReminderChanges.containsValue(DeadlineReminderChange.edit))
           for (final deadline in _customDeadlines?.values ?? const <CustomDeadline>[])
             if (_customReminderChanges.containsKey(_reminderEditKey(deadline.id)))
               reminderKeyFor(deadline): deadline,
+        if (_overrides.reminderChanges.containsValue(DeadlineReminderChange.edit))
+          for (final assignment in _assignments)
+            if (assignment.kind == DeadlineKind.assignment &&
+                _overrides.reminderChanges.containsKey(_importedReminderEditKey(assignment)))
+              reminderKeyFor(assignment): assignment,
       };
 
   // Details and completion changes can both be pending for the same deadline.
@@ -186,10 +230,10 @@ class AssignmentService extends ChangeNotifier {
     };
   }
 
-  static String _sourcePlatform(String platform) =>
-      (platform == 'blackboard' || platform == 'exam')
-          ? ThirdPartyPlatform.ids.id
-          : platform;
+  static String _sourcePlatform(String platform) => switch (platform) {
+        'blackboard' || 'exam' || EcourseClient.platform => ThirdPartyPlatform.ids.id,
+        _ => platform,
+      };
 
   AssignmentService(
     this._storage,
@@ -468,14 +512,145 @@ class AssignmentService extends ChangeNotifier {
 
   // -- Override mutators --
 
-  Future<void> _mutateOverrides(bool Function(AssignmentOverrides) apply) {
+  Future<void> saveImportedDeadlineEdit(
+    Assignment assignment, {
+    required int epoch,
+    String? title,
+    String? course,
+    String? notes,
+    DateTime? due,
+    DateTime? lateDue,
+    bool clearLateDue = false,
+  }) =>
+      _changeImportedDeadlineEdit(assignment, epoch, (source, previous) {
+        if (title?.trim().isEmpty ?? false) throw ArgumentError('请输入标题');
+        if (lateDue != null && !source.supportsLateDue) {
+          throw ArgumentError('此作业不支持迟交时间');
+        }
+
+        String? editedText(String? input, String original, String? existing) {
+          if (input == null) return existing;
+          final text = input.trim();
+          return text == original.trim() ? null : text;
+        }
+
+        DateTime? editedTime(DateTime? input, DateTime? original, DateTime? existing) {
+          if (input == null) return existing;
+          return (original?.isAtSameMomentAs(input) ?? false) ? null : input.toLocal();
+        }
+
+        final nextDue = editedTime(due, source.due, previous?.due);
+        final effectiveDue = nextDue ?? source.due;
+        DateTime? nextLateDue;
+        bool nextClearLateDue;
+        if (clearLateDue) {
+          nextLateDue = null;
+          nextClearLateDue = source.lateDue != null;
+        } else if (lateDue != null) {
+          nextLateDue = editedTime(lateDue, source.lateDue, previous?.lateDue);
+          nextClearLateDue = false;
+        } else {
+          nextLateDue = previous?.lateDue;
+          nextClearLateDue = previous?.clearLateDue ?? false;
+          final candidateLate = nextClearLateDue ? null : (nextLateDue ?? source.lateDue);
+          if (source.supportsLateDue &&
+              due != null &&
+              candidateLate != null &&
+              candidateLate.isBefore(effectiveDue)) {
+            nextLateDue = null;
+            nextClearLateDue = source.lateDue != null;
+          }
+        }
+
+        final edit = (
+          title: editedText(title, source.title, previous?.title),
+          course: editedText(course, source.course, previous?.course),
+          notes: editedText(notes, source.notes, previous?.notes),
+          due: nextDue,
+          lateDue: nextLateDue,
+          clearLateDue: nextClearLateDue,
+        );
+        final effectiveLateDue =
+            edit.clearLateDue ? null : (edit.lateDue ?? source.lateDue);
+        if (source.supportsLateDue &&
+            (due != null || lateDue != null) &&
+            effectiveLateDue != null &&
+            effectiveLateDue.isBefore(effectiveDue)) {
+          throw ArgumentError('迟交截止时间不能早于普通截止时间');
+        }
+        return edit ==
+                (
+                  title: null,
+                  course: null,
+                  notes: null,
+                  due: null,
+                  lateDue: null,
+                  clearLateDue: false,
+                )
+            ? null
+            : edit;
+      });
+
+  Future<void> restoreImportedDeadline(Assignment assignment, {required int epoch}) =>
+      _changeImportedDeadlineEdit(assignment, epoch, (_, previous) {
+        final notes = previous?.notes;
+        if (notes == null) return null;
+        return (
+          title: null,
+          course: null,
+          notes: notes,
+          due: null,
+          lateDue: null,
+          clearLateDue: false,
+        );
+      });
+
+  Future<void> _changeImportedDeadlineEdit(
+    Assignment assignment,
+    int epoch,
+    AssignmentEdit? Function(Assignment, AssignmentEdit?) change,
+  ) =>
+      _mutateOverrides(
+        (overrides) {
+          final key = _importedEditKey(assignment);
+          final source = _remoteAssignments
+              .where((item) => _sameImportedDeadline(item, assignment))
+              .firstOrNull;
+          if (source == null) throw StateError('Imported deadline no longer exists');
+          final previous = overrides.edits[key];
+          final next = change(source, previous);
+          if (next == previous) return false;
+          if (next == null) {
+            overrides.edits.remove(key);
+          } else {
+            overrides.edits[key] = next;
+          }
+          if (_syncReminders) {
+            overrides.reminderChanges[_importedReminderEditKey(source)] =
+                DeadlineReminderChange.edit;
+          }
+          return true;
+        },
+        expectedEpoch: epoch,
+      );
+
+  Future<void> _mutateOverrides(
+    bool Function(AssignmentOverrides) apply, {
+    int? expectedEpoch,
+  }) {
     final epoch = _identityEpoch;
     return _writes.protect(() async {
-      if (_disposed || epoch != _identityEpoch) return;
+      if (_disposed ||
+          epoch != _identityEpoch ||
+          (expectedEpoch != null && expectedEpoch != _identityEpoch)) {
+        if (expectedEpoch != null) throw StateError('Deadline workspace changed');
+        return;
+      }
       final updated = _overrides.copy();
       if (!apply(updated)) return;
       await _storage.saveAssignmentOverrides(updated);
       if (_disposed) return;
+      final editsChanged = !mapEquals(_overrides.edits, updated.edits);
       if (!mapEquals(_overrides.reminderChanges, updated.reminderChanges) ||
           !mapEquals(_overrides.reminderRemovals, updated.reminderRemovals)) {
         _reminderChangesRevision++;
@@ -489,7 +664,9 @@ class AssignmentService extends ChangeNotifier {
               reminderCompletions: updated.reminderCompletions,
               reminderChanges: updated.reminderChanges,
               reminderRemovals: updated.reminderRemovals,
+              edits: updated.edits,
             );
+      if (editsChanged) _rebuildAssignments();
       notifyListeners();
     });
   }
@@ -569,20 +746,34 @@ class AssignmentService extends ChangeNotifier {
   }
 
   Future<void> acknowledgeReminderEdits(
-    Iterable<CustomDeadline> saved, {
+    Iterable<Assignment> saved, {
     required int epoch,
-  }) =>
-      _mutateCustomDeadlines(_primaryIdentity, (deadlines, pending) {
-        if (epoch != _identityEpoch) return false;
-        var changed = false;
-        for (final deadline in saved) {
-          if (identical(deadlines[deadline.id], deadline) &&
-              pending.remove(_reminderEditKey(deadline.id)) != null) {
-            changed = true;
-          }
+  }) async {
+    await _mutateOverrides((overrides) {
+      if (epoch != _identityEpoch) return false;
+      var changed = false;
+      for (final assignment in saved) {
+        if (assignment.kind == DeadlineKind.assignment &&
+            identical(findImportedDeadline(assignment), assignment) &&
+            overrides.reminderChanges.remove(_importedReminderEditKey(assignment)) != null) {
+          changed = true;
         }
-        return changed;
-      });
+      }
+      return changed;
+    });
+    if (_disposed || epoch != _identityEpoch) return;
+    await _mutateCustomDeadlines(_primaryIdentity, (deadlines, pending) {
+      if (epoch != _identityEpoch) return false;
+      var changed = false;
+      for (final deadline in saved.whereType<CustomDeadline>()) {
+        if (identical(deadlines[deadline.id], deadline) &&
+            pending.remove(_reminderEditKey(deadline.id)) != null) {
+          changed = true;
+        }
+      }
+      return changed;
+    });
+  }
 
   /// A null completion timestamp represents a linked reminder that is open.
   Future<void> applyReminderCompletions(
@@ -725,8 +916,18 @@ class AssignmentService extends ChangeNotifier {
 
   Future<void> clearAllOverrides() => _writes.protect(() async {
         if (_disposed) return;
+        final reminderChanges = {..._overrides.reminderChanges};
+        if (_syncReminders && _overrides.edits.isNotEmpty) {
+          for (final source in _remoteAssignments) {
+            if (source.kind == DeadlineKind.assignment &&
+                _overrides.edits.containsKey(_importedEditKey(source))) {
+              reminderChanges[_importedReminderEditKey(source)] =
+                  DeadlineReminderChange.edit;
+            }
+          }
+        }
         final reset = AssignmentOverrides(
-          reminderChanges: {..._overrides.reminderChanges},
+          reminderChanges: reminderChanges,
           reminderRemovals: {..._overrides.reminderRemovals},
         );
         if (reset.reminderChanges.isEmpty && reset.reminderRemovals.isEmpty) {
@@ -735,7 +936,12 @@ class AssignmentService extends ChangeNotifier {
           await _storage.saveAssignmentOverrides(reset);
         }
         if (_disposed) return;
+        final hadEdits = _overrides.edits.isNotEmpty;
+        if (!mapEquals(_overrides.reminderChanges, reset.reminderChanges)) {
+          _reminderChangesRevision++;
+        }
         _overrides = reset;
+        if (hadEdits) _rebuildAssignments();
         notifyListeners();
       });
 
@@ -744,8 +950,19 @@ class AssignmentService extends ChangeNotifier {
       };
 
   Future<void> fetchAssignments() async {
-    if (_loading || _signedOut || _disposed) return;
+    if (_signedOut || _disposed) return;
     final epoch = _identityEpoch;
+    if (_loading) {
+      final coversCurrentAccount = _refreshingAll && _refreshEpoch == epoch;
+      await _refreshCompletion?.future;
+      if (!coversCurrentAccount && _hasRefreshIdentity(epoch)) {
+        await fetchAssignments();
+      }
+      return;
+    }
+    final completion = _refreshCompletion = Completer<void>();
+    _refreshEpoch = epoch;
+    _refreshingAll = true;
     _loading = true;
     _error = null;
     _platformErrors.clear();
@@ -763,6 +980,11 @@ class AssignmentService extends ChangeNotifier {
         }),
       );
       futures.add(
+        _fetchEcourse(epoch).then((items) {
+          if (items != null) successfulResults[EcourseClient.platform] = items;
+        }),
+      );
+      futures.add(
         _fetchExamTable().then((result) {
           exams = result;
         }),
@@ -773,7 +995,7 @@ class AssignmentService extends ChangeNotifier {
       switch (acc.platform) {
         case ThirdPartyPlatform.gradescope:
           futures.add(
-            _fetchGradescope(acc).then((items) {
+            _fetchGradescope(completion.future).then((items) {
               if (items != null) successfulResults[acc.platform.id] = items;
             }),
           );
@@ -807,9 +1029,13 @@ class AssignmentService extends ChangeNotifier {
         merged.map((a) => a.toJson()).toList(),
       );
     } catch (e) {
-      _error = '同步失败，请检查网络或稍后重试';
+      if (epoch == _identityEpoch) _error = '同步失败，请检查网络或稍后重试';
     } finally {
       _loading = false;
+      _refreshingAll = false;
+      _refreshCompletion = null;
+      _refreshEpoch = null;
+      completion.complete();
       if (!_disposed) notifyListeners();
       if (_refetchPending && !_disposed) {
         _refetchPending = false;
@@ -844,6 +1070,8 @@ class AssignmentService extends ChangeNotifier {
   Future<void> fetchPlatform(String platformId) async {
     if (_loading || _signedOut || _disposed) return;
     final epoch = _identityEpoch;
+    final completion = _refreshCompletion = Completer<void>();
+    _refreshEpoch = epoch;
     _loading = true;
     _error = null;
     _platformErrors.remove(platformId);
@@ -857,6 +1085,10 @@ class AssignmentService extends ChangeNotifier {
       future = _fetchBlackboard().then((items) {
         if (items != null) successfulResults['blackboard'] = items;
       });
+    } else if (platformId == EcourseClient.platform && _tpAuth.hasIdsBinding) {
+      future = _fetchEcourse(epoch).then((items) {
+        if (items != null) successfulResults[platformId] = items;
+      });
     } else if (platformId == 'exam' && _tpAuth.hasIdsBinding) {
       future = _fetchExamTable().then((result) {
         exams = result;
@@ -865,7 +1097,7 @@ class AssignmentService extends ChangeNotifier {
       for (final acc in _tpAuth.accounts) {
         if (acc.platform.id == platformId) {
           if (acc.platform == ThirdPartyPlatform.gradescope) {
-            future = _fetchGradescope(acc).then((items) {
+            future = _fetchGradescope(completion.future).then((items) {
               if (items != null) successfulResults[platformId] = items;
             });
           } else if (acc.platform == ThirdPartyPlatform.hydro) {
@@ -899,6 +1131,9 @@ class AssignmentService extends ChangeNotifier {
       if (epoch == _identityEpoch) _error = e.toString();
     } finally {
       _loading = false;
+      _refreshCompletion = null;
+      _refreshEpoch = null;
+      completion.complete();
       if (!_disposed) notifyListeners();
       if (_refetchPending && !_disposed) {
         _refetchPending = false;
@@ -907,28 +1142,83 @@ class AssignmentService extends ChangeNotifier {
     }
   }
 
+  Future<List<Assignment>?> _fetchEcourse(int epoch) async {
+    final tree = _tpAuth.sessionTree;
+    final client = EcourseClient(_http);
+    try {
+      final items = await tree.withCookie<List<Assignment>?>(
+        tree.ecourse,
+        (provider) async {
+          if (!_hasRefreshIdentity(epoch)) {
+            return const CookieAction(null, expired: false);
+          }
+          try {
+            final assignments = await client.fetchAssignments(
+              provider.cookies,
+              now: _now(),
+            );
+            return CookieAction(assignments, expired: false);
+          } on EcourseSessionExpired {
+            return const CookieAction(null, expired: true);
+          }
+        },
+      );
+      if (!_hasRefreshIdentity(epoch)) return null;
+      if (items != null) return items;
+    } catch (_) {
+      // A failed refresh leaves the cached E 云课堂 deadlines visible.
+    }
+    if (_hasRefreshIdentity(epoch)) {
+      _platformErrors[EcourseClient.platform] = '同步失败，请检查网络或稍后重试';
+    }
+    return null;
+  }
+
   Future<List<Assignment>?> _fetchBlackboard() async {
     if (!_tpAuth.hasIdsBinding || blackboardDeadlines == null) return null;
+    final epoch = _identityEpoch;
     try {
       final items = await blackboardDeadlines!();
+      if (!_hasRefreshIdentity(epoch)) return null;
       // The previous endpoint capitalized its platform label. Existing
       // overrides, widget entries and Apple reminder hashes include that case.
-      final legacyIds = {
+      final previousById = {
         for (final item in _remoteAssignments)
-          if (item.platform == 'Blackboard') item.id,
+          if (item.platform.toLowerCase() == 'blackboard') item.id: item,
       };
-      return [
-        for (final item in items)
-          if (legacyIds.contains(item.id))
-            Assignment.fromJson({...item.toJson(), 'platform': 'Blackboard'})
-          else
-            item,
-      ];
+      return items.map((item) {
+        final previous = previousById[item.id];
+        final platform = previous?.platform == 'Blackboard' ? 'Blackboard' : item.platform;
+        // Dates and links can be refreshed even if My Grades is unavailable.
+        final status = item.status ?? (previous?.submitted == true ? previous!.status : null);
+        final score = status == 'Graded' && (item.status == null || item.scoreLookupFailed)
+            ? item.score ?? previous?.score
+            : item.score;
+        if (platform == item.platform && status == item.status && score == item.score) return item;
+        return Assignment(
+          id: item.id,
+          platform: platform,
+          kind: item.kind,
+          title: item.title,
+          course: item.course,
+          notes: item.notes,
+          due: item.due,
+          lateDue: item.lateDue,
+          status: status,
+          score: score,
+          url: item.url,
+          blackboardContent: item.blackboardContent,
+        );
+      }).toList();
     } catch (e) {
-      _platformErrors['blackboard'] = '同步失败，请检查网络或稍后重试';
+      if (_hasRefreshIdentity(epoch)) {
+        _platformErrors['blackboard'] = '同步失败，请检查网络或稍后重试';
+      }
       return null;
     }
   }
+
+  bool _hasRefreshIdentity(int epoch) => !_disposed && epoch == _identityEpoch;
 
   _ExamSelection get _examSelection {
     final semesterId = _selectedSemesterId();
@@ -945,12 +1235,19 @@ class AssignmentService extends ChangeNotifier {
   String? get _idsSession => _tpAuth.idsNode.cookieProvider?.cookies;
 
   Future<_ExamResult?> _fetchExamTable() async {
-    if (_examSelection.unsupported || !await _schedule.canFetchUndergraduateExams()) return null;
+    final epoch = _identityEpoch;
+    if (_examSelection.unsupported ||
+        !await _schedule.canFetchUndergraduateExams() ||
+        !_hasRefreshIdentity(epoch)) {
+      return null;
+    }
     final selection = _examSelection;
     final semester = selection.semesterId;
     if (selection.unsupported || semester == null || semester.isEmpty) return null;
     var idsSession = _idsSession;
-    bool requestIsCurrent() => selection == _examSelection && idsSession == _idsSession;
+    bool requestIsCurrent() => _hasRefreshIdentity(epoch) &&
+        selection == _examSelection &&
+        idsSession == _idsSession;
     try {
       // Cookie acquisition can renew the IDS parent. Reclassify before sending
       // any selected semester to the undergraduate system.
@@ -960,6 +1257,7 @@ class AssignmentService extends ChangeNotifier {
       );
       if (ready != true ||
           !await _schedule.canFetchUndergraduateExams() ||
+          !_hasRefreshIdentity(epoch) ||
           selection != _examSelection) {
         return null;
       }
@@ -1006,13 +1304,16 @@ class AssignmentService extends ChangeNotifier {
     }
   }
 
-  Future<List<Assignment>?> _fetchGradescope(ThirdPartyAccount acc) async {
+  Future<List<Assignment>?> _fetchGradescope(Future<void> mainRefreshDone) async {
+    final epoch = _identityEpoch;
+    final refresh = ++_gradescopeRefresh;
     final node = _tpAuth.gradescopeNode;
     if (!node.isAvailable) return null;
     try {
-      final resp = await _tpAuth.sessionTree.withCookie<http.Response>(
+      final result = await _tpAuth.sessionTree.withCookie<({http.Response response, String token})?>(
         node,
         (cp) async {
+          if (!_hasRefreshIdentity(epoch)) return const CookieAction(null, expired: false);
           // cp.cookies is the gradescope bearer token.
           final r = await _http.post(
             Uri.parse('$_baseUrl/deadlines/gradescope'),
@@ -1020,23 +1321,94 @@ class AssignmentService extends ChangeNotifier {
             body: jsonEncode({'token': cp.cookies}),
             tag: 'deadlines:gradescope',
           );
-          return CookieAction(r, expired: r.statusCode == 401);
+          return CookieAction(
+            (response: r, token: cp.cookies),
+            expired: _hasRefreshIdentity(epoch) && r.statusCode == 401,
+          );
         },
       );
-      if (resp == null) return null;
+      if (result == null || !_hasRefreshIdentity(epoch)) return null;
+      final resp = result.response;
       if (resp.statusCode == 401) {
-        await _tpAuth.unbind(ThirdPartyPlatform.gradescope);
-        _platformErrors['gradescope'] = 'token 已失效,请重新绑定';
+        _platformErrors['gradescope'] = 'token 已失效，请重新绑定';
         return null;
       }
-      return _parseDeadlinesResponse(resp, 'gradescope');
+      final items = _parseDeadlinesResponse(resp, 'gradescope');
+      if (items == null || kIsWeb) return items;
+      final candidates = {
+        for (final item in items)
+          if (item.submitted && item.score == null && canFetchGradescopeScore(item))
+            item.id: item,
+      };
+      if (candidates.isEmpty) return items;
+
+      unawaited(
+        _refreshGradescopeScores(
+          candidates: candidates,
+          token: result.token,
+          mainRefreshDone: mainRefreshDone,
+          epoch: epoch,
+          refresh: refresh,
+        ),
+      );
+      final previousScores = {
+        for (final item in _remoteAssignments)
+          if (item.platform.toLowerCase() == 'gradescope' && item.graded)
+            if (item.score case final score?) item.id: score,
+      };
+      return [
+        for (final item in items)
+          if (previousScores[item.id] case final score? when candidates.containsKey(item.id))
+            item.withGrade(score)
+          else
+            item,
+      ];
     } catch (e) {
+      if (!_hasRefreshIdentity(epoch)) return null;
       _platformErrors['gradescope'] = '同步失败，请检查网络或稍后重试';
       return null;
     }
   }
 
+  Future<void> _refreshGradescopeScores({
+    required Map<String, Assignment> candidates,
+    required String token,
+    required Future<void> mainRefreshDone,
+    required int epoch,
+    required int refresh,
+  }) async {
+    bool isCurrent() => _hasRefreshIdentity(epoch) && refresh == _gradescopeRefresh;
+
+    // The optional grade lookup can update the list after deadlines are visible.
+    await mainRefreshDone;
+    if (!isCurrent()) return;
+    final scores = await fetchGradescopeScores(_http, token, candidates.values);
+    if (!isCurrent() || scores.isEmpty) return;
+
+    final updated = _remoteAssignments.map((item) {
+      if (item.platform.toLowerCase() != 'gradescope' || !scores.containsKey(item.id)) return item;
+      final source = candidates[item.id]!;
+      final score = scores[item.id];
+      final status = score == null ? source.status : 'Graded';
+      if (item.status == status && item.score == score) return item;
+      return score == null ? source : source.withGrade(score);
+    }).toList();
+    if (listEquals(updated, _remoteAssignments)) return;
+
+    _remoteAssignments = updated;
+    _rebuildAssignments();
+    try {
+      await _storage.saveCachedAssignments(
+        updated.map((a) => a.toJson()).toList(),
+      );
+    } on Exception {
+      // Keep fresh grades visible if the local cache could not be updated.
+    }
+    if (isCurrent()) notifyListeners();
+  }
+
   Future<List<Assignment>?> _fetchHydro(ThirdPartyAccount acc) async {
+    final epoch = _identityEpoch;
     final origin = acc.hydroOrigin ?? 'https://acm.shanghaitech.edu.cn';
     final domains = acc.hydroDomains ?? const <String>[];
     if (domains.isEmpty) {
@@ -1047,14 +1419,15 @@ class AssignmentService extends ChangeNotifier {
     final node = _tpAuth.hydroNode;
     if (!node.isAvailable) return null;
 
-    final all = <Assignment>[];
+    final byDomain = <(String, List<Assignment>)>[];
     var hadError = false;
     for (final domain in domains) {
       final url = '${origin.replaceAll(RegExp(r'/+$'), '')}/d/$domain';
       try {
-        final resp = await _tpAuth.sessionTree.withCookie<http.Response>(
+        final resp = await _tpAuth.sessionTree.withCookie<http.Response?>(
           node,
           (cp) async {
+            if (!_hasRefreshIdentity(epoch)) return const CookieAction(null, expired: false);
             // cp.cookies is the hydro sid cookie.
             final r = await _http.post(
               Uri.parse('$_baseUrl/deadlines/hydro'),
@@ -1065,27 +1438,70 @@ class AssignmentService extends ChangeNotifier {
               }),
               tag: 'deadlines:hydro',
             );
-            return CookieAction(r, expired: r.statusCode == 401);
+            return CookieAction(r, expired: _hasRefreshIdentity(epoch) && r.statusCode == 401);
           },
         );
-        if (resp == null) return null;
+        if (resp == null || !_hasRefreshIdentity(epoch)) return null;
         if (resp.statusCode == 401) {
-          await _tpAuth.unbind(ThirdPartyPlatform.hydro);
-          _platformErrors['hydro'] = 'token 已失效,请重新绑定';
-          return null;
+          _platformErrors['hydro'] = 'token 已失效，请重新绑定';
+          hadError = true;
+          break;
         }
         final items = _parseDeadlinesResponse(resp, 'hydro');
         if (items != null) {
-          all.addAll(items);
+          byDomain.add((domain, items));
         } else {
           hadError = true;
         }
       } catch (e) {
+        if (!_hasRefreshIdentity(epoch)) return null;
         _platformErrors['hydro'] = '同步失败，请检查网络或稍后重试';
         hadError = true;
       }
     }
-    if (hadError) return null;
+
+    final rawIdDomains = <String, Set<String>>{};
+    for (final (domain, items) in byDomain) {
+      for (final item in items) {
+        rawIdDomains.putIfAbsent(item.id, () => <String>{}).add(domain);
+      }
+    }
+    final existingHydroIds = {
+      for (final a in _remoteAssignments)
+        if (a.platform.toLowerCase() == 'hydro') a.id,
+    };
+
+    final all = <Assignment>[];
+    for (final (domain, items) in byDomain) {
+      for (final item in items) {
+        final prefixedId = '$domain:${item.id}';
+        final needsPrefix = !item.id.startsWith('$domain:') &&
+            ((rawIdDomains[item.id]?.length ?? 0) > 1 ||
+                existingHydroIds.contains(prefixedId));
+        if (!needsPrefix) {
+          all.add(item);
+        } else {
+          all.add(
+            Assignment(
+              id: prefixedId,
+              platform: item.platform,
+              kind: item.kind,
+              title: item.title,
+              course: item.course,
+              notes: item.notes,
+              due: item.due,
+              lateDue: item.lateDue,
+              status: item.status,
+              score: item.score,
+              url: item.url,
+              blackboardContent: item.blackboardContent,
+            ),
+          );
+        }
+      }
+    }
+
+    if (hadError && all.isEmpty) return null;
     return all;
   }
 

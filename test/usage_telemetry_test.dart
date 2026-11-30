@@ -44,7 +44,6 @@ void main() {
   test('first-run consent, login and method-specific anonymous events', () async {
     final metrics = create();
     addTearDown(metrics.dispose);
-    final launch = now;
     now = now.add(const Duration(minutes: 1));
     metrics.firstLogin();
     metrics.featureOpened('grades');
@@ -77,8 +76,8 @@ void main() {
     final events = (batch['events'] as List).cast<Map<String, dynamic>>();
     expect(events.map((e) => e['kind']), [
       'first_launch',
-      'first_login',
       'app_open',
+      'first_login',
       'feature_open',
       'feedback_open',
       'feedback_attempt',
@@ -90,7 +89,7 @@ void main() {
       'recording_error',
       'recording_exit',
     ]);
-    expect(events.first['at'], launch.millisecondsSinceEpoch);
+    expect(events.first['at'], now.millisecondsSinceEpoch);
     expect(events[1]['at'], now.millisecondsSinceEpoch);
     expect(events[3]['feature'], 'grades');
     expect(events.map((e) => e['id']).toSet(), hasLength(events.length));
@@ -99,6 +98,64 @@ void main() {
     expect(events[4]['visit'], isNot(events[9]['visit']));
     expect(events.last['elapsed'], isNonNegative);
     expect(jsonEncode(batch), isNot(contains('arbitrary private text')));
+  });
+
+  test('changing the recipient discards the old grant and queue but honors an old refusal',
+      () async {
+    const key = 'experience_plan_notice_v1';
+    await prefs.setString(
+        key,
+        jsonEncode({
+          'installation': 'a' * 32,
+          'logged': true,
+          'events': [
+            {'kind': 'app_open'},
+          ],
+        }),);
+    final granted = create(existing: true);
+    expect(granted.hasDecision, isFalse);
+    await granted.flush();
+    expect(prefs.containsKey(key), isFalse);
+    granted.dispose();
+    await prefs.setBool(key, false);
+    final declined = create(existing: true);
+    expect(declined.hasDecision, isTrue);
+    expect(declined.enabled, isFalse);
+    declined.dispose();
+    final reopened = create(existing: true);
+    addTearDown(reopened.dispose);
+    expect(reopened.hasDecision, isTrue);
+    await reopened.flush();
+    expect(batches, isEmpty);
+  });
+
+  test('old opt-in is discarded; a new refusal persists without sending', () async {
+    await prefs.setString(
+      'usage_metrics_v1',
+      jsonEncode({
+        'installation': 'a' * 32,
+        'logged': true,
+        'events': [
+          {'kind': 'feature_open'},
+        ],
+      }),
+    );
+    final upgraded = create(existing: true);
+    expect(upgraded.hasDecision, isFalse);
+    expect(upgraded.enabled, isFalse);
+    expect(prefs.containsKey('usage_metrics_v1'), isFalse);
+    await upgraded.flush();
+    await upgraded.setEnabled(false);
+    expect(upgraded.hasDecision, isTrue);
+    upgraded.dispose();
+    final reopened = create(existing: true);
+    addTearDown(reopened.dispose);
+    expect(reopened.hasDecision, isTrue);
+    expect(reopened.enabled, isFalse);
+    await reopened.flush();
+    expect(batches, isEmpty);
+    await reopened.setEnabled(true);
+    expect(reopened.enabled, isTrue);
   });
 
   test('existing installs and late consent do not enter new-install cohorts', () async {

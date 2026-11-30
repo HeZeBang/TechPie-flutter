@@ -4,11 +4,14 @@ import 'package:techpie/models/screen_form_factor.dart';
 import 'package:techpie/services/screen_form_factor_service.dart';
 
 ScreenFormFactorInfo _info({
+  bool miui = true,
   bool flip = false,
   bool rear = false,
   int displayId = 0,
+  String manufacturer = 'Xiaomi',
 }) {
   return ScreenFormFactorInfo(
+    isMiuiOrHyperOs: miui,
     isFlipDevice: flip,
     isRearDevice: rear,
     displayId: displayId,
@@ -19,7 +22,7 @@ ScreenFormFactorInfo _info({
     isDefaultDisplay: displayId == 0,
     isInMultiWindowMode: false,
     model: 'test',
-    manufacturer: 'Xiaomi',
+    manufacturer: manufacturer,
     sdkInt: 36,
   );
 }
@@ -28,6 +31,7 @@ void main() {
   group('ScreenFormFactorInfo.fromMap', () {
     test('parses native values and keeps bad density usable', () {
       final info = ScreenFormFactorInfo.fromMap(const {
+        'isMiuiOrHyperOs': true,
         'isFlipDevice': true,
         'isRearDevice': false,
         'displayId': 0,
@@ -42,6 +46,7 @@ void main() {
         'sdkInt': 36,
       });
       expect(info.isFlipDevice, isTrue);
+      expect(info.isMiuiOrHyperOs, isTrue);
       expect(info.windowWidthDp, closeTo(506.18, 0.01));
       expect(info.density, 2.75);
     });
@@ -84,6 +89,28 @@ void main() {
           enabled: true,
         ),
         GlanceSurface.rear,
+      );
+    });
+
+    test('non-MIUI external display remains the full app', () {
+      expect(
+        classifyGlanceSurface(
+          logicalSize: const Size(340, 210),
+          info: _info(miui: false, displayId: 1),
+          enabled: true,
+        ),
+        GlanceSurface.none,
+      );
+    });
+
+    test('non-Xiaomi external display remains the full app', () {
+      expect(
+        classifyGlanceSurface(
+          logicalSize: const Size(340, 210),
+          info: _info(displayId: 1, manufacturer: 'Google'),
+          enabled: true,
+        ),
+        GlanceSurface.none,
       );
     });
 
@@ -151,6 +178,43 @@ void main() {
   });
 
   group('ScreenFormFactorService', () {
+    test('is unsupported until a supported device is confirmed', () async {
+      final service = ScreenFormFactorService(
+        loader: () async => _info(),
+        androidOverride: true,
+      );
+
+      expect(service.supported, isFalse);
+      await service.refresh();
+      expect(service.supported, isFalse);
+
+      service.dispose();
+    });
+
+    test('supports only confirmed flip or rear devices', () async {
+      for (final info in [_info(flip: true), _info(rear: true)]) {
+        final service = ScreenFormFactorService(
+          loader: () async => info,
+          androidOverride: true,
+        );
+
+        await service.refresh();
+        expect(service.supported, isTrue);
+        service.dispose();
+      }
+    });
+
+    test('does not support matching flags from non-Xiaomi Android devices', () async {
+      final service = ScreenFormFactorService(
+        loader: () async => _info(flip: true, manufacturer: 'Google'),
+        androidOverride: true,
+      );
+
+      await service.refresh();
+      expect(service.supported, isFalse);
+      service.dispose();
+    });
+
     test('loads and notifies only when the answer changes', () async {
       var loads = 0;
       final first = _info(flip: true);

@@ -40,19 +40,28 @@ class DeadlineWidgetService with WidgetsBindingObserver {
   bool _pendingRoute = false;
   bool _dispatching = false;
   bool _disposed = false;
+  bool _routesInitialized = false;
   bool _initialized = false;
   String? _lastPublished;
   Future<void> _writes = Future.value();
 
-  void initialize() {
-    if (_initialized) return;
-    _initialized = true;
-    _assignments.addListener(_changed);
-    WidgetsBinding.instance.addObserver(this);
+  /// Register the native route channel and consume any cold-launch widget tap
+  /// before the first frame, performing zero secure-storage reads.
+  void initializeRoutes() {
+    if (_routesInitialized || _disposed) return;
+    _routesInitialized = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openDeadlines') await _open();
     });
     unawaited(_consumeRoute());
+  }
+
+  void initialize() {
+    if (_initialized || _disposed) return;
+    _initialized = true;
+    initializeRoutes();
+    _assignments.addListener(_changed);
+    WidgetsBinding.instance.addObserver(this);
     _changed();
   }
 
@@ -209,9 +218,11 @@ class DeadlineWidgetService with WidgetsBindingObserver {
   void dispose() {
     _disposed = true;
     _handler = null;
+    if (_routesInitialized) {
+      _channel.setMethodCallHandler(null);
+    }
     if (!_initialized) return;
     _assignments.removeListener(_changed);
     WidgetsBinding.instance.removeObserver(this);
-    _channel.setMethodCallHandler(null);
   }
 }

@@ -175,14 +175,7 @@ StudyPlanSnapshot parseStudyPlan(PlanPages pages) {
         final req = hasCredits ? double.tryParse(v[1]) : null;
         final done = hasCredits ? double.tryParse(v[2]) : null;
         final actual = hasCredits ? double.tryParse(v[3]) : null;
-        final state = v.skip(4).join(' ');
-        final met = RegExp('未完成|缺|未通过|否').hasMatch(state)
-            ? false
-            : RegExp('完成|达标|通过|是').hasMatch(state)
-            ? true
-            : req == null || done == null
-            ? null
-            : done >= req;
+        final met = _parseModuleMet(v.skip(4), req: req, done: done);
         final group = PlanCategoryProgress(
           name,
           stack.length,
@@ -212,11 +205,47 @@ int _indent(Element row, Element cell) {
   return cell.text.length - cell.text.trimLeft().length;
 }
 
-PlanCourseStatus _status(String value, String remark) {
-  final s = '$value $remark';
-  if (RegExp('在读|在修|修读中|正在修读').hasMatch(s)) return PlanCourseStatus.studying;
-  if (RegExp('未通过|不及格').hasMatch(s)) return PlanCourseStatus.failed;
-  if (RegExp('未修|未完成|否').hasMatch(s)) return PlanCourseStatus.pending;
-  if (RegExp('已通过|通过|已完成|是').hasMatch(s)) return PlanCourseStatus.passed;
+bool? _parseModuleMet(
+  Iterable<String> cells, {
+  required double? req,
+  required double? done,
+}) {
+  for (final raw in cells) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) continue;
+    if (trimmed == '否' || RegExp('未完成|缺|未通过').hasMatch(trimmed)) {
+      return false;
+    }
+    if (trimmed == '是' || RegExp('已完成|完成|达标|已通过|通过').hasMatch(trimmed)) {
+      return true;
+    }
+  }
+  if (req == null || done == null) return null;
+  return done >= req;
+}
+
+PlanCourseStatus _statusFromToken(String text, {required bool allowBareYesNo}) {
+  if (text.isEmpty) return PlanCourseStatus.unknown;
+  if (RegExp('在读|在修|修读中|正在修读').hasMatch(text)) {
+    return PlanCourseStatus.studying;
+  }
+  if (RegExp('未通过|不及格').hasMatch(text)) {
+    return PlanCourseStatus.failed;
+  }
+  if ((allowBareYesNo && text == '否') || RegExp('未修|未完成').hasMatch(text)) {
+    return PlanCourseStatus.pending;
+  }
+  if ((allowBareYesNo && text == '是') ||
+      RegExp('已通过|通过|已完成').hasMatch(text)) {
+    return PlanCourseStatus.passed;
+  }
   return PlanCourseStatus.unknown;
+}
+
+PlanCourseStatus _status(String value, String remark) {
+  final remarkStatus = _statusFromToken(remark.trim(), allowBareYesNo: false);
+  if (remarkStatus == PlanCourseStatus.studying) return remarkStatus;
+  final primary = _statusFromToken(value.trim(), allowBareYesNo: true);
+  if (primary != PlanCourseStatus.unknown) return primary;
+  return remarkStatus;
 }

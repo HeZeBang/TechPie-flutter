@@ -37,29 +37,7 @@ enum DesignSystemRule {
 /// Strictly shrinking allowlist of existing pages with remaining legacy
 /// Material usage. Any migrated page MUST be removed immediately.
 const Map<String, Set<DesignSystemRule>> legacyMaterialTransitionPages =
-    <String, Set<DesignSystemRule>>{
-  'lib/pages/assignments_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-  'lib/pages/custom_course_editor_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-  'lib/pages/feedback_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-  'lib/pages/hidden_assignments_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-  'lib/pages/schedule_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-  'lib/pages/sync_settings_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-  'lib/pages/third_party_accounts_page.dart': <DesignSystemRule>{
-    DesignSystemRule.materialIcons,
-  },
-};
+    <String, Set<DesignSystemRule>>{};
 
 final _rawHexColorPattern = RegExp(r'\bColor\s*\(\s*0x[0-9A-Fa-f]+');
 final _legacyMaterialCardPattern = RegExp(r'\bCard\.(outlined|filled)\b');

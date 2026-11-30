@@ -64,6 +64,74 @@ final class SecureOfflineCredentialRepository
     return bundle?.privateKeyHex;
   }
 
+  /// Reads both the authorization and its private key in one storage round trip.
+  Future<({OfflineAuthorization authorization, String privateKeyHex})?>
+      readBundleWithKey(
+    String cardId, {
+    required String deviceCode,
+  }) async {
+    final bundle = await _readBundle(cardId, expectedDeviceCode: deviceCode);
+    if (bundle == null) return null;
+    return (
+      authorization: bundle.authorization,
+      privateKeyHex: bundle.privateKeyHex,
+    );
+  }
+
+  /// Atomically validates, reserves one use, and returns the signing key in a
+  /// single keystore pass instead of duplicate pre/post reads.
+  Future<({OfflineAuthorization authorization, String privateKeyHex})>
+      reserveSigningUse(
+    String cardId, {
+    required String deviceCode,
+    required bool Function(DateTime? expiration) isExpired,
+  }) =>
+          _mutationMutex.protect(() async {
+            final bundle = await _readBundle(
+              cardId,
+              expectedDeviceCode: deviceCode,
+            );
+            if (bundle == null) {
+              throw const AppFailure(
+                FailureKind.credentialMissing,
+                '此设备缺少离线付款私钥。',
+                code: 'OFFLINE_PRIVATE_KEY_MISSING',
+              );
+            }
+            if (isExpired(bundle.authorization.expiresOn)) {
+              throw const AppFailure(
+                FailureKind.offlineAuthorizationExpired,
+                '离线付款授权已过期，请联网续期。',
+                code: 'OFFLINE_AUTHORIZATION_EXPIRED',
+              );
+            }
+            final totalUses = bundle.authorization.totalUses;
+            if (totalUses != null && bundle.authorization.used >= totalUses) {
+              throw const AppFailure(
+                FailureKind.offlineQuotaExhausted,
+                '已达到离线付款码最大使用次数，之后的交易可能失效。请联网续期离线码。',
+                code: 'OFFLINE_QUOTA_EXHAUSTED',
+              );
+            }
+            if (totalUses == null) {
+              return (
+                authorization: bundle.authorization,
+                privateKeyHex: bundle.privateKeyHex,
+              );
+            }
+            final reserved = bundle.authorization.copyWith(
+              used: bundle.authorization.used + 1,
+            );
+            await _store.write(
+              _bundleKey(cardId),
+              _encodeBundle(reserved, bundle.privateKeyHex),
+            );
+            return (
+              authorization: reserved,
+              privateKeyHex: bundle.privateKeyHex,
+            );
+          });
+
   @override
   Future<void> install({
     required OfflineAuthorization authorization,

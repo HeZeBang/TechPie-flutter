@@ -9,6 +9,7 @@ import '../services/service_provider.dart';
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
 import 'glance_preview_page.dart';
 
@@ -56,26 +57,25 @@ class GlanceSettingsPage extends StatelessWidget {
                 onRefresh: () => unawaited(formFactor.refresh()),
               ),
               const SizedBox(height: 4),
-              SwitchListTile(
-                secondary: const Icon(TpIcons.sparkles),
-                title: const Text('自动切换到小屏界面'),
-                subtitle: const Text('在小米背屏或折叠屏外屏上显示精简界面'),
+              AdaptiveSwitchRow(
+                icon: TpIcons.sparkles,
+                title: '自动切换到小屏界面',
+                subtitle: '在小米背屏或折叠屏外屏上显示精简界面',
                 value: settings.enabled,
                 onChanged: (value) => unawaited(settings.setEnabled(value)),
               ),
               const Divider(),
               _sectionLabel(context, '显示内容'),
               for (final section in GlanceSection.values)
-                SwitchListTile(
-                  secondary: Icon(_sectionIcon(section)),
-                  title: Text(_sectionTitle(section)),
-                  subtitle: Text(_sectionSubtitle(section)),
+                AdaptiveSwitchRow(
+                  icon: _sectionIcon(section),
+                  title: _sectionTitle(section),
+                  subtitle: _sectionSubtitle(section),
                   value: settings.isEnabled(section),
-                  onChanged: settings.isEnabled(section) &&
-                          !settings.canDisable(section)
+                  enabled: !settings.isEnabled(section) || settings.canDisable(section),
+                  onChanged: settings.isEnabled(section) && !settings.canDisable(section)
                       ? null
-                      : (value) =>
-                          unawaited(settings.setSection(section, value)),
+                      : (value) => unawaited(settings.setSection(section, value)),
                 ),
               const Divider(),
               _sectionLabel(context, '预览'),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../pages/ecard_wizard_copy.dart';
 import '../theme/ecard_wizard_tokens.dart';
+import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../utils/platform.dart';
 import 'ios/ios_native_navigation_bar.dart';
@@ -75,6 +76,14 @@ class AdaptiveEcardWizard extends StatelessWidget {
               backgroundColor: background,
               surfaceTintColor: Colors.transparent,
               toolbarHeight: 64,
+              automaticallyImplyLeading: false,
+              leading: ModalRoute.of(context)?.impliesAppBarDismissal == true
+                  ? IconButton(
+                      icon: const Icon(TpIcons.chevronLeft),
+                      tooltip: backLabel,
+                      onPressed: backEnabled ? onBack : null,
+                    )
+                  : null,
               title: const Text('eCard'),
             ),
       body: SafeArea(

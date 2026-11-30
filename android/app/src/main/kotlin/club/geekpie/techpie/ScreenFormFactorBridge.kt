@@ -47,6 +47,7 @@ class ScreenFormFactorBridge(
             android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         }
         return mapOf(
+            "isMiuiOrHyperOs" to hasMiuiMultiDisplayApi(),
             "isFlipDevice" to miuiFlag("isFlipDevice"),
             "isRearDevice" to miuiFlag("isRearDevice"),
             "displayId" to displayId,
@@ -77,6 +78,17 @@ class ScreenFormFactorBridge(
     private fun miuiFlag(method: String): Boolean = try {
         val type = Class.forName("miui.util.MiuiMultiDisplayTypeInfo")
         type.getMethod(method).invoke(null) as? Boolean ?: false
+    } catch (_: ReflectiveOperationException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
+
+    private fun hasMiuiMultiDisplayApi(): Boolean = try {
+        Class.forName("miui.util.MiuiMultiDisplayTypeInfo")
+        true
     } catch (_: ReflectiveOperationException) {
         false
     } catch (_: SecurityException) {

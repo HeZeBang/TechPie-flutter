@@ -150,12 +150,22 @@ class _FakeEgateAppService extends EgateAppService {
       date: '2026-10-01',
     ),
   ];
+  List<EgateAppSignRecord> _loadedHistory = const [];
+
+  @override
+  List<EgateAppSignRecord> get history => _loadedHistory;
 
   @override
   Future<String> fetchSignMessage() async => message;
 
   @override
-  Future<List<EgateAppSignRecord>> fetchSignHistory() async => records;
+  Future<List<EgateAppSignRecord>> fetchSignHistory() async {
+    _loadedHistory = records;
+    return records;
+  }
+
+  @override
+  Future<List<EgateActivity>> fetchRecentActivities() async => const [];
 }
 
 class _FakeOaGymService extends OaGymService {
@@ -285,7 +295,7 @@ void main() {
 
   test('1. featureEntries use unique Lucide icons per category and 5 default pins',
       () {
-    expect(featureEntries, hasLength(15));
+    expect(featureEntries, hasLength(17));
     expect(
       featureEntries.where((f) => f.pinnedByDefault),
       hasLength(maxPinnedQuickFeatures),
@@ -946,6 +956,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('活动公告 A'), findsOneWidget);
+    await tester.tap(find.text('我的活动'));
+    await tester.pumpAndSettle();
     expect(find.text('新生讲座 A'), findsOneWidget);
 
     auth.setSignedIn(false);

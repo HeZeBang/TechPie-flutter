@@ -1,0 +1,1371 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../services/auth_service.dart';
+import '../services/library_reservation_service.dart';
+import '../services/service_provider.dart';
+import '../services/third_party_auth_service.dart';
+import '../theme/theme.dart';
+import '../widgets/adaptive_alert_dialog.dart';
+import '../widgets/adaptive_button.dart';
+import '../widgets/adaptive_feedback.dart';
+import '../widgets/adaptive_navigation_scaffold.dart';
+import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_progress_indicator.dart';
+import '../widgets/adaptive_segmented_control.dart';
+import '../widgets/adaptive_select.dart';
+import '../widgets/adaptive_switch.dart';
+import '../widgets/adaptive_text_field_group.dart';
+import '../widgets/blurred_app_bar.dart';
+import '../widgets/campus_prerequisite_view.dart';
+import '../widgets/design_system/design_system.dart';
+import '../widgets/ios/ios_native_navigation_bar.dart';
+import '../widgets/library_reservation_timeline.dart';
+import '../widgets/page_refresh.dart';
+import 'library_reservation_records_page.dart';
+
+class LibraryReservationPage extends StatefulWidget {
+  const LibraryReservationPage({
+    super.key,
+    this.initialType = LibrarySpaceType.discussion,
+    this.service,
+  });
+
+  final LibrarySpaceType initialType;
+  final LibraryReservationService? service;
+
+  @override
+  State<LibraryReservationPage> createState() => _LibraryReservationPageState();
+}
+
+class _LibraryReservationPageState extends State<LibraryReservationPage> {
+  LibraryReservationService? _service;
+  bool _ownsService = false;
+  AuthService? _auth;
+  ThirdPartyAuthService? _thirdPartyAuth;
+  String _identityKey = '';
+  late LibrarySpaceType _type;
+  late DateTime _date;
+  DateTime? _endDate;
+  LibraryAvailability? _availability;
+  LibraryRoom? _room;
+  int? _start;
+  int? _end;
+  bool _continuous = false;
+  bool _choosingEnd = false;
+  bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  int _request = 0;
+  Route<dynamic>? _bookingDialog;
+  final _timelineOffset = ValueNotifier<double>(0);
+
+  bool get _compactTimeline => MediaQuery.sizeOf(context).shortestSide < 600;
+
+  @override
+  void initState() {
+    super.initState();
+    _type = widget.initialType;
+    _date = _day(
+      widget.service?.currentCampusTime ?? LibraryReservationService.campusNow,
+    );
+  }
+
+  bool get _isReady {
+    final auth = _auth;
+    final tpAuth = _thirdPartyAuth;
+    if (auth == null || tpAuth == null) return widget.service != null;
+    return auth.isLoggedIn && tpAuth.hasIdsBinding;
+  }
+
+  String _computeIdentityKey() {
+    if (_auth == null || _thirdPartyAuth == null) {
+      return widget.service == null ? '' : 'injected';
+    }
+    if (!_isReady) return '';
+    final userId = _auth?.session?.userId ?? '';
+    final ids = _thirdPartyAuth?.idsAccount;
+    final credentialId = ids?.raw['idsCredentialId']?.toString() ?? '';
+    return '$userId|${ids?.account}|${ids?.boundAt.toIso8601String()}|$credentialId';
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_service != null) return;
+    final services =
+        context.dependOnInheritedWidgetOfExactType<ServiceProvider>();
+    _auth = services?.authService;
+    _thirdPartyAuth = services?.thirdPartyAuthService;
+    _auth?.addListener(_onIdentityChanged);
+    _thirdPartyAuth?.addListener(_onIdentityChanged);
+    _thirdPartyAuth?.idsNode.addListener(_onIdentityChanged);
+
+    if (widget.service != null) {
+      _service = widget.service;
+      _ownsService = false;
+    } else if (_thirdPartyAuth != null) {
+      _service = LibraryReservationService(_thirdPartyAuth!, auth: _auth);
+      _ownsService = true;
+    }
+    _date = _day(
+      _service?.currentCampusTime ?? LibraryReservationService.campusNow,
+    );
+    _identityKey = _computeIdentityKey();
+    if (_isReady && _service != null) {
+      unawaited(_load());
+    } else {
+      _loading = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _auth?.removeListener(_onIdentityChanged);
+    _thirdPartyAuth?.removeListener(_onIdentityChanged);
+    _thirdPartyAuth?.idsNode.removeListener(_onIdentityChanged);
+    if (_ownsService) _service?.close();
+    _timelineOffset.dispose();
+    super.dispose();
+  }
+
+  void _onIdentityChanged() {
+    if (!mounted) return;
+    final nextKey = _computeIdentityKey();
+    if (nextKey == _identityKey) return;
+    final dialog = _bookingDialog;
+    if (dialog != null && dialog.isActive) {
+      dialog.navigator?.removeRoute(dialog);
+    }
+    _identityKey = nextKey;
+    _request++;
+    setState(() {
+      _submitting = false;
+      _availability = null;
+      _room = null;
+      _start = null;
+      _end = null;
+      _error = null;
+      _loading = nextKey.isNotEmpty;
+    });
+    if (nextKey.isNotEmpty && _service != null) {
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _load() async {
+    if (!_isReady || _service == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _availability = null;
+          _room = null;
+          _start = null;
+          _end = null;
+          _error = null;
+        });
+      }
+      return;
+    }
+    final expectedKey = _identityKey;
+    final request = ++_request;
+    setState(() {
+      _loading = true;
+      _error = null;
+      _room = null;
+      _start = null;
+      _end = null;
+    });
+    try {
+      final availability = await _service!.load(
+        _type,
+        _date,
+        through: _continuous ? _endDate : null,
+      );
+      if (!mounted || request != _request || _identityKey != expectedKey) {
+        return;
+      }
+      setState(() {
+        _availability = availability;
+        _loading = false;
+        if (_type == LibrarySpaceType.study && _continuous) {
+          _endDate ??= _date;
+        }
+      });
+    } catch (error) {
+      if (!mounted || request != _request || _identityKey != expectedKey) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  void _openRecords() {
+    if (_service == null || !_isReady) return;
+    final expectedKey = _identityKey;
+    unawaited(
+      pushAdaptivePage<void>(
+        context,
+        builder: (_) => LibraryReservationRecordsPage(
+          service: _service!,
+          onCancelled: () {
+            if (mounted && _isReady && _identityKey == expectedKey) {
+              unawaited(_load());
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  void _selectDate(DateTime day) {
+    if (_continuous && _choosingEnd) {
+      if (day.isBefore(_date) || day == _endDate) return;
+      setState(() => _endDate = day);
+    } else {
+      if (day == _date) return;
+      setState(() {
+        _date = day;
+        if (_endDate?.isBefore(day) ?? false) _endDate = day;
+      });
+    }
+    unawaited(_load());
+  }
+
+  List<int> _endsFor(
+    LibraryAvailability availability,
+    LibraryRoom room,
+    int start,
+  ) {
+    final latest = availability.latestEnd(room, start);
+    return [
+      for (var end = start + availability.stepMinutes;
+          end <= latest;
+          end += availability.stepMinutes)
+        if (end - start >= availability.minMinutes) end,
+    ];
+  }
+
+  bool _roomSelectable(LibraryRoom room) {
+    if (room.disabled) return false;
+    final availability = _availability!;
+    if (!_continuous) return availability.startTimes(room).isNotEmpty;
+    for (var slot = availability.openStart;
+        slot < availability.openEnd;
+        slot += availability.stepMinutes) {
+      if (availability.statusAt(room, slot) != LibrarySlotStatus.available) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _confirm() async {
+    final availability = _availability;
+    final room = _room;
+    final start = _start;
+    final end = _end;
+    if (availability == null ||
+        room == null ||
+        start == null ||
+        end == null ||
+        _submitting ||
+        !_isReady ||
+        _service == null) {
+      return;
+    }
+    final expectedKey = _identityKey;
+    final today = _day(_service!.currentCampusTime);
+    final last = today.add(Duration(days: availability.cycleDays - 1));
+    final finalDate = _continuous ? (_endDate ?? _date) : _date;
+    final validSelection = _continuous
+        ? _roomSelectable(room) &&
+            start == availability.openStart &&
+            end == availability.openEnd
+        : availability.startTimes(room).contains(start) &&
+            end >= start + availability.minMinutes &&
+            end <= availability.latestEnd(room, start) &&
+            (end - start) % availability.stepMinutes == 0;
+    if (_date.isBefore(today) ||
+        _date.isAfter(last) ||
+        finalDate.isBefore(_date) ||
+        finalDate.isAfter(last) ||
+        !validSelection) {
+      showAdaptiveFeedback(
+        context: context,
+        message: '预约日期或时段已失效，请重新选择',
+        style: AdaptiveFeedbackStyle.error,
+      );
+      return;
+    }
+    final type = _type;
+    final continuous = _continuous;
+    final dates = continuous ? _days(_date, _endDate ?? _date) : [_date];
+    setState(() => _submitting = true);
+    try {
+      final details = type == LibrarySpaceType.discussion
+          ? await _discussionDetails(expectedKey)
+          : const _DiscussionDetails();
+      if (details == null ||
+          !mounted ||
+          !_isReady ||
+          _identityKey != expectedKey) {
+        return;
+      }
+      final confirmed = await showAdaptiveAlertDialog<bool>(
+        context: context,
+        title: '确认预约',
+        message: '${type.label} · ${room.name}\n'
+            '${_dateLabel(dates.first)}'
+            '${dates.length > 1 ? ' 至 ${_dateLabel(dates.last)}' : ''}\n'
+            '${_time(start)}–${_time(end)}',
+        actions: const [
+          AdaptiveAlertAction(label: '取消', value: false),
+          AdaptiveAlertAction(label: '提交预约', value: true, isDefault: true),
+        ],
+      );
+      if (confirmed != true ||
+          !mounted ||
+          !_isReady ||
+          _identityKey != expectedKey) {
+        return;
+      }
+      await _service!.book(
+        type: type,
+        room: room,
+        dates: dates,
+        start: start,
+        end: end,
+        continuous: continuous,
+        meetingType: details.meetingType,
+        topic: details.topic,
+        participants: details.participants,
+      );
+      if (!mounted || !_isReady || _identityKey != expectedKey) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: '预约成功',
+        style: AdaptiveFeedbackStyle.success,
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted || !_isReady || _identityKey != expectedKey) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: error.toString(),
+        style: AdaptiveFeedbackStyle.error,
+      );
+    } finally {
+      if (mounted && _identityKey == expectedKey) {
+        setState(() => _submitting = false);
+      }
+    }
+  }
+
+  Future<_DiscussionDetails?> _discussionDetails(String expectedKey) async {
+    final options = await _service!.discussionOptions();
+    if (!mounted || !_isReady || _identityKey != expectedKey) return null;
+    return _showBookingDialog<_DiscussionDetails>(
+      (_) => _DiscussionDialog(
+        service: _service!,
+        types: options.types,
+        topics: options.topics,
+      ),
+    );
+  }
+
+  Future<T?> _showBookingDialog<T>(WidgetBuilder builder) async {
+    final route = DialogRoute<T>(context: context, builder: builder);
+    _bookingDialog = route;
+    try {
+      return await Navigator.of(context).push(route);
+    } finally {
+      _bookingDialog = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
+      context,
+      extra: TpTokens.space3,
+    );
+    final canBook =
+        _isReady && _room != null && _start != null && _end != null;
+    final canOpenRecords = !_submitting && _isReady && _service != null;
+    final canRefresh = !_submitting && !_loading && _isReady;
+
+    return Scaffold(
+      backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      appBar: AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
+          title: '图书馆预约',
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              title: '返回',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回',
+              placementGroup: 'leading-main',
+            ),
+          ],
+          trailingItems: [
+            IosNativeNavigationBarItem(
+              id: 'refresh',
+              sfSymbol: 'arrow.clockwise',
+              accessibilityLabel: '刷新可用时段',
+              enabled: canRefresh,
+              placementGroup: 'trailing-main',
+            ),
+            IosNativeNavigationBarItem(
+              id: 'records',
+              title: '我的预约',
+              enabled: canOpenRecords,
+              placementGroup: 'trailing-main',
+            ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'back') unawaited(maybePopAdaptivePage<void>(context));
+            if (id == 'refresh' && canRefresh) unawaited(_load());
+            if (id == 'records' && canOpenRecords) _openRecords();
+          },
+        ),
+        material: () => BlurredAppBar(
+          title: const Text('图书馆预约'),
+          actions: [
+            PageRefreshButton(
+              onRefresh: _load,
+              enabled: !_submitting && _isReady,
+              refreshing: _loading,
+            ),
+            if (_auth == null || _auth!.isLoggedIn)
+              TextButton(
+                onPressed: canOpenRecords ? _openRecords : null,
+                child: const Text('我的预约'),
+              ),
+            const SizedBox(width: TpTokens.space1),
+          ],
+        ),
+      ),
+      body: !_isReady
+          ? Padding(
+              padding: EdgeInsets.only(top: topInset),
+              child: const CampusPrerequisiteView(
+                icon: TpIcons.library,
+                title: '图书馆预约',
+              ),
+            )
+          : ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context)
+                  .copyWith(scrollbars: false),
+              child: PageRefreshIndicator(
+                onRefresh: _load,
+                child: _buildScrollBody(context, topInset),
+              ),
+            ),
+      bottomNavigationBar: canBook ? _bookingFooter(context) : null,
+    );
+  }
+
+  Widget _buildScrollBody(BuildContext context, double topInset) {
+    final colors = context.tpColors;
+    final availability = _availability;
+    final bottomPadding = _end == null
+        ? MediaQuery.paddingOf(context).bottom + TpTokens.space5
+        : TpTokens.space5;
+
+    final rooms = availability?.rooms ?? const <LibraryRoom>[];
+    final anySelectable =
+        availability != null && rooms.isNotEmpty && rooms.any(_roomSelectable);
+
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            TpTokens.pageHorizontalPadding,
+            topInset,
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space3,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1040),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AdaptiveSegmentedControl(
+                      value: _type.index,
+                      enabled: !_submitting,
+                      segments: [
+                        for (final type in LibrarySpaceType.values) type.label,
+                      ],
+                      onChanged: (index) {
+                        final type = LibrarySpaceType.values[index];
+                        if (_type == type) return;
+                        setState(() {
+                          _type = type;
+                          _availability = null;
+                          _continuous = false;
+                          _choosingEnd = false;
+                          _endDate = null;
+                        });
+                        unawaited(_load());
+                      },
+                    ),
+                    if (_type == LibrarySpaceType.study) ...[
+                      const SizedBox(height: TpTokens.sectionGap),
+                      TpCard(
+                        child: AdaptiveSwitchRow(
+                          title: '连续整天预约',
+                          subtitle: '只显示所选日期共同可用的时段',
+                          value: _continuous,
+                          enabled: availability != null && !_submitting,
+                          onChanged: (value) {
+                            setState(() {
+                              _continuous = value;
+                              _choosingEnd = false;
+                              _endDate = value ? _date : null;
+                            });
+                            unawaited(_load());
+                          },
+                        ),
+                      ),
+                    ],
+                    if (availability != null) ...[
+                      const SizedBox(height: TpTokens.sectionGap),
+                      if (_continuous) ...[
+                        AdaptiveSegmentedControl(
+                          value: _choosingEnd ? 1 : 0,
+                          enabled: !_submitting,
+                          segments: [
+                            '开始 ${_date.month}/${_date.day}',
+                            '结束 ${(_endDate ?? _date).month}/${(_endDate ?? _date).day}',
+                          ],
+                          onChanged: (index) =>
+                              setState(() => _choosingEnd = index == 1),
+                        ),
+                        const SizedBox(height: TpTokens.space2),
+                      ],
+                      _dateStrip(context, availability),
+                      const SizedBox(height: TpTokens.space3),
+                      const LibraryReservationLegend(),
+                      if (_compactTimeline) ...[
+                        const SizedBox(height: TpTokens.space1 + 2),
+                        Text(
+                          '左右滑动时间条同步查看，每屏最多 8 小时',
+                          style: TpTypography.itemMeta(colors),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_loading)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(TpTokens.space6),
+                child: AdaptiveActivityIndicator(
+                  size: 26,
+                  semanticLabel: '正在查询所选日期的可用时段',
+                ),
+              ),
+            ),
+          )
+        else if (_error != null)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space2,
+              TpTokens.pageHorizontalPadding,
+              bottomPadding,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: TpStateCard.error(
+                    title: '无法查询图书馆房间',
+                    message: _error,
+                    onPrimaryAction: () => unawaited(_load()),
+                  ),
+                ),
+              ),
+            ),
+          )
+        else if (availability == null || rooms.isEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space2,
+              TpTokens.pageHorizontalPadding,
+              bottomPadding,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: const TpStateCard.empty(
+                    icon: TpIcons.calendar,
+                    title: '当天没有房间信息',
+                    message: '可尝试切换其他日期或空间类型。',
+                  ),
+                ),
+              ),
+            ),
+          )
+        else ...[
+          if (!anySelectable)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                TpTokens.pageHorizontalPadding,
+                0,
+                TpTokens.pageHorizontalPadding,
+                TpTokens.sectionGap,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1040),
+                    child: const TpStateCard.empty(
+                      compact: true,
+                      icon: TpIcons.clock,
+                      title: '当天没有可预约房间',
+                      message: '所有时段均已占用或关闭，可切换其他日期查看。',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              0,
+              TpTokens.pageHorizontalPadding,
+              bottomPadding,
+            ),
+            sliver: SliverList.builder(
+              itemCount: rooms.length,
+              itemBuilder: (context, index) => Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      bottom: index < rooms.length - 1 ? TpTokens.sectionGap : 0,
+                    ),
+                    child: _roomCard(context, availability, rooms[index]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _dateStrip(BuildContext context, LibraryAvailability availability) {
+    final colors = context.tpColors;
+    final today = _day(
+      _service?.currentCampusTime ?? LibraryReservationService.campusNow,
+    );
+    final count = availability.cycleDays;
+    final end = _continuous ? (_endDate ?? _date) : _date;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
+    final stripHeight = math.max(58.0, 52.0 * scale);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final gap = width >= count * 60 ? TpTokens.space2 : TpTokens.space1;
+        final dayWidth = ((width - gap * (count - 1)) / count)
+            .clamp(52.0, double.infinity);
+
+        return SizedBox(
+          height: stripHeight,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: count,
+            separatorBuilder: (_, __) => SizedBox(width: gap),
+            itemBuilder: (context, index) {
+              final day = today.add(Duration(days: index));
+              final selected = day == _date || day == end;
+              final inRange = day.isAfter(_date) && day.isBefore(end);
+              final enabled = !_submitting &&
+                  !(_continuous && _choosingEnd && day.isBefore(_date));
+              final label = '${_dateLabel(day)}，${_weekday(day)}'
+                  '${inRange ? '，已选范围内' : ''}';
+
+              final bgColor = selected
+                  ? colors.opaqueBrandContainer
+                  : inRange
+                      ? colors.brandSoft
+                      : colors.surface;
+              final borderColor = selected
+                  ? colors.brand
+                  : inRange
+                      ? colors.brand.withValues(alpha: 0.45)
+                      : colors.divider;
+              final fgColor = !enabled
+                  ? colors.textMuted.withValues(alpha: 0.5)
+                  : selected || inRange
+                      ? colors.brandInk
+                      : colors.textSecondary;
+
+              return SizedBox(
+                width: dayWidth,
+                child: Semantics(
+                  button: true,
+                  enabled: enabled,
+                  selected: selected || inRange,
+                  label: label,
+                  child: ExcludeSemantics(
+                    child: Material(
+                      color: bgColor,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                        side: BorderSide(
+                          color: borderColor,
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: TpTapSurface(
+                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                        onTap: enabled ? () => _selectDate(day) : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: TpTokens.space1,
+                            vertical: TpTokens.space1,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  _weekday(day),
+                                  style: TpTypography.featureLabel(colors)
+                                      .copyWith(
+                                    color: fgColor,
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '${day.month}/${day.day}',
+                                  style: TpTypography.cardMeta(colors).copyWith(
+                                    color: fgColor,
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _roomCard(
+    BuildContext context,
+    LibraryAvailability availability,
+    LibraryRoom room,
+  ) {
+    final colors = context.tpColors;
+    final selected = identical(room, _room);
+    final selectable = _roomSelectable(room);
+    final selection = selected && _start != null && _end != null
+        ? (start: _start!, end: _end!)
+        : null;
+    final capacity = room.capacity == null ? null : '${room.capacity} 人';
+
+    return TpCard(
+      borderColor: selected ? colors.brand : null,
+      borderWidth: selected ? 1.75 : 0.75,
+      padding: const EdgeInsets.fromLTRB(
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.cardPaddingVertical,
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.space3,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 260;
+              final actionButton = AdaptiveButton(
+                onPressed: !selectable || _submitting
+                    ? null
+                    : () => setState(() {
+                          _room = selected && !_continuous ? null : room;
+                          _start = _continuous ? availability.openStart : null;
+                          _end = _continuous ? availability.openEnd : null;
+                        }),
+                icon: selected
+                    ? (_continuous ? TpIcons.check : TpIcons.close)
+                    : TpIcons.clock,
+                sfSymbol: selected
+                    ? (_continuous ? 'checkmark' : 'xmark')
+                    : 'clock',
+                label: _continuous
+                    ? (selected ? '已选择' : '选择房间')
+                    : (selected ? '取消选择' : '选择时段'),
+                role: selected
+                    ? AdaptiveButtonRole.standard
+                    : AdaptiveButtonRole.plain,
+                height: 40,
+              );
+
+              final titleInfo = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(room.name, style: TpTypography.cardTitle(colors)),
+                  if (capacity != null) ...[
+                    const SizedBox(height: 2),
+                    Text(capacity, style: TpTypography.itemMeta(colors)),
+                  ],
+                ],
+              );
+
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    titleInfo,
+                    const SizedBox(height: TpTokens.space2),
+                    actionButton,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleInfo),
+                  const SizedBox(width: TpTokens.space2),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 124),
+                    child: actionButton,
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: TpTokens.space2),
+          LibraryReservationTimeline(
+            availability: availability,
+            room: room,
+            selection: selection,
+            scrollOffset: _compactTimeline ? _timelineOffset : null,
+          ),
+          if (selected && !_continuous) ...[
+            const SizedBox(height: TpTokens.space2),
+            _roomTimeFields(availability, room),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _roomTimeFields(LibraryAvailability availability, LibraryRoom room) {
+    final start = _start;
+    final starts = _submitting
+        ? const <int>[]
+        : availability.startTimes(room).toList();
+    final ends = _submitting || start == null
+        ? const <int>[]
+        : _endsFor(availability, room, start);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: context.tpColors.surfaceSubtle.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(TpTokens.radiusS),
+      ),
+      child: Column(
+        children: [
+          _TimeField(
+            label: '开始',
+            value: start,
+            options: starts,
+            showDivider: true,
+            onChanged: (value) {
+              if (!mounted ||
+                  _submitting ||
+                  !identical(_room, room) ||
+                  !starts.contains(value)) {
+                return;
+              }
+              setState(() {
+                _start = value;
+                if (!_endsFor(availability, room, value).contains(_end)) {
+                  _end = null;
+                }
+              });
+            },
+          ),
+          _TimeField(
+            label: '结束',
+            value: _end,
+            placeholder: start == null ? '先选开始' : '请选择',
+            options: ends,
+            onChanged: (value) {
+              if (!mounted ||
+                  _submitting ||
+                  !identical(_room, room) ||
+                  _start != start ||
+                  !ends.contains(value)) {
+                return;
+              }
+              setState(() => _end = value);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bookingFooter(BuildContext context) {
+    final colors = context.tpColors;
+    final room = _room!;
+    final date = '${_date.month}/${_date.day}';
+    final endDate = _endDate;
+    final dates = _continuous && endDate != null && endDate != _date
+        ? '$date–${endDate.month}/${endDate.day}'
+        : date;
+    final duration = _continuous ? '' : ' · ${_end! - _start!} 分钟';
+
+    return Material(
+      color: colors.surface,
+      shape: Border(top: BorderSide(color: colors.divider)),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(
+          TpTokens.pageHorizontalPadding,
+          TpTokens.space2 + 2,
+          TpTokens.pageHorizontalPadding,
+          TpTokens.space2 + 2,
+        ),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1008),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final summary = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      room.name,
+                      style: TpTypography.itemTitle(colors),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '$dates · ${_time(_start!)}–${_time(_end!)}$duration',
+                      style: TpTypography.itemMeta(colors),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                );
+
+                final clearButton = Tooltip(
+                  message: '清除已选时段',
+                  child: AdaptiveButton(
+                    accessibilityLabel: '清除已选时段',
+                    role: AdaptiveButtonRole.plain,
+                    height: 44,
+                    onPressed: _submitting
+                        ? null
+                        : () => setState(() {
+                              _room = null;
+                              _start = null;
+                              _end = null;
+                            }),
+                    icon: TpIcons.close,
+                    sfSymbol: 'xmark',
+                  ),
+                );
+
+                final confirmButton = AdaptiveButton(
+                  onPressed: _submitting ? null : () => unawaited(_confirm()),
+                  icon: TpIcons.checkCircle,
+                  sfSymbol: 'checkmark',
+                  label: '确认预约',
+                  role: AdaptiveButtonRole.prominent,
+                  loading: _submitting,
+                  height: 44,
+                );
+
+                if (constraints.maxWidth < 340) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      summary,
+                      const SizedBox(height: TpTokens.space2),
+                      Row(
+                        children: [
+                          clearButton,
+                          const SizedBox(width: TpTokens.space2),
+                          Expanded(child: confirmButton),
+                        ],
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    Expanded(child: summary),
+                    const SizedBox(width: TpTokens.space3),
+                    clearButton,
+                    const SizedBox(width: TpTokens.space1),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 128),
+                      child: confirmButton,
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiscussionDialog extends StatefulWidget {
+  const _DiscussionDialog({
+    required this.service,
+    required this.types,
+    required this.topics,
+  });
+
+  final LibraryReservationService service;
+  final Map<String, String> types;
+  final Map<String, String> topics;
+
+  @override
+  State<_DiscussionDialog> createState() => _DiscussionDialogState();
+}
+
+class _DiscussionDialogState extends State<_DiscussionDialog> {
+  final _search = TextEditingController();
+  String? _type;
+  String? _topic;
+  bool _searching = false;
+  String? _error;
+  List<LibraryParticipant> _results = const [];
+  final List<LibraryParticipant> _selected = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _type = widget.types.keys.firstOrNull;
+    _topic = widget.topics.keys.firstOrNull;
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _find() async {
+    final query = _search.text.trim();
+    if (query.isEmpty || _searching) return;
+    setState(() {
+      _searching = true;
+      _error = null;
+      _results = const [];
+    });
+    try {
+      final results = await widget.service.findParticipants(query);
+      if (!mounted) return;
+      setState(() {
+        _results = results;
+        _searching = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _searching = false;
+        _error = error.toString();
+      });
+    }
+  }
+
+  void _toggleParticipant(LibraryParticipant person) {
+    setState(() {
+      final exists = _selected.any((item) => item.number == person.number);
+      if (exists) {
+        _selected.removeWhere((item) => item.number == person.number);
+      } else {
+        _selected.add(person);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return AlertDialog(
+      backgroundColor: colors.surface,
+      scrollable: true,
+      title: const Text('讨论室信息'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TpListRow(
+              title: '会议类型',
+              showDivider: true,
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: AdaptiveSelect(
+                  accessibilityLabel: '会议类型',
+                  value: _type,
+                  options: [
+                    for (final entry in widget.types.entries)
+                      AdaptiveSelectOption(
+                        value: entry.key,
+                        label: entry.value,
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _type = value),
+                ),
+              ),
+            ),
+            TpListRow(
+              title: '主题',
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: AdaptiveSelect(
+                  accessibilityLabel: '主题',
+                  value: _topic,
+                  options: [
+                    for (final entry in widget.topics.entries)
+                      AdaptiveSelectOption(
+                        value: entry.key,
+                        label: entry.value,
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _topic = value),
+                ),
+              ),
+            ),
+            const SizedBox(height: TpTokens.space3),
+            AdaptiveTextFieldGroup(
+              items: [
+                AdaptiveTextFieldGroupItem(
+                  controller: _search,
+                  placeholder: '同行人姓名或学号（可选）',
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => unawaited(_find()),
+                ),
+              ],
+            ),
+            const SizedBox(height: TpTokens.space2),
+            AdaptiveButton(
+              onPressed: _searching ? null : () => unawaited(_find()),
+              icon: TpIcons.search,
+              sfSymbol: 'magnifyingglass',
+              label: '搜索同行人',
+              role: AdaptiveButtonRole.plain,
+              loading: _searching,
+              height: 40,
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: TpTokens.space2),
+                child: Text(
+                  _error!,
+                  style: TpTypography.itemMeta(colors).copyWith(
+                    color: colors.dangerRed,
+                  ),
+                ),
+              ),
+            if (_results.isNotEmpty) ...[
+              const SizedBox(height: TpTokens.space2),
+              for (var i = 0; i < _results.length; i++)
+                Builder(
+                  builder: (context) {
+                    final person = _results[i];
+                    final isPicked = _selected.any(
+                      (item) => item.number == person.number,
+                    );
+                    return TpListRow(
+                      title: person.name,
+                      subtitle: person.number,
+                      showDivider: i < _results.length - 1,
+                      trailing: Icon(
+                        isPicked ? TpIcons.checkCircle : TpIcons.circleDot,
+                        size: TpTokens.iconM,
+                        color: isPicked ? colors.brandInk : colors.textMuted,
+                      ),
+                      onTap: () => _toggleParticipant(person),
+                    );
+                  },
+                ),
+            ],
+            if (_selected.isNotEmpty) ...[
+              const SizedBox(height: TpTokens.space3),
+              Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space2,
+                children: [
+                  for (final person in _selected)
+                    InputChip(
+                      label: Text(person.name),
+                      deleteIcon: const Icon(TpIcons.close, size: 14),
+                      onDeleted: () =>
+                          setState(() => _selected.remove(person)),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 96),
+          child: AdaptiveButton(
+            onPressed: () => Navigator.pop(context),
+            label: '取消',
+            icon: TpIcons.close,
+            sfSymbol: 'xmark',
+            role: AdaptiveButtonRole.plain,
+            height: 40,
+          ),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 96),
+          child: AdaptiveButton(
+            onPressed: _type == null || _topic == null
+                ? null
+                : () => Navigator.pop(
+                      context,
+                      _DiscussionDetails(
+                        meetingType: _type!,
+                        topic: _topic!,
+                        participants: List.unmodifiable(_selected),
+                      ),
+                    ),
+            label: '继续',
+            icon: TpIcons.chevronRight,
+            sfSymbol: 'chevron.right',
+            role: AdaptiveButtonRole.prominent,
+            height: 40,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TimeField extends StatelessWidget {
+  const _TimeField({
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    this.placeholder = '请选择',
+    this.showDivider = false,
+  });
+
+  final String label;
+  final int? value;
+  final String placeholder;
+  final List<int> options;
+  final ValueChanged<int> onChanged;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) => TpListRow(
+        title: label,
+        showDivider: showDivider,
+        trailing: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 128),
+          child: AdaptiveSelect(
+            accessibilityLabel: label,
+            value: value?.toString(),
+            placeholder:
+                options.isEmpty && value != null ? _time(value!) : placeholder,
+            useIosNativeMenu: true,
+            width: 126,
+            options: [
+              for (final time in options)
+                AdaptiveSelectOption(value: '$time', label: _time(time)),
+            ],
+            onChanged: (value) => onChanged(int.parse(value)),
+          ),
+        ),
+      );
+}
+
+class _DiscussionDetails {
+  const _DiscussionDetails({
+    this.meetingType = '',
+    this.topic = '',
+    this.participants = const [],
+  });
+
+  final String meetingType;
+  final String topic;
+  final List<LibraryParticipant> participants;
+}
+
+DateTime _day(DateTime value) =>
+    DateTime.utc(value.year, value.month, value.day);
+
+List<DateTime> _days(DateTime first, DateTime last) => [
+      for (var day = first;
+          !day.isAfter(last);
+          day = day.add(const Duration(days: 1)))
+        day,
+    ];
+
+String _dateLabel(DateTime date) =>
+    '${date.year}年${date.month.toString().padLeft(2, '0')}月'
+    '${date.day.toString().padLeft(2, '0')}日';
+
+String _time(int minutes) =>
+    '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
+    '${(minutes % 60).toString().padLeft(2, '0')}';
+
+String _weekday(DateTime date) =>
+    const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][date.weekday - 1];

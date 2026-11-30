@@ -122,7 +122,9 @@ class DesktopWorkbenchChrome extends StatelessWidget {
             },
           ),
           RefreshWorkbenchIntent: _GuardedCallbackAction<RefreshWorkbenchIntent>(
-            enabledCheck: () => !isTextInputFocused(),
+            enabledCheck: () =>
+                !isTextInputFocused() &&
+                (ModalRoute.of(context)?.isCurrent ?? true),
             onExecute: onRefresh,
           ),
           ToggleSidebarIntent: _GuardedCallbackAction<ToggleSidebarIntent>(

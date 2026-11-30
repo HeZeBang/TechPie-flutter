@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
@@ -53,6 +54,7 @@ import '../widgets/page_refresh.dart';
 import '../widgets/schedule_picker_sheet.dart';
 import '../widgets/uni_auth_login.dart';
 import 'custom_course_editor_page.dart';
+import 'deadline_detail_sheet.dart';
 import 'third_party_accounts_page.dart';
 
 /// What an empty week actually is, given what the timetable knows about itself.
@@ -232,7 +234,7 @@ class _SchedulePageState extends State<SchedulePage> {
   /// The fetched timetable with the user's own sessions folded in, through the
   /// same week filter and ghost toggle as any other course.
   List<Course> _coursesForWeek(int week) {
-    final table = _schedule.courseTable;
+    final table = _schedule.fullCourseTable;
     final fetched = table == null
         ? const <Course>[]
         : eamsToDisplayCourses(
@@ -240,7 +242,7 @@ class _SchedulePageState extends State<SchedulePage> {
             week,
             includeGhosts: _showGhostCourses,
             timetablePeriods: _periods,
-            colorScope: _schedule.fullCourseTable?.courses,
+            colorScope: table.courses,
           );
     final withCustom = withCustomCourses(
       fetched,
@@ -252,7 +254,7 @@ class _SchedulePageState extends State<SchedulePage> {
     );
     return withExamCourses(
       withCustom,
-      examsForSemester(_assignments.assignments, _schedule.selectedSemesterId),
+      _semesterExams,
       week,
       _schedule.termBegin,
       includeGhosts: _showGhostCourses,
@@ -260,8 +262,10 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
-  List<ExamAssignment> get _semesterExams =>
-      examsForSemester(_assignments.assignments, _schedule.selectedSemesterId);
+  List<ExamAssignment> get _semesterExams => examsForSemester(
+        _assignments.visibleAssignments,
+        _schedule.selectedSemesterId,
+      );
 
   void _rebuildCourses() {
     if (!mounted) return;
@@ -270,8 +274,7 @@ class _SchedulePageState extends State<SchedulePage> {
       final sameCalendar = sameSemester && _displayedTermBegin == _schedule.termBegin;
       final preserveWeek =
           _viewMode == _ScheduleViewMode.agenda ? sameCalendar : isDesktop() && sameCalendar;
-      final initialWeek =
-          _schedule.isGraduate && !_schedule.isTodayInTerm ? 1 : _schedule.currentWeek();
+      final initialWeek = !_schedule.isTodayInTerm ? 1 : _schedule.currentWeek();
       _currentWeek =
           (preserveWeek ? _currentWeek : initialWeek).clamp(1, _schedule.totalWeeks).toInt();
       if (!preserveWeek) {
@@ -281,7 +284,7 @@ class _SchedulePageState extends State<SchedulePage> {
       _hasBuiltCourses = true;
       _displayedSemesterId = _schedule.selectedSemesterId;
       _displayedTermBegin = _schedule.termBegin;
-      final table = _schedule.courseTable;
+      final table = _schedule.fullCourseTable ?? _schedule.courseTable;
       if (table != null && table.periods.isNotEmpty) {
         _periods = table.periods.map((p) => p.toPeriod()).toList();
       }
@@ -514,7 +517,7 @@ class _SchedulePageState extends State<SchedulePage> {
                             const SizedBox(width: 8),
                             FilledButton.tonalIcon(
                               onPressed: goToCurrentWeek,
-                              icon: const Icon(Icons.today_outlined, size: 18),
+                              icon: const Icon(TpIcons.calendarCheck, size: 18),
                               label: const Text('回到本周'),
                             ),
                           ],
@@ -551,7 +554,7 @@ class _SchedulePageState extends State<SchedulePage> {
                               selected: selected,
                               leading: selected
                                   ? Icon(
-                                      Icons.check_rounded,
+                                      TpIcons.check,
                                       color: sheetTheme.colorScheme.primary,
                                     )
                                   : const SizedBox(width: 24),
@@ -789,7 +792,7 @@ class _SchedulePageState extends State<SchedulePage> {
           title: '第 $_currentWeek 周',
           subtitle: _semesterLabel.isEmpty ? null : _semesterLabel,
           largeTitleMode: true,
-          onTitlePressed: isAgenda ? () => _showWeekPicker(showAdjacentWeeks: true) : null,
+          onTitlePressed: () => _showWeekPicker(showAdjacentWeeks: true),
           trailingItems: [
             IosNativeNavigationBarItem(
               id: 'currentWeek',
@@ -892,7 +895,7 @@ class _SchedulePageState extends State<SchedulePage> {
                             currentWeek: _currentWeek,
                             semesterLabel: _semesterLabel,
                             slideDirection: _slideDirection,
-                            trailingIcon: Icons.unfold_more,
+                            trailingIcon: TpIcons.unfoldMore,
                           ),
                         ),
                       ),
@@ -1183,8 +1186,8 @@ class _SchedulePageState extends State<SchedulePage> {
                                   onPressed: _goToCurrentWeek,
                                   child: Icon(
                                     todayIsAbove
-                                        ? Icons.keyboard_arrow_up
-                                        : Icons.keyboard_arrow_down,
+                                        ? TpIcons.expandLess
+                                        : TpIcons.expandMore,
                                   ),
                                 ),
                               ),
@@ -1515,6 +1518,7 @@ class _SchedulePageState extends State<SchedulePage> {
       title: exam.title,
       subtitle: subtitle,
       showDivider: showDivider,
+      onTap: () => unawaited(openDeadlineDetails(context, exam)),
       trailing: TpBadge(
         label: inProgress
             ? '考试中'
@@ -1579,12 +1583,12 @@ class _SchedulePageState extends State<SchedulePage> {
                     children: [
                       TextButton.icon(
                         onPressed: _schedule.loading ? null : _refresh,
-                        icon: const Icon(Icons.refresh),
+                        icon: const Icon(TpIcons.refresh),
                         label: const Text('重试'),
                       ),
                       TextButton.icon(
                         onPressed: _schedule.loading ? null : _showScheduleSource,
-                        icon: const Icon(Icons.school_outlined),
+                        icon: const Icon(TpIcons.graduation),
                         label: const Text('课表来源'),
                       ),
                     ],
@@ -1627,7 +1631,7 @@ class _SchedulePageState extends State<SchedulePage> {
         if (_schedule.isGraduate) _buildGraduateControls(theme),
         if (_schedule.error != null && visibleCourses.isNotEmpty)
           TextButton.icon(
-            icon: const Icon(Icons.info_outline, size: 18),
+            icon: const Icon(TpIcons.info, size: 18),
             label: const Text('刷新失败，正在显示上次课表 · 查看原因'),
             onPressed: _showScheduleError,
           ),
@@ -1964,7 +1968,7 @@ class _SchedulePageState extends State<SchedulePage> {
                   DesktopMenuRow(
                     selected: _showSaturday,
                     leading: Icon(
-                      _showSaturday ? TpIcons.checkCircle : Icons.circle_outlined,
+                      _showSaturday ? TpIcons.checkCircle : TpIcons.circle,
                       size: 18,
                     ),
                     title: Text('显示周六', style: theme.textTheme.bodyMedium),
@@ -1973,7 +1977,7 @@ class _SchedulePageState extends State<SchedulePage> {
                   DesktopMenuRow(
                     selected: _showSunday,
                     leading: Icon(
-                      _showSunday ? TpIcons.checkCircle : Icons.circle_outlined,
+                      _showSunday ? TpIcons.checkCircle : TpIcons.circle,
                       size: 18,
                     ),
                     title: Text('显示周日', style: theme.textTheme.bodyMedium),
@@ -1982,7 +1986,7 @@ class _SchedulePageState extends State<SchedulePage> {
                   DesktopMenuRow(
                     selected: _showGhostCourses,
                     leading: Icon(
-                      _showGhostCourses ? TpIcons.checkCircle : Icons.circle_outlined,
+                      _showGhostCourses ? TpIcons.checkCircle : TpIcons.circle,
                       size: 18,
                     ),
                     title: Text('显示非本周课程', style: theme.textTheme.bodyMedium),
@@ -2228,7 +2232,7 @@ class _DesktopSemesterSelectButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DesktopMenuRow(
-      leading: const Icon(Icons.swap_horiz, size: 20),
+      leading: const Icon(TpIcons.swapColumns, size: 20),
       title: Text('切换学期', style: Theme.of(context).textTheme.bodyMedium),
       onTap: hasSemesters ? onTap : null,
     );
@@ -2270,7 +2274,7 @@ class _DesktopWeekTitleMenu extends StatelessWidget {
               currentWeek: currentWeek,
               semesterLabel: semesterLabel,
               slideDirection: slideDirection,
-              trailingIcon: isOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              trailingIcon: isOpen ? TpIcons.expandLess : TpIcons.expandMore,
             ),
           ),
         );
@@ -2498,7 +2502,8 @@ class _TimetableGrid extends StatelessWidget {
       padding: EdgeInsets.only(
         bottom: AppShellMetrics.bottomContentPaddingOf(context),
       ),
-      child: IntrinsicHeight(
+      child: SizedBox(
+        height: periods.length * _kPeriodHeight,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2598,57 +2603,178 @@ class _DayColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    // Sort: ghost courses first (behind), then active courses on top
-    final sorted = [...courses]..sort((a, b) {
-        if (a.isGhost != b.isGhost) return a.isGhost ? -1 : 1;
-        return 0;
-      });
+    final placements = _layoutOverlappingCourses(courses);
 
-    return Stack(
-      children: [
-        Column(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columnWidth = constraints.maxWidth;
+        return Stack(
           children: [
-            for (int i = 0; i < periods.length; i++)
-              Container(
-                height: _kPeriodHeight,
-                decoration: BoxDecoration(
-                  color:
-                      isToday ? colors.brand.withValues(alpha: colors.isDark ? 0.07 : 0.04) : null,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: colors.divider,
-                      width: 0.5,
+            Column(
+              children: [
+                for (int i = 0; i < periods.length; i++)
+                  Container(
+                    height: _kPeriodHeight,
+                    decoration: BoxDecoration(
+                      color: isToday
+                          ? colors.brand
+                              .withValues(alpha: colors.isDark ? 0.07 : 0.04)
+                          : null,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: colors.divider,
+                          width: 0.5,
+                        ),
+                        right: isLastColumn
+                            ? BorderSide.none
+                            : BorderSide(
+                                color: colors.divider,
+                                width: 0.5,
+                              ),
+                      ),
                     ),
-                    right: isLastColumn
-                        ? BorderSide.none
-                        : BorderSide(
-                            color: colors.divider,
-                            width: 0.5,
-                          ),
                   ),
-                ),
-              ),
+              ],
+            ),
+            for (final placed in placements)
+              _positionedCourse(placed, columnWidth),
           ],
-        ),
-        for (final course in sorted) _positionedCourse(course),
-      ],
+        );
+      },
     );
   }
 
-  Widget _positionedCourse(Course course) {
-    final exactHeight = (course.gridEnd - course.gridStart) * _kPeriodHeight - 4;
-    final minimumHeight = course.usesCustomTime ? 36.0 : 12.0;
+  static List<_PlacedDayCourse> _layoutOverlappingCourses(
+    List<Course> courses,
+  ) {
+    if (courses.isEmpty) return const [];
+    final entries = <({Course course, double top, double height, double bottom})>[
+      for (final course in courses)
+        () {
+          final exactHeight =
+              (course.gridEnd - course.gridStart) * _kPeriodHeight - 4;
+          final minimumHeight = course.usesCustomTime ? 36.0 : 12.0;
+          final height =
+              exactHeight < minimumHeight ? minimumHeight : exactHeight;
+          final top = course.gridStart * _kPeriodHeight + 2;
+          return (
+            course: course,
+            top: top,
+            height: height,
+            bottom: top + height,
+          );
+        }(),
+    ]..sort((a, b) {
+        final byTop = a.top.compareTo(b.top);
+        if (byTop != 0) return byTop;
+        if (a.course.isGhost != b.course.isGhost) {
+          return a.course.isGhost ? 1 : -1;
+        }
+        return b.height.compareTo(a.height);
+      });
+
+    final placed = <_PlacedDayCourse>[];
+    var i = 0;
+    while (i < entries.length) {
+      var clusterEnd = entries[i].bottom;
+      var j = i + 1;
+      while (j < entries.length && entries[j].top < clusterEnd - 0.5) {
+        clusterEnd = math.max(clusterEnd, entries[j].bottom);
+        j++;
+      }
+      final laneEnds = <double>[];
+      final clusterLanes = <int>[];
+      for (var k = i; k < j; k++) {
+        final item = entries[k];
+        var assigned = -1;
+        for (var lane = 0; lane < laneEnds.length; lane++) {
+          if (laneEnds[lane] <= item.top + 0.5) {
+            assigned = lane;
+            laneEnds[lane] = item.bottom;
+            break;
+          }
+        }
+        if (assigned < 0) {
+          assigned = laneEnds.length;
+          laneEnds.add(item.bottom);
+        }
+        clusterLanes.add(assigned);
+      }
+      final laneCount = laneEnds.length;
+      for (var k = i; k < j; k++) {
+        final item = entries[k];
+        placed.add(
+          _PlacedDayCourse(
+            course: item.course,
+            top: item.top,
+            height: item.height,
+            lane: clusterLanes[k - i],
+            laneCount: laneCount,
+          ),
+        );
+      }
+      i = j;
+    }
+
+    // Paint ghosts behind active blocks while keeping side-by-side lanes.
+    placed.sort((a, b) {
+      if (a.course.isGhost != b.course.isGhost) {
+        return a.course.isGhost ? -1 : 1;
+      }
+      return a.lane.compareTo(b.lane);
+    });
+    return placed;
+  }
+
+  Widget _positionedCourse(_PlacedDayCourse placed, double columnWidth) {
+    const outerInset = 2.0;
+    const laneGap = 2.0;
+    final double left;
+    final double? right;
+    final double? width;
+    if (!columnWidth.isFinite || placed.laneCount <= 1) {
+      left = outerInset;
+      right = outerInset;
+      width = null;
+    } else {
+      final usable = math.max(
+        0.0,
+        columnWidth - outerInset * 2 - laneGap * (placed.laneCount - 1),
+      );
+      final slotWidth = usable / placed.laneCount;
+      left = outerInset + placed.lane * (slotWidth + laneGap);
+      right = null;
+      width = slotWidth;
+    }
+
     return Positioned(
-      top: course.gridStart * _kPeriodHeight + 2,
-      left: 2,
-      right: 2,
-      height: exactHeight < minimumHeight ? minimumHeight : exactHeight,
+      top: placed.top,
+      left: left,
+      right: right,
+      width: width,
+      height: placed.height,
       child: _CourseBlock(
-        course: course,
+        course: placed.course,
         onEditCustomCourse: onEditCustomCourse,
       ),
     );
   }
+}
+
+class _PlacedDayCourse {
+  const _PlacedDayCourse({
+    required this.course,
+    required this.top,
+    required this.height,
+    required this.lane,
+    required this.laneCount,
+  });
+
+  final Course course;
+  final double top;
+  final double height;
+  final int lane;
+  final int laneCount;
 }
 
 class _CourseBlock extends StatelessWidget {

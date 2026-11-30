@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
@@ -45,8 +46,14 @@ class _SecurityPasswordScreenState
       _next,
       _confirm,
     ].every((controller) => RegExp(r'^\d{6}$').hasMatch(controller.text));
-    if (!valid || _next.text != _confirm.text) {
+    if (!valid) {
       await _showMessage('输入 6 位消费密码');
+      if (!mounted) return;
+      await ref.read(appRuntimeProvider).feedback.play(FeedbackEvent.error);
+      return;
+    }
+    if (_next.text != _confirm.text) {
+      await _showMessage('两次输入的新密码不一致');
       if (!mounted) return;
       await ref.read(appRuntimeProvider).feedback.play(FeedbackEvent.error);
       return;
@@ -179,6 +186,7 @@ final class _PasswordRow extends StatelessWidget {
         obscureText: true,
         maxLength: 6,
         keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         decoration: InputDecoration(
           labelText: label,
           counterText: '',

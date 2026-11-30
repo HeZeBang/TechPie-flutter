@@ -19,20 +19,30 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'elearning_course_detail_page.dart';
 
 class ElearningHubPage extends StatelessWidget {
-  const ElearningHubPage({super.key});
+  const ElearningHubPage({super.key, this.initialAnnouncement, this.owner});
+
+  final BlackboardAnnouncement? initialAnnouncement;
+  final CampusIdentity? owner;
 
   @override
   Widget build(BuildContext context) => BlackboardSessionView(
+        owner: owner,
         builder: (context, service) => _Hub(
           key: ValueKey((service, service.client.session.identity())),
           service: service,
+          initialAnnouncement: initialAnnouncement,
         ),
       );
 }
 
 class _Hub extends StatefulWidget {
-  const _Hub({super.key, required this.service});
+  const _Hub({
+    super.key,
+    required this.service,
+    required this.initialAnnouncement,
+  });
   final ElearningService service;
+  final BlackboardAnnouncement? initialAnnouncement;
 
   @override
   State<_Hub> createState() => _HubState();
@@ -40,13 +50,16 @@ class _Hub extends StatefulWidget {
 
 class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
   final _searchCtrl = TextEditingController();
-  late final TabController _tabs = TabController(length: 2, vsync: this)
-    ..addListener(_onTabChanged);
+  late final TabController _tabs = TabController(
+    initialIndex: _tabIndex,
+    length: 2,
+    vsync: this,
+  )..addListener(_onTabChanged);
   final GlobalKey<BlackboardListState<BlackboardCourse>> _coursesKey =
       GlobalKey();
   final GlobalKey<BlackboardListState<BlackboardAnnouncement>>
       _announcementsKey = GlobalKey();
-  int _tabIndex = 0;
+  late int _tabIndex = widget.initialAnnouncement == null ? 0 : 1;
   String query = '';
 
   void _onTabChanged() {
@@ -248,9 +261,20 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                 BlackboardList<BlackboardAnnouncement>(
                   key: _announcementsKey,
                   load: () => widget.service.announcements(),
-                  cached: widget.service.cachedAnnouncements,
+                  cached: widget.initialAnnouncement == null
+                      ? widget.service.cachedAnnouncements
+                      : const [],
                   empty: '暂无公告',
-                  buildRows: announcementRows,
+                  buildRows: (context, items) {
+                    final selected = widget.initialAnnouncement;
+                    final expanded = selected == null
+                        ? null
+                        : items.where((notice) {
+                            return notice.title == selected.title &&
+                                notice.text.startsWith(selected.text);
+                          }).firstOrNull;
+                    return announcementRows(context, items, expanded: expanded);
+                  },
                 ),
               ],
             ),
@@ -263,17 +287,20 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
 
 List<Widget> announcementRows(
   BuildContext context,
-  List<BlackboardAnnouncement> items,
-) =>
+  List<BlackboardAnnouncement> items, {
+  BlackboardAnnouncement? expanded,
+}) =>
     [
       for (final notice in items)
         Padding(
+          key: expanded == null ? null : ObjectKey(notice),
           padding: const EdgeInsets.only(bottom: TpTokens.space2),
           child: TpCard(
             child: Theme(
               data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
                 title: Text(notice.title),
+                initiallyExpanded: identical(notice, expanded),
                 children: [
                   Padding(
                     padding: const EdgeInsets.all(16),

@@ -7,6 +7,7 @@ enum GlanceSurface { none, cover, rear }
 @immutable
 final class ScreenFormFactorInfo {
   const ScreenFormFactorInfo({
+    this.isMiuiOrHyperOs = false,
     required this.isFlipDevice,
     required this.isRearDevice,
     required this.displayId,
@@ -43,6 +44,7 @@ final class ScreenFormFactorInfo {
     String text(String key) => map[key]?.toString() ?? '';
 
     return ScreenFormFactorInfo(
+      isMiuiOrHyperOs: flag('isMiuiOrHyperOs'),
       isFlipDevice: flag('isFlipDevice'),
       isRearDevice: flag('isRearDevice'),
       displayId: integer('displayId'),
@@ -58,6 +60,7 @@ final class ScreenFormFactorInfo {
     );
   }
 
+  final bool isMiuiOrHyperOs;
   final bool isFlipDevice;
   final bool isRearDevice;
   final int displayId;
@@ -78,6 +81,7 @@ final class ScreenFormFactorInfo {
   @override
   bool operator ==(Object other) =>
       other is ScreenFormFactorInfo &&
+      other.isMiuiOrHyperOs == isMiuiOrHyperOs &&
       other.isFlipDevice == isFlipDevice &&
       other.isRearDevice == isRearDevice &&
       other.displayId == displayId &&
@@ -94,6 +98,7 @@ final class ScreenFormFactorInfo {
   @override
   int get hashCode => Object.hash(
         isFlipDevice,
+        isMiuiOrHyperOs,
         isRearDevice,
         displayId,
         windowWidthPx,
@@ -109,7 +114,7 @@ final class ScreenFormFactorInfo {
 
   @override
   String toString() =>
-      'ScreenFormFactorInfo(flip: $isFlipDevice, rear: $isRearDevice, '
+      'ScreenFormFactorInfo(miui: $isMiuiOrHyperOs, flip: $isFlipDevice, rear: $isRearDevice, '
       'display: $displayId, ${windowWidthPx}x$windowHeightPx @${density}x, '
       'multiWindow: $isInMultiWindowMode, $manufacturer $model)';
 }

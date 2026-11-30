@@ -8,15 +8,16 @@ import 'adaptive_alert_dialog.dart';
 import 'adaptive_button.dart';
 import 'adaptive_checkbox.dart';
 import 'design_system/tp_brand_mark.dart';
+import 'experience_plan_notice.dart';
 
 const privacyPolicyUrl = 'https://techpie.geekpie.club/privacy';
 
 /// Opens the published policy in the system browser: it must be readable before
 /// any account exists, so it cannot depend on the in-app session.
 Future<void> openPrivacyPolicy() => launchUrl(
-  Uri.parse(privacyPolicyUrl),
-  mode: LaunchMode.externalApplication,
-);
+      Uri.parse(privacyPolicyUrl),
+      mode: LaunchMode.externalApplication,
+    );
 
 /// Blocks the app until this device has been shown the policy and agreed to it.
 ///
@@ -48,19 +49,38 @@ class _PrivacyGateState extends State<PrivacyGate> {
 
   @override
   Widget build(BuildContext context) {
-    final storage = ServiceProvider.of(context).storageService;
-    if (storage.privacyAccepted) return widget.child;
-    return PrivacyConsentPage(
-      onAccept: _accept,
-      usageChoice: ServiceProvider.of(context).telemetry == null
-          ? null
-          : AdaptiveCheckboxRow(
-              title: '发送匿名使用统计（可选）',
-              subtitle: '用随机安装标识统计登录、功能使用、反馈送达和录播加载。不会发送账号或校园内容，可在设置中关闭。',
-              subtitleMaxLines: 4,
-              value: _shareUsage,
-              onChanged: (value) => setState(() => _shareUsage = value == true),
-            ),
+    final services = ServiceProvider.of(context);
+    if (!services.storageService.privacyAccepted) {
+      return PrivacyConsentPage(
+        onAccept: _accept,
+        usageChoice: services.telemetry == null
+            ? null
+            : AdaptiveCheckboxRow(
+                title: '发送匿名使用统计（可选）',
+                subtitle: '用随机安装标识统计登录、功能使用、反馈送达和录播加载。不会发送账号或校园内容，可在设置中关闭。',
+                subtitleMaxLines: 4,
+                value: _shareUsage,
+                onChanged: (value) => setState(() => _shareUsage = value == true),
+              ),
+      );
+    }
+    final metrics = services.telemetry;
+    if (metrics == null) return widget.child;
+    return ListenableBuilder(
+      listenable: metrics,
+      child: widget.child,
+      builder: (context, child) {
+        if (metrics.hasDecision) return child!;
+        // Keep deep links and Home behind the decision, including after upgrades.
+        return Scaffold(
+          body: Stack(
+            children: [
+              const ModalBarrier(dismissible: false, color: Colors.black26),
+              SafeArea(child: ExperiencePlanNotice(onDecision: metrics.setEnabled)),
+            ],
+          ),
+        );
+      },
     );
   }
 }

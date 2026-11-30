@@ -28,6 +28,8 @@ class TpCampusCardStrip extends StatelessWidget {
     super.key,
     required this.configured,
     required this.balanceText,
+    this.balanceStatus,
+    this.onRetryBalance,
     this.hideBalance = false,
     this.onToggleHideBalance,
     required this.onOpenPayCode,
@@ -35,8 +37,7 @@ class TpCampusCardStrip extends StatelessWidget {
   });
 
   static const String cardFaceAsset = 'assets/campus_card/images/card-full.png';
-  static const String cardBottomAsset =
-      'assets/campus_card/images/card-bottom.png';
+  static const String cardBottomAsset = 'assets/campus_card/images/card-bottom.png';
   static const double cardAspectRatio = 707 / 445;
 
   static const Color _cardHeaderCrimson = Color(0xFF9D0A12);
@@ -51,6 +52,8 @@ class TpCampusCardStrip extends StatelessWidget {
 
   final bool configured;
   final String? balanceText;
+  final String? balanceStatus;
+  final VoidCallback? onRetryBalance;
   final bool hideBalance;
   final VoidCallback? onToggleHideBalance;
   final VoidCallback onOpenPayCode;
@@ -58,9 +61,44 @@ class TpCampusCardStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return expandedCard
-        ? _buildExpandedEntityCard(context)
-        : _buildCompactStrip(context);
+    return expandedCard ? _buildExpandedEntityCard(context) : _buildCompactStrip(context);
+  }
+
+  Widget _balanceRetry(Color color) {
+    return TextButton(
+      key: const ValueKey('home.campus-card-balance-retry'),
+      onPressed: onRetryBalance,
+      style: TextButton.styleFrom(foregroundColor: color),
+      child: const Text('余额更新失败，重试'),
+    );
+  }
+
+  bool _stackBalanceAndAction(BuildContext context, double width) =>
+      width < MediaQuery.textScalerOf(context).scale(150) + 84;
+
+  Widget _balanceAndAction({required Widget balance, required Widget action}) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (_stackBalanceAndAction(context, constraints.maxWidth)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              balance,
+              const SizedBox(height: TpTokens.space1),
+              Align(alignment: Alignment.centerRight, child: action),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: balance),
+            const SizedBox(width: TpTokens.space2),
+            action,
+          ],
+        );
+      },
+    );
   }
 
   Widget _buildExpandedEntityCard(BuildContext context) {
@@ -69,8 +107,8 @@ class TpCampusCardStrip extends StatelessWidget {
     final String primaryValue;
     final String eyebrow;
     if (!configured) {
-      eyebrow = '校园一卡通';
-      primaryValue = '点击绑定';
+      eyebrow = '';
+      primaryValue = '未绑定';
     } else if (hideBalance) {
       eyebrow = '余额';
       primaryValue = '••••';
@@ -78,14 +116,17 @@ class TpCampusCardStrip extends StatelessWidget {
       eyebrow = '余额';
       primaryValue = balanceText!;
     } else {
-      eyebrow = '校园一卡通';
-      primaryValue = '点击亮码';
+      eyebrow = '';
+      primaryValue = balanceStatus ?? '余额待查询';
     }
 
     Widget buildCardSurface(double width, double height) {
       final scale = (width / 360).clamp(0.92, 1.22);
       final horizontalPadding = (16 * scale).clamp(14.0, 20.0);
-      final headerHeight = math.max(54.0, height * 0.27);
+      final headerHeight = math.max(
+        math.max(54.0, MediaQuery.textScalerOf(context).scale(27 * scale) + 4),
+        height * 0.27,
+      );
 
       return SizedBox(
         width: width,
@@ -217,44 +258,43 @@ class TpCampusCardStrip extends StatelessWidget {
                           horizontalPadding,
                           (14 * scale).clamp(12.0, 18.0),
                         ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(
-                              child: Column(
+                            _balanceAndAction(
+                              balance: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        eyebrow,
-                                        maxLines: 1,
-                                        style: TextStyle(
-                                          fontSize:
-                                              (11 * scale).clamp(11.0, 12.5),
-                                          fontWeight: FontWeight.w600,
-                                          color: _cardMutedInk,
-                                          fontFamilyFallback:
-                                              TpTypography.fontFamilyFallback,
-                                        ),
-                                      ),
-                                      if (canToggleBalance)
-                                        _BalanceEyeButton(
-                                          hidden: hideBalance,
-                                          color: _cardMutedInk,
-                                          iconSize:
-                                              (14 * scale).clamp(13.5, 16.0),
-                                          hitSize: 36,
-                                          onTap: onToggleHideBalance!,
-                                        ),
-                                    ],
-                                  ),
-                                  if (!canToggleBalance)
-                                    const SizedBox(height: 2),
+                                  if (eyebrow.isNotEmpty || canToggleBalance)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (eyebrow.isNotEmpty)
+                                          Flexible(
+                                            child: Text(
+                                              eyebrow,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: (11 * scale).clamp(11.0, 12.5),
+                                                fontWeight: FontWeight.w600,
+                                                color: _cardMutedInk,
+                                                fontFamilyFallback: TpTypography.fontFamilyFallback,
+                                              ),
+                                            ),
+                                          ),
+                                        if (canToggleBalance)
+                                          _BalanceEyeButton(
+                                            hidden: hideBalance,
+                                            color: _cardMutedInk,
+                                            iconSize: (14 * scale).clamp(13.5, 16.0),
+                                            hitSize: 44,
+                                            onTap: onToggleHideBalance!,
+                                          ),
+                                      ],
+                                    ),
                                   Text(
                                     primaryValue,
                                     key: const ValueKey(
@@ -263,37 +303,37 @@ class TpCampusCardStrip extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: (23 * scale).clamp(21.0, 28.0),
+                                      fontSize: eyebrow.isNotEmpty
+                                          ? (23 * scale).clamp(21.0, 28.0)
+                                          : (17 * scale).clamp(16.0, 20.0),
                                       fontWeight: FontWeight.w700,
                                       height: 1.15,
                                       letterSpacing: -0.4,
                                       color: _cardBalanceInk,
                                       fontFeatures: TpTypography.tabularFigures,
-                                      fontFamilyFallback:
-                                          TpTypography.fontFamilyFallback,
+                                      fontFamilyFallback: TpTypography.fontFamilyFallback,
                                     ),
                                   ),
                                 ],
                               ),
-                            ),
-                            const SizedBox(width: TpTokens.space2),
-                            _PayIndicator(
-                              configured: configured,
-                              foregroundColor: configured
-                                  ? _cardPayButtonBg
-                                  : _cardMutedInk,
-                              backgroundColor: (configured
-                                      ? _cardPayButtonBg
-                                      : _cardMutedInk)
-                                  .withValues(alpha: 0.10),
-                              iconSize: (TpTokens.iconXs * scale)
-                                  .clamp(13.5, 16.0),
-                              fontSize: (11.5 * scale).clamp(11.0, 13.0),
-                              padding: EdgeInsets.symmetric(
-                                horizontal: (10 * scale).clamp(10.0, 12.0),
-                                vertical: (5 * scale).clamp(5.0, 6.0),
+                              action: _PayIndicator(
+                                configured: configured,
+                                foregroundColor: configured ? _cardPayButtonBg : _cardMutedInk,
+                                backgroundColor: (configured ? _cardPayButtonBg : _cardMutedInk)
+                                    .withValues(alpha: 0.10),
+                                iconSize: (TpTokens.iconXs * scale).clamp(13.5, 16.0),
+                                fontSize: (11.5 * scale).clamp(11.0, 13.0),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: (10 * scale).clamp(10.0, 12.0),
+                                  vertical: (5 * scale).clamp(5.0, 6.0),
+                                ),
                               ),
                             ),
+                            if (configured && onRetryBalance != null)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: _balanceRetry(_cardMutedInk),
+                              ),
                           ],
                         ),
                       ),
@@ -319,15 +359,22 @@ class TpCampusCardStrip extends StatelessWidget {
         enablePressScale: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final width = constraints.maxWidth.isFinite
-                ? constraints.maxWidth
-                : 360.0;
+            final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 360.0;
             final naturalHeight = width / cardAspectRatio;
+            final textScaler = MediaQuery.textScalerOf(context);
+            final stacksActions = _stackBalanceAndAction(context, width - 40);
+            final scaledHeight = math.max(
+              naturalHeight,
+              textScaler.scale(57) +
+                  66 +
+                  (stacksActions ? textScaler.scale(18) + 20 : 0) +
+                  (configured && onRetryBalance != null ? textScaler.scale(24) + 42 : 0),
+            );
             final height = constraints.hasTightHeight
                 ? constraints.maxHeight
                 : (constraints.hasBoundedHeight
-                    ? math.min(naturalHeight, constraints.maxHeight)
-                    : naturalHeight);
+                    ? math.min(scaledHeight, constraints.maxHeight)
+                    : scaledHeight);
             return buildCardSurface(width, height);
           },
         ),
@@ -338,15 +385,13 @@ class TpCampusCardStrip extends StatelessWidget {
   Widget _buildCompactStrip(BuildContext context) {
     final colors = context.tpColors;
     final canToggleBalance = configured && onToggleHideBalance != null;
-    final hasVisibleBalance = configured &&
-        !hideBalance &&
-        balanceText != null &&
-        balanceText!.isNotEmpty;
+    final hasVisibleBalance =
+        configured && !hideBalance && balanceText != null && balanceText!.isNotEmpty;
 
     final Widget balanceWidget;
     if (!configured) {
       balanceWidget = Text(
-        '绑定后可一键亮码与查看余额',
+        '未绑定',
         style: TpTypography.itemTitle(colors).copyWith(
           fontSize: 14,
           fontWeight: FontWeight.w500,
@@ -410,7 +455,7 @@ class TpCampusCardStrip extends StatelessWidget {
       );
     } else {
       balanceWidget = Text(
-        '点击亮码',
+        balanceStatus ?? '余额待查询',
         style: TpTypography.itemTitle(colors).copyWith(
           fontSize: 18,
           fontWeight: FontWeight.w700,
@@ -427,9 +472,7 @@ class TpCampusCardStrip extends StatelessWidget {
       child: TpCard(
         key: const ValueKey('home.campus-card-strip'),
         color: colors.isDark ? _cardHeroDark : _cardHeroLight,
-        borderColor: colors.isDark
-            ? Colors.white.withValues(alpha: 0.10)
-            : Colors.transparent,
+        borderColor: colors.isDark ? Colors.white.withValues(alpha: 0.10) : Colors.transparent,
         onTap: onOpenPayCode,
         enablePressScale: false,
         child: Stack(
@@ -504,56 +547,43 @@ class TpCampusCardStrip extends StatelessWidget {
                         ),
                         maxLines: 1,
                       ),
-                      Flexible(
-                        child: Text(
-                          ' · 上海科技大学',
-                          style: TpTypography.cardMeta(colors).copyWith(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w400,
-                            color: Colors.white.withValues(alpha: 0.62),
+                    ],
+                  ),
+                  const SizedBox(height: TpTokens.space1),
+                  _balanceAndAction(
+                    balance: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Flexible(child: balanceWidget),
+                        if (canToggleBalance) ...[
+                          const SizedBox(width: 4),
+                          _BalanceEyeButton(
+                            hidden: hideBalance,
+                            color: Colors.white70,
+                            iconSize: 15,
+                            hitSize: 44,
+                            onTap: onToggleHideBalance!,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        ],
+                      ],
+                    ),
+                    action: _PayIndicator(
+                      configured: configured,
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withValues(alpha: 0.18),
+                      iconSize: TpTokens.iconXs,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
                       ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Flexible(child: balanceWidget),
-                            if (canToggleBalance) ...[
-                              const SizedBox(width: 4),
-                              _BalanceEyeButton(
-                                hidden: hideBalance,
-                                color: Colors.white70,
-                                iconSize: 15,
-                                hitSize: 38,
-                                onTap: onToggleHideBalance!,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: TpTokens.space2),
-                      _PayIndicator(
-                        configured: configured,
-                        foregroundColor: Colors.white,
-                        backgroundColor: Colors.white.withValues(alpha: 0.18),
-                        iconSize: TpTokens.iconXs,
-                        fontSize: 12,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                      ),
-                    ],
-                  ),
+                  if (configured && onRetryBalance != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: _balanceRetry(Colors.white),
+                    ),
                 ],
               ),
             ),
@@ -596,22 +626,16 @@ class _PayIndicator extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            TpIcons.qrCode,
+            configured ? TpIcons.qrCode : TpIcons.linkedAccounts,
             size: iconSize,
             color: foregroundColor,
           ),
           const SizedBox(width: 4),
           Text(
-            configured ? '亮码' : '进入',
+            configured ? '付款码' : '绑定校园卡',
             style: TpTypography.badge(foregroundColor).copyWith(
               fontSize: fontSize,
             ),
-          ),
-          const SizedBox(width: 1),
-          Icon(
-            TpIcons.chevronRight,
-            size: iconSize,
-            color: foregroundColor,
           ),
         ],
       ),

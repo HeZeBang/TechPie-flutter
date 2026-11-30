@@ -11,6 +11,7 @@ import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
 import '../../utils/motion.dart';
 import '../adaptive_context_menu.dart';
+import '../adaptive_popup_menu_button.dart';
 import '../design_system/design_system.dart';
 import 'home_mobile_reorder_list.dart';
 
@@ -29,6 +30,8 @@ IconData homeWidgetIcon(HomeWidgetId id) => switch (id) {
       HomeWidgetId.campusOaGym => TpIcons.gym,
       HomeWidgetId.campusStudentLeave => TpIcons.building,
       HomeWidgetId.campusHolidayTravel => TpIcons.luggage,
+      HomeWidgetId.campusCounseling => TpIcons.counseling,
+      HomeWidgetId.campusLibrary => TpIcons.library,
       HomeWidgetId.campusActivities => TpIcons.scan,
       HomeWidgetId.campusJobs => TpIcons.briefcase,
       HomeWidgetId.campusStudentAllowance => TpIcons.allowance,
@@ -810,19 +813,20 @@ class _EditHeaderRow extends StatelessWidget {
           ),
         ],
         if (id.sizes.isNotEmpty && widgetSize != null && onSizeChanged != null)
-          PopupMenuButton<HomeWidgetSize>(
+          AdaptivePopupMenuButton<HomeWidgetSize>(
             key: ValueKey('home.widget-size-${id.key}'),
             tooltip: '${meta.title}尺寸',
+            label: widgetSize!.label,
             padding: EdgeInsets.zero,
             initialValue: widgetSize,
-            onSelected: onSizeChanged,
-            itemBuilder: (context) => [
+            onSelected: onSizeChanged!,
+            items: [
               for (final size in id.sizes)
-                CheckedPopupMenuItem(
+                AdaptivePopupMenuItem<HomeWidgetSize>(
                   key: ValueKey('home.widget-size-${id.key}-${size.name}'),
                   value: size,
+                  label: size.label,
                   checked: size == widgetSize,
-                  child: Text(size.label),
                 ),
             ],
             child: Padding(

@@ -119,7 +119,8 @@ JSON.stringify((() => {
   };
 })())
 ''');
-      final decoded = jsonDecode(result.toString());
+      var decoded = jsonDecode(result.toString());
+      if (decoded is String) decoded = jsonDecode(decoded);
       if (decoded is! Map<String, dynamic>) return;
       final seconds = decoded['seconds'];
       final playing = decoded['playing'];

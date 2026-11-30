@@ -30,7 +30,18 @@ class ScreenFormFactorService extends ChangeNotifier {
 
   ScreenFormFactorInfo? get info => _info;
 
-  bool get supported => _android;
+  /// Whether the native probe confirmed MIUI/HyperOS and a supported Xiaomi
+  /// cover or rear display. Keep this false until the probe completes so the
+  /// settings row never flashes on ordinary Android devices.
+  bool get supported {
+    final info = _info;
+    final manufacturer = info?.manufacturer.toLowerCase();
+    final isXiaomiFamily = manufacturer == 'xiaomi' || manufacturer == 'redmi';
+    return _android &&
+        info?.isMiuiOrHyperOs == true &&
+        isXiaomiFamily &&
+        (info?.isFlipDevice == true || info?.isRearDevice == true);
+  }
 
   Future<void> initialize() => refresh();
 
@@ -98,7 +109,13 @@ GlanceSurface classifyGlanceSurface({
   required ScreenFormFactorInfo? info,
   required bool enabled,
 }) {
-  if (!enabled || info == null) return GlanceSurface.none;
+  if (!enabled || info == null || !info.isMiuiOrHyperOs) {
+    return GlanceSurface.none;
+  }
+  final manufacturer = info.manufacturer.toLowerCase();
+  if (manufacturer != 'xiaomi' && manufacturer != 'redmi') {
+    return GlanceSurface.none;
+  }
   final width = logicalSize.width;
   final height = logicalSize.height;
   if (width <= 0 || height <= 0) return GlanceSurface.none;

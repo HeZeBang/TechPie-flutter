@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -67,6 +68,103 @@ final merchantAliasConfigProvider = Provider<MerchantAliasConfig>((ref) {
   ref.watch(_merchantAliasUpdatesProvider);
   return ref.watch(appRuntimeProvider).merchantAliases.current;
 });
+
+final localMerchantNotesProvider =
+    NotifierProvider<LocalMerchantNotesController, Map<String, String>>(
+  LocalMerchantNotesController.new,
+);
+
+final effectiveMerchantAliasConfigProvider = Provider<MerchantAliasConfig>((
+  ref,
+) {
+  final official = ref.watch(merchantAliasConfigProvider);
+  final localNotes = ref.watch(localMerchantNotesProvider);
+  return official.withLocalNotes(localNotes);
+});
+
+final class LocalMerchantNotesController extends Notifier<Map<String, String>> {
+  static const preferenceKey = 'geekpay.local_merchant_notes.v1';
+  static const maxNoteLength = 60;
+
+  final AsyncMutex _writes = AsyncMutex();
+  late Future<SharedPreferences> _preferences;
+  int _revision = 0;
+
+  static Map<String, String> decodePreferences(SharedPreferences preferences) {
+    final raw = preferences.getString(preferenceKey);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final result = <String, String>{};
+      for (final entry in decoded.entries) {
+        final key = entry.key?.toString();
+        final value = entry.value?.toString().trim();
+        if (key != null &&
+            key.isNotEmpty &&
+            value != null &&
+            value.isNotEmpty &&
+            value.length <= maxNoteLength) {
+          result[key] = value;
+        }
+      }
+      return Map.unmodifiable(result);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  @override
+  Map<String, String> build() {
+    final revision = ++_revision;
+    _preferences = SharedPreferences.getInstance();
+    unawaited(
+      _preferences.then((preferences) {
+        if (revision == _revision) {
+          state = decodePreferences(preferences);
+        }
+      }),
+    );
+    ref.onDispose(() => _revision++);
+    return const {};
+  }
+
+  Future<void> setNote({
+    required String merchantId,
+    String? posCode,
+    required String? note,
+  }) {
+    ++_revision;
+    final key = merchantIdentityKey(merchantId, posCode);
+    final normalized = _normalize(note);
+    final updated = Map<String, String>.from(state);
+    if (normalized == null) {
+      updated.remove(key);
+    } else {
+      updated[key] = normalized;
+    }
+    final frozen = Map<String, String>.unmodifiable(updated);
+    state = frozen;
+    final preferences = _preferences;
+    return _writes.protect(() async {
+      final prefs = await preferences;
+      if (frozen.isEmpty) {
+        await prefs.remove(preferenceKey);
+      } else {
+        await prefs.setString(preferenceKey, jsonEncode(frozen));
+      }
+    });
+  }
+
+  static String? _normalize(String? value) {
+    if (value == null) return null;
+    final cleaned = value.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '').trim();
+    if (cleaned.isEmpty) return null;
+    return cleaned.length <= maxNoteLength
+        ? cleaned
+        : cleaned.substring(0, maxNoteLength);
+  }
+}
 
 final merchantContributionPreferencesProvider =
     Provider<MerchantContributionPreferences>(
@@ -143,11 +241,7 @@ final class AuthController extends AsyncNotifier<AuthSnapshot> {
       return state.valueOrNull!;
     }
     if (initial.state == AuthState.authenticated) {
-      Future<void>.delayed(Duration.zero, () {
-        if (generation == _buildGeneration) {
-          unawaited(_startBackgroundRestore(auth));
-        }
-      });
+      unawaited(_startBackgroundRestore(auth));
     }
     return initial;
   }
@@ -155,13 +249,21 @@ final class AuthController extends AsyncNotifier<AuthSnapshot> {
   void _applySnapshot(AuthSnapshot snapshot) {
     final previous = state.valueOrNull;
     state = AsyncData(snapshot);
-    if (previous != null &&
-        (previous.session?.subjectId != snapshot.session?.subjectId ||
-            previous.session?.generation != snapshot.session?.generation)) {
+    if (previous == null) return;
+    if (previous.session?.subjectId != snapshot.session?.subjectId ||
+        (previous.state == AuthState.authenticated &&
+            snapshot.state != AuthState.authenticated)) {
       _invalidateAccountProviders(
         resetOfflineMode:
             previous.session?.subjectId != snapshot.session?.subjectId,
       );
+    } else if (previous.session?.generation != snapshot.session?.generation) {
+      // Same-account cookie renewal: keep cached card, offline grant, and
+      // transaction feed warm so PaymentCodePage never flashes or re-reads
+      // secure storage, while replacing stale online-code/security controllers.
+      ref.invalidate(paymentCodeControllerProvider);
+      ref.invalidate(spendingPasswordInitializationProvider);
+      ref.invalidate(spendingLimitsControllerProvider);
     }
   }
 
@@ -193,7 +295,7 @@ final class AuthController extends AsyncNotifier<AuthSnapshot> {
     if (active != null) return active;
     late final Future<void> operation;
     final generation = _buildGeneration;
-    operation = Future<void>.microtask(() async {
+    operation = Future<void>.delayed(Duration.zero, () async {
       if (generation == _buildGeneration) await _refreshStoredSession(auth);
     }).whenComplete(() {
       if (identical(_backgroundRestore, operation)) _backgroundRestore = null;
@@ -246,6 +348,7 @@ final class AuthController extends AsyncNotifier<AuthSnapshot> {
     ref.invalidate(transactionDetailProvider);
     ref.invalidate(transactionFeedProvider);
     ref.invalidate(offlineAuthorizationProvider);
+    ref.invalidate(mostRecentOfflineAuthorizationProvider);
     if (resetOfflineMode) {
       unawaited(ref.read(manualOfflineModeProvider.notifier).setEnabled(false));
       final networkStatus = ref.read(appRuntimeProvider).networkStatus;
@@ -263,6 +366,41 @@ final class AuthController extends AsyncNotifier<AuthSnapshot> {
     ref.invalidate(spendingPasswordInitializationProvider);
     ref.invalidate(spendingLimitsControllerProvider);
   }
+}
+
+void resetCampusCardAccountProviders(ProviderContainer container) {
+  container.invalidate(authControllerProvider);
+  container.invalidate(accountHistoryRefreshProvider);
+  container.invalidate(cardControllerProvider);
+  container.invalidate(transactionDetailProvider);
+  container.invalidate(transactionFeedProvider);
+  container.invalidate(offlineAuthorizationProvider);
+  container.invalidate(mostRecentOfflineAuthorizationProvider);
+  container.invalidate(paymentCodeControllerProvider);
+  container.invalidate(scanPaymentControllerProvider);
+  container.invalidate(spendingPasswordInitializationProvider);
+  container.invalidate(spendingLimitsControllerProvider);
+}
+
+final mostRecentOfflineAuthorizationProvider =
+    FutureProvider<OfflineAuthorization?>(
+  (ref) =>
+      ref.watch(appRuntimeProvider).offlinePayments.mostRecentAuthorization(),
+);
+
+CampusCard offlineFallbackCampusCard(String cardId) {
+  final tail =
+      cardId.length <= 4 ? cardId : cardId.substring(cardId.length - 4);
+  return CampusCard(
+    id: cardId,
+    maskedNumber: '••••$tail',
+    ownerName: '',
+    balance: MoneyFen.zero,
+    status: CampusCardStatus.normal,
+    positionName: '',
+    offlineCodeAllowed: true,
+    detailsAvailable: false,
+  );
 }
 
 final cardControllerProvider =
@@ -299,9 +437,7 @@ final class CardController extends AsyncNotifier<CampusCard?> {
       final cached = await repository.readCachedCard();
       if (cached != null) {
         card = cached;
-        unawaited(
-          _refreshCachedCard(repository, generation),
-        );
+        unawaited(_refreshCachedCard(repository, generation));
       } else {
         OfflineAuthorization? authorization;
         try {
@@ -311,7 +447,7 @@ final class CardController extends AsyncNotifier<CampusCard?> {
           // A damaged historical grant cannot block an online card refresh.
         }
         if (authorization != null) {
-          card = _offlineFallbackCard(authorization.cardId);
+          card = offlineFallbackCampusCard(authorization.cardId);
           unawaited(_refreshCachedCard(repository, generation));
         } else {
           card = await repository.refreshCard();
@@ -354,26 +490,11 @@ final class CardController extends AsyncNotifier<CampusCard?> {
       if (ref.read(manualOfflineModeProvider)) return;
       final current = await runtime.offlinePayments.status(card.id);
       if (current.authorization != null && !ref.read(manualOfflineModeProvider)) {
-        await runtime.offlinePayments.renew(card.id, force: true);
+        await runtime.offlinePayments.renew(card.id, force: false);
       }
     } catch (_) {
       // A failed renewal must not replace a usable local authorization.
     }
-  }
-
-  CampusCard _offlineFallbackCard(String cardId) {
-    final tail =
-        cardId.length <= 4 ? cardId : cardId.substring(cardId.length - 4);
-    return CampusCard(
-      id: cardId,
-      maskedNumber: '••••$tail',
-      ownerName: '',
-      balance: MoneyFen.zero,
-      status: CampusCardStatus.normal,
-      positionName: '',
-      offlineCodeAllowed: true,
-      detailsAvailable: false,
-    );
   }
 
   Future<BindCardResult?> bind(BindCardCommand command) async {
@@ -454,12 +575,12 @@ final transactionFeedProvider = AsyncNotifierProvider.family<
 
 final class TransactionFeedController
     extends FamilyAsyncNotifier<TransactionPage, TransactionDateRange> {
-  bool _loadingMore = false;
+  Future<void>? _nextPage;
   int _generation = 0;
   @override
   Future<TransactionPage> build(TransactionDateRange arg) async {
     _generation++;
-    _loadingMore = false;
+    _nextPage = null;
     ref.onDispose(() => _generation++);
     final range = arg;
     final debug = debugModeFeaturesAvailable && ref.watch(debugModeProvider);
@@ -476,16 +597,32 @@ final class TransactionFeedController
     return _withDebugTransactions(page);
   }
 
-  Future<void> loadMore() async {
+  Future<void> loadMore() {
+    final pending = _nextPage;
+    if (pending != null) return pending;
+    final current = state.asData?.value;
+    if (current == null || !current.hasMore) return Future<void>.value();
     final generation = _generation;
-    final current = state.valueOrNull;
-    if (current == null || !current.hasMore || _loadingMore) return;
-    _loadingMore = true;
-    final port = ref.read(appRuntimeProvider).transactions;
-    if (port is! DateRangeTransactionHistoryPort) {
-      _loadingMore = false;
-      return;
+    return _nextPage = _loadNextPage(current, generation).whenComplete(() {
+      if (generation == _generation) _nextPage = null;
+    });
+  }
+
+  Future<TransactionPage> loadAll() async {
+    final generation = _generation;
+    var page = await future;
+    while (page.hasMore) {
+      await loadMore();
+      if (generation != _generation) {
+        throw StateError('Transaction history was refreshed');
+      }
+      page = await future;
     }
+    return page;
+  }
+
+  Future<void> _loadNextPage(TransactionPage current, int generation) async {
+    final port = ref.read(appRuntimeProvider).transactions;
     try {
       final next = await (port as DateRangeTransactionHistoryPort).timelineRange(
         begin: arg.begin,
@@ -516,8 +653,6 @@ final class TransactionFeedController
       );
     } catch (error, stackTrace) {
       if (generation == _generation) state = AsyncError(error, stackTrace);
-    } finally {
-      if (generation == _generation) _loadingMore = false;
     }
   }
 }
@@ -538,14 +673,19 @@ final class ManualOfflineModeController extends Notifier<bool> {
   final _writes = AsyncMutex();
   late Future<SharedPreferences> _preferences;
   late Future<void> restored;
+  bool _isRestored = false;
   int _revision = 0;
+
+  bool get isRestored => _isRestored;
 
   @override
   bool build() {
     final revision = ++_revision;
+    _isRestored = false;
     _preferences = SharedPreferences.getInstance();
     restored = _preferences.then((preferences) {
       if (revision == _revision) {
+        _isRestored = true;
         state = preferences.getBool(preferenceKey) ?? false;
       }
     });
@@ -555,6 +695,7 @@ final class ManualOfflineModeController extends Notifier<bool> {
 
   Future<void> setEnabled(bool enabled) {
     ++_revision;
+    _isRestored = true;
     state = enabled;
     final preferences = _preferences;
     return _writes.protect(() async {
@@ -702,7 +843,10 @@ final class OfflineAuthorizationController
   bool _shouldRenewAutomatically(OfflineAuthorizationView view) =>
       view.authorization != null &&
       (view.state == OfflineAuthorizationState.renewalDue ||
-          view.state == OfflineAuthorizationState.expired);
+          view.state == OfflineAuthorizationState.expired ||
+          view.state == OfflineAuthorizationState.exhausted ||
+          (view.authorization!.isLimited &&
+              (view.authorization!.remaining ?? 0) <= 5));
 
   void _scheduleAutomaticRenewal(
     OfflineAuthorizationView view, {
@@ -753,7 +897,15 @@ final accountHistoryRefreshProvider = Provider<AccountHistoryRefresh>((ref) {
           ref.read(authControllerProvider).valueOrNull?.session?.subjectId == subject &&
           runtime.environment != AppEnvironment.demo &&
           !(debugModeFeaturesAvailable && ref.read(debugModeProvider))) {
-        unawaited(ref.read(spendingAlertPortProvider)?.observeTransactions(page.items, subjectId: subject));
+        final aliases = ref.read(effectiveMerchantAliasConfigProvider);
+        final resolvedItems = [
+          for (final item in page.items) aliases.apply(item),
+        ];
+        unawaited(
+          ref
+              .read(spendingAlertPortProvider)
+              ?.observeTransactions(resolvedItems, subjectId: subject),
+        );
       }
       return previous != null &&
           page.items.any((item) => !previous.contains(item.id));

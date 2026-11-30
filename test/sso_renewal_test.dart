@@ -461,5 +461,81 @@ void main() {
       expect(calls, 1);
       expect(results, [SessionRenewalResult.expired, SessionRenewalResult.expired]);
     });
+
+    test('in-flight renewal never resurrects a logged-out session or clobbers a switched user',
+        () async {
+      final refreshCompleter = Completer<http.Response>();
+      final h = await buildHarness(session: expiredSession(refreshToken: 'rt-user-a'));
+      final uniAuth = UniAuthService(
+        logger: h.logger,
+        refreshRequest: (_) => refreshCompleter.future,
+      );
+      final auth = AuthService(h.storage, h.httpClient, uniAuth, logger: h.logger);
+      await auth.loadSession();
+
+      // Start renewal for User A, then log out before the network response returns.
+      final inFlight = auth.tryRenewSession();
+      await auth.logout();
+      expect(auth.isLoggedIn, isFalse);
+
+      refreshCompleter.complete(
+        http.Response(
+          jsonEncode({
+            'access_token': 'at-stale-user-a',
+            'refresh_token': 'rt-stale-user-a',
+            'expires_in': 3600,
+          }),
+          200,
+        ),
+      );
+      expect(await inFlight, SessionRenewalResult.unavailable);
+      expect(auth.session, isNull);
+      expect(await h.storage.loadSession(), isNull);
+
+      // Now simulate switching to User B while User A's refresh is in flight.
+      await h.storage.saveSession(expiredSession(refreshToken: 'rt-user-a-2'));
+      await auth.loadSession();
+      final switchCompleter = Completer<http.Response>();
+      final uniAuthSwitch = UniAuthService(
+        logger: h.logger,
+        refreshRequest: (_) => switchCompleter.future,
+      );
+      final authSwitch = AuthService(
+        h.storage,
+        h.httpClient,
+        uniAuthSwitch,
+        logger: h.logger,
+      );
+      await authSwitch.loadSession();
+      final pendingA = authSwitch.tryRenewSession();
+
+      // Replace persisted session with User B and reload.
+      await h.storage.saveSession(
+        UserSession(
+          userId: 'u-2',
+          userName: 'Bob',
+          schoolName: '上海科技大学',
+          createdAt: DateTime.utc(2026, 9, 2),
+          geekpieToken: 'at-bob',
+          geekpieRefreshToken: 'rt-bob',
+        ),
+      );
+      await authSwitch.loadSession();
+
+      switchCompleter.complete(
+        http.Response(
+          jsonEncode({
+            'access_token': 'at-alice-late',
+            'refresh_token': 'rt-alice-late',
+            'expires_in': 3600,
+          }),
+          200,
+        ),
+      );
+      expect(await pendingA, SessionRenewalResult.unavailable);
+      expect(authSwitch.session?.userId, 'u-2');
+      expect(authSwitch.session?.geekpieToken, 'at-bob');
+      expect((await h.storage.loadSession())?.userId, 'u-2');
+    });
   });
 }

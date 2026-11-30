@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "version": 5,
-  "updatedAt": "2026-10-12T00:00:00Z",
+  "version": 6,
+  "updatedAt": "2026-11-30T00:00:00Z",
   "entries": [
     {
       "merchantId": "243000125",
@@ -83,6 +83,51 @@
       "evidence": "User confirmation on 2026-10-12 of the merchant/POS/location pair.",
       "enabled": true,
       "category": "dining"
+    },
+    {
+      "merchantId": "243000161",
+      "posCode": "0202",
+      "alias": "尚科二楼 · 麻辣烫·麻辣拌",
+      "verifiedAt": "2026-11-30",
+      "evidence": "Verified user submission in HeZeBang/TechPie-flutter#255.",
+      "enabled": true,
+      "category": "dining"
+    },
+    {
+      "merchantId": "243000161",
+      "posCode": "0212",
+      "alias": "尚科二楼 · 面档",
+      "verifiedAt": "2026-11-30",
+      "evidence": "Verified user submission in HeZeBang/TechPie-flutter#254.",
+      "enabled": true,
+      "category": "dining"
+    },
+    {
+      "merchantId": "243000161",
+      "posCode": "0205",
+      "alias": "尚科一楼 · 快餐",
+      "verifiedAt": "2026-11-30",
+      "evidence": "Verified user submission in HeZeBang/TechPie-flutter#253.",
+      "enabled": true,
+      "category": "dining"
+    },
+    {
+      "merchantId": "243000161",
+      "posCode": "0203",
+      "alias": "尚科一楼 · 快餐",
+      "verifiedAt": "2026-11-30",
+      "evidence": "Verified user submission in HeZeBang/TechPie-flutter#249.",
+      "enabled": true,
+      "category": "dining"
+    },
+    {
+      "merchantId": "243000082",
+      "posCode": "1616",
+      "alias": "图书馆一楼 · 文印室",
+      "verifiedAt": "2026-11-30",
+      "evidence": "Verified user submissions in HeZeBang/TechPie-flutter#222 and #223.",
+      "enabled": true,
+      "category": "other"
     }
   ]
 }

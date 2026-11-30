@@ -32,16 +32,24 @@ enum DeadlineKind {
   }
 }
 
+typedef BlackboardContentReference = ({String courseId, String contentId});
+
 class Assignment {
   final String id;
   final String platform;
   final DeadlineKind kind;
   final String title;
   final String course;
+  final String notes;
   final DateTime due;
   final DateTime? lateDue;
   final String? status;
+  final String? score;
+
+  /// Transient Blackboard gradebook failure. The cache only stores the grade.
+  final bool scoreLookupFailed;
   final String? url;
+  final BlackboardContentReference? blackboardContent;
 
   const Assignment({
     required this.id,
@@ -49,13 +57,33 @@ class Assignment {
     this.kind = DeadlineKind.assignment,
     required this.title,
     required this.course,
+    this.notes = '',
     required this.due,
     this.lateDue,
     this.status,
+    this.score,
+    this.scoreLookupFailed = false,
     this.url,
+    this.blackboardContent,
   });
 
-  bool get submitted => status == 'Submitted' || status == 'Graded';
+  bool get graded => status == 'Graded';
+  bool get submitted => status == 'Submitted' || graded;
+
+  Assignment withGrade(String score) => Assignment(
+        id: id,
+        platform: platform,
+        kind: kind,
+        title: title,
+        course: course,
+        notes: notes,
+        due: due,
+        lateDue: lateDue,
+        status: 'Graded',
+        score: score,
+        url: url,
+        blackboardContent: blackboardContent,
+      );
 
   /// Whether this item can enter the overdue state once past due.
   bool get canBeOverdue => true;
@@ -68,7 +96,10 @@ class Assignment {
   /// their primary [due] time as the final deadline.
   bool get supportsLateDue => platform.toLowerCase() == 'gradescope';
 
-  DateTime? get effectiveLateDue => supportsLateDue ? lateDue : null;
+  DateTime? get effectiveLateDue {
+    final late = lateDue;
+    return supportsLateDue && late != null && !late.isBefore(due) ? late : null;
+  }
 
   DateTime get effectiveDue => effectiveLateDue ?? due;
 
@@ -83,7 +114,7 @@ class Assignment {
           return DateTime.fromMillisecondsSinceEpoch(asNum.toInt() * 1000);
         }
         final parsed = DateTime.tryParse(v);
-        if (parsed != null) return parsed;
+        if (parsed != null) return parsed.toLocal();
       }
       return DateTime.now();
     }
@@ -109,16 +140,28 @@ class Assignment {
       );
     }
 
+    final status = json['status'] as String?;
+    final score = json['score'];
     return Assignment(
       id: json['id'] as String? ?? '',
       platform: json['platform'] as String? ?? 'unknown',
       kind: kind,
       title: json['title'] as String? ?? '',
       course: json['course'] as String? ?? '',
+      notes: json['notes'] is String ? json['notes'] as String : '',
       due: due,
       lateDue: lateDue,
-      status: json['status'] as String?,
+      status: status,
+      score: status == 'Graded' && score is String && score.trim().isNotEmpty
+          ? score.trim()
+          : null,
       url: json['url'] as String?,
+      blackboardContent: switch (json['blackboardContent']) {
+        {'courseId': final String course, 'contentId': final String content}
+            when course.isNotEmpty && content.isNotEmpty =>
+          (courseId: course, contentId: content),
+        _ => null,
+      },
     );
   }
 
@@ -128,16 +171,22 @@ class Assignment {
         'kind': kind.id,
         'title': title,
         'course': course,
+        if (notes.isNotEmpty) 'notes': notes,
         'due': due.millisecondsSinceEpoch ~/ 1000,
         if (lateDue != null) 'lateDue': lateDue!.millisecondsSinceEpoch ~/ 1000,
         'status': status,
+        if (graded && score != null) 'score': score,
         'url': url,
+        if (blackboardContent case final reference?)
+          'blackboardContent': {
+            'courseId': reference.courseId,
+            'contentId': reference.contentId,
+          },
       };
 }
 
 class CustomDeadline extends Assignment {
   final String location;
-  final String notes;
   final bool completed;
   final int? reminderCompletedAt;
 
@@ -147,7 +196,7 @@ class CustomDeadline extends Assignment {
     required super.course,
     required super.due,
     this.location = '',
-    this.notes = '',
+    super.notes,
     this.completed = false,
     this.reminderCompletedAt,
   }) : super(platform: 'custom', kind: DeadlineKind.custom);
@@ -184,7 +233,6 @@ class CustomDeadline extends Assignment {
   Map<String, dynamic> toJson() => {
         ...super.toJson(),
         if (location.isNotEmpty) 'location': location,
-        if (notes.isNotEmpty) 'notes': notes,
         'completed': completed,
         if (reminderCompletedAt != null)
           'reminderCompletedAt': reminderCompletedAt,

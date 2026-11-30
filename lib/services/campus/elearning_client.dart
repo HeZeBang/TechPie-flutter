@@ -20,7 +20,7 @@ class ElearningClient {
     'grading': {'due', 'type', 'attemptsAllowed'},
     'score': {'possible', 'decimalPlaces'},
     'primaryDisplay': {'type'},
-    'displayGrade': {'scaleType', 'score', 'text'},
+    'displayGrade': {'scaleType', 'score', 'text', 'possible'},
   };
 
   static Map<String, dynamic> _select(Map<String, dynamic> item, Set<String> fields) {
@@ -173,6 +173,9 @@ class ElearningClient {
           extra: {'recursive': '$recursive'},
         ),
       );
+
+  Future<Map<String, dynamic>> getContent(String courseId, String contentId) =>
+      _get(_content(courseId, contentId), _contents);
 
   Future<Map<String, dynamic>> getContentChildren(
     String courseId,

@@ -152,9 +152,7 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
   Future<void> _connect(String openId, {required EcardOpenIdChannel channel}) async {
     await _binding.prepareCampusConnection();
     if (!mounted) return;
-    if (!_card.configured) {
-      await _card.connect(openId, channel: channel);
-    }
+    await _card.connect(openId, channel: channel);
     if (!mounted) return;
     _justConnected = true;
     _pending = null;

@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../features/campus_card/domain/ports/platform_ports.dart';
+import '../../theme/tp_icons.dart';
 import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
+import '../../utils/platform.dart';
 import 'scan_overlay.dart';
 import 'scanner_geometry.dart';
 import 'scanner_viewport.dart';
@@ -108,6 +110,8 @@ Widget scannerPopupTransition(
 /// The shared scanner surface. Business flows are supplied through [onCode]
 /// and [overlayBuilder]; camera behavior must stay here.
 final class ScannerPage extends StatefulWidget {
+  static bool get supportsCamera => isAndroid() || isIos() || isOhos();
+
   const ScannerPage({
     super.key,
     required this.scanner,
@@ -161,6 +165,7 @@ final class ScannerPageState extends State<ScannerPage>
   /// Whether a decode has been handed over; the preview is frozen on it now.
   bool _handled = false;
   bool _torchOn = false;
+  bool _disposing = false;
   List<Offset>? _foundCorners;
   String? _error;
   @override
@@ -175,6 +180,7 @@ final class ScannerPageState extends State<ScannerPage>
 
   @override
   void dispose() {
+    _disposing = true;
     _overlay.dispose();
     unawaited(stopCamera());
     unawaited(_codeSubscription?.cancel());
@@ -191,11 +197,12 @@ final class ScannerPageState extends State<ScannerPage>
         case AppLifecycleState.resumed:
           if (!_handled) unawaited(startCamera());
         case AppLifecycleState.inactive:
+          if (!_handled) unawaited(stopCamera());
         case AppLifecycleState.paused:
         case AppLifecycleState.detached:
-          // A frozen preview holds no camera — only its last frame, which is
-          // what the result on top of it is being read against.
-          if (!_handled) unawaited(stopCamera());
+          // Always release the hardware camera session when backgrounded, even
+          // if the preview was frozen on a decoded frame.
+          unawaited(stopCamera());
       }
     });
   }
@@ -233,6 +240,11 @@ final class ScannerPageState extends State<ScannerPage>
   }
 
   Future<void> stopCamera() async {
+    final hadTorch = _torchOn;
+    _torchOn = false;
+    if (hadTorch && mounted && !_disposing) {
+      setState(() {});
+    }
     if (!_started) return;
     _started = false;
     try {
@@ -378,7 +390,7 @@ final class ScannerPageState extends State<ScannerPage>
                 children: [
                   _RoundScannerButton(
                     key: const Key('scanner-close-button'),
-                    icon: Icons.close,
+                    icon: TpIcons.close,
                     label: '关闭',
                     onPressed: () async {
                       if (widget.onClose != null) {
@@ -418,14 +430,14 @@ final class ScannerPageState extends State<ScannerPage>
                 children: [
                   if (widget.torch)
                     _RoundScannerButton(
-                      icon: _torchOn ? Icons.flash_on : Icons.flash_off,
+                      icon: _torchOn ? TpIcons.flashOn : TpIcons.flashOff,
                       label: _torchOn ? '关闭手电筒' : '手电筒',
                       active: _torchOn,
                       onPressed: _toggleTorch,
                     ),
                   if (widget.torch) const SizedBox(width: 32),
                   _RoundScannerButton(
-                    icon: Icons.photo_library_outlined,
+                    icon: TpIcons.image,
                     label: '相册',
                     onPressed: _openGallery,
                   ),

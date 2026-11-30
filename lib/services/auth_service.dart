@@ -170,30 +170,53 @@ class AuthService extends ChangeNotifier {
 
     try {
       final tokens = await _uniAuth.refresh(refreshToken);
+      final current = _session;
+      if (current == null ||
+          current.userId != session.userId ||
+          current.geekpieRefreshToken != refreshToken) {
+        return SessionRenewalResult.unavailable;
+      }
       final nextRefreshToken =
           (tokens.refreshToken != null && tokens.refreshToken!.isNotEmpty)
               ? tokens.refreshToken!
               : refreshToken;
       final jwtDisplayName = casdoorDisplayNameFromJwt(
         tokens.accessToken,
-        currentSessionUserName: session.userName,
+        currentSessionUserName: current.userName,
       );
-      _session = session.copyWith(
-        userName: jwtDisplayName ?? session.userName,
+      final updated = current.copyWith(
+        userName: jwtDisplayName ?? current.userName,
         geekpieToken: tokens.accessToken,
-        geekpieExpiresAt: tokens.expiresAt ?? session.geekpieExpiresAt,
+        geekpieExpiresAt: tokens.expiresAt ?? current.geekpieExpiresAt,
         geekpieRefreshToken: nextRefreshToken,
       );
-      await _storage.saveSession(_session!);
+      _session = updated;
+      await _storage.saveSession(updated);
+      if (!identical(_session, updated)) {
+        if (_session == null) {
+          await _storage.clearSession();
+        }
+        return SessionRenewalResult.unavailable;
+      }
       notifyListeners();
       return SessionRenewalResult.renewed;
     } on SsoRefreshException catch (e) {
+      if (_session == null ||
+          _session?.userId != session.userId ||
+          _session?.geekpieRefreshToken != refreshToken) {
+        return SessionRenewalResult.unavailable;
+      }
       final result = e.isInvalidGrant
           ? SessionRenewalResult.expired
           : SessionRenewalResult.transientError;
       _logRenewalOutcome(result, e);
       return result;
     } catch (e) {
+      if (_session == null ||
+          _session?.userId != session.userId ||
+          _session?.geekpieRefreshToken != refreshToken) {
+        return SessionRenewalResult.unavailable;
+      }
       _logRenewalOutcome(
         SessionRenewalResult.transientError,
         e,
@@ -256,6 +279,7 @@ class AuthService extends ChangeNotifier {
           ) ??
           rawUserName;
 
+      _renewal = null;
       _session = UserSession(
         userId: data['userId'] as String? ?? '',
         userName: resolvedUserName,
@@ -308,6 +332,7 @@ class AuthService extends ChangeNotifier {
   // -- Logout --
 
   Future<void> logout() async {
+    _renewal = null;
     _session = null;
     notifyListeners();
     await _storage.clearSession();

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/oa_gym.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../widgets/adaptive_button.dart';
@@ -19,7 +20,9 @@ import '../widgets/uni_auth_login.dart';
 import 'third_party_accounts_page.dart';
 
 class OaGymPage extends StatefulWidget {
-  const OaGymPage({super.key});
+  const OaGymPage({super.key, this.initialSearchSport});
+
+  final OaSport? initialSearchSport;
 
   @override
   State<OaGymPage> createState() => _OaGymPageState();
@@ -28,12 +31,17 @@ class OaGymPage extends StatefulWidget {
 class _OaGymPageState extends State<OaGymPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  int _selectedTab = 0;
+  late int _selectedTab;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _selectedTab = widget.initialSearchSport == null ? 0 : 1;
+    _tabController = TabController(
+      length: 3,
+      initialIndex: _selectedTab,
+      vsync: this,
+    );
     _tabController.addListener(_onTabChanged);
   }
 
@@ -196,10 +204,10 @@ class _OaGymPageState extends State<OaGymPage>
               Expanded(
                 child: TabBarView(
                   controller: _tabController,
-                  children: const [
-                    GymBookingTab(),
-                    GymSearchTab(),
-                    GymProfileTab(),
+                  children: [
+                    const GymBookingTab(),
+                    GymSearchTab(initialSport: widget.initialSearchSport),
+                    const GymProfileTab(),
                   ],
                 ),
               ),

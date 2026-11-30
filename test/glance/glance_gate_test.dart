@@ -30,6 +30,7 @@ import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/app_shell/app_shell.dart';
 
 const _flipInfo = ScreenFormFactorInfo(
+  isMiuiOrHyperOs: true,
   isFlipDevice: true,
   isRearDevice: false,
   displayId: 0,
