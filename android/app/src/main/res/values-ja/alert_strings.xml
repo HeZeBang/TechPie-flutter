@@ -2,4 +2,6 @@
 <resources>
     <string name="spending_channel_name">利用通知</string>
     <string name="spending_channel_desc">アプリが利用明細で確認した学生証の支払いを通知します</string>
+    <string name="class_reminder_channel_name">授業・試験リマインダー</string>
+    <string name="class_reminder_channel_desc">授業や試験の開始前にローカル通知を送信します</string>
 </resources>

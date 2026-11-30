@@ -10,6 +10,7 @@ import '../models/third_party_account.dart';
 import '../models/user_session.dart';
 import '../services/api_base_url.dart';
 import '../services/auth_service.dart';
+import '../services/class_reminder_service.dart';
 import '../services/deadline_widget_service.dart';
 import '../services/feedback_service.dart';
 import '../services/http_client.dart';
@@ -41,6 +42,7 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/uni_auth_login.dart';
 import '../widgets/update_dialogs.dart';
 import 'account_deletion_page.dart';
+import 'debug_log_page.dart';
 import 'developer_options_page.dart';
 import 'feedback_page.dart';
 import 'huawei_watch_page.dart';
@@ -247,6 +249,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
             sp.syncService,
             if (sp.telemetry != null) sp.telemetry!,
             if (sp.spendingAlertService != null) sp.spendingAlertService!,
+            if (sp.classReminderService != null) sp.classReminderService!,
           ]),
           builder: (context, _) {
             final session = auth.session;
@@ -254,11 +257,14 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
             final island = sp.islandService;
             final spending = sp.spendingAlertService;
+            final classReminders = sp.classReminderService;
             final hasDeadlineWidgets = !kIsWeb &&
                 defaultTargetPlatform == TargetPlatform.linux &&
                 sp.deadlineWidgetService != null;
             final hasIsland = island != null && island.supported;
             final hasSpending = spending != null && spending.supported;
+            final hasClassReminders =
+                classReminders != null && classReminders.supported;
 
             final deviceEntries = <Widget Function(bool showDivider)>[
               if (_showsHuaweiWatch)
@@ -347,6 +353,51 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                       onTap: () =>
                           unawaited(spending.setEnabled(!spending.enabled)),
+                    ),
+              if (hasClassReminders)
+                (showDivider) => TpListRow(
+                      key: const ValueKey('settings.class-reminders'),
+                      icon: TpIcons.clock,
+                      iconColor: colors.textSecondary,
+                      title: '课前与考前提醒',
+                      subtitle: '在上课和考试开始前发送本地通知（含教室与考场信息）',
+                      showDivider: showDivider,
+                      trailing: AdaptiveSwitch(
+                        value: classReminders.enabled,
+                        onChanged: (value) =>
+                            unawaited(classReminders.setEnabled(value)),
+                      ),
+                      onTap: () => unawaited(
+                        classReminders.setEnabled(!classReminders.enabled),
+                      ),
+                    ),
+              if (hasClassReminders && classReminders.enabled)
+                (showDivider) => TpListRow(
+                      key: const ValueKey('settings.class-reminder-lead'),
+                      icon: TpIcons.sliders,
+                      iconColor: colors.textSecondary,
+                      title: '提前提醒时间',
+                      showDivider: showDivider,
+                      trailing: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 132),
+                        child: AdaptiveSelect(
+                          accessibilityLabel: '提前提醒时间',
+                          value: '${classReminders.leadMinutes}',
+                          useIosNativeMenu: true,
+                          width: 124,
+                          options: [
+                            for (final m
+                                in ClassReminderService.supportedLeadMinutes)
+                              AdaptiveSelectOption(
+                                value: '$m',
+                                label: '提前 $m 分钟',
+                              ),
+                          ],
+                          onChanged: (value) => unawaited(
+                            classReminders.setLeadMinutes(int.parse(value)),
+                          ),
+                        ),
+                      ),
                     ),
             ];
 
@@ -450,12 +501,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             title: '问题反馈 / 功能建议',
                             showChevron: true,
                             showDivider: true,
-                            onTap: () => unawaited(() async {
-                              if (!auth.isLoggedIn) {
-                                await startUniAuthLogin(context);
-                              }
-                              if (!context.mounted || !auth.isLoggedIn) return;
-                              await pushAdaptivePage<void>(
+                            onTap: () => unawaited(
+                              pushAdaptivePage<void>(
                                 context,
                                 builder: (_) => FeedbackPage(
                                   telemetry: sp.telemetry,
@@ -464,8 +511,25 @@ class _SettingsBodyState extends State<_SettingsBody> {
                                     apiBaseUrl(sp.storageService),
                                   ),
                                 ),
-                              );
-                            }()),
+                              ),
+                            ),
+                          ),
+                          TpListRow(
+                            key: const ValueKey('settings.diagnostics-logs'),
+                            icon: TpIcons.document,
+                            iconColor: colors.textSecondary,
+                            title: '诊断日志',
+                            subtitle: logger.enabled
+                                ? '已开启脱敏记录 · ${logger.entries.length} 条'
+                                : '按需记录脱敏请求耗时，用于排查网络异常',
+                            showChevron: true,
+                            showDivider: true,
+                            onTap: () => unawaited(
+                              pushAdaptivePage<void>(
+                                context,
+                                builder: (_) => const DebugLogPage(),
+                              ),
+                            ),
                           ),
                           if (sp.telemetry case final metrics?)
                             TpListRow(

@@ -5,6 +5,7 @@ import 'assignment_service.dart';
 import 'auth_service.dart';
 import 'campus/campus_clients.dart';
 import 'campus_card_service.dart';
+import 'class_reminder_service.dart';
 import 'course_catalog_service.dart';
 import 'deadline_reminder_service.dart';
 import 'deadline_widget_service.dart';
@@ -66,6 +67,7 @@ class ServiceProvider extends InheritedWidget {
   final SpotlightService? spotlightService;
   final HolidayTravelService? holidayTravelService;
   final IslandService? islandService;
+  final ClassReminderService? classReminderService;
 
   const ServiceProvider({
     super.key,
@@ -101,6 +103,7 @@ class ServiceProvider extends InheritedWidget {
     this.spotlightService,
     this.holidayTravelService,
     this.islandService,
+    this.classReminderService,
     required super.child,
   });
 
@@ -115,6 +118,7 @@ class ServiceProvider extends InheritedWidget {
   bool updateShouldNotify(ServiceProvider oldWidget) =>
       holidayTravelService != oldWidget.holidayTravelService ||
       islandService != oldWidget.islandService ||
+      classReminderService != oldWidget.classReminderService ||
       authService != oldWidget.authService ||
       debugLogger != oldWidget.debugLogger ||
       storageService != oldWidget.storageService ||
