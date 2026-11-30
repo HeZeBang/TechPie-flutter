@@ -547,6 +547,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               onTap: () => changeExperiencePlan(context, metrics, !metrics.enabled),
                             ),
                             TpListRow(
+                              icon: TpIcons.info,
+                              iconColor: colors.textSecondary,
                               title: '查看用户体验计划声明',
                               showChevron: true,
                               showDivider: true,

@@ -4,7 +4,7 @@ The collector writes opt-in app events to SQLite. Its command-line report combin
 
 ## User consent
 
-The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal clears the installation identifier and the local queue. Withdrawal affects the device. Operators handle deletion requests and delete or anonymize server records once their stated purpose ends. The bundled collector has no automatic expiry job.
+The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal clears the installation identifier and the local queue. Withdrawal affects the device. Operators can run `serve --retention-days <N>` or `prune --before <ISO-8601>` to enforce retention windows and `delete-installation <id>` to fulfill deletion requests.
 
 ## Run locally
 
@@ -25,6 +25,8 @@ Flutter builds default to `https://techpie.services.geekpie.club/api/telemetry`,
 ```sh
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite import-installs store.csv
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite report --as-of 2026-11-25T00:00:00Z
+python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite prune --before 2026-09-01T00:00:00Z
+python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite delete-installation a70438eaf24e43d0bebe449ab18bde1b
 python3 -m unittest discover -s tools/telemetry -v
 flutter test --no-pub test/telemetry_client_contract_test.dart
 ```

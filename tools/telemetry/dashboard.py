@@ -40,16 +40,20 @@ def table(headers, rows, empty):
 
 
 def render(db, now):
+    now = now.astimezone(timezone.utc)
     cutoff = int(now.timestamp() * 1000)
     today = now.date()
     dates = [today - timedelta(days=i) for i in reversed(range(14))]
     db.execute('BEGIN')
-    report = make_report(db, cutoff)
-    midnight = cutoff - cutoff % DAY
-    active = dict(db.execute("""
-        SELECT date(at / 1000,'unixepoch'), count(DISTINCT installation) FROM event
-        WHERE kind IN ('app_open','first_launch') AND at BETWEEN ? AND ? GROUP BY 1
-    """, (midnight - 13 * DAY, cutoff)))
+    try:
+        report = make_report(db, cutoff)
+        midnight = cutoff - cutoff % DAY
+        active = dict(db.execute("""
+            SELECT date(at / 1000,'unixepoch'), count(DISTINCT installation) FROM event
+            WHERE kind IN ('app_open','first_launch') AND at BETWEEN ? AND ? GROUP BY 1
+        """, (midnight - 13 * DAY, cutoff)))
+    finally:
+        db.rollback()
     a, f, r = report['adoption'], report['feedback'], report['recordings']['all']
     cards = [
         ('30 天活跃安装', f"{a['active_installations_30d']:,}", '过去 30 天打开过应用的安装数'),
