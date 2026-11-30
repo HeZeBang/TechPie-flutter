@@ -2,4 +2,6 @@
 <resources>
     <string name="spending_channel_name">Spending alerts</string>
     <string name="spending_channel_desc">Reports campus card payments the app has just read from the ledger</string>
+    <string name="class_reminder_channel_name">Class &amp; exam reminders</string>
+    <string name="class_reminder_channel_desc">Notifies before upcoming classes and exams</string>
 </resources>

@@ -25,6 +25,7 @@ import club.geekpie.techpie.island.FocusSequenceStore
 import club.geekpie.techpie.island.IslandBridge
 import club.geekpie.techpie.island.IslandCapabilityProbe
 import club.geekpie.techpie.island.IslandNotificationFactory
+import club.geekpie.techpie.notification.ClassReminderBridge
 import club.geekpie.techpie.notification.SpendingNotificationBridge
 import club.geekpie.techpie.widgets.DeadlineWidgetsBridge
 import club.geekpie.techpie.widgets.HomeWidgetsBridge
@@ -66,6 +67,7 @@ class MainActivity : FlutterActivity() {
     private var wearEngine: WearEngineBridge? = null
     private var islandBridge: IslandBridge? = null
     private var spendingAlerts: SpendingNotificationBridge? = null
+    private var classReminders: ClassReminderBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -85,6 +87,7 @@ class MainActivity : FlutterActivity() {
             IslandCapabilityProbe(this), IslandNotificationFactory(this, FocusSequenceStore(this)),
         ) { requestNotificationPermission() }
         spendingAlerts = SpendingNotificationBridge(this, flutterEngine.dartExecutor.binaryMessenger, this)
+        classReminders = ClassReminderBridge(this, flutterEngine.dartExecutor.binaryMessenger, this)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -157,6 +160,8 @@ class MainActivity : FlutterActivity() {
         islandBridge = null
         spendingAlerts?.dispose()
         spendingAlerts = null
+        classReminders?.dispose()
+        classReminders = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

@@ -338,10 +338,32 @@ class StorageService {
   Future<void> setSpendingAlertsEnabled(bool value) => _prefs.setBool('spending_alerts_enabled', value);
   Future<void> reloadNotificationPreferences() => _prefs.reload();
 
+  bool get classRemindersEnabled =>
+      _prefs.getBool('class_reminders_enabled') ?? false;
+  Future<void> setClassRemindersEnabled(bool value) =>
+      _prefs.setBool('class_reminders_enabled', value);
+
+  int get classReminderLeadMinutes {
+    final raw = _prefs.getInt('class_reminder_lead_minutes') ?? 15;
+    return const {10, 15, 20, 30}.contains(raw) ? raw : 15;
+  }
+
+  Future<void> setClassReminderLeadMinutes(int minutes) =>
+      _prefs.setInt('class_reminder_lead_minutes', minutes);
+
+  /// Opt-in sanitized in-memory diagnostics ring buffer (safe in release builds).
+  bool get diagnosticsLoggingEnabled =>
+      _prefs.getBool('diagnostics_logging_enabled') ?? false;
+  Future<void> setDiagnosticsLoggingEnabled(bool value) =>
+      _prefs.setBool('diagnostics_logging_enabled', value);
+
   // SharedPreferences for non-sensitive data
   bool get debugMode =>
       !kReleaseMode && (_prefs.getBool(_debugModeKey) ?? false);
   Future<void> setDebugMode(bool value) => _prefs.setBool(_debugModeKey, value);
+
+  bool get effectiveDiagnosticsEnabled =>
+      diagnosticsLoggingEnabled || debugMode;
 
   bool get debugForceIdsRebindBanner =>
       !kReleaseMode && (_prefs.getBool('debug_force_ids_rebind_banner') ?? false);

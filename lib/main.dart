@@ -21,6 +21,7 @@ import 'services/auth_service.dart';
 import 'services/campus/campus_clients.dart';
 import 'services/campus/campus_file_share.dart';
 import 'services/campus_card_service.dart';
+import 'services/class_reminder_service.dart';
 import 'services/course_catalog_service.dart';
 import 'services/deadline_reminder_service.dart';
 import 'services/deadline_widget_service.dart';
@@ -131,7 +132,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
           : '';
   final activeProxy = isValidAppProxy(configuredProxy) ? configuredProxy : '';
   configureAppProxy(activeProxy);
-  final debugLogger = DebugLogger()..enabled = storageService.debugMode;
+  final debugLogger = DebugLogger()
+    ..enabled = storageService.effectiveDiagnosticsEnabled;
   final httpClient = LoggingHttpClient(debugLogger);
   final uniAuthService = UniAuthService(
     logger: debugLogger,
@@ -203,6 +205,12 @@ Future<void> _realMain(SharedPreferences prefs) async {
     adoptCurrentSchedule: wearSource.adoptCurrentSchedule,
   );
   final islandService = IslandService(storageService, scheduleService, assignmentService);
+  final classReminderService = ClassReminderService(
+    storageService,
+    authService,
+    scheduleService,
+    assignmentService,
+  );
   final deadlineWidgetService = DeadlineWidgetService(
     assignmentService,
     enabled: kIsWeb ||
@@ -246,6 +254,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
     scheduleService.clearOnLogout();
     await storageService.clearCampusCaches();
     await islandService.clearOnLogout();
+    await classReminderService.clearOnLogout();
+    debugLogger.clear();
     await CampusFileShare.clearScopedFiles();
     oaGymService.clearSession();
     await homeWidgetsService.clearSchedule();
@@ -348,6 +358,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
       spendingAlertService: spendingAlertService,
       spotlightService: spotlightService,
       islandService: islandService,
+      classReminderService: classReminderService,
     ),
   );
 
@@ -377,6 +388,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
 
     islandService.start();
     StartupTrace.mark('island_start');
+    classReminderService.start();
+    StartupTrace.mark('class_reminder_start');
     unawaited(campusCardService.refreshAccount());
 
     // Build the campus-card runtime now that the first frame is up, so tapping
@@ -598,6 +611,7 @@ class TechPieApp extends StatefulWidget {
   final SpendingAlertService? spendingAlertService;
   final SpotlightService? spotlightService;
   final IslandService? islandService;
+  final ClassReminderService? classReminderService;
 
   const TechPieApp({
     super.key,
@@ -625,6 +639,7 @@ class TechPieApp extends StatefulWidget {
     this.spendingAlertService,
     this.spotlightService,
     this.islandService,
+    this.classReminderService,
   });
 
   @override
@@ -829,6 +844,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     widget.spendingAlertService?.dispose();
     _studyPlanService.dispose();
     widget.islandService?.dispose();
+    widget.classReminderService?.dispose();
     _holidayTravel.dispose();
     _studentLeave.dispose();
     _studentAllowanceService.dispose();
@@ -853,6 +869,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
       unawaited(widget.authService.tryRenewSession());
       unawaited(widget.spendingAlertService?.synchronize());
       unawaited(widget.islandService?.onAppResumed());
+      unawaited(widget.classReminderService?.synchronize());
       unawaited(_checkForUpdatesQuietly());
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       widget.wearEngineService?.suspendSync();
@@ -972,6 +989,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
         spotlightService: widget.spotlightService,
         holidayTravelService: _holidayTravel,
         islandService: widget.islandService,
+        classReminderService: widget.classReminderService,
         child: MaterialApp(
           navigatorKey: _navigatorKey,
           scaffoldMessengerKey: rootMessengerKey,

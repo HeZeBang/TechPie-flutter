@@ -115,12 +115,18 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                             onChanged: (value) {
                               logger.enabled = value;
                               unawaited(storage.setDebugMode(value));
+                              unawaited(
+                                storage.setDiagnosticsLoggingEnabled(value),
+                              );
                             },
                           ),
                           onTap: () {
                             final next = !logger.enabled;
                             logger.enabled = next;
                             unawaited(storage.setDebugMode(next));
+                            unawaited(
+                              storage.setDiagnosticsLoggingEnabled(next),
+                            );
                           },
                         ),
                         TpListRow(
