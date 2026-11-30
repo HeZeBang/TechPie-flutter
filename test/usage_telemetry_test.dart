@@ -109,9 +109,9 @@ void main() {
           'installation': 'a' * 32,
           'logged': true,
           'events': [
-            {'kind': 'app_open'}
+            {'kind': 'app_open'},
           ],
-        }));
+        }),);
     final granted = create(existing: true);
     expect(granted.hasDecision, isFalse);
     await granted.flush();
@@ -136,7 +136,7 @@ void main() {
         'installation': 'a' * 32,
         'logged': true,
         'events': [
-          {'kind': 'feature_open'}
+          {'kind': 'feature_open'},
         ],
       }),
     );
