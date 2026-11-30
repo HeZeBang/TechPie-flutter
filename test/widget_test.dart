@@ -153,7 +153,7 @@ void main() {
       await tester.tapAt(const Offset(3, 3));
       await tester.pump();
       expect(metrics.hasDecision, isFalse);
-      await tester.tap(find.text(optIn ? '允许' : '拒绝'));
+      await tester.tap(find.text(optIn ? '加入计划' : '暂不参与'));
       await tester.pumpAndSettle();
       expect(metrics.enabled, optIn);
       expect(storage.privacyAccepted, isTrue);
@@ -170,7 +170,7 @@ void main() {
         await tester.pumpAndSettle();
         final plan = find.byKey(const ValueKey('settings.usage-statistics'));
         await tester.scrollUntilVisible(plan, 240, scrollable: find.byType(Scrollable).last);
-        final review = find.text('查看用户体验计划声明');
+        final review = find.text('查看用户体验计划说明');
         await tester.ensureVisible(review);
         await tester.tap(review);
         await tester.pumpAndSettle();
@@ -183,7 +183,7 @@ void main() {
         expect(metrics.enabled, isFalse);
         await tester.tap(plan);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('允许'));
+        await tester.tap(find.text('加入计划'));
         await tester.pumpAndSettle();
         expect(metrics.enabled, isTrue);
         await tester.tap(find.text('首页').first);

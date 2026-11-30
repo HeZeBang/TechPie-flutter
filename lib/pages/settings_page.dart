@@ -538,7 +538,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               icon: TpIcons.privacy,
                               iconColor: colors.textSecondary,
                               title: '用户体验计划',
-                              subtitle: metrics.enabled ? '已允许发送使用统计，可随时关闭' : '已拒绝发送使用统计',
+                              subtitle: metrics.enabled
+                                  ? '已参与，感谢帮助我们改进 TechPie（可随时关闭）'
+                                  : '未参与，开启后仅发送匿名统计以帮助改进体验',
                               showDivider: true,
                               trailing: AdaptiveSwitch(
                                 value: metrics.enabled,
@@ -549,7 +551,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             TpListRow(
                               icon: TpIcons.info,
                               iconColor: colors.textSecondary,
-                              title: '查看用户体验计划声明',
+                              title: '查看用户体验计划说明',
                               showChevron: true,
                               showDivider: true,
                               onTap: () => showDialog<void>(

@@ -45,29 +45,32 @@ class ExperiencePlanNotice extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('是否允许 TechPie 将使用统计发送到日本东京？拒绝后仍可正常使用全部功能。', style: theme.textTheme.titleSmall),
-              const _Section(
-                '收集哪些数据',
-                '允许后，TechPie 会发送随机安装、事件和访问编号，应用版本、系统平台、事件时间及功能名称。记录的事件包括启动、首次登录、反馈提交结果及录播加载、报错、退出和耗时。不含姓名、学号、登录凭据、课表或反馈内容。',
+              Text(
+                '欢迎参与 TechPie 用户体验计划，帮助我们持续改进校园功能与稳定性。本计划完全自愿，暂不参与也可正常使用全部功能。',
+                style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
               ),
               const _Section(
-                '谁可以使用',
-                'GeekPie Club 的 TechPie 开发团队通过 techpie.services.geekpie.club 加密接收数据，保存在团队管理的日本东京 Oracle Cloud 服务器，仅供团队内部统计使用情况、排查故障。团队绝不出售、公开或向第三方提供数据供其使用。受托服务商仅按委托提供网络和托管服务；依法必须披露时，仅提供法定范围内的数据。',
+                '仅收集匿名基础统计',
+                '加入后，仅上传本机随机生成的匿名标识、版本号、系统平台，以及功能打开次数、录播加载耗时与反馈送达状态，用于改进功能与排查异常。不含姓名、学号、密码、课表、成绩、账单或反馈正文等任何个人与校园隐私。',
               ),
               const _Section(
-                '保存与撤回',
-                '数据仅在完成上述统计与故障分析所需的最短期间内保存，目的实现后删除或匿名化。你可在「我的 → 支持与关于 → 用户体验计划」撤回。撤回后停止采集和发送，并清除本机标识及待发记录；已发送的数据可联系团队申请处理。',
+                '用途与服务说明',
+                '匿名统计通过加密连接发往 GeekPie 维护的统计服务（techpie.services.geekpie.club），仅用于团队内部优化体验与定位问题，不用于商业用途或个人画像，也不会出售或提供给第三方。',
               ),
               const _Section(
-                '泄露责任与联系',
-                '本计划数据发生泄露，由 TechPie 开发团队承担全部责任。团队将立即采取补救措施，依法通知受影响用户和主管部门。你可通过官网申请查阅、更正、删除数据或投诉。',
+                '随时自由退出',
+                '可随时在「我的 → 支持与关于 → 用户体验计划」中一键关闭，立即停止记录并自动清除本机匿名标识与待发缓存。',
+              ),
+              const _Section(
+                '开源公益与免责说明',
+                'TechPie 由学生社团免费开源维护，按「现状」提供服务。本计划不采集可识别个人身份的信息，团队亦会采取合理措施保障安全；在法律允许范围内，开发团队不对因网络环境、第三方服务故障、不可抗力或非故意原因导致的风险承担额外担保或赔偿责任。',
               ),
               TextButton(
                 onPressed: () => launchUrl(
                   Uri.parse('https://techpie.geekpie.club/privacy#support'),
                   mode: LaunchMode.externalApplication,
                 ),
-                child: const Text('联系开发团队'),
+                child: const Text('查看隐私说明与联系方式'),
               ),
             ],
           ),
@@ -81,11 +84,17 @@ class ExperiencePlanNotice extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(onPressed: () => decision(false), child: const Text('拒绝')),
+                child: OutlinedButton(
+                  onPressed: () => decision(false),
+                  child: const Text('暂不参与'),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: OutlinedButton(onPressed: () => decision(true), child: const Text('允许')),
+                child: FilledButton(
+                  onPressed: () => decision(true),
+                  child: const Text('加入计划'),
+                ),
               ),
             ],
           ),
