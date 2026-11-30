@@ -27,6 +27,7 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
+import 'package:techpie/services/usage_telemetry.dart';
 import 'package:techpie/widgets/app_shell/app_shell.dart';
 
 const _flipInfo = ScreenFormFactorInfo(
@@ -50,6 +51,7 @@ Future<void> _pumpApp(
   required Size size,
   AppRuntime? runtime,
   bool privacyAccepted = true,
+  bool askExperiencePlan = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -76,6 +78,15 @@ Future<void> _pumpApp(
 
   await tester.pumpWidget(
     TechPieApp(
+      telemetry: askExperiencePlan
+          ? UsageTelemetry(
+              prefs,
+              endpoint: Uri.parse('https://example.invalid/telemetry'),
+              version: 'test',
+              platform: 'android',
+              existingInstall: privacyAccepted,
+            )
+          : null,
       authService: auth,
       debugLogger: logger,
       storageService: storage,
@@ -109,6 +120,26 @@ Future<void> _close(WidgetTester tester, [AppRuntime? runtime]) async {
 }
 
 void main() {
+  testWidgets('cover waits for the experience-plan decision after privacy consent', (tester) async {
+    await _pumpApp(
+      tester,
+      size: const Size(506, 439),
+      privacyAccepted: false,
+      askExperiencePlan: true,
+    );
+    expect(find.text('隐私政策'), findsOneWidget);
+    expect(find.text('发送匿名使用统计（可选）'), findsNothing);
+    await tester.tap(find.text('同意并继续'));
+    await tester.pumpAndSettle();
+    expect(find.text('用户体验计划'), findsOneWidget);
+    expect(find.byType(GlanceShell), findsNothing);
+    await tester.tap(find.text('暂不参与'));
+    await tester.pumpAndSettle();
+    expect(find.text('用户体验计划'), findsNothing);
+    expect(find.byType(GlanceShell), findsOneWidget);
+    await _close(tester);
+  });
+
   testWidgets('cover waits for privacy consent before showing campus data', (tester) async {
     await _pumpApp(tester, size: const Size(506, 439), privacyAccepted: false);
     expect(find.text('隐私政策'), findsOneWidget);
