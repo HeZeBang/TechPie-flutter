@@ -37,6 +37,7 @@ class ElearningService {
   final ElearningClient client;
   final StorageService? storage;
   CampusIdentity _owner;
+  String? _userId;
   int _version = 0;
   bool _disposed = false;
   Future<List<BlackboardCourse>>? _loading;
@@ -54,6 +55,7 @@ class ElearningService {
     if (_owner == owner) return Future.value();
     _owner = owner;
     _version++;
+    _userId = null;
     _loading = null;
     _loadedCourses = null;
     _lastTermRows = const [];
@@ -122,8 +124,10 @@ class ElearningService {
   Future<List<BlackboardCourse>> _courses(int version) async {
     final user = await client.getMe();
     _check(version);
+    final userId = user['id'] as String;
+    _userId = userId;
     final memberships =
-        _rows((await client.getMyCourses(user['id'] as String, allPages: true))['results']);
+        _rows((await client.getMyCourses(userId, allPages: true))['results']);
     _check(version);
     final termRows = _rows((await client.getTerms(allPages: true))['results']);
     final terms = <String, String>{};
@@ -278,15 +282,17 @@ class ElearningService {
     _check(version);
     final columns = _rows((await client.getGradebookColumns(course, allPages: true))['results']);
     _check(version);
-    final byId = {
-      for (final result in _rows(
-        (await client.getMyGrades(course, user['id'] as String, allPages: true))['results'],
-      ))
-        result['columnId']: result,
-    };
+    final byId = await _marksByColumn(course, user['id'] as String);
     _check(version);
     return [for (final col in columns) _grade(course, col, byId[col['id']])];
   }
+
+  Future<Map<Object?, Map<String, dynamic>>> _marksByColumn(String course, String userId) async => {
+        for (final row in _rows(
+          (await client.getMyGrades(course, userId, allPages: true))['results'],
+        ))
+          row['columnId']: row,
+      };
 
   Uri myGradesUrl(String course) => web('/webapps/bb-mygrades-BBLEARN/myGrades', {
         'course_id': course,
@@ -470,6 +476,34 @@ class ElearningService {
     }
   }
 
+  static String? _deadlineScore(Map<String, dynamic> column, Map<String, dynamic>? mark) {
+    if (mark == null || (mark['status'] != 'Graded' && mark['status'] != 'Posted')) return null;
+    final display = mark['displayGrade'];
+    final text = (display is Map ? display['text'] : null) ?? mark['text'];
+    final label = text is String ? text.trim() : null;
+    final validLabel = label != null && label.isNotEmpty && label != '-' ? label : null;
+    final points = (display is Map ? display['score'] : null) ?? mark['score'];
+    if (points is num) {
+      final columnScore = column['score'];
+      final possible = (display is Map ? display['possible'] : null) ??
+          (columnScore is Map ? columnScore['possible'] : null);
+      final earned = _formatPoints(points);
+      if (possible is num && possible > 0) {
+        return '$earned / ${_formatPoints(possible)}';
+      }
+      if (display is Map &&
+          display['scaleType'] is String &&
+          display['scaleType'] != 'Score' &&
+          validLabel != null) {
+        return validLabel;
+      }
+      return earned;
+    }
+    return validLabel;
+  }
+
+  static String _formatPoints(num value) => value.toString().replaceFirst(RegExp(r'\.0$'), '');
+
   Future<List<Assignment>> deadlines() async {
     unawaited(accountChanged());
     final version = _version, now = DateTime.now();
@@ -491,6 +525,7 @@ class ElearningService {
     final calendarEntries = <(String, String, int)>{};
     // A null value means the student's submission status could not be checked.
     final submissionStatuses = <String, String?>{};
+    final scores = <String, String>{};
     for (final event in events) {
       final due = _deadlineTime(event['end'] ?? event['start']);
       if (due == null || due.isBefore(staleCutoff)) continue;
@@ -517,6 +552,17 @@ class ElearningService {
     }
     _check(version);
     final courseList = await courses();
+    _check(version);
+    Future<String>? studentIdFuture;
+    Future<String> resolveStudentId() {
+      final cached = _userId;
+      if (cached != null) return Future.value(cached);
+      return studentIdFuture ??= client.getMe().then((student) {
+        final id = student['id'] as String;
+        if (!_disposed && version == _version) _userId = id;
+        return id;
+      }).whenComplete(() => studentIdFuture = null);
+    }
     final expiredTerms = <String>{};
     for (final term in _lastTermRows) {
       final id = term['id']?.toString() ?? '';
@@ -539,6 +585,7 @@ class ElearningService {
           List<Map<String, dynamic>> columns,
           Map<String, String>? statuses,
           bool hasStatuses,
+          Map<Object?, Map<String, dynamic>>? marks,
         })?>.filled(activeCourses.length, null);
     var nextCourseIndex = 0;
     var courseFailed = false;
@@ -556,7 +603,7 @@ class ElearningService {
                 (await client.getGradebookColumns(course.id, allPages: true))['results'],
               );
               _check(version);
-              final needsStatuses = columns.any((col) {
+              final deadlineColumns = columns.where((col) {
                 final id = col['id'] as String;
                 if (result.containsKey(id)) return true;
                 final due = _deadlineTime((col['grading'] as Map?)?['due']);
@@ -565,10 +612,25 @@ class ElearningService {
                 return !calendarEntries.contains(
                   (course.name, title, due.millisecondsSinceEpoch ~/ 1000),
                 );
-              });
-              Map<String, String>? statuses;
-              if (needsStatuses) {
-                statuses = await _deadlineStatuses(course.id);
+              }).toList();
+              final needsStatuses = deadlineColumns.isNotEmpty;
+              final statuses = needsStatuses ? await _deadlineStatuses(course.id) : null;
+              _check(version);
+              Map<Object?, Map<String, dynamic>>? marks;
+              if (statuses != null &&
+                  deadlineColumns.any((col) => statuses[col['id']] == 'Graded')) {
+                try {
+                  final studentId = await resolveStudentId();
+                  _check(version);
+                  marks = await _marksByColumn(course.id, studentId);
+                } on CampusRequestException catch (e) {
+                  if (e.kind == CampusErrorKind.notLoggedIn ||
+                      e.kind == CampusErrorKind.idsNotBound ||
+                      e.kind == CampusErrorKind.sessionExpired) {
+                    rethrow;
+                  }
+                  // My Grades already supplied the status and the deadline.
+                }
                 _check(version);
               }
               fetchedByCourse[idx] = (
@@ -576,6 +638,7 @@ class ElearningService {
                 columns: columns,
                 statuses: statuses,
                 hasStatuses: needsStatuses,
+                marks: marks,
               );
             } on CampusRequestException catch (e) {
               if (e.kind == CampusErrorKind.forbidden ||
@@ -591,9 +654,10 @@ class ElearningService {
           }
         }(),
     ]);
+    final failedScoreIds = <String>{};
     for (final fetched in fetchedByCourse) {
       if (fetched == null) continue;
-      final (:course, :columns, :statuses, :hasStatuses) = fetched;
+      final (:course, :columns, :statuses, :hasStatuses, :marks) = fetched;
       for (final col in columns) {
         final id = col['id'] as String;
         final due = _deadlineTime((col['grading'] as Map?)?['due']);
@@ -633,6 +697,13 @@ class ElearningService {
             submissionStatuses[id] = null;
           } else if (statuses[id] case final status?) {
             submissionStatuses[id] = status;
+            if (status == 'Graded') {
+              if (marks == null) {
+                failedScoreIds.add(id);
+              } else if (_deadlineScore(col, marks[id]) case final score?) {
+                scores[id] = score;
+              }
+            }
           }
         }
       }
@@ -647,6 +718,8 @@ class ElearningService {
           course: item.course,
           due: item.due,
           status: submissionStatuses.containsKey(id) ? submissionStatuses[id] : item.status,
+          score: scores[id],
+          scoreLookupFailed: failedScoreIds.contains(id),
           url: item.url,
           blackboardContent: item.blackboardContent,
         ),

@@ -65,6 +65,7 @@ class AssignmentOverrides {
       due: edit.due ?? source.due,
       lateDue: edit.clearLateDue ? null : (edit.lateDue ?? source.lateDue),
       status: source.status,
+      score: source.score,
       url: source.url,
       blackboardContent: source.blackboardContent,
     );

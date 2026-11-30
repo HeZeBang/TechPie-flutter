@@ -36,7 +36,7 @@ class TpListRow extends StatelessWidget {
   final bool showChevron;
   final bool showDivider;
   final bool destructive;
-  final int subtitleMaxLines;
+  final int? subtitleMaxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -97,7 +97,9 @@ class TpListRow extends StatelessWidget {
                         subtitle!,
                         style: TpTypography.itemMeta(colors),
                         maxLines: subtitleMaxLines,
-                        overflow: TextOverflow.ellipsis,
+                        overflow: subtitleMaxLines == null
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
                       ),
                     ],
                   ],
