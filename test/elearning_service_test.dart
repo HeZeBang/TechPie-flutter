@@ -335,6 +335,7 @@ void main() {
       ['Submitted', 'Closed', 'Submitted', 'Graded', 'Open'],
     );
     expect(deadlines.map((item) => item.score), [null, null, null, '8.5 / 10', null]);
+    expect(deadlines.where((item) => item.scoreLookupFailed), isEmpty);
     expect(
       deadlines.where((item) => item.submitted).map((item) => item.id),
       ['_101_1', '_102_1', '_103_1'],
@@ -353,6 +354,7 @@ void main() {
     final withoutScores = await service.deadlines();
     expect(withoutScores.map((item) => item.status), deadlines.map((item) => item.status));
     expect(withoutScores.every((item) => item.score == null), isTrue);
+    expect(withoutScores.where((item) => item.scoreLookupFailed).map((item) => item.id), ['_103_1']);
   });
 
   test('keeps other Blackboard deadlines when a course grade page is unavailable', () async {

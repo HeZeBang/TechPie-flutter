@@ -563,7 +563,7 @@ class ElearningService {
           List<Map<String, dynamic>> columns,
           Map<String, String>? statuses,
           bool hasStatuses,
-          Map<Object?, Map<String, dynamic>> marks,
+          Map<Object?, Map<String, dynamic>>? marks,
         })?>.filled(activeCourses.length, null);
     var nextCourseIndex = 0;
     var courseFailed = false;
@@ -594,7 +594,7 @@ class ElearningService {
               final needsStatuses = deadlineColumns.isNotEmpty;
               final statuses = needsStatuses ? await _deadlineStatuses(course.id) : null;
               _check(version);
-              var marks = const <Object?, Map<String, dynamic>>{};
+              Map<Object?, Map<String, dynamic>>? marks;
               if (statuses != null &&
                   deadlineColumns.any((col) => statuses[col['id']] == 'Graded')) {
                 try {
@@ -628,6 +628,7 @@ class ElearningService {
           }
         }(),
     ]);
+    final failedScoreIds = <String>{};
     for (final fetched in fetchedByCourse) {
       if (fetched == null) continue;
       final (:course, :columns, :statuses, :hasStatuses, :marks) = fetched;
@@ -671,7 +672,11 @@ class ElearningService {
           } else if (statuses[id] case final status?) {
             submissionStatuses[id] = status;
             if (status == 'Graded') {
-              if (_deadlineScore(col, marks[id]) case final score?) scores[id] = score;
+              if (marks == null) {
+                failedScoreIds.add(id);
+              } else if (_deadlineScore(col, marks[id]) case final score?) {
+                scores[id] = score;
+              }
             }
           }
         }
@@ -688,6 +693,7 @@ class ElearningService {
           due: item.due,
           status: submissionStatuses.containsKey(id) ? submissionStatuses[id] : item.status,
           score: scores[id],
+          scoreLookupFailed: failedScoreIds.contains(id),
           url: item.url,
           blackboardContent: item.blackboardContent,
         ),

@@ -227,7 +227,7 @@ void main() {
         course: 'A long course name for the narrow layout',
         due: firstDue,
         status: 'Graded',
-        score: '100 / 100',
+        score: '17.5 / 20',
       ).toJson(),
     ]);
     assignments.loadCached();
@@ -236,7 +236,7 @@ void main() {
     await tester.tap(find.text('已完成 (1)'));
     await tester.pumpAndSettle();
 
-    final grade = find.text('Graded 100/100');
+    final grade = find.text('Graded 17.5/20');
     expect(grade, findsOneWidget);
     final gradeParagraph = tester.renderObject<RenderParagraph>(grade);
     expect(
@@ -247,6 +247,22 @@ void main() {
     );
     expect(tester.getCenter(grade).dy, tester.getCenter(find.text('Homework')).dy);
     expect(find.text('已完成'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(430, 900);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Homework'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('成绩'), findsOneWidget);
+    final detailGrade = find.text('17.5 / 20');
+    expect(detailGrade, findsOneWidget);
+    await tester.ensureVisible(detailGrade);
+    await tester.pumpAndSettle();
+    expect(detailGrade.hitTestable(), findsOneWidget);
+    expect(tester.renderObject<RenderParagraph>(detailGrade).didExceedMaxLines, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -1104,7 +1120,7 @@ void main() {
   );
 
   testWidgets(
-    'completed remote assignments show Submitted while custom deadlines show details without it',
+    'platform submissions and local completion use distinct labels',
     (tester) async {
       tester.view.physicalSize = const Size(800, 950);
       tester.view.devicePixelRatio = 1;
@@ -1115,10 +1131,18 @@ void main() {
         Assignment(
           id: 'gs-1',
           platform: 'gradescope',
-          title: 'Homework 1',
+          title: 'Locally completed homework',
           course: 'CS101',
           due: firstDue,
           status: 'No Submission',
+        ).toJson(),
+        Assignment(
+          id: 'gs-2',
+          platform: 'gradescope',
+          title: 'Submitted homework',
+          course: 'CS101',
+          due: firstDue.add(const Duration(hours: 1)),
+          status: 'Submitted',
         ).toJson(),
       ]);
       assignments.loadCached();
@@ -1130,21 +1154,30 @@ void main() {
         notes: 'Bring printed copy',
         due: firstDue.add(const Duration(hours: 2)),
       );
-      for (final item in assignments.assignments) {
+      for (final item in assignments.assignments.where((item) => !item.submitted)) {
         await assignments.setCompleted(item, true);
       }
 
       await tester.pumpWidget(buildPage());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('已完成 (2)'));
+      await tester.tap(find.text('已完成 (3)'));
       await tester.pumpAndSettle();
 
       expect(find.text('No Submission'), findsNothing);
       final submitted = find.text('Submitted');
       expect(submitted, findsOneWidget);
       expect(tester.renderObject<RenderParagraph>(submitted).didExceedMaxLines, isFalse);
-      expect(tester.getCenter(submitted).dy, tester.getCenter(find.text('Homework 1')).dy);
-      expect(find.text('已完成'), findsOneWidget);
+      expect(tester.getCenter(submitted).dy, tester.getCenter(find.text('Submitted homework')).dy);
+      expect(find.text('已完成'), findsNWidgets(2));
+      final localLabel = find.descendant(
+        of: find.byKey(const ValueKey('gradescope:gs-1')),
+        matching: find.text('已完成'),
+      );
+      expect(localLabel, findsOneWidget);
+      expect(
+        tester.getCenter(localLabel).dy,
+        tester.getCenter(find.text('Locally completed homework')).dy,
+      );
       expect(find.text('Physics · Room 202'), findsOneWidget);
       expect(find.text('Bring printed copy'), findsOneWidget);
     },

@@ -38,12 +38,17 @@ void main() {
     addTearDown(client.close);
 
     final scores = await fetchGradescopeScores(client, 'fake-token', [
-      for (var id = 1; id <= 8; id++) _assignment('local-$id', '/courses/10/assignments/$id'),
+      for (var id = 1; id <= 9; id++) _assignment('local-$id', '/courses/10/assignments/$id'),
       _assignment('other-origin', '/courses/99/assignments/9', origin: 'https://example.com'),
     ]);
 
     expect(requested, ['/api/mobile/v1/courses/10/assignments']);
-    expect(scores, {'local-1': '0 / 20', 'local-2': '8.25 / 10.50', 'local-3': '4.75 / 5.5'});
+    expect(scores, {
+      'local-1': '0 / 20',
+      'local-2': '8.25 / 10.50',
+      'local-3': '4.75 / 5.5',
+      for (var id = 4; id <= 9; id++) 'local-$id': null,
+    });
   });
 
   test('keeps available grades when another course request fails', () async {

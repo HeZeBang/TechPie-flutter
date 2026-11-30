@@ -1777,10 +1777,11 @@ class _AssignmentRowState extends State<_AssignmentRow> {
 
     final score = assignment.score;
     final completionLabel = switch (assignment) {
+      CustomDeadline() => '已完成',
       Assignment(graded: true) =>
         score == null ? 'Graded' : 'Graded ${score.replaceAll(' / ', '/')}',
-      CustomDeadline() => '已完成',
-      _ => 'Submitted',
+      Assignment(submitted: true) => 'Submitted',
+      _ => '已完成',
     };
 
     final platformLabel = _formatPlatformLabel(assignment.platform);
@@ -1793,7 +1794,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
             assignment.course.trim(),
         ].join(' · '),
       _ => [
-          if (!completed && assignment.graded) completionLabel,
+          if (!completed && assignment.submitted) completionLabel,
           if (subtitle.isNotEmpty) subtitle,
           if (platformLabel.isNotEmpty) platformLabel,
           if (lateDue != null && !isLateWindow && !completed) '支持迟交',

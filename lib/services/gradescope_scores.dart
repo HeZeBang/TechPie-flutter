@@ -9,7 +9,9 @@ final _assignmentPath = RegExp(r'^/courses/(\d+)/assignments/(\d+)(?:/|$)');
 final _scorePattern = RegExp(r'^(-?\d+(?:\.\d+)?)(?:\s*/\s*(\d+(?:\.\d+)?))?$');
 final _wholePointSuffix = RegExp(r'\.0+$');
 
-Future<Map<String, String>> fetchGradescopeScores(
+/// A null value means the course was read successfully without a published
+/// score for this assignment. Failed courses leave their assignments out.
+Future<Map<String, String?>> fetchGradescopeScores(
   LoggingHttpClient client,
   String token,
   Iterable<Assignment> assignments,
@@ -37,7 +39,7 @@ Future<Map<String, String>> fetchGradescopeScores(
   return {for (final scores in courseScores) ...scores};
 }
 
-Future<Map<String, String>> _fetchCourseScores(
+Future<Map<String, String?>> _fetchCourseScores(
   LoggingHttpClient client,
   String token,
   String courseId,
@@ -50,12 +52,12 @@ Future<Map<String, String>> _fetchCourseScores(
     );
     if (response.statusCode != 200) return const {};
     final rows = jsonDecode(response.body);
-    if (rows is! List<Object?>) return const {};
+    if (rows is! List || rows.any((row) => row is! Map<String, dynamic>)) return const {};
     return {
-      for (final row in rows.whereType<Map<String, dynamic>>())
+      for (final id in assignmentIds.values) id: null,
+      for (final row in rows.cast<Map<String, dynamic>>())
         if (row['course_id'].toString() == courseId)
-          if (assignmentIds[row['id']?.toString()] case final id?)
-            if (_publishedScore(row) case final score?) id: score,
+          if (assignmentIds[row['id']?.toString()] case final id?) id: _publishedScore(row),
     };
   } on Exception {
     return const {};

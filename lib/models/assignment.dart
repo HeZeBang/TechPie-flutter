@@ -45,6 +45,9 @@ class Assignment {
   final DateTime? lateDue;
   final String? status;
   final String? score;
+
+  /// Transient Blackboard gradebook failure. The cache only stores the grade.
+  final bool scoreLookupFailed;
   final String? url;
   final BlackboardContentReference? blackboardContent;
 
@@ -59,6 +62,7 @@ class Assignment {
     this.lateDue,
     this.status,
     this.score,
+    this.scoreLookupFailed = false,
     this.url,
     this.blackboardContent,
   });
