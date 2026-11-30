@@ -87,14 +87,38 @@ class _GradesViewState extends State<_GradesView> {
   String _query = '';
   int _request = 0;
   int _nextTrialId = 1;
-  final Set<int> _omittedCourseIndices = <int>{};
+  final Set<String> _omittedCourseKeys = <String>{};
   final Set<int> _omittedTrialIds = <int>{};
   final List<_TrialCourseEntry> _hypothetical = <_TrialCourseEntry>[];
+
+  bool _isGraduateAccount() {
+    final sp = context
+        .getElementForInheritedWidgetOfExactType<ServiceProvider>()
+        ?.widget as ServiceProvider?;
+    final schedule = sp?.scheduleService;
+    return schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
+  }
+
+  static List<String> _buildCourseKeys(List<CourseGrade> courses) {
+    final counts = <String, int>{};
+    return [
+      for (final g in courses)
+        () {
+          final base =
+              '${g.semester}|${g.courseCode}|${g.courseName}|${g.credits}|${g.scoreText}';
+          final n = counts[base] = (counts[base] ?? 0) + 1;
+          return '$base#$n';
+        }(),
+    ];
+  }
 
   @override
   void initState() {
     super.initState();
-    if (widget.grades.ready) unawaited(refresh(clearTrial: false));
+    if (widget.grades.ready && !_isGraduateAccount()) {
+      unawaited(refresh(clearTrial: false));
+    }
   }
 
   @override
@@ -104,12 +128,13 @@ class _GradesViewState extends State<_GradesView> {
   }
 
   Future<void> refresh({bool clearTrial = false}) async {
+    if (_isGraduateAccount()) return;
     final rev = ++_request;
     setState(() {
       busy = true;
       error = null;
       if (clearTrial) {
-        _omittedCourseIndices.clear();
+        _omittedCourseKeys.clear();
         _omittedTrialIds.clear();
         _hypothetical.clear();
         simulating = false;
@@ -151,7 +176,7 @@ class _GradesViewState extends State<_GradesView> {
 
   void _resetSimulation() {
     setState(() {
-      _omittedCourseIndices.clear();
+      _omittedCourseKeys.clear();
       _omittedTrialIds.clear();
       _hypothetical.clear();
     });
@@ -161,22 +186,28 @@ class _GradesViewState extends State<_GradesView> {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final service = widget.grades;
+    final schedule = context
+        .dependOnInheritedWidgetOfExactType<ServiceProvider>()
+        ?.scheduleService;
+    final isGraduate = schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
     final all = service.courses(scope);
-    final query = _query.trim().toLowerCase();
+    final query = (!english && _showSearch) ? _query.trim().toLowerCase() : '';
     final termCourses = all.where((g) => term == null || g.semester == term).toList();
-    final indexedShown = <(int, CourseGrade)>[
+    final termCourseKeys = _buildCourseKeys(termCourses);
+    final keyedShown = <(String, CourseGrade)>[
       for (var i = 0; i < termCourses.length; i++)
         if (query.isEmpty ||
             '${termCourses[i].courseName} ${termCourses[i].courseCode} ${termCourses[i].semester}'
                 .toLowerCase()
                 .contains(query))
-          (i, termCourses[i]),
+          (termCourseKeys[i], termCourses[i]),
     ];
     final summary = GradeSummary.of(termCourses);
     final activeCourses = simulating
         ? [
             for (var i = 0; i < termCourses.length; i++)
-              if (!_omittedCourseIndices.contains(i)) termCourses[i],
+              if (!_omittedCourseKeys.contains(termCourseKeys[i])) termCourses[i],
             for (final entry in _hypothetical)
               if (!_omittedTrialIds.contains(entry.id)) entry.grade,
           ]
@@ -286,7 +317,22 @@ class _GradesViewState extends State<_GradesView> {
               title: '成绩与 GPA',
               fallbackText: '请登录并绑定学校账号后查看成绩',
             )
-          : PageRefreshIndicator(
+          : isGraduate
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                    child: TpPageBody(
+                      maxWidth: 520,
+                      child: TpStateCard.empty(
+                        icon: TpIcons.graduation,
+                        title: '仅支持本科教务成绩查询',
+                        message:
+                            '当前绑定为研究生账号，本科教务系统暂不支持查询研究生成绩，请前往 eGate 研究生系统查看。',
+                      ),
+                    ),
+                  ),
+                )
+              : PageRefreshIndicator(
               onRefresh: () => refresh(clearTrial: false),
               child: ListView(
                 keyboardDismissBehavior:
@@ -323,7 +369,7 @@ class _GradesViewState extends State<_GradesView> {
                               term = null;
                               simulating = false;
                               _hypothetical.clear();
-                              _omittedCourseIndices.clear();
+                              _omittedCourseKeys.clear();
                               _omittedTrialIds.clear();
                             });
                             unawaited(refresh(clearTrial: true));
@@ -379,7 +425,7 @@ class _GradesViewState extends State<_GradesView> {
                               setState(() {
                                 term = v.isEmpty ? null : v;
                                 _hypothetical.clear();
-                                _omittedCourseIndices.clear();
+                                _omittedCourseKeys.clear();
                                 _omittedTrialIds.clear();
                               });
                               if (english) unawaited(refresh());
@@ -453,7 +499,7 @@ class _GradesViewState extends State<_GradesView> {
                                   value: simulating,
                                   onChanged: (v) => setState(() {
                                     simulating = v;
-                                    _omittedCourseIndices.clear();
+                                    _omittedCourseKeys.clear();
                                     _omittedTrialIds.clear();
                                     _hypothetical.clear();
                                   }),
@@ -468,7 +514,7 @@ class _GradesViewState extends State<_GradesView> {
                                         label: const Text('添加假设课程'),
                                       ),
                                       if (_hypothetical.isNotEmpty ||
-                                          _omittedCourseIndices.isNotEmpty)
+                                          _omittedCourseKeys.isNotEmpty)
                                         TextButton.icon(
                                           onPressed: _resetSimulation,
                                           icon: const Icon(TpIcons.reset),
@@ -480,7 +526,7 @@ class _GradesViewState extends State<_GradesView> {
                             ),
                           ),
                           const SizedBox(height: TpTokens.space3),
-                          if (indexedShown.isEmpty &&
+                          if (keyedShown.isEmpty &&
                               _hypothetical.isEmpty &&
                               !busy &&
                               error == null)
@@ -489,20 +535,20 @@ class _GradesViewState extends State<_GradesView> {
                               title: '暂无课程成绩',
                               compact: true,
                             ),
-                          if (indexedShown.isNotEmpty || _hypothetical.isNotEmpty)
+                          if (keyedShown.isNotEmpty || _hypothetical.isNotEmpty)
                             TpCard(
                               child: Column(
                                 children: [
-                                  for (final (idx, g) in indexedShown)
+                                  for (final (courseKey, g) in keyedShown)
                                     _gradeRow(
                                       context,
                                       grade: g,
                                       simulating: simulating,
                                       included:
-                                          !_omittedCourseIndices.contains(idx),
+                                          !_omittedCourseKeys.contains(courseKey),
                                       onToggle: () => setState(() {
-                                        if (!_omittedCourseIndices.remove(idx)) {
-                                          _omittedCourseIndices.add(idx);
+                                        if (!_omittedCourseKeys.remove(courseKey)) {
+                                          _omittedCourseKeys.add(courseKey);
                                         }
                                       }),
                                     ),
@@ -640,7 +686,18 @@ class _TrialDialog extends StatefulWidget {
 }
 
 class _TrialDialogState extends State<_TrialDialog> {
-  static const _gpaPresets = <double>[4.0, 3.7, 3.3, 3.0, 2.7, 2.3, 2.0];
+  static const _gpaPresets = <double>[
+    4.0,
+    3.7,
+    3.3,
+    3.0,
+    2.7,
+    2.3,
+    2.0,
+    1.7,
+    1.0,
+    0.0,
+  ];
   final _pointCtrl = TextEditingController();
   double? credits, point;
   String _courseName = '';

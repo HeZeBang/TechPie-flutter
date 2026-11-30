@@ -258,7 +258,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                   IconButton(
                     tooltip: selectedAll ? '取消全选' : '全选',
                     icon: Icon(
-                      selectedAll ? Icons.deselect : Icons.select_all,
+                      selectedAll ? TpIcons.deselect : TpIcons.selectAll,
                     ),
                     onPressed: hiddenKeys.isEmpty
                         ? null
@@ -484,8 +484,8 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                   Icon(
                     _selectionMode
                         ? (selected
-                            ? Icons.check_circle
-                            : Icons.circle_outlined)
+                            ? TpIcons.checkCircle
+                            : TpIcons.circle)
                         : TpIcons.eyeOff,
                     size: TpTokens.iconM,
                     color: _selectionMode && selected

@@ -207,4 +207,69 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(calls, isEmpty);
   });
+
+  test('clearOnLogout cancels frames and dismisses without disabling preference', () async {
+    island.start();
+    await Future<void>.delayed(Duration.zero);
+    calls.clear();
+
+    await island.clearOnLogout();
+    expect(storage.islandEnabled, isTrue);
+    expect(calls.map((c) => c.method), containsAll(['cancelFrames', 'dismiss']));
+    final dismissArgs = calls
+        .lastWhere((c) => c.method == 'dismiss')
+        .arguments as Map<Object?, Object?>;
+    expect(dismissArgs['force'], isTrue);
+  });
+
+  test('permission grant callback and app resume transition force-push unposted frame', () async {
+    var notificationsEnabled = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'requestPermission') return notificationsEnabled;
+      if (call.method == 'probe' || call.method == 'refreshProbe') {
+        return {
+          'backend': 'hyper_island',
+          'postNotifications': notificationsEnabled,
+          'islandGranted': true,
+          'liveUpdateGranted': false,
+        };
+      }
+      if (call.method == 'updateFrame') {
+        return notificationsEnabled ? 'hyper_island' : 'unposted';
+      }
+      if (call.method == 'scheduleFrames') return 1;
+      return true;
+    });
+
+    await assignments.saveCustomDeadline(
+      owner: null,
+      title: '权限授予后展示',
+      due: now.add(const Duration(hours: 2)),
+    );
+    island.start();
+    await island.setEnabled(true);
+    await Future<void>.delayed(Duration.zero);
+
+    // User grants notification permission in system settings and returns to app.
+    calls.clear();
+    notificationsEnabled = true;
+    await island.onAppResumed();
+    expect(lastPushedFrame()['title'], '权限授予后展示');
+
+    // Direct native permissionGranted callback also force-pushes immediately.
+    notificationsEnabled = false;
+    await island.onAppResumed();
+    calls.clear();
+    notificationsEnabled = true;
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('permissionGranted'),
+      ),
+      (_) {},
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(lastPushedFrame()['title'], '权限授予后展示');
+  });
 }

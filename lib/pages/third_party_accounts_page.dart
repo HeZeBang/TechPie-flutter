@@ -1082,7 +1082,7 @@ Future<bool?> _showAccountDetailSheet(
                             ),
                             IconButton(
                               icon: const Icon(
-                                Icons.copy,
+                                TpIcons.copy,
                                 size: TpTokens.iconS,
                               ),
                               tooltip: '复制 Cookie',

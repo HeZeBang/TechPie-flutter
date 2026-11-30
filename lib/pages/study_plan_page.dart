@@ -89,9 +89,18 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
         _ => '培养计划读取失败，请重试',
       };
 
+  bool _isGraduateAccount() {
+    final sp = context
+        .getElementForInheritedWidgetOfExactType<ServiceProvider>()
+        ?.widget as ServiceProvider?;
+    final schedule = sp?.scheduleService;
+    return schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
+  }
+
   Future<void> _load({bool refresh = false}) async {
     final service = _service;
-    if (!_isReady(service)) return;
+    if (!_isReady(service) || _isGraduateAccount()) return;
     final revision = ++_request;
     setState(() {
       _busy = true;
@@ -99,9 +108,9 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     });
     try {
       await service!.load(full: _full, refresh: refresh);
-      if (_full && service.cached(full: false) == null) {
+      if (_full && (refresh || service.cached(full: false) == null)) {
         try {
-          await service.load(full: false);
+          await service.load(full: false, refresh: refresh);
         } catch (_) {
           // Summary card is supplemental when viewing the full plan.
         }
@@ -166,6 +175,11 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
+    final schedule = context
+        .dependOnInheritedWidgetOfExactType<ServiceProvider>()
+        ?.scheduleService;
+    final isGraduate = schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
     final ready = _isReady(_service);
     final plan = _service?.cached(full: _full);
     final summary = _service?.cached(full: false);
@@ -266,7 +280,22 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               title: '培养计划',
               fallbackText: '请登录并绑定 IDS 后查看培养计划',
             )
-          : PageRefreshIndicator(
+          : isGraduate
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                    child: TpPageBody(
+                      maxWidth: 520,
+                      child: TpStateCard.empty(
+                        icon: TpIcons.graduation,
+                        title: '仅支持本科教务培养计划',
+                        message:
+                            '当前绑定为研究生账号，本科教务系统暂不支持查询研究生培养计划，请前往 eGate 研究生系统查看。',
+                      ),
+                    ),
+                  ),
+                )
+              : PageRefreshIndicator(
               onRefresh: () => _load(refresh: true),
               child: ListView(
                 keyboardDismissBehavior:

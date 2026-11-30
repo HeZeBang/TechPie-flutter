@@ -391,6 +391,7 @@ final class ScanOverlayPainter extends CustomPainter {
   bool shouldRepaint(ScanOverlayPainter oldDelegate) =>
       oldDelegate.appearing != appearing ||
       oldDelegate.dismissed != dismissed ||
+      oldDelegate.absorbed != absorbed ||
       oldDelegate.target != target ||
       oldDelegate.windowFor != windowFor ||
       oldDelegate.dimOpacity != dimOpacity ||

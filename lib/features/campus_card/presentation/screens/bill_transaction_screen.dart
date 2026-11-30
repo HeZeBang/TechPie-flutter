@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -74,8 +76,13 @@ final class _Detail extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final aliases = ref.watch(merchantAliasConfigProvider);
-    final display = aliases.apply(record);
+    final officialAliases = ref.watch(merchantAliasConfigProvider);
+    final effectiveAliases = ref.watch(effectiveMerchantAliasConfigProvider);
+    final display = effectiveAliases.apply(record);
+    final officialMatch =
+        officialAliases.resolve(record.merchantId, record.posCode);
+    final customNote =
+        effectiveAliases.localNoteFor(record.merchantId, record.posCode);
     final amount = formatTransactionAmount(display);
     final date = record.hasValidDate
         ? DateFormat('yyyy-MM-dd HH:mm:ss').format(record.occurredAt.toLocal())
@@ -125,6 +132,31 @@ final class _Detail extends ConsumerWidget {
               value: record.merchantName ?? record.title,
               valueMaxLines: null,
             ),
+            if (customNote != null && officialMatch != null)
+              AppleListRow(
+                label: '收录商户名称',
+                value: officialMatch.alias,
+                valueMaxLines: null,
+              ),
+            if (record.merchantId != null)
+              AppleListRow(
+                key: const Key('local-merchant-note-row'),
+                label: '本地商户备注',
+                value: customNote ?? '未设置',
+                valueMaxLines: null,
+                onTap: () => unawaited(
+                  _editLocalMerchantNote(
+                    context,
+                    ref,
+                    merchantId: record.merchantId!,
+                    posCode: record.posCode,
+                    initialNote: customNote,
+                    placeholder: officialMatch?.alias ??
+                        record.merchantName ??
+                        record.title,
+                  ),
+                ),
+              ),
             if (record.merchantId != null)
               AppleListRow(
                 label: '商户号',
@@ -169,7 +201,7 @@ final class _Detail extends ConsumerWidget {
           _MerchantActions(
             key: ValueKey(record.id),
             record: record,
-            aliases: aliases,
+            aliases: officialAliases,
           ),
       ],
     );
@@ -288,6 +320,145 @@ final class _MerchantActionsState extends ConsumerState<_MerchantActions> {
 
 const _merchantFields = {'merchantno', 'merno', 'merchantid'};
 const _posFields = {'poscode', 'terminalno'};
+
+Future<void> _editLocalMerchantNote(
+  BuildContext context,
+  WidgetRef ref, {
+  required String merchantId,
+  required String? posCode,
+  required String? initialNote,
+  required String placeholder,
+}) async {
+  final result = await CNBottomSheet.show<String>(
+    context: context,
+    useRootNavigator: false,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (sheetContext) => ApplePinnedHeaderLayout.sheetInsets(
+      sheetContext,
+      _LocalMerchantNoteSheet(
+        merchantId: merchantId,
+        posCode: posCode,
+        initialNote: initialNote,
+        placeholder: placeholder,
+      ),
+    ),
+  );
+  if (result == null) return;
+  await ref.read(localMerchantNotesProvider.notifier).setNote(
+        merchantId: merchantId,
+        posCode: posCode,
+        note: result,
+      );
+}
+
+final class _LocalMerchantNoteSheet extends StatefulWidget {
+  const _LocalMerchantNoteSheet({
+    required this.merchantId,
+    required this.posCode,
+    required this.initialNote,
+    required this.placeholder,
+  });
+
+  final String merchantId;
+  final String? posCode;
+  final String? initialNote;
+  final String placeholder;
+
+  @override
+  State<_LocalMerchantNoteSheet> createState() =>
+      _LocalMerchantNoteSheetState();
+}
+
+final class _LocalMerchantNoteSheetState extends State<_LocalMerchantNoteSheet> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialNote ?? '');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final targetLabel = widget.posCode == null || widget.posCode!.trim().isEmpty
+        ? '商户 ${widget.merchantId}'
+        : '商户 ${widget.merchantId} · POS ${widget.posCode}';
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        10,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            '本地商户备注',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '仅保存在本机（$targetLabel），优先显示于账单与消费提醒。',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: context.gpColors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('local-merchant-note-input'),
+            controller: _controller,
+            autofocus: true,
+            maxLength: LocalMerchantNotesController.maxNoteLength,
+            inputFormatters: [
+              LengthLimitingTextInputFormatter(
+                LocalMerchantNotesController.maxNoteLength,
+              ),
+            ],
+            decoration: InputDecoration(
+              labelText: '自定义名称',
+              hintText: '例如：${widget.placeholder}',
+              counterText: '',
+            ),
+            onSubmitted: (value) => Navigator.pop(context, value.trim()),
+          ),
+          const SizedBox(height: 18),
+          FilledButton(
+            key: const Key('local-merchant-note-save'),
+            onPressed: () => Navigator.pop(context, _controller.text.trim()),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(50),
+              backgroundColor: context.gpColors.action,
+            ),
+            child: const Text('保存备注'),
+          ),
+          if (widget.initialNote != null && widget.initialNote!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              key: const Key('local-merchant-note-clear'),
+              onPressed: () => Navigator.pop(context, ''),
+              child: Text(
+                '清除本地备注',
+                style: TextStyle(color: context.gpColors.danger),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 const _canonicalTransactionFields = <String>{
   'id',

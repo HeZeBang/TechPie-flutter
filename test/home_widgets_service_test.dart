@@ -271,11 +271,21 @@ void main() {
         hasLength(1),
       );
 
-      // Logout clears cached schedule snapshot once.
+      // Logout clears cached schedule snapshot once and never re-publishes on resume.
+      schedule.clearOnLogout();
+      await storage.clearCampusCaches();
+      await assignments.clearCache();
       await service.clearSchedule();
       await service.clearSchedule();
       expect(
         calls.where((c) => c.method == 'clearSchedule'),
+        hasLength(1),
+      );
+
+      service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await service.flush();
+      expect(
+        calls.where((c) => c.method == 'publishSchedule'),
         hasLength(1),
       );
     },
@@ -510,6 +520,7 @@ void main() {
 
       expect(tester.widget<CNTabBar>(find.byType(CNTabBar)).currentIndex, 1);
       expect(find.byType(SchedulePage), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600));
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );

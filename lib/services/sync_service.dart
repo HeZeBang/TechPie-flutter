@@ -303,22 +303,34 @@ class SyncService extends ChangeNotifier {
 
   // -- Blob access --------------------------------------------------------------
 
-  /// Read the encrypted blob from the user's properties, or null if absent.
-  Future<String?> _readBlob({bool requireReadableAccount = false}) async {
+  /// Read both the Casdoor account payload and the encrypted sync blob (if any)
+  /// in a single `/api/get-account` round-trip so read-modify-write paths can
+  /// reuse the resolved user identity without fetching `/api/get-account` twice.
+  Future<({Map<String, dynamic>? account, String? blob})> _readAccountAndBlob({
+    bool requireReadableAccount = false,
+  }) async {
     final token = await _requireToken();
-    if (token == null) return null;
+    if (token == null) return (account: null, blob: null);
     final account = await _getAccount(token);
     if (account == null) {
       if (requireReadableAccount) throw StateError('无法读取云端同步状态');
-      return null;
+      return (account: null, blob: null);
     }
     final props = account['data'] is Map
         ? (account['data'] as Map)['properties']
         : account['properties'];
-    if (props is! Map) return null;
+    if (props is! Map) return (account: account, blob: null);
     final v = props[_blobKey];
-    return v is String && v.isNotEmpty ? v : null;
+    return (
+      account: account,
+      blob: v is String && v.isNotEmpty ? v : null,
+    );
   }
+
+  /// Read the encrypted blob from the user's properties, or null if absent.
+  Future<String?> _readBlob({bool requireReadableAccount = false}) async =>
+      (await _readAccountAndBlob(requireReadableAccount: requireReadableAccount))
+          .blob;
 
   /// Resolve the user's `(owner, name)` identity from a get-account response.
   ///
@@ -390,12 +402,15 @@ class SyncService extends ChangeNotifier {
   /// Builds a MINIMAL body `{owner, name, properties}` so we never echo
   /// password/accessToken/roles/groups back to Casdoor; passes `id=<owner>/<name>`
   /// so Casbin self-update authz matches cleanly.
-  Future<SyncCasdoorResult> _writeBlob(String? blob) async {
+  Future<SyncCasdoorResult> _writeBlob(
+    String? blob, {
+    Map<String, dynamic>? prefetchedAccount,
+  }) async {
     final token = await _requireToken();
     if (token == null) {
       return const SyncCasdoorResult(false, msg: '未登录主账号');
     }
-    final account = await _getAccount(token);
+    final account = prefetchedAccount ?? await _getAccount(token);
     if (account == null) {
       return const SyncCasdoorResult(false, msg: '无法读取云端账号');
     }
@@ -431,6 +446,36 @@ class SyncService extends ChangeNotifier {
   /// True if the cloud user has a sync blob (i.e. another device set up sync).
   /// Does not decrypt — just checks presence. Cheap probe for the UI.
   Future<bool> cloudHasBlob() async => (await _readBlob()) != null;
+
+  /// Probe Casdoor on login / cold start for an existing cloud backup when this
+  /// device does not yet have a cached key. Surfaces [needsRestore] without
+  /// turning on [enabled], so background pushes remain disabled until the user
+  /// enters the master password to restore.
+  Future<bool> probeRemoteBackup() async {
+    final userId = _auth.session?.userId;
+    if (userId == null || userId.isEmpty) return false;
+    if (enabled && _cachedKey != null) {
+      if (_needsRestore) {
+        _needsRestore = false;
+        notifyListeners();
+      }
+      return false;
+    }
+    final blob = await _readBlob();
+    if (_auth.session?.userId != userId) return false;
+    if (blob != null && _cachedKey == null) {
+      if (!_needsRestore) {
+        _needsRestore = true;
+        notifyListeners();
+      }
+      return true;
+    }
+    if (_needsRestore) {
+      _needsRestore = false;
+      notifyListeners();
+    }
+    return false;
+  }
 
   /// Serialize the current local bindings + retained tombstones into the
   /// envelope plaintext. Accounts are stamped with this device's id and a
@@ -485,6 +530,7 @@ class SyncService extends ChangeNotifier {
   /// deletion versions remain local as well as in the cloud blob.
   Future<SyncCasdoorResult>? _pushInFlight;
   bool _pushPending = false;
+  bool _applyingRemoteMerge = false;
 
   Future<SyncCasdoorResult> push() {
     final current = _pushInFlight;
@@ -511,11 +557,14 @@ class SyncService extends ChangeNotifier {
       return const SyncCasdoorResult(false, msg: '云同步未开启或缺少主密码');
     }
     var payload = await _serializeEnvelope();
+    Map<String, dynamic>? prefetchedAccount;
     // Read-modify-write against the copy in the cloud: this device may be behind
-    // it (a newer eCard edit or deletion, or a field a newer build wrote), and a
-    // blind push would delete what this device has never seen.
+    // it (a newer binding or deletion on another device, or a field a newer
+    // build wrote), and a blind push would delete what this device has never seen.
     try {
-      final remoteBlob = await _readBlob(requireReadableAccount: true);
+      final snapshot = await _readAccountAndBlob(requireReadableAccount: true);
+      prefetchedAccount = snapshot.account;
+      final remoteBlob = snapshot.blob;
       if (remoteBlob != null) {
         final dot = remoteBlob.indexOf('.');
         final plain = dot < 0 ? null : await SyncCrypto.decrypt(remoteBlob.substring(dot + 1), _cachedKey!.key);
@@ -525,20 +574,14 @@ class SyncService extends ChangeNotifier {
         final merged = local.mergeWith(remote);
         payload = SyncEnvelope(
           v: local.v,
-          accounts: [
-            ...local.accounts.where((a) => a.platform != ThirdPartyPlatform.ids),
-            ...merged.accounts.where((a) => a.platform == ThirdPartyPlatform.ids),
-          ],
-          tombstones: [
-            ...local.tombstones.where((a) => a.platform != ThirdPartyPlatform.ids),
-            ...merged.tombstones.where((a) => a.platform == ThirdPartyPlatform.ids),
-          ],
+          accounts: merged.accounts,
+          tombstones: merged.tombstones,
           // Without an eCard store this build has no opinion on the binding, so
           // the cloud's copy is the one that stands.
           ecard: _ecard == null
               ? remote.ecard
               : (local.ecard?.merge(remote.ecard) ?? remote.ecard),
-          unknown: remote.unknown,
+          unknown: merged.unknown,
         ).encode();
       }
     } catch (_) {
@@ -550,13 +593,32 @@ class SyncService extends ChangeNotifier {
     final salted = base64.encode(_cachedKey!.salt);
     final inner = await SyncCrypto.encrypt(payload, _cachedKey!.key);
     final blob = '$salted.$inner';
-    final res = await _writeBlob(blob);
+    final res = await _writeBlob(blob, prefetchedAccount: prefetchedAccount);
     _lastError = res.ok ? null : res.msg;
     if (res.ok) {
       final uploaded = SyncEnvelope.decode(payload)!;
-      await _mergeTombstones(uploaded.tombstones);
+      // Reconcile the uploaded snapshot against current local state so any
+      // binding/tombstone created while _writeBlob was in flight is preserved,
+      // while remote bindings from other devices are adopted locally.
+      final currentLocal = SyncEnvelope.fromLocal(
+        ecard: await _ecard?.readSyncBinding(),
+        accounts: _tpAuth.accountsForSync,
+        tombstones: _tombstones,
+      );
+      final settled = currentLocal.mergeWith(uploaded);
+      await _mergeTombstones(settled.tombstones);
+      final removed = ThirdPartyPlatform.values
+          .where((p) => !settled.accounts.any((a) => a.platform == p))
+          .toSet();
+      _applyingRemoteMerge = true;
+      try {
+        await _tpAuth.applySyncMerge(settled.accounts, removed);
+      } finally {
+        _applyingRemoteMerge = false;
+      }
       await _tpAuth.markIdsBackedUp(uploaded.ids);
       await _applyCampusSync(uploaded);
+      await _ecard?.applySyncBinding(settled.ecard);
       _lastSyncAt = DateTime.now();
       await _storage.setSyncLastAt(_lastSyncAt!.toIso8601String());
       notifyListeners();
@@ -608,7 +670,12 @@ class SyncService extends ChangeNotifier {
           (p) => !merged.accounts.any((a) => a.platform == p),
         )
         .toSet();
-    await _tpAuth.applySyncMerge(merged.accounts, removed);
+    _applyingRemoteMerge = true;
+    try {
+      await _tpAuth.applySyncMerge(merged.accounts, removed);
+    } finally {
+      _applyingRemoteMerge = false;
+    }
     await _tpAuth.markIdsBackedUp(remote.ids);
     await _applyCampusSync(merged);
     await _ecard?.applySyncBinding(merged.ecard);
@@ -623,28 +690,42 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Cheap structural equality between two envelopes — enough to decide
-  /// whether a pull changed anything worth pushing back. Compares the
-  /// encoded form; envelope encode is deterministic.
+  /// Order-independent structural equality between two envelopes — enough to
+  /// decide whether a pull changed anything worth pushing back.
   bool _envelopeEquals(SyncEnvelope a, SyncEnvelope b) {
     if (jsonEncode(a.ecard?.toJson()) != jsonEncode(b.ecard?.toJson())) return false;
     if (jsonEncode(a.unknown) != jsonEncode(b.unknown)) return false;
     if (a.accounts.length != b.accounts.length) return false;
     if (a.tombstones.length != b.tombstones.length) return false;
-    // Account order is platform-stable within an envelope.
-    for (var i = 0; i < a.accounts.length; i++) {
-      final ax = a.accounts[i], bx = b.accounts[i];
-      if (ax.platform != bx.platform) return false;
+    final aAccounts = {for (final acc in a.accounts) acc.platform: acc};
+    final bAccounts = {for (final acc in b.accounts) acc.platform: acc};
+    if (aAccounts.length != bAccounts.length) return false;
+    for (final entry in aAccounts.entries) {
+      final ax = entry.value;
+      final bx = bAccounts[entry.key];
+      if (bx == null) return false;
       if (ax.token != bx.token ||
           ax.account != bx.account ||
+          ax.sid != bx.sid ||
+          ax.expire != bx.expire ||
+          ax.autoRenew != bx.autoRenew ||
+          ax.password != bx.password ||
+          ax.hydroOrigin != bx.hydroOrigin ||
+          !listEquals(ax.hydroDomains, bx.hydroDomains) ||
+          ax.raw['authMethod'] != bx.raw['authMethod'] ||
+          ax.raw['idsCredentialId'] != bx.raw['idsCredentialId'] ||
           ax.updatedAt != bx.updatedAt ||
           ax.deviceId != bx.deviceId) {
         return false;
       }
     }
-    for (var i = 0; i < a.tombstones.length; i++) {
-      final ta = a.tombstones[i], tb = b.tombstones[i];
-      if (ta.platform != tb.platform ||
+    final aTombs = {for (final t in a.tombstones) t.platform: t};
+    final bTombs = {for (final t in b.tombstones) t.platform: t};
+    if (aTombs.length != bTombs.length) return false;
+    for (final entry in aTombs.entries) {
+      final ta = entry.value;
+      final tb = bTombs[entry.key];
+      if (tb == null ||
           ta.deletedAt != tb.deletedAt ||
           ta.deviceId != tb.deviceId) {
         return false;
@@ -675,7 +756,8 @@ class SyncService extends ChangeNotifier {
     if (password.isEmpty) {
       return const SyncOutcome(ok: false, message: '主密码不能为空');
     }
-    final remoteExists = await cloudHasBlob();
+    final snapshot = await _readAccountAndBlob();
+    final remoteExists = snapshot.blob != null;
     if (remoteExists && !overwriteRemote) {
       // Cloud already has a backup — user should restore, not set up fresh.
       return const SyncOutcome(
@@ -684,10 +766,11 @@ class SyncService extends ChangeNotifier {
       );
     }
     final payload = await _serializeEnvelope();
-    final blob = await SyncCrypto.encryptWithSalt(payload, password);
-    final salt = SyncCrypto.extractSalt(blob)!;
-    final key = await SyncCrypto.deriveKey(password, salt);
-    final res = await _writeBlob(blob);
+    final encrypted = await SyncCrypto.encryptWithNewKey(payload, password);
+    final res = await _writeBlob(
+      encrypted.blob,
+      prefetchedAccount: snapshot.account,
+    );
     if (!res.ok) {
       _lastError = res.msg;
       return SyncOutcome(
@@ -695,11 +778,12 @@ class SyncService extends ChangeNotifier {
         message: res.describe('写入云端失败'),
       );
     }
-    await _cacheKey(CachedSyncKey(salt, key));
+    await _cacheKey(encrypted.cachedKey);
     await _tpAuth.markIdsBackedUp(SyncEnvelope.decode(payload)?.ids);
     await _storage.setSyncEnabled(true);
     _lastSyncAt = DateTime.now();
     await _storage.setSyncLastAt(_lastSyncAt!.toIso8601String());
+    _needsRestore = false;
     _lastError = null;
     if (jsonEncode(SyncEnvelope.decode(payload)?.ids?.toJson()) !=
         jsonEncode(_tpAuth.idsBinding?.toJson())) {
@@ -723,17 +807,15 @@ class SyncService extends ChangeNotifier {
     if (blob == null) {
       return const SyncOutcome(ok: false, message: '云端没有可恢复的备份');
     }
-    final plain = await SyncCrypto.decryptWithSalt(blob, password);
-    if (plain == null) {
+    final decrypted = await SyncCrypto.decryptAndDeriveKey(blob, password);
+    if (decrypted == null) {
       return const SyncOutcome(ok: false, message: '主密码不正确');
     }
-    final salt = SyncCrypto.extractSalt(blob)!;
-    final key = await SyncCrypto.deriveKey(password, salt);
-    await _cacheKey(CachedSyncKey(salt, key));
-    final remote = SyncEnvelope.decode(plain);
+    final remote = SyncEnvelope.decode(decrypted.plaintext);
     if (remote == null) {
       return const SyncOutcome(ok: false, message: '云端备份格式损坏');
     }
+    await _cacheKey(decrypted.cachedKey);
     final local = SyncEnvelope.fromLocal(
       ecard: await _ecard?.readSyncBinding(),
       accounts: _tpAuth.accountsForSync,
@@ -744,7 +826,12 @@ class SyncService extends ChangeNotifier {
     final removed = ThirdPartyPlatform.values
         .where((p) => !merged.accounts.any((a) => a.platform == p))
         .toSet();
-    await _tpAuth.applySyncMerge(merged.accounts, removed);
+    _applyingRemoteMerge = true;
+    try {
+      await _tpAuth.applySyncMerge(merged.accounts, removed);
+    } finally {
+      _applyingRemoteMerge = false;
+    }
     await _tpAuth.markIdsBackedUp(remote.ids);
     await _applyCampusSync(merged);
     await _ecard?.applySyncBinding(merged.ecard);
@@ -770,7 +857,8 @@ class SyncService extends ChangeNotifier {
     if (newPassword.isEmpty) {
       return const SyncOutcome(ok: false, message: '新主密码不能为空');
     }
-    final blob = await _readBlob();
+    final snapshot = await _readAccountAndBlob();
+    final blob = snapshot.blob;
     if (blob == null) {
       return const SyncOutcome(ok: false, message: '云端没有备份，无法验证旧密码');
     }
@@ -778,15 +866,16 @@ class SyncService extends ChangeNotifier {
     if (plain == null) {
       return const SyncOutcome(ok: false, message: '旧主密码不正确');
     }
-    final newBlob = await SyncCrypto.encryptWithSalt(plain, newPassword);
-    final salt = SyncCrypto.extractSalt(newBlob)!;
-    final key = await SyncCrypto.deriveKey(newPassword, salt);
-    final res = await _writeBlob(newBlob);
+    final encrypted = await SyncCrypto.encryptWithNewKey(plain, newPassword);
+    final res = await _writeBlob(
+      encrypted.blob,
+      prefetchedAccount: snapshot.account,
+    );
     if (!res.ok) {
       _lastError = res.msg;
       return SyncOutcome(ok: false, message: res.describe('写入云端失败'));
     }
-    await _cacheKey(CachedSyncKey(salt, key));
+    await _cacheKey(encrypted.cachedKey);
     _lastSyncAt = DateTime.now();
     await _storage.setSyncLastAt(_lastSyncAt!.toIso8601String());
     _lastError = null;
@@ -802,15 +891,25 @@ class SyncService extends ChangeNotifier {
       _lastError = res.msg;
       return SyncOutcome(ok: false, message: res.describe('清除云端备份失败'));
     }
-    await _clearCachedKey();
+    await clearLocalStateOnLogout();
+    return const SyncOutcome(ok: true, message: '云同步已关闭');
+  }
+
+  /// Clear local sync state and cached encryption key on primary-account logout
+  /// without touching the remote Casdoor blob, so User B never inherits User A's
+  /// sync key or enabled state while User A's cloud backup remains intact.
+  Future<void> clearLocalStateOnLogout() async {
+    _pushPending = false;
+    _needsRestore = false;
+    _lastSyncAt = null;
+    _lastError = null;
+    _lastPushAt = null;
     _tombstones.clear();
+    await _clearCachedKey();
     await _storage.saveThirdPartyTombstones(_tombstones);
     await _storage.setSyncEnabled(false);
     await _storage.setSyncLastAt('');
-    _lastSyncAt = null;
-    _lastError = null;
     notifyListeners();
-    return const SyncOutcome(ok: true, message: '云同步已关闭');
   }
 
   /// Called by the UI after the user dismisses the restore banner without
@@ -826,7 +925,7 @@ class SyncService extends ChangeNotifier {
   /// Swallows all errors — it's a background backup, not a user action.
   DateTime? _lastPushAt;
   Future<void> pushIfDue({Duration throttle = const Duration(seconds: 30)}) async {
-    if (!enabled || _cachedKey == null) return;
+    if (!enabled || _cachedKey == null || _applyingRemoteMerge) return;
     final now = DateTime.now();
     if (_lastPushAt != null && now.difference(_lastPushAt!) < throttle) return;
     _lastPushAt = now;

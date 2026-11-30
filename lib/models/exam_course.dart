@@ -38,6 +38,13 @@ List<Course> withExamCourses(
     ).resolve(periods);
     if (placement == null) continue;
 
+    final details = <String>[
+      if (exam.course.trim().isNotEmpty) exam.course.trim(),
+      if (exam.batchName.trim().isNotEmpty &&
+          !exam.course.contains(exam.batchName.trim()))
+        exam.batchName.trim(),
+    ].join(' · ');
+
     result.add(
       Course(
         name: exam.title,
@@ -45,6 +52,7 @@ List<Course> withExamCourses(
         dayOfWeek: exam.due.weekday,
         placement: placement,
         color: CourseColor.error,
+        teachers: details.isEmpty ? null : details,
         weeksText: _date(exam.due),
         date: exam.due,
         isGhost: !active,

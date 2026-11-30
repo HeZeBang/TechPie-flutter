@@ -88,6 +88,22 @@ class SyncCrypto {
     }
   }
 
+  /// Encrypt a full self-contained blob and return both the encoded blob and
+  /// the derived [CachedSyncKey] so callers do not run 200k PBKDF2 iterations
+  /// a second time to cache the key.
+  static Future<({String blob, CachedSyncKey cachedKey})> encryptWithNewKey(
+    String plaintext,
+    String password,
+  ) async {
+    final salt = _randomBytes(_saltLength);
+    final key = await deriveKey(password, salt);
+    final inner = await encrypt(plaintext, key);
+    return (
+      blob: '${base64.encode(salt)}.$inner',
+      cachedKey: CachedSyncKey(salt, key),
+    );
+  }
+
   /// Encrypt a full self-contained blob: salt + nonce + ciphertext + tag.
   /// Used for the *initial* upload (or master-password change), where the salt
   /// must travel alongside the ciphertext so other devices can derive the key.
@@ -95,18 +111,15 @@ class SyncCrypto {
     String plaintext,
     String password,
   ) async {
-    final salt = _randomBytes(_saltLength);
-    final key = await deriveKey(password, salt);
-    final inner = await encrypt(plaintext, key);
-    // inner is base64(nonce+ciphertext+tag); prepend salt as base64 too and
-    // join with a separator so decryptWithSalt can split cleanly.
-    return '${base64.encode(salt)}.$inner';
+    final encrypted = await encryptWithNewKey(plaintext, password);
+    return encrypted.blob;
   }
 
   /// Decrypt a self-contained blob (salt + nonce + ciphertext + tag) given the
-  /// master password. Returns `null` on auth failure. Used for restore on a
-  /// new device where no key is cached locally.
-  static Future<String?> decryptWithSalt(
+  /// master password, returning both the decrypted plaintext and the derived
+  /// [CachedSyncKey] so restore/password-change flows avoid deriving twice.
+  static Future<({String plaintext, CachedSyncKey cachedKey})?>
+      decryptAndDeriveKey(
     String blob,
     String password,
   ) async {
@@ -119,7 +132,20 @@ class SyncCrypto {
       return null;
     }
     final key = await deriveKey(password, salt);
-    return decrypt(blob.substring(dot + 1), key);
+    final plaintext = await decrypt(blob.substring(dot + 1), key);
+    if (plaintext == null) return null;
+    return (plaintext: plaintext, cachedKey: CachedSyncKey(salt, key));
+  }
+
+  /// Decrypt a self-contained blob (salt + nonce + ciphertext + tag) given the
+  /// master password. Returns `null` on auth failure. Used for restore on a
+  /// new device where no key is cached locally.
+  static Future<String?> decryptWithSalt(
+    String blob,
+    String password,
+  ) async {
+    final decrypted = await decryptAndDeriveKey(blob, password);
+    return decrypted?.plaintext;
   }
 
   /// Extract just the salt from a self-contained blob (without the password),

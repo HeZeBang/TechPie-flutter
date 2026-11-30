@@ -111,14 +111,23 @@ class _CertificatesState extends State<_Certificates> {
   String? _activeDownloadKey;
   String? error;
 
+  bool _isGraduateAccount() {
+    final sp = context
+        .getElementForInheritedWidgetOfExactType<ServiceProvider>()
+        ?.widget as ServiceProvider?;
+    final schedule = sp?.scheduleService;
+    return schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
+  }
+
   @override
   void initState() {
     super.initState();
-    if (widget.service.ready) unawaited(refresh());
+    if (widget.service.ready && !_isGraduateAccount()) unawaited(refresh());
   }
 
   Future<void> run(Future<void> Function() action) async {
-    if (busy) return;
+    if (busy || _isGraduateAccount()) return;
     setState(() {
       busy = true;
       error = null;
@@ -311,7 +320,31 @@ class _CertificatesState extends State<_Certificates> {
               title: '成绩单与证明',
               fallbackText: '请登录并绑定学校账号',
             )
-          : PageRefreshIndicator(
+          : (context
+                      .dependOnInheritedWidgetOfExactType<ServiceProvider>()
+                      ?.scheduleService
+                      .hasGraduateIdentity ==
+                  true ||
+              context
+                      .dependOnInheritedWidgetOfExactType<ServiceProvider>()
+                      ?.scheduleService
+                      .isGraduate ==
+                  true)
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                    child: TpPageBody(
+                      maxWidth: 520,
+                      child: TpStateCard.empty(
+                        icon: TpIcons.graduation,
+                        title: '仅支持本科教务证明办理',
+                        message:
+                            '当前绑定为研究生账号，本科教务系统暂不支持研究生办理成绩单与证明，请前往 eGate 研究生系统办理。',
+                      ),
+                    ),
+                  ),
+                )
+              : PageRefreshIndicator(
               onRefresh: refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),

@@ -347,7 +347,7 @@ void main() {
       expect(floatingToday, findsOneWidget);
       expect(
         tester.widget<Icon>(find.descendant(of: floatingToday, matching: find.byType(Icon))).icon,
-        Icons.keyboard_arrow_down,
+        TpIcons.expandMore,
       );
       expect(find.byTooltip('下一周'), findsNothing);
 
@@ -375,7 +375,7 @@ void main() {
       expect(floatingToday, findsOneWidget);
       expect(
         tester.widget<Icon>(find.descendant(of: floatingToday, matching: find.byType(Icon))).icon,
-        Icons.keyboard_arrow_up,
+        TpIcons.expandLess,
       );
 
       tester.view.physicalSize = const Size(359, 812);
@@ -728,7 +728,7 @@ void main() {
 
       expect(
         requests,
-        [Uri.parse('https://itunes.apple.com/lookup?id=6771316576')],
+        [Uri.parse('https://itunes.apple.com/lookup?id=6771316576&country=cn')],
       );
       expect(alertTitles, ['发现新版本 1.1.1']);
       expect(openedUrls, ['itms-apps://apps.apple.com/app/id6771316576']);
@@ -1124,7 +1124,7 @@ void main() {
       final fabIcon = tester.widget<Icon>(
         find.descendant(of: find.byType(FloatingActionButton), matching: find.byType(Icon)),
       );
-      expect(fabIcon.icon, Icons.keyboard_arrow_up);
+      expect(fabIcon.icon, TpIcons.expandLess);
 
       // Mobile agenda overflow menu exposes '刷新'.
       await tester.pumpAndSettle();

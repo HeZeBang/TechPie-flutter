@@ -22,11 +22,13 @@ class EgateDiscovery extends StatefulWidget {
   final EgateAppService service;
   final Future<void> Function() onChanged;
   @override
-  State<EgateDiscovery> createState() => _DiscoveryState();
+  State<EgateDiscovery> createState() => EgateDiscoveryState();
 }
 
-class _DiscoveryState extends State<EgateDiscovery> {
+class EgateDiscoveryState extends State<EgateDiscovery> {
   static const int _maxSearchPages = 10;
+
+  Future<void> refresh() => _load();
 
   bool recent = true,
       busy = false,

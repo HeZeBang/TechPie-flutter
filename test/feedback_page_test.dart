@@ -36,6 +36,7 @@ class _FeedbackService extends Fake implements FeedbackService {
     bool includeUsername = false,
     bool includeEmail = false,
     String contact = '',
+    String diagnostics = '',
     List<FeedbackImage> images = const [],
     VoidCallback? onImageChanged,
   }) async {

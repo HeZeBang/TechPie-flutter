@@ -14,6 +14,7 @@ import '../pages/elearning_hub_page.dart';
 import '../pages/elrc_recordings_page.dart';
 import '../pages/grades_page.dart';
 import '../pages/holiday_travel_page.dart';
+import '../pages/library_reservation_page.dart';
 import '../pages/oa_gym_page.dart';
 import '../pages/pnp_minor_page.dart';
 import '../pages/student_allowance_page.dart';
@@ -271,6 +272,28 @@ final featureEntries = <Feature>[
     nativeEntry: (context) =>
         pushAdaptivePage<void>(context, builder: (_) => const CounselingPage()),
     icon: const Icon(TpIcons.counseling),
+  ),
+  Feature(
+    id: 'library_reservation',
+    category: CampusServiceCategory.life,
+    description: '图书馆预约',
+    subtitle: '讨论室、研习室与静音舱预约',
+    keywords: const [
+      '图书馆',
+      '讨论室',
+      '研习室',
+      '静音舱',
+      'library',
+      'tu shu guan',
+      'tao lun shi',
+      '预约',
+    ],
+    mode: FeatureMode.native,
+    nativeEntry: (context) => pushAdaptivePage<void>(
+      context,
+      builder: (_) => const LibraryReservationPage(),
+    ),
+    icon: const Icon(TpIcons.library),
   ),
 ];
 

@@ -6,6 +6,7 @@ import '../core/async_mutex.dart';
 import '../core/errors/app_failure.dart';
 import '../data/api/qr_payload_codec.dart';
 import '../data/crypto/sm2_offline_crypto.dart';
+import '../data/storage/secure_offline_credential_repository.dart';
 import '../domain/models/offline_models.dart';
 import '../domain/models/watch_models.dart';
 import '../domain/ports/offline_ports.dart';
@@ -114,14 +115,22 @@ final class OfflinePaymentService {
 
   Future<OfflineAuthorizationView> status(String cardId) async {
     final deviceCode = await _requireDeviceCode();
-    final authorization = await _credentials.read(
+    final credentials = _credentials;
+    if (credentials is SecureOfflineCredentialRepository) {
+      final bundle = await credentials.readBundleWithKey(
+        cardId,
+        deviceCode: deviceCode,
+      );
+      return viewOf(bundle?.authorization, hasPrivateKey: bundle != null);
+    }
+    final authorization = await credentials.read(
       cardId,
       deviceCode: deviceCode,
     );
     if (authorization == null) {
       return viewOf(null, hasPrivateKey: false);
     }
-    final key = await _credentials.readPrivateKey(
+    final key = await credentials.readPrivateKey(
       cardId,
       deviceCode: deviceCode,
     );
@@ -202,7 +211,7 @@ final class OfflinePaymentService {
         code: 'OFFLINE_CREDENTIAL_MISSING',
       );
     }
-    if (!force && !_renewalDue(authorization.expiresOn)) return authorization;
+    if (!force && !_needsRenewal(authorization)) return authorization;
     if (!await _connectivity.isOnline()) return authorization;
     final active = _renewals[cardId];
     if (active != null) return active;
@@ -260,68 +269,78 @@ final class OfflinePaymentService {
   Future<({OfflineQrCode code, OfflineAuthorization authorization})>
       generateWithGrant(String cardId) async {
     final deviceCode = await _requireDeviceCode();
-    final authorization = await _credentials.read(
-      cardId,
-      deviceCode: deviceCode,
-    );
-    final privateKey = await _credentials.readPrivateKey(
-      cardId,
-      deviceCode: deviceCode,
-    );
-    final view = viewOf(authorization, hasPrivateKey: privateKey != null);
-    if (view.state == OfflineAuthorizationState.expired) {
-      throw const AppFailure(
-        FailureKind.offlineAuthorizationExpired,
-        '离线付款授权已过期，请联网续期。',
-        code: 'OFFLINE_AUTHORIZATION_EXPIRED',
+    final credentials = _credentials;
+    final OfflineAuthorization reserved;
+    final String privateKey;
+    if (credentials is SecureOfflineCredentialRepository) {
+      final result = await credentials.reserveSigningUse(
+        cardId,
+        deviceCode: deviceCode,
+        isExpired: _isExpired,
       );
-    }
-    if (view.state == OfflineAuthorizationState.exhausted) {
-      throw const AppFailure(
-        FailureKind.offlineQuotaExhausted,
-        '已达到离线付款码最大使用次数，之后的交易可能失效。请联网续期离线码。',
-        code: 'OFFLINE_QUOTA_EXHAUSTED',
+      reserved = result.authorization;
+      privateKey = result.privateKeyHex;
+    } else {
+      final authorization = await credentials.read(
+        cardId,
+        deviceCode: deviceCode,
       );
-    }
-    if (privateKey == null || authorization == null) {
-      throw const AppFailure(
-        FailureKind.credentialMissing,
-        '此设备缺少离线付款私钥。',
-        code: 'OFFLINE_PRIVATE_KEY_MISSING',
+      final readKey = await credentials.readPrivateKey(
+        cardId,
+        deviceCode: deviceCode,
       );
-    }
-    // Reserve and persist before any QR payload is calculated or exposed.
-    final reserved = await _credentials.reserveUse(
-      cardId,
-      deviceCode: deviceCode,
-    );
-    final current = await _credentials.read(cardId, deviceCode: deviceCode);
-    if (current == null ||
-        authorization.publicKeyCompressed != reserved.publicKeyCompressed ||
-        current.publicKeyCompressed != reserved.publicKeyCompressed ||
-        current.authorInfo != reserved.authorInfo ||
-        current.updatedAt != reserved.updatedAt ||
-        await _credentials.readPrivateKey(cardId, deviceCode: deviceCode) !=
-            privateKey ||
-        await _deviceCodeReader() != deviceCode) {
-      throw const AppFailure(
-        FailureKind.cancelled,
-        '离线付款授权已更新，请重试。',
-        code: 'OFFLINE_CREDENTIAL_CHANGED',
+      final view = viewOf(authorization, hasPrivateKey: readKey != null);
+      if (view.state == OfflineAuthorizationState.expired) {
+        throw const AppFailure(
+          FailureKind.offlineAuthorizationExpired,
+          '离线付款授权已过期，请联网续期。',
+          code: 'OFFLINE_AUTHORIZATION_EXPIRED',
+        );
+      }
+      if (view.state == OfflineAuthorizationState.exhausted) {
+        throw const AppFailure(
+          FailureKind.offlineQuotaExhausted,
+          '已达到离线付款码最大使用次数，之后的交易可能失效。请联网续期离线码。',
+          code: 'OFFLINE_QUOTA_EXHAUSTED',
+        );
+      }
+      if (readKey == null || authorization == null) {
+        throw const AppFailure(
+          FailureKind.credentialMissing,
+          '此设备缺少离线付款私钥。',
+          code: 'OFFLINE_PRIVATE_KEY_MISSING',
+        );
+      }
+      // Reserve and persist before any QR payload is calculated or exposed.
+      reserved = await credentials.reserveUse(
+        cardId,
+        deviceCode: deviceCode,
       );
-    }
-    if (_isExpired(reserved.expiresOn)) {
-      throw const AppFailure(
-        FailureKind.offlineAuthorizationExpired,
-        '离线付款授权已过期，请联网续期。',
-        code: 'OFFLINE_AUTHORIZATION_EXPIRED',
-      );
+      if (authorization.publicKeyCompressed != reserved.publicKeyCompressed ||
+          authorization.authorInfo != reserved.authorInfo ||
+          authorization.updatedAt != reserved.updatedAt ||
+          reserved.deviceCode != deviceCode) {
+        throw const AppFailure(
+          FailureKind.cancelled,
+          '离线付款授权已更新，请重试。',
+          code: 'OFFLINE_CREDENTIAL_CHANGED',
+        );
+      }
+      if (_isExpired(reserved.expiresOn)) {
+        throw const AppFailure(
+          FailureKind.offlineAuthorizationExpired,
+          '离线付款授权已过期，请联网续期。',
+          code: 'OFFLINE_AUTHORIZATION_EXPIRED',
+        );
+      }
+      privateKey = readKey;
     }
     final generatedAt = _clock.now().toUtc();
     final hex = _crypto.buildOfflineQrHex(
       authorInfo: reserved.authorInfo,
       deviceCode: reserved.deviceCode,
       privateKeyHex: privateKey,
+      publicKeyCompressed: reserved.publicKeyCompressed,
       now: generatedAt,
     );
     return (
@@ -368,6 +387,10 @@ final class OfflinePaymentService {
     final now = _dateOnly(_clock.now().toUtc());
     return expiration.isBefore(now);
   }
+
+  bool _needsRenewal(OfflineAuthorization authorization) =>
+      _renewalDue(authorization.expiresOn) ||
+      (authorization.isLimited && (authorization.remaining ?? 0) <= 5);
 
   bool _renewalDue(DateTime? expiration) {
     if (expiration == null) return true;

@@ -20,6 +20,9 @@ abstract final class TpIcons {
   static const IconData wallet = LucideIcons.wallet;
   static const IconData qrCode = LucideIcons.qr_code;
   static const IconData scan = LucideIcons.scan_line;
+  static const IconData flashOn = LucideIcons.zap;
+  static const IconData flashOff = LucideIcons.zap_off;
+  static const IconData image = LucideIcons.image;
   static const IconData recordings = LucideIcons.video;
   static const IconData classroom = LucideIcons.monitor;
   static const IconData building = LucideIcons.building;
@@ -45,12 +48,14 @@ abstract final class TpIcons {
   static const IconData circleDot = LucideIcons.circle_dot;
   static const IconData gitBranch = LucideIcons.git_branch;
   static const IconData counseling = LucideIcons.hand_heart;
+  static const IconData library = LucideIcons.library_big;
 
   // Account, privacy & settings.
   static const IconData login = LucideIcons.log_in;
   static const IconData logout = LucideIcons.log_out;
   static const IconData linkedAccounts = LucideIcons.link_2;
   static const IconData sync = LucideIcons.cloud;
+  static const IconData cloudOff = LucideIcons.cloud_off;
   static const IconData refresh = LucideIcons.refresh_cw;
   static const IconData privacy = LucideIcons.shield;
   static const IconData eye = LucideIcons.eye;
@@ -72,6 +77,13 @@ abstract final class TpIcons {
   static const IconData add = LucideIcons.plus;
   static const IconData check = LucideIcons.check;
   static const IconData checkCircle = LucideIcons.circle_check;
+  static const IconData circle = LucideIcons.circle;
+  static const IconData selectAll = LucideIcons.check_check;
+  static const IconData deselect = LucideIcons.list_x;
+  static const IconData invertSelection = LucideIcons.bring_to_front;
+  static const IconData unfoldMore = LucideIcons.chevrons_up_down;
+  static const IconData undo = LucideIcons.undo_2;
+  static const IconData imagePlus = LucideIcons.image_plus;
   static const IconData close = LucideIcons.x;
   static const IconData delete = LucideIcons.trash;
   static const IconData edit = LucideIcons.pencil;

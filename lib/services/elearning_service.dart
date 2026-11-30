@@ -376,6 +376,23 @@ class ElearningService {
           BlackboardGroup(row['name'] as String? ?? '', _plain(row['description'])),
       ];
 
+  static String _announcementText(dom.Element? root) {
+    if (root == null) return '';
+    final fragment = html.parseFragment(root.innerHtml);
+    for (final element in fragment.querySelectorAll('script, style')) {
+      element.remove();
+    }
+    for (final element in fragment.querySelectorAll(
+      'p, div, li, br, h1, h2, h3, h4, h5, h6, tr',
+    )) {
+      element.nodes.add(dom.Text('\n'));
+    }
+    return (fragment.text ?? '')
+        .replaceAll(RegExp(r'[ \t]*\n[ \t]*'), '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+  }
+
   static List<BlackboardAnnouncement> parseAnnouncements(String source) {
     final doc = html.parse(source);
     final items = doc.querySelectorAll(
@@ -387,7 +404,9 @@ class ElearningService {
         if (item.querySelector('h3,h2,.announcementTitle') case final heading?)
           BlackboardAnnouncement(
             heading.text.trim(),
-            item.querySelector('.vtbegenerated,.announcementBody,.details')?.text.trim() ?? '',
+            _announcementText(
+              item.querySelector('.vtbegenerated,.announcementBody,.details'),
+            ),
           ),
     ];
   }
@@ -521,7 +540,7 @@ class ElearningService {
     _check(version);
     final courseList = await courses();
     _check(version);
-    String? userId;
+    Future<String>? studentIdFuture;
     final expiredTerms = <String>{};
     for (final term in _lastTermRows) {
       final id = term['id']?.toString() ?? '';
@@ -532,20 +551,86 @@ class ElearningService {
         expiredTerms.add(id);
       }
     }
-    for (final course in courseList) {
-      final termId = _courseTermIds[course.id] ?? '';
-      if (termId.isNotEmpty && expiredTerms.contains(termId)) continue;
-      _check(version);
-      List<Map<String, dynamic>> columns;
-      try {
-        columns = _rows((await client.getGradebookColumns(course.id, allPages: true))['results']);
-      } on CampusRequestException catch (e) {
-        if (e.kind == CampusErrorKind.forbidden || e.kind == CampusErrorKind.notFound) continue;
-        rethrow;
-      }
-      _check(version);
-      Future<Map<String, String>?>? courseStatuses;
-      Map<Object?, Map<String, dynamic>>? marks;
+    final activeCourses = <BlackboardCourse>[
+      for (final course in courseList)
+        if ((_courseTermIds[course.id] ?? '').isEmpty ||
+            !expiredTerms.contains(_courseTermIds[course.id]))
+          course,
+    ];
+    final fetchedByCourse = List<
+        ({
+          BlackboardCourse course,
+          List<Map<String, dynamic>> columns,
+          Map<String, String>? statuses,
+          bool hasStatuses,
+          Map<Object?, Map<String, dynamic>> marks,
+        })?>.filled(activeCourses.length, null);
+    var nextCourseIndex = 0;
+    var courseFailed = false;
+    await Future.wait([
+      for (var worker = 0;
+          worker < 4 && worker < activeCourses.length;
+          worker++)
+        () async {
+          while (!courseFailed && nextCourseIndex < activeCourses.length) {
+            final idx = nextCourseIndex++;
+            final course = activeCourses[idx];
+            try {
+              _check(version);
+              final columns = _rows(
+                (await client.getGradebookColumns(course.id, allPages: true))['results'],
+              );
+              _check(version);
+              final deadlineColumns = columns.where((col) {
+                final id = col['id'] as String;
+                if (result.containsKey(id)) return true;
+                final due = _deadlineTime((col['grading'] as Map?)?['due']);
+                if (due == null || due.isBefore(staleCutoff)) return false;
+                final title = (col['name'] ?? col['displayName'] ?? '').toString();
+                return !calendarEntries.contains(
+                  (course.name, title, due.millisecondsSinceEpoch ~/ 1000),
+                );
+              });
+              final needsStatuses = deadlineColumns.isNotEmpty;
+              final statuses = needsStatuses ? await _deadlineStatuses(course.id) : null;
+              _check(version);
+              var marks = const <Object?, Map<String, dynamic>>{};
+              if (statuses != null &&
+                  deadlineColumns.any((col) => statuses[col['id']] == 'Graded')) {
+                try {
+                  final studentId = await (studentIdFuture ??=
+                      client.getMe().then((student) => student['id'] as String));
+                  _check(version);
+                  marks = await _marksByColumn(course.id, studentId);
+                } on CampusRequestException {
+                  // My Grades already supplied the status and the deadline.
+                }
+                _check(version);
+              }
+              fetchedByCourse[idx] = (
+                course: course,
+                columns: columns,
+                statuses: statuses,
+                hasStatuses: needsStatuses,
+                marks: marks,
+              );
+            } on CampusRequestException catch (e) {
+              if (e.kind == CampusErrorKind.forbidden ||
+                  e.kind == CampusErrorKind.notFound) {
+                continue;
+              }
+              courseFailed = true;
+              rethrow;
+            } catch (_) {
+              courseFailed = true;
+              rethrow;
+            }
+          }
+        }(),
+    ]);
+    for (final fetched in fetchedByCourse) {
+      if (fetched == null) continue;
+      final (:course, :columns, :statuses, :hasStatuses, :marks) = fetched;
       for (final col in columns) {
         final id = col['id'] as String;
         final due = _deadlineTime((col['grading'] as Map?)?['due']);
@@ -556,11 +641,7 @@ class ElearningService {
             : (courseId: course.id, contentId: content);
         final calendarItem = result[id];
         if (calendarItem != null) {
-          if (reference != null &&
-              calendarItem.course == course.name &&
-              calendarItem.title == title &&
-              due != null &&
-              calendarItem.due.isAtSameMomentAs(due)) {
+          if (reference != null) {
             result[id] = (
               title: calendarItem.title,
               course: calendarItem.course,
@@ -584,25 +665,14 @@ class ElearningService {
             blackboardContent: reference,
           );
         }
-        final statuses = await (courseStatuses ??= _deadlineStatuses(course.id));
-        _check(version);
-        if (statuses == null) {
-          submissionStatuses[id] = null;
-        } else if (statuses[id] case final status?) {
-          submissionStatuses[id] = status;
-          if (status == 'Graded') {
-            if (marks == null) {
-              try {
-                userId ??= (await client.getMe())['id'] as String;
-                _check(version);
-                marks = await _marksByColumn(course.id, userId);
-              } on CampusRequestException {
-                // My Grades already supplied the status and the deadline.
-                marks = const {};
-              }
-              _check(version);
+        if (hasStatuses) {
+          if (statuses == null) {
+            submissionStatuses[id] = null;
+          } else if (statuses[id] case final status?) {
+            submissionStatuses[id] = status;
+            if (status == 'Graded') {
+              if (_deadlineScore(col, marks[id]) case final score?) scores[id] = score;
             }
-            if (_deadlineScore(col, marks[id]) case final score?) scores[id] = score;
           }
         }
       }

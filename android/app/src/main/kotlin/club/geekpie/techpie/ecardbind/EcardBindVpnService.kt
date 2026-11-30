@@ -53,7 +53,7 @@ class EcardBindVpnService : VpnService() {
         // (only the Dart constants decide, but a retry may race a stop) rebuild
         // the interface from scratch.
         if (responder != null && host == hijackedHost && answer == hijackedAnswer) {
-            return START_STICKY
+            return START_NOT_STICKY
         }
         stopServing()
 
@@ -110,7 +110,13 @@ class EcardBindVpnService : VpnService() {
         responder = dns
         active = true
         dns.start()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopServing()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onRevoke() {

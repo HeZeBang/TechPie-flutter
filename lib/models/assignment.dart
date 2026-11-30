@@ -110,7 +110,7 @@ class Assignment {
           return DateTime.fromMillisecondsSinceEpoch(asNum.toInt() * 1000);
         }
         final parsed = DateTime.tryParse(v);
-        if (parsed != null) return parsed;
+        if (parsed != null) return parsed.toLocal();
       }
       return DateTime.now();
     }

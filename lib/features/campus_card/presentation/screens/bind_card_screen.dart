@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:techpie/widgets/adaptive_select.dart';
 
@@ -118,12 +119,14 @@ class _BindCardScreenState extends ConsumerState<BindCardScreen> {
                     label: '卡号',
                     controller: _card,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     maxLength: 19,
                   ),
                   _Field(
                     label: '查询密码（6 位数字）',
                     controller: _password,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     maxLength: 6,
                     obscureText: true,
                   ),
@@ -168,6 +171,7 @@ class _BindCardScreenState extends ConsumerState<BindCardScreen> {
                     label: '手机号',
                     controller: _phone,
                     keyboardType: TextInputType.phone,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     maxLength: 11,
                   ),
                 ],
@@ -208,6 +212,7 @@ final class _Field extends StatelessWidget {
     required this.label,
     required this.controller,
     this.keyboardType = TextInputType.text,
+    this.inputFormatters,
     this.maxLength,
     this.obscureText = false,
   });
@@ -215,6 +220,7 @@ final class _Field extends StatelessWidget {
   final String label;
   final TextEditingController controller;
   final TextInputType keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
   final int? maxLength;
   final bool obscureText;
 
@@ -225,6 +231,7 @@ final class _Field extends StatelessWidget {
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        inputFormatters: inputFormatters,
         maxLength: maxLength,
         obscureText: obscureText,
         autocorrect: false,

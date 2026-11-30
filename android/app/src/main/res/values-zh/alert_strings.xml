@@ -2,4 +2,6 @@
 <resources>
     <string name="spending_channel_name">消费提醒</string>
     <string name="spending_channel_desc">报告应用刚从账单里读到的校园卡消费</string>
+    <string name="class_reminder_channel_name">课前与考前提醒</string>
+    <string name="class_reminder_channel_desc">在上课与考试开始前发送本地通知</string>
 </resources>

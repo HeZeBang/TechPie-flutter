@@ -1,83 +1,112 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
+import '../services/campus/campus_file_share.dart';
 import '../services/debug_logger.dart';
 import '../services/service_provider.dart';
+import '../services/storage_service.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_alert_dialog.dart';
+import '../widgets/adaptive_feedback.dart';
+import '../widgets/adaptive_navigation_scaffold.dart';
+import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_switch.dart';
+import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
+import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
-class DebugLogPage extends StatelessWidget {
+class DebugLogPage extends StatefulWidget {
   const DebugLogPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final logger = ServiceProvider.of(context).debugLogger;
-    final useIosChrome = isIos();
-    final useLegacyIosChrome = usesLegacyIosChrome();
-    final topPad = useIosChrome || useLegacyIosChrome
-        ? 0.0
-        : adaptiveTopBarHeight() + MediaQuery.viewPaddingOf(context).top;
+  State<DebugLogPage> createState() => _DebugLogPageState();
+}
 
-    return Scaffold(
-      extendBodyBehindAppBar: !useIosChrome && !useLegacyIosChrome,
-      appBar: useIosChrome
-          ? IosNativeNavigationBar(
-              title: 'Debug Logs',
-              trailingItems: const [
-                IosNativeNavigationBarItem(
-                  id: 'clear',
-                  sfSymbol: 'trash',
-                  role: IosNativeNavigationBarItemRole.destructive,
-                  accessibilityLabel: 'Clear logs',
-                ),
-              ],
-              onItemPressed: (id) {
-                if (id == 'clear') {
-                  unawaited(_confirmClearLogs(context, logger));
-                }
-              },
-            )
-          : BlurredAppBar(
-              title: const Text('Debug Logs'),
-              actions: [
-                IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: logger.clear,
-                  tooltip: 'Clear logs',
-                ),
-              ],
-            ),
-      body: ListenableBuilder(
-        listenable: logger,
-        builder: (context, _) {
-          final entries = logger.entries.reversed.toList();
-          if (entries.isEmpty) {
-            return Padding(
-              padding: EdgeInsets.only(top: topPad),
-              child: const Center(child: Text('No logs yet')),
-            );
-          }
-          return ListView.builder(
-            padding: EdgeInsets.only(top: topPad),
-            itemCount: entries.length,
-            itemBuilder: (context, index) => _LogTile(entry: entries[index]),
-          );
-        },
-      ),
+class _DebugLogPageState extends State<DebugLogPage> {
+  bool _exporting = false;
+
+  Future<String> _buildExportText(DebugLogger logger) async {
+    var version = '';
+    try {
+      final info = await PackageInfo.fromPlatform();
+      version = info.buildNumber.isEmpty
+          ? info.version
+          : '${info.version}+${info.buildNumber}';
+    } catch (_) {}
+    return logger.formatForExport(
+      appVersion: version,
+      platform: kIsWeb ? 'web' : defaultTargetPlatform.name.toLowerCase(),
     );
   }
 
-  Future<void> _confirmClearLogs(
-    BuildContext context,
-    DebugLogger logger,
-  ) async {
+  Future<void> _copyLogs(DebugLogger logger) async {
+    if (logger.entries.isEmpty) return;
+    final text = await _buildExportText(logger);
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    showAdaptiveFeedback(
+      context: context,
+      message: '已复制 ${logger.entries.length} 条脱敏诊断日志',
+      style: AdaptiveFeedbackStyle.success,
+    );
+  }
+
+  Future<void> _exportLogs(DebugLogger logger) async {
+    if (_exporting || logger.entries.isEmpty) return;
+    setState(() => _exporting = true);
+    try {
+      final text = await _buildExportText(logger);
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:.]'), '-')
+          .split('T')
+          .first;
+      final result = await CampusFileShare.openOrShare(
+        scope: 'diagnostics',
+        filename: 'techpie-diagnostics-$stamp.log',
+        bytes: utf8.encode(text),
+        mimeType: 'text/plain',
+        preferShare: isIos() || isAndroid(),
+      );
+      if (!mounted) return;
+      final msg = switch (result.status) {
+        CampusFileOpenStatus.shared => '已打开系统分享面板',
+        CampusFileOpenStatus.opened ||
+        CampusFileOpenStatus.downloaded =>
+          '诊断日志已导出',
+        CampusFileOpenStatus.savedOnly =>
+          '日志已保存至 ${result.path ?? '临时目录'}',
+      };
+      showAdaptiveFeedback(
+        context: context,
+        message: msg,
+        style: AdaptiveFeedbackStyle.success,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: '导出失败，请使用「复制日志」',
+        style: AdaptiveFeedbackStyle.error,
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _confirmClearLogs(DebugLogger logger) async {
+    if (logger.entries.isEmpty) return;
     final confirmed = await showAdaptiveAlertDialog<bool>(
       context: context,
-      title: '清空所有日志？',
-      message: '此操作无法撤销。',
+      title: '清空所有诊断日志？',
+      message: '仅清理当前内存中的诊断记录，此操作无法撤销。',
       actions: const [
         AdaptiveAlertAction<bool>(label: '取消', value: false),
         AdaptiveAlertAction<bool>(
@@ -89,113 +118,323 @@ class DebugLogPage extends StatelessWidget {
     );
     if (confirmed == true) logger.clear();
   }
-}
 
-class _LogTile extends StatelessWidget {
-  final LogEntry entry;
-  const _LogTile({required this.entry});
+  Future<void> _toggleLogging(
+    StorageService storage,
+    DebugLogger logger,
+    bool value,
+  ) async {
+    logger.enabled = value;
+    await storage.setDiagnosticsLoggingEnabled(value);
+    if (!kReleaseMode) {
+      await storage.setDebugMode(value);
+    }
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final hasError = entry.error != null;
-    final statusColor = hasError
-        ? theme.colorScheme.error
-        : (entry.statusCode != null &&
-                entry.statusCode! >= 200 &&
-                entry.statusCode! < 300)
-            ? Colors.green
-            : theme.colorScheme.onSurface;
+    final colors = context.tpColors;
+    final sp = ServiceProvider.of(context);
+    final logger = sp.debugLogger;
+    final storage = sp.storageService;
+    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
+      context,
+      extra: TpTokens.space3,
+    );
 
-    return ExpansionTile(
-      leading: Text(
-        entry.method,
-        style: theme.textTheme.labelMedium?.copyWith(
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-      title: Text(
-        entry.url,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall,
-      ),
-      subtitle: Row(
-        children: [
-          if (entry.statusCode != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              margin: const EdgeInsets.only(right: 8),
-              decoration: BoxDecoration(
-                color: statusColor.withAlpha(30),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                '${entry.statusCode}',
-                style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
-              ),
+    return ListenableBuilder(
+      listenable: logger,
+      builder: (context, _) {
+        final entries = logger.entries.reversed.toList();
+        final hasEntries = entries.isNotEmpty;
+
+        return Scaffold(
+          backgroundColor: colors.canvas,
+          extendBodyBehindAppBar:
+              AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+          appBar: AdaptiveNavigationScaffold.adaptiveBar(
+            ios: () => IosNativeNavigationBar(
+              title: '诊断日志',
+              leadingItems: const [
+                IosNativeNavigationBarItem(
+                  id: 'back',
+                  title: '返回',
+                  sfSymbol: 'chevron.left',
+                  accessibilityLabel: '返回上一页',
+                  placementGroup: 'leading-main',
+                ),
+              ],
+              trailingItems: [
+                IosNativeNavigationBarItem(
+                  id: 'copy',
+                  sfSymbol: 'doc.on.doc',
+                  accessibilityLabel: '复制日志',
+                  enabled: hasEntries,
+                  placementGroup: 'trailing-main',
+                ),
+                IosNativeNavigationBarItem(
+                  id: 'share',
+                  sfSymbol: 'square.and.arrow.up',
+                  accessibilityLabel: '导出日志',
+                  enabled: hasEntries && !_exporting,
+                  placementGroup: 'trailing-main',
+                ),
+                IosNativeNavigationBarItem(
+                  id: 'clear',
+                  sfSymbol: 'trash',
+                  role: IosNativeNavigationBarItemRole.destructive,
+                  accessibilityLabel: '清空日志',
+                  enabled: hasEntries,
+                  placementGroup: 'trailing-secondary',
+                ),
+              ],
+              onItemPressed: (id) {
+                switch (id) {
+                  case 'back':
+                    unawaited(maybePopAdaptivePage<void>(context));
+                  case 'copy':
+                    unawaited(_copyLogs(logger));
+                  case 'share':
+                    unawaited(_exportLogs(logger));
+                  case 'clear':
+                    unawaited(_confirmClearLogs(logger));
+                }
+              },
             ),
-          if (entry.tag != null)
-            Text(entry.tag!, style: theme.textTheme.labelSmall),
-          if (entry.durationMicros != null) ...[
-            const SizedBox(width: 8),
-            Text(
-              '${(entry.durationMicros! / 1000).round()}ms'
-              '${entry.prepMicros == null ? '' : ' (prep ${(entry.prepMicros! / 1000).round()}ms)'}',
-              style: theme.textTheme.labelSmall,
+            material: () => BlurredAppBar(
+              title: const Text('诊断日志'),
+              actions: [
+                IconButton(
+                  key: const ValueKey('diagnostics.copy'),
+                  icon: const Icon(TpIcons.copy),
+                  onPressed: hasEntries ? () => unawaited(_copyLogs(logger)) : null,
+                  tooltip: '复制日志',
+                ),
+                IconButton(
+                  key: const ValueKey('diagnostics.export'),
+                  icon: const Icon(TpIcons.share),
+                  onPressed: hasEntries && !_exporting
+                      ? () => unawaited(_exportLogs(logger))
+                      : null,
+                  tooltip: '导出日志',
+                ),
+                IconButton(
+                  key: const ValueKey('diagnostics.clear'),
+                  icon: const Icon(TpIcons.delete),
+                  onPressed:
+                      hasEntries ? () => unawaited(_confirmClearLogs(logger)) : null,
+                  tooltip: '清空日志',
+                ),
+              ],
             ),
-          ],
-          const Spacer(),
-          Text(
-            '${entry.timestamp.hour.toString().padLeft(2, '0')}:'
-            '${entry.timestamp.minute.toString().padLeft(2, '0')}:'
-            '${entry.timestamp.second.toString().padLeft(2, '0')}',
-            style: theme.textTheme.labelSmall,
           ),
-        ],
-      ),
+          body: ListView(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              topInset,
+              TpTokens.pageHorizontalPadding,
+              AppShellMetrics.bottomContentPaddingOf(context) + TpTokens.space4,
+            ),
+            children: [
+              TpPageBody(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TpCard(
+                      child: TpListRow(
+                        key: const ValueKey('diagnostics.toggle'),
+                        icon: TpIcons.bug,
+                        iconColor: colors.textSecondary,
+                        title: '记录脱敏诊断日志',
+                        subtitle: '仅在内存保留最近 500 条请求域名、状态码与耗时，不含密码、Cookie 与个人内容',
+                        trailing: AdaptiveSwitch(
+                          value: logger.enabled,
+                          onChanged: (value) =>
+                              unawaited(_toggleLogging(storage, logger, value)),
+                        ),
+                        onTap: () => unawaited(
+                          _toggleLogging(storage, logger, !logger.enabled),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: TpTokens.sectionGap),
+                    if (entries.isEmpty)
+                      TpStateCard.empty(
+                        icon: TpIcons.document,
+                        title: logger.enabled ? '暂无诊断记录' : '诊断记录未开启',
+                        message: logger.enabled
+                            ? '触发一次刷新或操作后，请求状态与耗时将显示在此处。'
+                            : '遇到网络或同步异常时可临时开启，复现问题后导出或复制给开发者排查。',
+                      )
+                    else
+                      TpCard(
+                        title: '最近记录（${entries.length}）',
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < entries.length; i++)
+                              _LogTile(
+                                entry: entries[i],
+                                showDivider: i < entries.length - 1,
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _LogTile extends StatelessWidget {
+  const _LogTile({required this.entry, required this.showDivider});
+
+  final LogEntry entry;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final hasError = entry.error != null && entry.error!.isNotEmpty;
+    final ok = !hasError &&
+        entry.statusCode != null &&
+        entry.statusCode! >= 200 &&
+        entry.statusCode! < 300;
+    final tone = hasError
+        ? TpBadgeTone.danger
+        : ok
+            ? TpBadgeTone.success
+            : TpBadgeTone.muted;
+    final timeStr = '${entry.timestamp.hour.toString().padLeft(2, '0')}:'
+        '${entry.timestamp.minute.toString().padLeft(2, '0')}:'
+        '${entry.timestamp.second.toString().padLeft(2, '0')}';
+    final durationStr = entry.durationMicros == null
+        ? null
+        : '${(entry.durationMicros! / 1000).round()}ms'
+            '${entry.prepMicros == null ? '' : ' (准备 ${(entry.prepMicros! / 1000).round()}ms)'}';
+
+    final hasDetails = entry.requestBody != null ||
+        entry.responseBody != null ||
+        hasError;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        if (entry.requestBody != null)
-          _DetailSection(title: 'Request summary', content: entry.requestBody!),
-        if (entry.responseBody != null)
-          _DetailSection(title: 'Response summary', content: entry.responseBody!),
-        if (entry.error != null)
-          _DetailSection(title: 'Error', content: entry.error!),
+        Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(
+              horizontal: TpTokens.cardPaddingHorizontal,
+              vertical: 2,
+            ),
+            title: Row(
+              children: [
+                TpBadge(label: entry.method, tone: tone),
+                const SizedBox(width: TpTokens.space2),
+                Expanded(
+                  child: Text(
+                    entry.url,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+                  ),
+                ),
+              ],
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (entry.statusCode != null)
+                    Text(
+                      'HTTP ${entry.statusCode}',
+                      style: TpTypography.itemMeta(colors).copyWith(
+                        color: hasError
+                            ? colors.dangerRed
+                            : ok
+                                ? colors.successGreen
+                                : colors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  if (entry.tag != null && entry.tag!.isNotEmpty)
+                    Text(entry.tag!, style: TpTypography.itemMeta(colors)),
+                  if (durationStr != null)
+                    Text(durationStr, style: TpTypography.itemMeta(colors)),
+                  Text(timeStr, style: TpTypography.itemMeta(colors)),
+                ],
+              ),
+            ),
+            children: hasDetails
+                ? [
+                    if (entry.requestBody != null)
+                      _DetailSection(title: '请求摘要', content: entry.requestBody!),
+                    if (entry.responseBody != null)
+                      _DetailSection(title: '响应摘要', content: entry.responseBody!),
+                    if (hasError)
+                      _DetailSection(title: '错误信息', content: entry.error!),
+                  ]
+                : const [],
+          ),
+        ),
+        if (showDivider)
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: TpTokens.cardPaddingHorizontal,
+            ),
+            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+          ),
       ],
     );
   }
 }
 
 class _DetailSection extends StatelessWidget {
+  const _DetailSection({required this.title, required this.content});
+
   final String title;
   final String content;
-  const _DetailSection({required this.title, required this.content});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.tpColors;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.fromLTRB(
+        TpTokens.cardPaddingHorizontal,
+        0,
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.space3,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.primary,
+            style: TpTypography.itemMeta(colors).copyWith(
+              color: colors.brandInk,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 4),
           Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(TpTokens.space2),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(8),
+              color: colors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(TpTokens.radiusS),
             ),
             child: SelectableText(
               content,
-              style: theme.textTheme.bodySmall?.copyWith(
+              style: TpTypography.itemMeta(colors).copyWith(
                 fontFamily: 'monospace',
+                fontSize: 12,
               ),
             ),
           ),
