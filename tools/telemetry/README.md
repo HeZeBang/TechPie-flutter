@@ -20,7 +20,7 @@ Point a local desktop build at that listener with the Flutter build define below
 flutter run -d linux --dart-define=TECHPIE_TELEMETRY_URL=http://127.0.0.1:8787/api/telemetry
 ```
 
-The default build destination is `https://techpie.geekpie.club/api/telemetry`. A public release needs a separately deployed collector reachable at its configured URL. The verification commands here use the local listener.
+Flutter builds default to `https://manage.techpie.dzhes.app/api/telemetry`, and tests may override `TECHPIE_TELEMETRY_URL`. The team operates the collector on an Oracle Cloud Tokyo VM, with Vercel hosting DNS only.
 
 ```sh
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite import-installs store.csv

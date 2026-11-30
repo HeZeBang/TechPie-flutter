@@ -114,7 +114,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
   StartupTrace.mark('package_info');
   const collector = String.fromEnvironment(
     'TECHPIE_TELEMETRY_URL',
-    defaultValue: 'https://techpie.geekpie.club/api/telemetry',
+    defaultValue: 'https://manage.techpie.dzhes.app/api/telemetry',
   );
   final telemetry = UsageTelemetry(
     prefs,

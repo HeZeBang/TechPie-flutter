@@ -45,14 +45,14 @@ class ExperiencePlanNotice extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('是否允许 TechPie 发送使用统计？拒绝后仍可正常使用全部功能。', style: theme.textTheme.titleSmall),
+              Text('是否允许 TechPie 将使用统计发送到日本东京？拒绝后仍可正常使用全部功能。', style: theme.textTheme.titleSmall),
               const _Section(
                 '收集哪些数据',
                 '允许后，TechPie 会发送随机安装、事件和访问编号，应用版本、系统平台、事件时间及功能名称。记录的事件包括启动、首次登录、反馈提交结果及录播加载、报错、退出和耗时。不含姓名、学号、登录凭据、课表或反馈内容。',
               ),
               const _Section(
                 '谁可以使用',
-                '遥测数据仅供 GeekPie Club 的 TechPie 开发团队内部统计使用情况、排查故障。团队绝不出售、公开或向第三方提供数据供其使用。受托服务商仅按委托提供网络和托管服务；依法必须披露时，仅提供法定范围内的数据。',
+                'GeekPie Club 的 TechPie 开发团队通过 manage.techpie.dzhes.app 加密接收数据，保存在团队管理的日本东京 Oracle Cloud 服务器，仅供团队内部统计使用情况、排查故障。团队绝不出售、公开或向第三方提供数据供其使用。受托服务商仅按委托提供网络和托管服务；依法必须披露时，仅提供法定范围内的数据。',
               ),
               const _Section(
                 '保存与撤回',

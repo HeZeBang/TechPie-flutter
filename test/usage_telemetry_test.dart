@@ -100,13 +100,44 @@ void main() {
     expect(jsonEncode(batch), isNot(contains('arbitrary private text')));
   });
 
+  test('changing the recipient discards the old grant and queue but honors an old refusal',
+      () async {
+    const key = 'experience_plan_notice_v1';
+    await prefs.setString(
+        key,
+        jsonEncode({
+          'installation': 'a' * 32,
+          'logged': true,
+          'events': [
+            {'kind': 'app_open'}
+          ],
+        }));
+    final granted = create(existing: true);
+    expect(granted.hasDecision, isFalse);
+    await granted.flush();
+    expect(prefs.containsKey(key), isFalse);
+    granted.dispose();
+    await prefs.setBool(key, false);
+    final declined = create(existing: true);
+    expect(declined.hasDecision, isTrue);
+    expect(declined.enabled, isFalse);
+    declined.dispose();
+    final reopened = create(existing: true);
+    addTearDown(reopened.dispose);
+    expect(reopened.hasDecision, isTrue);
+    await reopened.flush();
+    expect(batches, isEmpty);
+  });
+
   test('old opt-in is discarded; a new refusal persists without sending', () async {
     await prefs.setString(
       'usage_metrics_v1',
       jsonEncode({
         'installation': 'a' * 32,
         'logged': true,
-        'events': [{'kind': 'feature_open'}],
+        'events': [
+          {'kind': 'feature_open'}
+        ],
       }),
     );
     final upgraded = create(existing: true);

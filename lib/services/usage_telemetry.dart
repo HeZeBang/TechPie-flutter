@@ -24,7 +24,13 @@ class UsageTelemetry extends ChangeNotifier {
     if (_prefs.containsKey('usage_metrics_v1')) unawaited(_prefs.remove('usage_metrics_v1'));
     _firstSession = !existingInstall && !_prefs.containsKey(_seenKey);
     if (!_prefs.containsKey(_seenKey)) unawaited(_prefs.setBool(_seenKey, true));
-    final raw = _prefs.get(_stateKey);
+    final previous = _prefs.get('experience_plan_notice_v1');
+    final raw = _prefs.get(_stateKey) ?? (previous == false ? false : null);
+    if (previous != null) {
+      // A refusal also covers the Tokyo collector. A grant needs the updated notice.
+      if (raw == false) unawaited(_prefs.setBool(_stateKey, false));
+      unawaited(_prefs.remove('experience_plan_notice_v1'));
+    }
     _answered = raw == false;
     if (raw is String) {
       try {
@@ -51,7 +57,7 @@ class UsageTelemetry extends ChangeNotifier {
   }
 
   static const _seenKey = 'usage_launch_seen_v1';
-  static const _stateKey = 'experience_plan_notice_v1';
+  static const _stateKey = 'experience_plan_notice_tokyo_v2';
   static final _random = Random.secure();
   static String _id() =>
       List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
