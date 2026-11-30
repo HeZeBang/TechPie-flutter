@@ -267,6 +267,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     await CampusFileShare.clearScopedFiles();
     oaGymService.clearSession();
     await homeWidgetsService.clearSchedule();
+    await spotlightService.clearDeadlines();
     await thirdPartyAuthService.campusWebSession.prepare();
   };
 
@@ -393,6 +394,10 @@ Future<void> _realMain(SharedPreferences prefs) async {
     if (homeWidgetsService.enabled) {
       homeWidgetsService.initialize();
       StartupTrace.mark('home_widgets_init');
+    }
+    if (spotlightService.enabled) {
+      spotlightService.initialize();
+      spotlightService.attachAssignments(assignmentService);
     }
 
     islandService.start();

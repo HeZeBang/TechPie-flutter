@@ -621,6 +621,13 @@ class _AppShellState extends State<AppShell> {
     if (!mounted || commandId == null) return;
     appShellPendingCommandId.value = null;
     closeDesktopCommandPaletteIfOpen();
+    if (commandId.startsWith('deadline.')) {
+      _tabNavigatorKeys[AppShell.deadlinesTabIndex]
+          ?.currentState
+          ?.popUntil((route) => route.isFirst);
+      _onDestinationSelected(AppShell.deadlinesTabIndex);
+      return;
+    }
     final items = _buildCommandPaletteItems(
       allowSidebarToggle: true,
       stableTitlesForSpotlight: true,

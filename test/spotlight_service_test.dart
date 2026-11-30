@@ -2,9 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/main.dart';
+import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/feature.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
+import 'package:techpie/pages/assignments_page.dart';
 import 'package:techpie/pages/grades_page.dart';
 import 'package:techpie/pages/schedule_page.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -179,6 +181,68 @@ void main() {
       expect(scheduleItem.matches("ke'biao"), isTrue);
       expect(scheduleItem.matches('kebiao'), isTrue);
       expect(scheduleItem.matches('cls'), isTrue);
+    });
+
+    test('serializeDeadlines emits ddl:<course> summaries and individual items',
+        () {
+      final now = DateTime(2026, 11, 28, 12, 0);
+      final items = [
+        Assignment(
+          id: 'a1',
+          platform: 'Gradescope',
+          title: 'Lab 3',
+          course: 'CS100 计算机导论',
+          due: DateTime(2026, 11, 30, 23, 59),
+        ),
+        Assignment(
+          id: 'a2',
+          platform: 'Blackboard',
+          title: 'HW 4',
+          course: 'CS100 计算机导论',
+          due: DateTime(2026, 12, 3, 23, 59),
+        ),
+        Assignment(
+          id: 'a3',
+          platform: 'Blackboard',
+          title: 'Completed HW',
+          course: 'CS100 计算机导论',
+          due: DateTime(2026, 12, 1, 23, 59),
+          status: 'Submitted',
+        ),
+        Assignment(
+          id: 'a4',
+          platform: 'Blackboard',
+          title: 'Past Due',
+          course: 'MATH101',
+          due: DateTime(2026, 11, 20, 23, 59),
+        ),
+      ];
+
+      final serialized = SpotlightService.serializeDeadlines(
+        items,
+        (a) => a.submitted,
+        now: now,
+      );
+
+      // 1 per-course summary + 2 active individual items (completed & past-due excluded).
+      expect(serialized, hasLength(3));
+      final courseSummary = serialized.first;
+      expect(courseSummary['id'], 'deadline.course.cs100_计算机导论');
+      expect(courseSummary['title'], 'DDL: CS100 计算机导论 — Lab 3 (11/30 23:59) · 共 2 项');
+      expect(courseSummary['subtitle'], 'Lab 3 · HW 4');
+      expect(
+        courseSummary['aliases'],
+        containsAll(['ddl:CS100 计算机导论', 'ddl:CS100', 'CS100']),
+      );
+      expect(courseSummary['rankingHint'], 95);
+      expect(courseSummary['dueAt'], isA<num>());
+      expect(courseSummary['expiresAt'], isA<num>());
+
+      final individual = serialized[1];
+      expect(individual['id'], 'deadline.item.a1');
+      expect(individual['title'], 'DDL: CS100 计算机导论 · Lab 3 (11/30 23:59)');
+      expect(individual['subtitle'], '作业 · Gradescope');
+      expect(individual['rankingHint'], 85);
     });
 
     test('syncCommands deduplicates identical payloads and retries on failure',
@@ -416,6 +480,20 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(acks, 3);
+
+        // Simulate Spotlight opening a course deadline item (`deadline.course.*`).
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+          channel.name,
+          codec.encodeMethodCall(
+            const MethodCall('openCommand', 'deadline.course.cs100'),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AssignmentsPage), findsOneWidget);
+        expect(acks, 4);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
