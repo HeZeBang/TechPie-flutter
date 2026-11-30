@@ -97,7 +97,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
   void _startCountdownTimer() {
     _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _countdownTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) {
         setState(() {});
       }
@@ -349,7 +349,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         context,
         builder: (_) => const GenericWebViewPage(
           title: 'E 云课堂',
-          url: 'https://ecourse.shanghaitech.edu.cn:8080/',
+          url: 'https://ecourse.shanghaitech.edu.cn/',
           cookieType: CookieType.ecourse,
         ),
       ),
@@ -873,7 +873,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         title: Text(selectionStatus),
         actions: [
           IconButton(
-            icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+            icon: Icon(allSelected ? TpIcons.deselect : TpIcons.selectAll),
             tooltip: allSelected ? '全不选' : '全选',
             onPressed: _remindersBusy || visibleKeys.isEmpty
                 ? null
@@ -883,7 +883,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             TextButton(onPressed: save, child: Text(saveLabel))
           else ...[
             IconButton(
-              icon: const Icon(Icons.flip_to_front),
+              icon: const Icon(TpIcons.invertSelection),
               tooltip: '反选',
               onPressed: () => _invertSelection(visible),
             ),
@@ -1153,20 +1153,27 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                                   ),
                                 ),
                                 const SizedBox(width: TpTokens.space2),
-                                TpBadge(
-                                  label: '${upcoming.length} 项',
-                                  tone: upcoming.isEmpty
-                                      ? TpBadgeTone.muted
-                                      : TpBadgeTone.brand,
+                                Flexible(
+                                  flex: 0,
+                                  child: TpBadge(
+                                    label: '${upcoming.length} 项',
+                                    tone: upcoming.isEmpty
+                                        ? TpBadgeTone.muted
+                                        : TpBadgeTone.brand,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                           const SizedBox(width: TpTokens.space2),
-                          Text(
-                            upcoming.isEmpty ? '今天 $todayShort' : '按紧迫度排序',
-                            maxLines: 1,
-                            style: TpTypography.cardMeta(colors),
+                          Flexible(
+                            flex: 0,
+                            child: Text(
+                              upcoming.isEmpty ? '今天 $todayShort' : '按紧迫度排序',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TpTypography.cardMeta(colors),
+                            ),
                           ),
                         ],
                       ),
@@ -1190,10 +1197,20 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                             if (!_showAssignments && !_showExams) ...[
                               const SizedBox(height: TpTokens.space2),
                               TextButton(
-                                onPressed: () => setState(() {
-                                  _showAssignments = true;
-                                  _showExams = true;
-                                }),
+                                onPressed: () {
+                                  setState(() {
+                                    _showAssignments = true;
+                                    _showExams = true;
+                                  });
+                                  if (widget.platformFilter == null) {
+                                    final storage =
+                                        ServiceProvider.of(context).storageService;
+                                    unawaited(
+                                      storage.setDeadlinesShowAssignments(true),
+                                    );
+                                    unawaited(storage.setDeadlinesShowExams(true));
+                                  }
+                                },
                                 child: const Text('恢复显示全部'),
                               ),
                             ],
@@ -1494,7 +1511,7 @@ class _SectionToggleRow extends StatelessWidget {
               duration: appAnimationDuration(context, TgMotion.short),
               curve: TgMotion.easeOutQuint,
               child: Icon(
-                Icons.chevron_right,
+                TpIcons.chevronRight,
                 size: TpTokens.iconS + 2,
                 color: trailingColor,
               ),
@@ -1653,10 +1670,12 @@ String _formatRemainingLabel(
   if (days >= 1) {
     return remHours > 0 ? '$prefix$days 天 $remHours 小时' : '$prefix$days 天';
   }
+  if (diff.inMinutes < 1) {
+    return '$prefix不到 1 分钟';
+  }
   final hours = diff.inHours.toString().padLeft(2, '0');
   final minutes = (diff.inMinutes % 60).toString().padLeft(2, '0');
-  final seconds = (diff.inSeconds % 60).toString().padLeft(2, '0');
-  return '$prefix$hours:$minutes:$seconds';
+  return '$prefix$hours:$minutes';
 }
 
 String _formatOverdueLabel(DateTime due, DateTime now) {
@@ -1788,7 +1807,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
     final canEdit = assignment.kind != DeadlineKind.exam;
     final editButtonHeight = desktop
         ? DeadlineEditButton.desktopSize
-        : kMinInteractiveDimension;
+        : DeadlineEditButton.mobileSize;
     final desktopActionsWidth = (canEdit ? DeadlineEditButton.desktopSize : 0) +
         2 * _desktopQuickActionSize +
         _desktopQuickActionsGap;
@@ -1797,7 +1816,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
     // Keep wrapped titles the same width when desktop actions are hidden.
     final titleEndGap = desktop && !showQuickActions
         ? TpTokens.space3 + desktopActionsWidth - selectionIconWidth
-        : TpTokens.space3;
+        : TpTokens.space2;
     final headerEndPadding = !desktop && widget.editAction != null
         ? _editRowEndPadding
         : TpTokens.cardPaddingHorizontal;
@@ -1813,9 +1832,13 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                 color: colors.successGreen,
               ),
               const SizedBox(width: 4),
-              Text(
-                '已完成',
-                style: TpTypography.badge(colors.successGreen),
+              Flexible(
+                child: Text(
+                  '已完成',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TpTypography.badge(colors.successGreen),
+                ),
               ),
             ],
           )
@@ -1824,6 +1847,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                 '考试中',
                 key: const ValueKey('in_progress'),
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TpTypography.badge(colors.dangerRed),
               )
             : (isPast
@@ -1831,6 +1855,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                     _formatOverdueLabel(finalDue, now),
                     key: const ValueKey('overdue'),
                     maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TpTypography.badge(colors.dangerRed),
                   )
                 : (isLateWindow
@@ -1838,12 +1863,14 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                         _formatRemainingLabel(lateDue, now, late: true),
                         key: const ValueKey('late_remain'),
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TpTypography.badge(colors.dangerRed),
                       )
                     : Text(
                         _formatRemainingLabel(assignment.due, now),
                         key: const ValueKey('remain'),
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TpTypography.badge(countdownColor).copyWith(
                           fontSize: 12,
                           fontWeight:
@@ -1903,8 +1930,8 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                           if (widget.selectionMode) ...[
                             Icon(
                               selected
-                                  ? Icons.check_circle
-                                  : Icons.radio_button_unchecked,
+                                  ? TpIcons.checkCircle
+                                  : TpIcons.circle,
                               size: _selectionIconSize,
                               color:
                                   selected ? colors.brandInk : colors.textMuted,
@@ -1915,16 +1942,22 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                             child: Row(
                               children: [
                                 if (assignment.kind == DeadlineKind.exam) ...[
-                                  const _CompactKindTag(
-                                    label: '考试',
-                                    tone: TpBadgeTone.danger,
+                                  const Flexible(
+                                    flex: 0,
+                                    child: _CompactKindTag(
+                                      label: '考试',
+                                      tone: TpBadgeTone.danger,
+                                    ),
                                   ),
                                   const SizedBox(width: 6),
                                 ] else if (assignment.kind ==
                                     DeadlineKind.custom) ...[
-                                  const _CompactKindTag(
-                                    label: '自定义',
-                                    tone: TpBadgeTone.info,
+                                  const Flexible(
+                                    flex: 0,
+                                    child: _CompactKindTag(
+                                      label: '自定义',
+                                      tone: TpBadgeTone.info,
+                                    ),
                                   ),
                                   const SizedBox(width: 6),
                                 ],
@@ -1958,25 +1991,33 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                             ),
                           ),
                           SizedBox(width: titleEndGap),
-                          AnimatedSwitcher(
-                            duration: appAnimationDuration(
-                              context,
-                              const Duration(milliseconds: 240),
+                          Flexible(
+                            flex: 0,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: desktop ? 180 : 112,
+                              ),
+                              child: AnimatedSwitcher(
+                                duration: appAnimationDuration(
+                                  context,
+                                  const Duration(milliseconds: 240),
+                                ),
+                                switchInCurve: appAnimationCurve(
+                                  Curves.easeOutCubic,
+                                  iosCurve: Curves.easeOut,
+                                ),
+                                switchOutCurve: appAnimationCurve(
+                                  Curves.easeInCubic,
+                                  iosCurve: Curves.easeIn,
+                                ),
+                                transitionBuilder: (child, animation) =>
+                                    FadeTransition(
+                                  opacity: animation,
+                                  child: child,
+                                ),
+                                child: countdownWidget,
+                              ),
                             ),
-                            switchInCurve: appAnimationCurve(
-                              Curves.easeOutCubic,
-                              iosCurve: Curves.easeOut,
-                            ),
-                            switchOutCurve: appAnimationCurve(
-                              Curves.easeInCubic,
-                              iosCurve: Curves.easeIn,
-                            ),
-                            transitionBuilder: (child, animation) =>
-                                FadeTransition(
-                              opacity: animation,
-                              child: child,
-                            ),
-                            child: countdownWidget,
                           ),
                           if (widget.editAction case final action?) action,
                           if (showQuickActions) ...[
@@ -2065,38 +2106,60 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                                   ),
                                 ),
                                 const SizedBox(width: TpTokens.space2),
-                                if (completedStatusLabel != null) ...[
-                                  Text(
-                                    completedStatusLabel,
-                                    maxLines: 1,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                      color: colors.successGreen,
-                                      fontWeight: FontWeight.w500,
+                                Flexible(
+                                  flex: 0,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: desktop ? 240 : 156,
                                     ),
+                                    child: completedStatusLabel != null
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                completedStatusLabel,
+                                                maxLines: 1,
+                                                style: TpTypography.itemMeta(
+                                                  colors,
+                                                ).copyWith(
+                                                  fontSize: 11.5,
+                                                  color: colors.successGreen,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                              Flexible(
+                                                child: Text(
+                                                  ' · $dueShort',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TpTypography.itemMeta(
+                                                    colors,
+                                                  ).copyWith(fontSize: 11.5),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Text(
+                                            dueText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.end,
+                                            style: TpTypography.itemMeta(colors)
+                                                .copyWith(
+                                              fontSize: 11.5,
+                                              color: !completed &&
+                                                      (isPast || isLateWindow)
+                                                  ? colors.dangerRed
+                                                  : colors.textMuted,
+                                              fontWeight: !completed &&
+                                                      (isPast || isLateWindow)
+                                                  ? FontWeight.w500
+                                                  : FontWeight.w400,
+                                            ),
+                                          ),
                                   ),
-                                  Text(
-                                    ' · $dueShort',
-                                    maxLines: 1,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                    ),
-                                  ),
-                                ] else
-                                  Text(
-                                    dueText,
-                                    maxLines: 1,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                      color: !completed && (isPast || isLateWindow)
-                                          ? colors.dangerRed
-                                          : colors.textMuted,
-                                      fontWeight:
-                                          !completed && (isPast || isLateWindow)
-                                              ? FontWeight.w500
-                                              : FontWeight.w400,
-                                    ),
-                                  ),
+                                ),
                               ],
                             ),
                             if (notes.isNotEmpty) ...[

@@ -227,10 +227,13 @@ class _RegistrationsState extends State<_Registrations> {
   Future<void> copy() async {
     try {
       final range = dates;
+      final body = summary.text.trim();
+      final dateHeader = range == null
+          ? ''
+          : '离校日期：${dateLabel(range.start)}\n预计返校日期：${dateLabel(range.end)}';
       final text = [
-        if (range != null)
-          '离校日期：${dateLabel(range.start)}\n预计返校日期：${dateLabel(range.end)}',
-        summary.text.trim(),
+        if (dateHeader.isNotEmpty && !body.contains('离校日期：')) dateHeader,
+        body,
       ].where((s) => s.isNotEmpty).join('\n');
       await Clipboard.setData(ClipboardData(text: text));
       if (mounted) {

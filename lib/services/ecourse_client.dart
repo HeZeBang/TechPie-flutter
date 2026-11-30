@@ -15,6 +15,8 @@ class EcourseClient {
   static const origin = 'https://$host';
   static final coursesUri = Uri.https(host, '/api/my-courses');
 
+  static const _pageSize = '50';
+
   final LoggingHttpClient http;
 
   Future<List<Assignment>> fetchAssignments(
@@ -30,7 +32,7 @@ class EcourseClient {
       final courseId = _readIdOrNull(course['id']);
       if (courseId == null || !visitedCourses.add(courseId)) continue;
       final courseName = course['name'];
-
+      final normalizedCourseName = courseName is String ? courseName : '';
       final homeworks = await _fetchPages(
         Uri.https(host, '/api/courses/$courseId/homework-activities'),
         'homework_activities',
@@ -41,8 +43,9 @@ class EcourseClient {
         final homeworkId = _readIdOrNull(homework['id']);
         if (homeworkId == null) continue;
         final endTime = homework['end_time'];
-        final rawDue =
-            endTime is String && endTime.trim().isNotEmpty ? endTime : homework['deadline'];
+        final rawDue = endTime is String && endTime.trim().isNotEmpty
+            ? endTime
+            : homework['deadline'];
         if (rawDue == null || rawDue == '') continue;
         final due = rawDue is String ? DateTime.tryParse(rawDue.trim()) : null;
         final title = homework['title'];
@@ -55,7 +58,7 @@ class EcourseClient {
           id: id,
           platform: platform,
           title: title,
-          course: courseName is String ? courseName : '',
+          course: normalizedCourseName,
           due: localDue,
           status: homework['submitted'] == true ? 'Submitted' : null,
         );
@@ -73,7 +76,7 @@ class EcourseClient {
     final items = <Map<String, dynamic>>[];
     for (var page = 1;; page++) {
       final response = await http.readOnlyGet(
-        uri.replace(queryParameters: {'page': '$page', 'page_size': '20'}),
+        uri.replace(queryParameters: {'page': '$page', 'page_size': _pageSize}),
         headers: {'Accept': 'application/json', 'Cookie': cookies},
       );
       if (response.statusCode == 401 ||

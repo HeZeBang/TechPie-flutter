@@ -33,6 +33,7 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
+import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/adaptive_navigation_scaffold.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
@@ -593,18 +594,18 @@ void main() {
       expect(find.text('Deadlines'), findsNothing);
       expect(find.text('选择截止事项'), findsWidgets);
       expect(tester.getRect(upcomingCard), cardRect);
-      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(2));
-      await tester.tap(find.byIcon(Icons.radio_button_unchecked).first);
+      expect(find.byIcon(TpIcons.circle), findsNWidgets(2));
+      await tester.tap(find.byIcon(TpIcons.circle).first);
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
+      expect(find.byIcon(TpIcons.checkCircle), findsOneWidget);
       expect(find.text('已选择 1 个'), findsWidgets);
       expect(tester.getRect(upcomingCard), cardRect);
 
-      await tester.tap(find.byIcon(Icons.check_circle));
+      await tester.tap(find.byIcon(TpIcons.checkCircle));
       await tester.pumpAndSettle();
       expect(cancel, findsOneWidget);
       expect(find.text('选择截止事项'), findsWidgets);
-      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(2));
+      expect(find.byIcon(TpIcons.circle), findsNWidgets(2));
       expect(tester.getRect(upcomingCard), cardRect);
 
       await tester.tap(cancel);
@@ -987,10 +988,10 @@ void main() {
       await tester.pumpWidget(buildPage());
       await tester.pumpAndSettle();
       await openSelection();
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      expect(find.byIcon(Icons.radio_button_unchecked), findsOneWidget);
+      expect(find.byIcon(TpIcons.checkCircle), findsOneWidget);
+      expect(find.byIcon(TpIcons.circle), findsOneWidget);
       expect(canSave(), isFalse);
-      await tester.tap(find.byIcon(Icons.check_circle));
+      await tester.tap(find.byIcon(TpIcons.checkCircle));
       await tester.pumpAndSettle();
       expect(canSave(), isTrue);
       if (isIos) {
@@ -1002,9 +1003,9 @@ void main() {
       expect(linkedKeys, {firstKey, 'unrelated'});
 
       await openSelection();
-      await tester.tap(find.byIcon(Icons.radio_button_unchecked));
+      await tester.tap(find.byIcon(TpIcons.circle));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.check_circle).first);
+      await tester.tap(find.byIcon(TpIcons.checkCircle).first);
       await tester.pumpAndSettle();
       await save();
       expect(exported.map((item) => item['key']), [secondKey]);
@@ -1012,10 +1013,10 @@ void main() {
       expect(linkedKeys, {secondKey, 'unrelated'});
 
       await openSelection();
-      expect(find.byIcon(Icons.check_circle), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.check_circle));
+      expect(find.byIcon(TpIcons.checkCircle), findsOneWidget);
+      await tester.tap(find.byIcon(TpIcons.checkCircle));
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.check_circle), findsNothing);
+      expect(find.byIcon(TpIcons.checkCircle), findsNothing);
       await save();
       expect(exported, isEmpty);
       expect(removed, [secondKey]);

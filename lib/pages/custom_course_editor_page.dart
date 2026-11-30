@@ -78,11 +78,13 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
 
     _schedule = ServiceProvider.of(context).scheduleService;
     _campusAccountRevision = _schedule.campusAccountRevision;
-    _semesterId = _schedule.selectedSemesterId;
+    final existing = widget.course;
+    _semesterId = (existing != null && existing.semesterId.isNotEmpty)
+        ? existing.semesterId
+        : _schedule.selectedSemesterId;
     _openedForGraduate = _semesterId?.startsWith(graduateSemesterPrefix) == true;
     _loadSemesterContext(_semesterId);
 
-    final existing = widget.course;
     if (existing == null) {
       _weeks.addAll(_allWeeks.where((week) => week <= 16));
       _weekdays.add(DateTime.now().weekday);
@@ -610,7 +612,7 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
           alignment: AlignmentDirectional.centerEnd,
           child: TextButton.icon(
             onPressed: () => setState(() => _timeMode = 0),
-            icon: const Icon(Icons.undo, size: 18),
+            icon: const Icon(TpIcons.undo, size: 18),
             label: const Text('按节次'),
           ),
         ),
@@ -654,7 +656,7 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
             if (parsedEnd != null) _endTime = parsedEnd;
             _timeMode = 1;
           }),
-          icon: const Icon(Icons.schedule_outlined, size: 18),
+          icon: const Icon(TpIcons.clock, size: 18),
           label: const Text('自定义时间'),
         ),
       ),

@@ -9,6 +9,7 @@ import 'macos/macos_native_controls.dart';
 @immutable
 class AdaptivePopupMenuItem<T> {
   const AdaptivePopupMenuItem({
+    this.key,
     required this.value,
     required this.label,
     this.icon,
@@ -18,7 +19,7 @@ class AdaptivePopupMenuItem<T> {
     this.destructive = false,
   }) : isDivider = false;
 
-  const AdaptivePopupMenuItem.divider()
+  const AdaptivePopupMenuItem.divider({this.key})
       : value = null,
         label = '',
         icon = null,
@@ -28,6 +29,7 @@ class AdaptivePopupMenuItem<T> {
         destructive = false,
         isDivider = true;
 
+  final Key? key;
   final T? value;
   final String label;
   final IconData? icon;
@@ -47,20 +49,26 @@ class AdaptivePopupMenuButton<T> extends StatelessWidget {
     super.key,
     required this.items,
     required this.onSelected,
+    this.initialValue,
     this.icon = TpIcons.more,
     this.sfSymbol = 'ellipsis',
     this.label,
     this.tooltip,
     this.enabled = true,
+    this.padding = const EdgeInsets.all(8.0),
+    this.child,
   });
 
   final List<AdaptivePopupMenuItem<T>> items;
   final ValueChanged<T> onSelected;
+  final T? initialValue;
   final IconData icon;
   final String sfSymbol;
   final String? label;
   final String? tooltip;
   final bool enabled;
+  final EdgeInsetsGeometry padding;
+  final Widget? child;
 
   @override
   Widget build(BuildContext context) {
@@ -140,17 +148,22 @@ class AdaptivePopupMenuButton<T> extends StatelessWidget {
       );
     }
 
+    final hasCustomTrigger =
+        child != null || (label != null && label!.isNotEmpty);
     return PopupMenuButton<T>(
       enabled: enabled,
-      icon: (label == null || label!.isEmpty) ? Icon(icon) : null,
+      padding: padding,
+      initialValue: initialValue,
+      icon: hasCustomTrigger ? null : Icon(icon),
       tooltip: tooltip,
       onSelected: onSelected,
       itemBuilder: (_) => [
         for (final item in items)
           if (item.isDivider)
-            const PopupMenuDivider()
+            PopupMenuDivider(key: item.key)
           else if (item.checked != null)
             CheckedPopupMenuItem<T>(
+              key: item.key,
               value: item.value as T,
               checked: item.checked!,
               enabled: item.enabled,
@@ -158,6 +171,7 @@ class AdaptivePopupMenuButton<T> extends StatelessWidget {
             )
           else
             PopupMenuItem<T>(
+              key: item.key,
               value: item.value as T,
               enabled: item.enabled,
               child: Row(
@@ -171,19 +185,21 @@ class AdaptivePopupMenuButton<T> extends StatelessWidget {
               ),
             ),
       ],
-      child: (label != null && label!.isNotEmpty)
-          ? Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: TpTokens.iconS),
-                  const SizedBox(width: 6),
-                  Text(label!),
-                ],
-              ),
-            )
-          : null,
+      child: child ??
+          ((label != null && label!.isNotEmpty)
+              ? Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: TpTokens.iconS),
+                      const SizedBox(width: 6),
+                      Text(label!),
+                    ],
+                  ),
+                )
+              : null),
     );
   }
 }

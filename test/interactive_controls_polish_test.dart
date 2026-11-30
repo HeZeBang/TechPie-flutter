@@ -557,7 +557,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Deadlines'), findsNothing);
       expect(find.text('选择截止事项'), findsOneWidget);
-      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(3));
+      expect(find.byIcon(TpIcons.circle), findsNWidgets(3));
       expect(tester.getRect(find.byType(TpCard)), cardRect);
 
       await tester.tap(find.byTooltip('全选'));
@@ -572,7 +572,7 @@ void main() {
       await tester.tap(find.byTooltip('反选'));
       await tester.pumpAndSettle();
       expect(find.text('选择截止事项'), findsOneWidget);
-      expect(find.byIcon(Icons.radio_button_unchecked), findsNWidgets(3));
+      expect(find.byIcon(TpIcons.circle), findsNWidgets(3));
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -759,6 +759,82 @@ void main() {
           const Size(1280, 800),
         ]) {
           tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'SettingsPage, OaGymPage, and AssignmentsPage render without overflow at 320x568@1.5x',
+    (tester) async {
+      tester.view.physicalSize = const Size(480, 852);
+      tester.view.devicePixelRatio = 1.5;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = StorageService(prefs);
+      final logger = DebugLogger();
+      final http = LoggingHttpClient(logger);
+      final uniAuth = UniAuthService();
+      final auth = _SignedInAuth(storage, http, uniAuth);
+      final tpAuth = _BoundThirdParty(storage, http);
+      final theme = ThemeService(storage);
+      final schedule = ScheduleService(storage, http, auth, tpAuth);
+      final assignments = AssignmentService(storage, http, auth, tpAuth, schedule);
+      await assignments.saveCustomDeadline(
+        owner: '20240001',
+        title: '超长标题测试截止事项用于验证窄屏不溢出',
+        due: DateTime.now().add(const Duration(hours: 18)),
+        course: '算法设计与分析 CS101',
+      );
+      final campusCard = CampusCardService();
+      final allowance = StudentAllowanceService(auth, tpAuth);
+      addTearDown(theme.dispose);
+      addTearDown(campusCard.dispose);
+      addTearDown(allowance.dispose);
+      addTearDown(http.close);
+
+      Widget wrap(Widget page) => ServiceProvider(
+            authService: auth,
+            debugLogger: logger,
+            storageService: storage,
+            themeService: theme,
+            scheduleService: schedule,
+            assignmentService: assignments,
+            thirdPartyAuthService: tpAuth,
+            oaGymService: _ReadyOaGymService(auth, storage, tpAuth),
+            egateAppService: EgateAppService(auth, storage, tpAuth),
+            studentAllowanceService: allowance,
+            uniAuthService: uniAuth,
+            syncService: SyncService(auth, tpAuth, storage),
+            updateService: UpdateService(),
+            campusCardService: campusCard,
+            ecardBindService: EcardBindService(),
+            child: MaterialApp(
+              theme: theme.lightTheme,
+              builder: (_, child) => AdaptiveFeedbackHost(
+                key: adaptiveFeedbackHostKey,
+                child: child!,
+              ),
+              home: page,
+            ),
+          );
+
+      for (final page in <Widget>[
+        const SettingsPage(),
+        const OaGymPage(),
+        const AssignmentsPage(),
+      ]) {
+        await tester.pumpWidget(wrap(page));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final scrollables = find.byType(Scrollable);
+        if (scrollables.evaluate().isNotEmpty) {
+          await tester.drag(scrollables.first, const Offset(0, -400));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         }

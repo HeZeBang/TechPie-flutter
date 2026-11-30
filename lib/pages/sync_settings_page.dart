@@ -130,7 +130,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                           id: 'disable',
                           label: '关闭云同步',
                           subtitle: '清除云端备份与本设备主密码',
-                          icon: Icons.cloud_off_outlined,
+                          icon: TpIcons.cloudOff,
                           sfSymbol: 'icloud.slash',
                           role: AdaptiveButtonRole.destructive,
                           onPressed: () => unawaited(_disable(sync)),

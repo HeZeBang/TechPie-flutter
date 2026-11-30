@@ -94,17 +94,27 @@ class _ApplicationsState extends State<_Applications> {
   String? error;
   int _request = 0;
 
+  bool _isGraduateAccount() {
+    final sp = context
+        .getElementForInheritedWidgetOfExactType<ServiceProvider>()
+        ?.widget as ServiceProvider?;
+    final schedule = sp?.scheduleService;
+    return schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
+  }
+
   @override
   void initState() {
     super.initState();
     if (widget.service.ready) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(refresh());
+        if (mounted && !_isGraduateAccount()) unawaited(refresh());
       });
     }
   }
 
   Future<void> refresh({String? term}) async {
+    if (_isGraduateAccount()) return;
     final rev = ++_request;
     setState(() {
       busy = true;
@@ -178,6 +188,11 @@ class _ApplicationsState extends State<_Applications> {
     final s = widget.service;
     final pnp = tab == AcademicApplicationTab.pnp;
     final window = s.windows[tab] ?? ApplicationWindow.unknown;
+    final schedule = context
+        .dependOnInheritedWidgetOfExactType<ServiceProvider>()
+        ?.scheduleService;
+    final isGraduate = schedule != null &&
+        (schedule.hasGraduateIdentity || schedule.isGraduate);
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
     return Scaffold(
@@ -236,7 +251,22 @@ class _ApplicationsState extends State<_Applications> {
               title: 'P/NP 与辅修',
               fallbackText: '请登录并绑定学校账号',
             )
-          : PageRefreshIndicator(
+          : isGraduate
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                    child: TpPageBody(
+                      maxWidth: 520,
+                      child: TpStateCard.empty(
+                        icon: TpIcons.graduation,
+                        title: '仅支持本科生办理 P/NP 与辅修',
+                        message:
+                            '当前绑定为研究生账号，P/NP 与本科辅修申请仅面向本科生开放。',
+                      ),
+                    ),
+                  ),
+                )
+              : PageRefreshIndicator(
               onRefresh: () => refresh(),
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),

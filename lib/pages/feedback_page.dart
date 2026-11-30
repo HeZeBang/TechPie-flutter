@@ -396,7 +396,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                             ],
                             AdaptiveButton(
                               label: '添加图片（${_images.length}/9）',
-                              icon: Icons.add_photo_alternate_outlined,
+                              icon: TpIcons.imagePlus,
                               sfSymbol: 'photo.badge.plus',
                               loading: _picking,
                               height: 44,
@@ -473,7 +473,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                       const SizedBox(height: TpTokens.space4),
                       AdaptiveButton(
                         label: '提交反馈',
-                        icon: Icons.send_outlined,
+                        icon: TpIcons.send,
                         sfSymbol: 'paperplane',
                         role: AdaptiveButtonRole.prominent,
                         loading: _busy,

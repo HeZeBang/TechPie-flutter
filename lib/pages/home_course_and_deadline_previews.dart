@@ -492,7 +492,9 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       trailingColor: urgency == DeadlineUrgency.scheduled ? colors.textMuted : barColor,
       highlightTrailing: urgency == DeadlineUrgency.urgent,
       showDivider: showDivider,
-      onTap: a is CustomDeadline ? null : () => unawaited(openDeadlineDetails(context, a)),
+      onTap: a is CustomDeadline
+          ? null
+          : () => unawaited(openDeadlineDetails(context, a)),
     );
   }
 

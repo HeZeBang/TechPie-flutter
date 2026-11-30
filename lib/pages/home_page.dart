@@ -193,7 +193,14 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
       return false;
     }
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed) {
+      return false;
+    }
+    if (!TickerMode.valuesOf(context).enabled ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
       return false;
     }
     _exitEditMode();
