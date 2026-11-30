@@ -717,14 +717,14 @@ final class TransactionList extends StatelessWidget {
     required this.items,
     this.onTap,
     this.emptyLabel,
-    this.aliases = const MerchantAliasConfig.empty(),
+    this.aliases,
     this.showAllRecords = false,
   });
 
   final List<TransactionRecord> items;
   final ValueChanged<TransactionRecord>? onTap;
   final String? emptyLabel;
-  final MerchantAliasConfig aliases;
+  final MerchantAliasConfig? aliases;
   final bool showAllRecords;
 
   @override
@@ -779,7 +779,7 @@ final class TransactionList extends StatelessWidget {
           child: Column(
             children: [
               _TransactionRow(
-                record: aliases.apply(record),
+                record: aliases?.apply(record) ?? record,
                 onTap: onTap == null ? null : (_) => onTap!(record),
               ),
               if (!last)

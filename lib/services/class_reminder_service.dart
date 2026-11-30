@@ -156,12 +156,11 @@ final class ClassReminderService extends ChangeNotifier {
   Timer? _debounce;
   bool _started = false;
   bool _disposed = false;
+  bool _requestingPermission = false;
   int _revision = 0;
 
   bool get supported =>
-      isAndroid() ||
-      isIos() ||
-      (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS);
+      isAndroid() || isIos() || (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS);
 
   bool get enabled => supported && _storage.classRemindersEnabled;
   int get leadMinutes => _storage.classReminderLeadMinutes;
@@ -191,22 +190,38 @@ final class ClassReminderService extends ChangeNotifier {
   }
 
   Future<void> setEnabled(bool value) async {
-    if (!supported || _disposed) return;
+    if (!supported || _disposed || _requestingPermission) return;
+    if (value) {
+      _requestingPermission = true;
+      try {
+        final granted = await _notificationPermission('requestPermission');
+        if (_disposed) return;
+        if (granted != true) {
+          notifyListeners();
+          return;
+        }
+      } finally {
+        _requestingPermission = false;
+      }
+    }
     await _storage.setClassRemindersEnabled(value);
     if (_disposed) return;
     notifyListeners();
-    if (!value) {
+    if (value) {
+      await _synchronize(checkPermission: false);
+    } else {
       await clearOnLogout();
-      return;
     }
+  }
+
+  Future<bool?> _notificationPermission(String method) async {
     try {
-      await _channel.invokeMethod<bool>('requestPermission');
+      return await _channel.invokeMethod<bool>(method);
     } on PlatformException {
-      // System notification settings remain authoritative.
+      return null;
     } on MissingPluginException {
-      // Non-native test hosts may omit the channel.
+      return null;
     }
-    await synchronize();
   }
 
   Future<void> setLeadMinutes(int minutes) async {
@@ -219,9 +234,18 @@ final class ClassReminderService extends ChangeNotifier {
     }
   }
 
-  Future<void> synchronize() async {
+  Future<void> synchronize() => _synchronize(checkPermission: true);
+
+  Future<void> _synchronize({required bool checkPermission}) async {
     if (!supported || _disposed) return;
     final rev = ++_revision;
+    if (enabled && checkPermission && await _notificationPermission('permissionGranted') == false) {
+      if (_disposed || rev != _revision) return;
+      await _storage.setClassRemindersEnabled(false);
+      if (_disposed || rev != _revision) return;
+      notifyListeners();
+    }
+    if (_disposed || rev != _revision) return;
     if (!enabled || !_storage.privacyAccepted || !_auth.isLoggedIn) {
       await _invokeQuiet('cancelAll');
       return;
@@ -232,7 +256,6 @@ final class ClassReminderService extends ChangeNotifier {
       now: _now(),
       leadMinutes: leadMinutes,
     );
-    if (_disposed || rev != _revision) return;
     try {
       await _channel.invokeMethod<bool>('schedule', {
         'items': [for (final item in items) item.toJson()],
