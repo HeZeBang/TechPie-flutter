@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'features/campus_card/app/app_providers.dart';
 import 'features/campus_card/app/app_runtime.dart';
 import 'features/campus_card/app/real_runtime_factory.dart';
 import 'features/campus_card/core/config/app_environment.dart';
@@ -18,7 +19,8 @@ Future<void> runSpendingBackgroundRefresh() async {
   SpendingAlertService? alerts;
   var success = false;
   try {
-    final storage = StorageService(await SharedPreferences.getInstance());
+    final preferences = await SharedPreferences.getInstance();
+    final storage = StorageService(preferences);
     alerts = SpendingAlertService(storage);
     success = await alerts.refreshInBackground(() async {
       final card = buildRealRuntime(
@@ -33,7 +35,9 @@ Future<void> runSpendingBackgroundRefresh() async {
       final history = card.transactions;
       if (history is! DateRangeTransactionHistoryPort) return [];
       final page = await (history as DateRangeTransactionHistoryPort).timelineRange(pageSize: 50);
-      return page.items;
+      final localNotes = LocalMerchantNotesController.decodePreferences(preferences);
+      final aliases = card.merchantAliases.current.withLocalNotes(localNotes);
+      return [for (final item in page.items) aliases.apply(item)];
     });
   } catch (_) {
     // The worker can retry after a transient network/secure-storage failure.

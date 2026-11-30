@@ -18,7 +18,9 @@ final class LoginScreen extends ConsumerWidget {
     final auth = ref.watch(authControllerProvider);
     final zh = View.of(context).platformDispatcher.locale.languageCode == 'zh';
     final connect = zh ? '连接我的校园卡' : 'Connect my card';
-    final openAccount = ref.watch(campusCardAccountProvider);
+    final openAccount =
+        CampusCardHostScope.maybeOpenAccountOf(context) ??
+        ref.watch(campusCardAccountProvider);
 
     return Scaffold(
       body: AppleWalletPage(

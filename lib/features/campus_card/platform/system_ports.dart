@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' as flutter;
 import 'package:screen_brightness/screen_brightness.dart';
 
 import '../../../utils/haptics.dart';
+import '../core/async_mutex.dart';
 import '../data/storage/feedback_preferences.dart';
 import '../domain/models/feedback_models.dart';
 import '../domain/ports/platform_ports.dart';
@@ -56,33 +57,36 @@ final class SystemBrightnessPort implements BrightnessPort {
       : _screenBrightness = screenBrightness ?? ScreenBrightness.instance;
 
   final ScreenBrightness _screenBrightness;
+  final AsyncMutex _mutex = AsyncMutex();
   double? _original;
 
   @override
-  Future<double> current() async {
-    final value = await _screenBrightness.application;
-    _original ??= value;
-    return value;
-  }
+  Future<double> current() => _mutex.protect(() async {
+        final value = await _screenBrightness.application;
+        _original ??= value;
+        return value;
+      });
 
   @override
-  Future<void> set(double value) async {
-    _original ??= await _screenBrightness.application;
-    await _screenBrightness.setApplicationScreenBrightness(value.clamp(0, 1));
-  }
+  Future<void> set(double value) => _mutex.protect(() async {
+        _original ??= await _screenBrightness.application;
+        await _screenBrightness.setApplicationScreenBrightness(
+          value.clamp(0, 1),
+        );
+      });
 
   @override
-  Future<void> restore() async {
-    final original = _original;
-    _original = null;
-    try {
-      await _screenBrightness.resetApplicationScreenBrightness();
-    } catch (_) {
-      if (original != null) {
-        await _screenBrightness.setApplicationScreenBrightness(original);
-      }
-    }
-  }
+  Future<void> restore() => _mutex.protect(() async {
+        final original = _original;
+        _original = null;
+        try {
+          await _screenBrightness.resetApplicationScreenBrightness();
+        } catch (_) {
+          if (original != null) {
+            await _screenBrightness.setApplicationScreenBrightness(original);
+          }
+        }
+      });
 }
 
 final class SystemConnectivityPort implements ConnectivityPort {

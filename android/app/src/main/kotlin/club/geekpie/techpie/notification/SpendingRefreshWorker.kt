@@ -52,7 +52,11 @@ class SpendingRefreshWorker(appContext: Context, params: WorkerParameters) : Wor
                 val loader = FlutterInjector.instance().flutterLoader()
                 loader.startInitialization(applicationContext)
                 loader.ensureInitializationComplete(applicationContext, null)
-                val running = FlutterEngine(applicationContext)
+                val running = FlutterEngine(applicationContext, null, false).apply {
+                    plugins.add(io.flutter.plugins.sharedpreferences.SharedPreferencesPlugin())
+                    plugins.add(com.it_nomads.fluttersecurestorage.FlutterSecureStoragePlugin())
+                    plugins.add(dev.fluttercommunity.plus.connectivity.ConnectivityPlugin())
+                }
                 engine = running
                 val messenger = running.dartExecutor.binaryMessenger
                 bridge = SpendingNotificationBridge(applicationContext, messenger)

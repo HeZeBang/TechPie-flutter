@@ -30,22 +30,23 @@ class CampusCardPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (kDebugMode) debugPrint('[ecard] page opened');
+    void openAccount() => unawaited(
+      pushAdaptivePage<void>(
+        context,
+        rootNavigator: true,
+        builder: (_) => const CampusCardAccountPage(fromCard: true),
+      ),
+    );
     final services = runtime == null ? ServiceProvider.of(context) : null;
     final value = runtime ?? services!.campusCardService.runtime;
     return CampusCardHostScope(
       navigator: Navigator.of(context),
+      entry: entry,
+      onOpenAccount: openAccount,
       child: ProviderScope(
         overrides: [
           appRuntimeProvider.overrideWithValue(value),
-          campusCardAccountProvider.overrideWithValue(
-            () => unawaited(
-              pushAdaptivePage<void>(
-                context,
-                rootNavigator: true,
-                builder: (_) => const CampusCardAccountPage(fromCard: true),
-              ),
-            ),
-          ),
+          campusCardAccountProvider.overrideWithValue(openAccount),
           campusCardEntryProvider.overrideWithValue(entry),
           homeWidgetPortProvider.overrideWithValue(services?.ecardWidgetService),
           spendingAlertPortProvider.overrideWithValue(services?.spendingAlertService),

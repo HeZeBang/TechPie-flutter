@@ -105,6 +105,17 @@ void main() {
     expect(args.toString(), isNot(contains('private-transaction-id')));
   });
 
+  test('snapshot prefers resolved merchantAlias over raw merchantName', () async {
+    await storage.setSpendingAlertsEnabled(true);
+    await service.observeTransactions(
+      [record(fen: 1500).withMerchantAlias('尚科二楼 · 麻辣烫·麻辣拌', dining: true)],
+      subjectId: 'subject-a',
+    );
+    final args = calls.last.arguments as Map;
+    final row = (args['records'] as List).single as Map;
+    expect(row['body'], '-15.00 · 尚科二楼 · 麻辣烫·麻辣拌 · 余额 88.00');
+  });
+
   test('foreground snapshots from a previous card identity are ignored', () async {
     await storage.setSpendingAlertsEnabled(true);
     identity = identityB;

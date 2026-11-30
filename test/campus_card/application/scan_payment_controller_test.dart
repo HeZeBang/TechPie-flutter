@@ -101,6 +101,50 @@ void main() {
       expect(controller.state.success!.amount, const MoneyFen(880));
     },
   );
+
+  test(
+    'wrong six-digit password stays on passwordRequired for retry without rescanning',
+    () async {
+      final repository = _WrongPasswordThenSuccessRepository();
+      final controller = ScanPaymentController(repository: repository);
+      addTearDown(controller.dispose);
+
+      await controller.submitCode('CLIENT-QR');
+      expect(controller.state.phase, ScanFlowPhase.passwordRequired);
+      expect(controller.state.pendingServerQrCode, 'SERVER-CHALLENGE');
+
+      await controller.submitPassword('000000');
+      expect(controller.state.phase, ScanFlowPhase.passwordRequired);
+      expect(controller.state.pendingServerQrCode, 'SERVER-CHALLENGE');
+      expect(controller.state.message, '消费密码错误，请重试');
+
+      await controller.submitPassword('123456');
+      expect(controller.state.phase, ScanFlowPhase.succeeded);
+      expect(repository.requests.last, ('SERVER-CHALLENGE', '123456'));
+    },
+  );
+}
+
+final class _WrongPasswordThenSuccessRepository
+    implements ScanPaymentRepository {
+  final List<(String, String?)> requests = [];
+
+  @override
+  Future<ScanPaymentResult> submit({
+    required String qrCode,
+    required DateTime payTime,
+    String? password,
+    PaymentRequestContext? context,
+  }) async {
+    requests.add((qrCode, password));
+    if (password == null) {
+      return const ScanPasswordRequired(serverQrCode: 'SERVER-CHALLENGE');
+    }
+    if (password != '123456') {
+      return const ScanFailed(message: '消费密码错误，请重试', code: '2005');
+    }
+    return const ScanSucceeded(kind: ScanSuccessKind.payment);
+  }
 }
 
 final class _ScanRepository implements ScanPaymentRepository {
