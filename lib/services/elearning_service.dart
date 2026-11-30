@@ -37,6 +37,7 @@ class ElearningService {
   final ElearningClient client;
   final StorageService? storage;
   CampusIdentity _owner;
+  String? _userId;
   int _version = 0;
   bool _disposed = false;
   Future<List<BlackboardCourse>>? _loading;
@@ -54,6 +55,7 @@ class ElearningService {
     if (_owner == owner) return Future.value();
     _owner = owner;
     _version++;
+    _userId = null;
     _loading = null;
     _loadedCourses = null;
     _lastTermRows = const [];
@@ -122,8 +124,10 @@ class ElearningService {
   Future<List<BlackboardCourse>> _courses(int version) async {
     final user = await client.getMe();
     _check(version);
+    final userId = user['id'] as String;
+    _userId = userId;
     final memberships =
-        _rows((await client.getMyCourses(user['id'] as String, allPages: true))['results']);
+        _rows((await client.getMyCourses(userId, allPages: true))['results']);
     _check(version);
     final termRows = _rows((await client.getTerms(allPages: true))['results']);
     final terms = <String, String>{};
@@ -475,18 +479,27 @@ class ElearningService {
   static String? _deadlineScore(Map<String, dynamic> column, Map<String, dynamic>? mark) {
     if (mark == null || (mark['status'] != 'Graded' && mark['status'] != 'Posted')) return null;
     final display = mark['displayGrade'];
+    final text = (display is Map ? display['text'] : null) ?? mark['text'];
+    final label = text is String ? text.trim() : null;
+    final validLabel = label != null && label.isNotEmpty && label != '-' ? label : null;
     final points = (display is Map ? display['score'] : null) ?? mark['score'];
     if (points is num) {
       final columnScore = column['score'];
       final possible = (display is Map ? display['possible'] : null) ??
           (columnScore is Map ? columnScore['possible'] : null);
       final earned = _formatPoints(points);
-      return possible is num ? '$earned / ${_formatPoints(possible)}' : earned;
+      if (possible is num && possible > 0) {
+        return '$earned / ${_formatPoints(possible)}';
+      }
+      if (display is Map &&
+          display['scaleType'] is String &&
+          display['scaleType'] != 'Score' &&
+          validLabel != null) {
+        return validLabel;
+      }
+      return earned;
     }
-    final text = (display is Map ? display['text'] : null) ?? mark['text'];
-    if (text is! String) return null;
-    final label = text.trim();
-    return label.isEmpty || label == '-' ? null : label;
+    return validLabel;
   }
 
   static String _formatPoints(num value) => value.toString().replaceFirst(RegExp(r'\.0$'), '');
@@ -541,6 +554,15 @@ class ElearningService {
     final courseList = await courses();
     _check(version);
     Future<String>? studentIdFuture;
+    Future<String> resolveStudentId() {
+      final cached = _userId;
+      if (cached != null) return Future.value(cached);
+      return studentIdFuture ??= client.getMe().then((student) {
+        final id = student['id'] as String;
+        if (!_disposed && version == _version) _userId = id;
+        return id;
+      }).whenComplete(() => studentIdFuture = null);
+    }
     final expiredTerms = <String>{};
     for (final term in _lastTermRows) {
       final id = term['id']?.toString() ?? '';
@@ -590,7 +612,7 @@ class ElearningService {
                 return !calendarEntries.contains(
                   (course.name, title, due.millisecondsSinceEpoch ~/ 1000),
                 );
-              });
+              }).toList();
               final needsStatuses = deadlineColumns.isNotEmpty;
               final statuses = needsStatuses ? await _deadlineStatuses(course.id) : null;
               _check(version);
@@ -598,11 +620,15 @@ class ElearningService {
               if (statuses != null &&
                   deadlineColumns.any((col) => statuses[col['id']] == 'Graded')) {
                 try {
-                  final studentId = await (studentIdFuture ??=
-                      client.getMe().then((student) => student['id'] as String));
+                  final studentId = await resolveStudentId();
                   _check(version);
                   marks = await _marksByColumn(course.id, studentId);
-                } on CampusRequestException {
+                } on CampusRequestException catch (e) {
+                  if (e.kind == CampusErrorKind.notLoggedIn ||
+                      e.kind == CampusErrorKind.idsNotBound ||
+                      e.kind == CampusErrorKind.sessionExpired) {
+                    rethrow;
+                  }
                   // My Grades already supplied the status and the deadline.
                 }
                 _check(version);

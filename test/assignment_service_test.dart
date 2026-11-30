@@ -232,6 +232,48 @@ void main() {
     expect(fixture.storage.loadCachedAssignments().singleWhere((item) => item['id'] == 'gs-21')['score'], '18 / 20');
   });
 
+  test('clears cached Gradescope score when refreshed assignment URL cannot query scores', () async {
+    final refreshedDue = DateTime.utc(2027, 1, 2);
+    final incoming = [
+      {
+        ..._assignmentJson(id: 'missing-url', platform: 'Gradescope', due: refreshedDue),
+        'status': 'Submitted',
+      },
+      {
+        ..._assignmentJson(id: 'external-url', platform: 'Gradescope', due: refreshedDue),
+        'status': 'Submitted',
+        'url': 'https://example.com/courses/17/assignments/21',
+      },
+    ];
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse(incoming),
+      cached: [
+        for (final item in incoming)
+          {
+            ...item,
+            'due': DateTime.utc(2027).millisecondsSinceEpoch ~/ 1000,
+            'status': 'Graded',
+            'score': '15 / 20',
+          },
+      ],
+      inner: MockClient((request) async {
+        fail('Unexpected direct Gradescope request to ${request.url}');
+      }),
+    );
+
+    await fixture.service.fetchPlatform('gradescope');
+    await pumpEventQueue();
+
+    final byId = {for (final item in fixture.service.assignments) item.id: item};
+    expect((byId['missing-url']!.status, byId['missing-url']!.score), ('Submitted', null));
+    expect((byId['external-url']!.status, byId['external-url']!.score), ('Submitted', null));
+    final cachedById = {
+      for (final item in fixture.storage.loadCachedAssignments()) item['id']: item,
+    };
+    expect(cachedById['missing-url']!['score'], isNull);
+    expect(cachedById['external-url']!['score'], isNull);
+  });
+
   test('custom changes persist independently of an in-flight refresh', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();

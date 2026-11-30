@@ -1334,24 +1334,23 @@ class AssignmentService extends ChangeNotifier {
         return null;
       }
       final items = _parseDeadlinesResponse(resp, 'gradescope');
-      if (items == null) return null;
+      if (items == null || kIsWeb) return items;
       final candidates = {
         for (final item in items)
-          if (item.submitted && item.score == null) item.id: item,
+          if (item.submitted && item.score == null && canFetchGradescopeScore(item))
+            item.id: item,
       };
       if (candidates.isEmpty) return items;
 
-      if (!kIsWeb) {
-        unawaited(
-          _refreshGradescopeScores(
-            candidates: candidates,
-            token: result.token,
-            mainRefreshDone: mainRefreshDone,
-            epoch: epoch,
-            refresh: refresh,
-          ),
-        );
-      }
+      unawaited(
+        _refreshGradescopeScores(
+          candidates: candidates,
+          token: result.token,
+          mainRefreshDone: mainRefreshDone,
+          epoch: epoch,
+          refresh: refresh,
+        ),
+      );
       final previousScores = {
         for (final item in _remoteAssignments)
           if (item.platform.toLowerCase() == 'gradescope' && item.graded)
@@ -1405,7 +1404,7 @@ class AssignmentService extends ChangeNotifier {
     } on Exception {
       // Keep fresh grades visible if the local cache could not be updated.
     }
-    if (_hasRefreshIdentity(epoch)) notifyListeners();
+    if (isCurrent()) notifyListeners();
   }
 
   Future<List<Assignment>?> _fetchHydro(ThirdPartyAccount acc) async {
@@ -1493,6 +1492,7 @@ class AssignmentService extends ChangeNotifier {
               due: item.due,
               lateDue: item.lateDue,
               status: item.status,
+              score: item.score,
               url: item.url,
               blackboardContent: item.blackboardContent,
             ),

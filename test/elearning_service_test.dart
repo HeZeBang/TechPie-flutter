@@ -11,6 +11,7 @@ import 'package:techpie/pages/elearning_hub_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
 import 'package:techpie/services/campus/campus_clients.dart';
+import 'package:techpie/services/campus/campus_errors.dart';
 import 'package:techpie/services/campus/campus_file_share.dart';
 import 'package:techpie/services/campus/elearning_client.dart';
 import 'package:techpie/services/campus_card_service.dart';
@@ -209,6 +210,7 @@ void main() {
     final requestedColumns = <String>[];
     var gradePageRequests = 0;
     var marksUnavailable = false;
+    var meCalls = 0;
     final now = DateTime.now();
     final recentPast = now.subtract(const Duration(days: 3)).toUtc().toIso8601String();
     final personalDue = now.add(const Duration(days: 2)).millisecondsSinceEpoch ~/ 1000;
@@ -230,7 +232,10 @@ void main() {
           {'calendarId': 'personal', 'title': '报告', 'start': personalDue, 'attemptable': false},
         ]);
       }
-      if (path == '/learn/api/public/v1/users/me') return respond({'id': 'u'});
+      if (path == '/learn/api/public/v1/users/me') {
+        meCalls++;
+        return respond({'id': 'u'});
+      }
       if (path.endsWith('/users/u/courses')) {
         return respond({
           'results': [
@@ -352,9 +357,91 @@ void main() {
 
     marksUnavailable = true;
     final withoutScores = await service.deadlines();
+    expect(meCalls, 1);
     expect(withoutScores.map((item) => item.status), deadlines.map((item) => item.status));
     expect(withoutScores.every((item) => item.score == null), isTrue);
     expect(withoutScores.where((item) => item.scoreLookupFailed).map((item) => item.id), ['_103_1']);
+  });
+
+  test('formats zero-possible and text scales safely and rethrows gradebook session expiry',
+      () async {
+    var meCalls = 0;
+    var marksStatus = 200;
+    final recentPast = DateTime.now().subtract(const Duration(days: 2)).toUtc().toIso8601String();
+    final fixture = CampusFixture('https://elearning.shanghaitech.edu.cn:8443', (r) {
+      final path = r.uri.path;
+      if (path.endsWith('/allCourseEvents')) return respond(<Map<String, dynamic>>[]);
+      if (path.endsWith('/users/me')) {
+        meCalls++;
+        return respond({'id': 'u'});
+      }
+      if (path.endsWith('/users/u/courses')) {
+        return respond({
+          'results': [
+            {'courseId': 'c'},
+          ],
+        });
+      }
+      if (path.endsWith('/terms')) return respond({'results': <Map<String, dynamic>>[]});
+      if (path.endsWith('/courses/c')) return respond({'id': 'c', 'name': '算法'});
+      if (path.endsWith('/gradebook/columns')) {
+        return respond({
+          'results': [
+            {
+              'id': '_201_1',
+              'name': 'Bonus',
+              'score': {'possible': 0},
+              'grading': {'due': recentPast},
+            },
+            {
+              'id': '_202_1',
+              'name': 'Check',
+              'score': {'possible': 0},
+              'grading': {'due': recentPast},
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/myGrades')) {
+        return respond('''
+<div id="streamDetailMainBodyRight">
+  <div id="201" class="sortable_item_row graded_item_row"></div>
+  <div id="202" class="sortable_item_row graded_item_row"></div>
+</div>''');
+      }
+      if (path.endsWith('/gradebook/users/u')) {
+        if (marksStatus == 401) return respond('', status: 401);
+        return respond({
+          'results': [
+            {
+              'columnId': '_201_1',
+              'status': 'Graded',
+              'displayGrade': {'scaleType': 'Score', 'score': 5, 'possible': 0},
+            },
+            {
+              'columnId': '_202_1',
+              'status': 'Graded',
+              'displayGrade': {
+                'scaleType': 'CompleteIncomplete',
+                'score': 0,
+                'possible': 0,
+                'text': 'Complete',
+              },
+            },
+          ],
+        });
+      }
+      fail(path);
+    });
+
+    final service = ElearningService(ElearningClient(fixture.session));
+    final deadlines = {for (final item in await service.deadlines()) item.id: item};
+    expect(meCalls, 1);
+    expect(deadlines['_201_1']?.score, '5');
+    expect(deadlines['_202_1']?.score, 'Complete');
+
+    marksStatus = 401;
+    await expectLater(service.deadlines(), fails(CampusErrorKind.sessionExpired));
   });
 
   test('keeps other Blackboard deadlines when a course grade page is unavailable', () async {

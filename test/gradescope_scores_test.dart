@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -73,6 +74,96 @@ void main() {
     ]);
 
     expect(scores, {'valid': '10 / 10'});
+  });
+
+  test('parses numeric scores with string totals and logs with Gradescope tag', () async {
+    final logger = DebugLogger()..enabled = true;
+    final client = LoggingHttpClient(
+      logger,
+      inner: MockClient(
+        (_) async => http.Response(
+          jsonEncode([
+            {
+              'id': 5,
+              'course_id': 10,
+              'published': true,
+              'total_points': '20.0',
+              'submission': {
+                'assignment_id': 5,
+                'graded': true,
+                'submitted': true,
+                'score': 17.5,
+              },
+            },
+          ]),
+          200,
+        ),
+      ),
+    );
+    addTearDown(client.close);
+
+    final scores = await fetchGradescopeScores(client, 'fake-token', [
+      _assignment('num-score', '/courses/10/assignments/5'),
+    ]);
+
+    expect(scores, {'num-score': '17.5 / 20'});
+    expect(
+      logger.entries.where((entry) => entry.tag == 'deadlines:gradescopeScores'),
+      hasLength(1),
+    );
+  });
+
+  test('caps concurrent course gradebook requests to four at a time', () async {
+    var inFlight = 0;
+    var maxInFlight = 0;
+    final gates = <String, Completer<void>>{};
+    final fourStarted = Completer<void>();
+    final allStarted = Completer<void>();
+
+    final client = LoggingHttpClient(
+      DebugLogger(),
+      inner: MockClient((request) async {
+        final course = request.url.pathSegments[4];
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        final gate = gates[course] = Completer<void>();
+        if (gates.length == 4 && !fourStarted.isCompleted) {
+          fourStarted.complete();
+        }
+        if (gates.length == 6 && !allStarted.isCompleted) {
+          allStarted.complete();
+        }
+        try {
+          await gate.future;
+          return http.Response(jsonEncode([_row(1, '10', course: int.parse(course))]), 200);
+        } finally {
+          inFlight--;
+        }
+      }),
+    );
+    addTearDown(client.close);
+
+    final pending = fetchGradescopeScores(client, 'fake-token', [
+      for (var course = 1; course <= 6; course++)
+        _assignment('a-$course', '/courses/$course/assignments/1'),
+    ]);
+
+    await fourStarted.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(gates.length, 4);
+    expect(maxInFlight, 4);
+
+    for (final gate in gates.values.toList()) {
+      gate.complete();
+    }
+    await allStarted.future;
+    for (final gate in gates.values.toList()) {
+      if (!gate.isCompleted) gate.complete();
+    }
+
+    final scores = await pending;
+    expect(maxInFlight, 4);
+    expect(scores, {for (var course = 1; course <= 6; course++) 'a-$course': '10 / 10'});
   });
 }
 
