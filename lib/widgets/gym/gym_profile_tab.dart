@@ -100,6 +100,15 @@ class _GymProfileTabState extends State<GymProfileTab>
         message: '预约信息已保存',
         style: AdaptiveFeedbackStyle.success,
       );
+    } on Object catch (e) {
+      if (!mounted) return;
+      final detail =
+          e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+      showAdaptiveFeedback(
+        context: context,
+        message: detail.isEmpty ? '保存失败，请重试' : '保存失败：$detail',
+        style: AdaptiveFeedbackStyle.error,
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -162,6 +171,8 @@ class _GymProfileTabState extends State<GymProfileTab>
                         children: [
                           Text(
                             displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TpTypography.cardTitle(colors)
                                 .copyWith(fontSize: 17),
                           ),
@@ -169,17 +180,23 @@ class _GymProfileTabState extends State<GymProfileTab>
                             const SizedBox(height: 2),
                             Text(
                               studentId,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TpTypography.itemMeta(colors),
                             ),
                           ],
                         ],
                       ),
                     ),
-                    TpBadge(
-                      label: service.profileSynced ? '已同步 OA' : '本地信息',
-                      tone: service.profileSynced
-                          ? TpBadgeTone.success
-                          : TpBadgeTone.muted,
+                    const SizedBox(width: TpTokens.space2),
+                    Flexible(
+                      flex: 0,
+                      child: TpBadge(
+                        label: service.profileSynced ? '已同步 OA' : '本地信息',
+                        tone: service.profileSynced
+                            ? TpBadgeTone.success
+                            : TpBadgeTone.muted,
+                      ),
                     ),
                   ],
                 ),

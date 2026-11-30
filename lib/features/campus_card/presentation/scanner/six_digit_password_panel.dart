@@ -12,11 +12,13 @@ final class SixDigitPasswordPanel extends StatefulWidget {
     required this.onSubmit,
     required this.onCancel,
     this.feedback,
+    this.errorMessage,
   });
 
   final ValueChanged<String> onSubmit;
   final VoidCallback onCancel;
   final FeedbackPort? feedback;
+  final String? errorMessage;
 
   @override
   State<SixDigitPasswordPanel> createState() => _SixDigitPasswordPanelState();
@@ -25,6 +27,17 @@ final class SixDigitPasswordPanel extends StatefulWidget {
 class _SixDigitPasswordPanelState extends State<SixDigitPasswordPanel> {
   String _digits = '';
   bool _submitted = false;
+
+  @override
+  void didUpdateWidget(covariant SixDigitPasswordPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_submitted &&
+        widget.errorMessage != null &&
+        widget.errorMessage != oldWidget.errorMessage) {
+      _digits = '';
+      _submitted = false;
+    }
+  }
 
   void _press(String value) {
     if (_submitted || _digits.length >= 6) return;
@@ -66,6 +79,18 @@ class _SixDigitPasswordPanelState extends State<SixDigitPasswordPanel> {
             '输入 6 位消费密码',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
+          if (widget.errorMessage != null &&
+              widget.errorMessage!.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              widget.errorMessage!,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: context.gpColors.danger,
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,

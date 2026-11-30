@@ -20,6 +20,9 @@ abstract final class TpIcons {
   static const IconData wallet = LucideIcons.wallet;
   static const IconData qrCode = LucideIcons.qr_code;
   static const IconData scan = LucideIcons.scan_line;
+  static const IconData flashOn = LucideIcons.zap;
+  static const IconData flashOff = LucideIcons.zap_off;
+  static const IconData image = LucideIcons.image;
   static const IconData recordings = LucideIcons.video;
   static const IconData classroom = LucideIcons.monitor;
   static const IconData building = LucideIcons.building;
@@ -30,12 +33,29 @@ abstract final class TpIcons {
   static const IconData allowance = LucideIcons.award;
   static const IconData course = LucideIcons.book_open;
   static const IconData graduation = LucideIcons.graduation_cap;
+  static const IconData briefcase = LucideIcons.briefcase;
+  static const IconData studyPlan = LucideIcons.list_checks;
+  static const IconData luggage = LucideIcons.luggage;
+  static const IconData pnpMinor = LucideIcons.layers;
+  static const IconData print = LucideIcons.printer;
+  static const IconData share = LucideIcons.share_2;
+  static const IconData folder = LucideIcons.folder;
+  static const IconData attach = LucideIcons.paperclip;
+  static const IconData send = LucideIcons.send;
+  static const IconData expandMore = LucideIcons.chevron_down;
+  static const IconData expandLess = LucideIcons.chevron_up;
+  static const IconData trophy = LucideIcons.trophy;
+  static const IconData circleDot = LucideIcons.circle_dot;
+  static const IconData gitBranch = LucideIcons.git_branch;
+  static const IconData counseling = LucideIcons.hand_heart;
+  static const IconData library = LucideIcons.library_big;
 
   // Account, privacy & settings.
   static const IconData login = LucideIcons.log_in;
   static const IconData logout = LucideIcons.log_out;
   static const IconData linkedAccounts = LucideIcons.link_2;
   static const IconData sync = LucideIcons.cloud;
+  static const IconData cloudOff = LucideIcons.cloud_off;
   static const IconData refresh = LucideIcons.refresh_cw;
   static const IconData privacy = LucideIcons.shield;
   static const IconData eye = LucideIcons.eye;
@@ -57,6 +77,13 @@ abstract final class TpIcons {
   static const IconData add = LucideIcons.plus;
   static const IconData check = LucideIcons.check;
   static const IconData checkCircle = LucideIcons.circle_check;
+  static const IconData circle = LucideIcons.circle;
+  static const IconData selectAll = LucideIcons.check_check;
+  static const IconData deselect = LucideIcons.list_x;
+  static const IconData invertSelection = LucideIcons.bring_to_front;
+  static const IconData unfoldMore = LucideIcons.chevrons_up_down;
+  static const IconData undo = LucideIcons.undo_2;
+  static const IconData imagePlus = LucideIcons.image_plus;
   static const IconData close = LucideIcons.x;
   static const IconData delete = LucideIcons.trash;
   static const IconData edit = LucideIcons.pencil;
@@ -90,4 +117,14 @@ abstract final class TpIcons {
   static const IconData sidebar = LucideIcons.panel_left;
   static const IconData sidebarCollapse = LucideIcons.panel_left_close;
   static const IconData sidebarExpand = LucideIcons.panel_left_open;
+
+  // Home dashboard editing & layout customization.
+  static const IconData dragHandle = LucideIcons.grip_vertical;
+  static const IconData dragHandleHorizontal = LucideIcons.grip_horizontal;
+  static const IconData minus = LucideIcons.minus;
+  static const IconData reset = LucideIcons.rotate_ccw;
+  static const IconData arrowUp = LucideIcons.arrow_up;
+  static const IconData arrowDown = LucideIcons.arrow_down;
+  static const IconData swapColumns = LucideIcons.arrow_left_right;
+  static const IconData dashboard = LucideIcons.layout_dashboard;
 }

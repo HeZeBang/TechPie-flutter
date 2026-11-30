@@ -135,12 +135,13 @@ class ThirdPartyAccount {
         'deviceId': deviceId,
       };
 
-  factory ThirdPartyAccount.fromJson(Map<String, dynamic> json) {
+  static ThirdPartyAccount? tryFromJson(Map<String, dynamic> json) {
+    final platform = ThirdPartyPlatform.fromId(json['platform'] as String? ?? '');
+    if (platform == null) return null;
     final boundAt =
         DateTime.tryParse(json['boundAt'] as String? ?? '') ?? DateTime.now();
     return ThirdPartyAccount(
-      platform: ThirdPartyPlatform.fromId(json['platform'] as String? ?? '') ??
-          ThirdPartyPlatform.gradescope,
+      platform: platform,
       account: json['account'] as String? ?? '',
       sid: json['sid'] as String?,
       name: json['name'] as String?,
@@ -160,6 +161,14 @@ class ThirdPartyAccount {
           DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? boundAt,
       deviceId: json['deviceId'] as String? ?? '',
     );
+  }
+
+  factory ThirdPartyAccount.fromJson(Map<String, dynamic> json) {
+    final parsed = tryFromJson(json);
+    if (parsed == null) {
+      throw FormatException('Unknown third-party platform: ${json['platform']}');
+    }
+    return parsed;
   }
 
   ThirdPartyAccount copyWith({

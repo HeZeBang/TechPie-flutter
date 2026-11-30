@@ -529,21 +529,32 @@ final class EcardOpenIdAuthPort implements AuthPort, OpenIdAuthVerifier {
     final homeIdentity = _EcardIdentity(issued.idSerial, issued.cardId);
     _assertOptionalExpectedIdentity(homeIdentity, credential);
     final currentOpenId = await _sessionStore.readOpenId();
-    final sameAccount = currentOpenId == openId && await _sessionStore.readOpenIdChannel() == credential.channel;
+    final sameAccount = currentOpenId == openId &&
+        await _sessionStore.readOpenIdChannel() == credential.channel;
     final storedIdentity = sameAccount ? await _storedIdentity() : null;
-    final pinned = sameAccount && storedIdentity == null
-        ? await _readPinnedIdSerial() : null;
+    final pinned =
+        sameAccount && storedIdentity == null ? await _readPinnedIdSerial() : null;
     if (storedIdentity != null && storedIdentity != homeIdentity ||
         pinned != null && pinned.isNotEmpty && pinned != homeIdentity.idSerial) {
-      throw const AppFailure(FailureKind.authenticationExpired,
-        'eCard 会话身份与本机已验证身份不一致。', code: 'AUTH_PINNED_IDENTITY_MISMATCH',);
+      throw const AppFailure(
+        FailureKind.authenticationExpired,
+        'eCard 会话身份与本机已验证身份不一致。',
+        code: 'AUTH_PINNED_IDENTITY_MISMATCH',
+      );
     }
     final quota = await _quotaIdentity(cookie: cookie, openId: openId, orgId: orgId);
     if (quota != homeIdentity) {
-      throw const AppFailure(FailureKind.authenticationExpired,
-        '登录身份校验不一致，已停止请求。', code: 'AUTH_IDENTITY_MISMATCH',);
+      throw const AppFailure(
+        FailureKind.authenticationExpired,
+        '登录身份校验不一致，已停止请求。',
+        code: 'AUTH_IDENTITY_MISMATCH',
+      );
     }
-    final identity = _verifiedIdentity(openId, homeIdentity, channel: credential.channel);
+    final identity = _verifiedIdentity(
+      openId,
+      homeIdentity,
+      channel: credential.channel,
+    );
     return _VerifiedEcardSession(
       cookie: cookie,
       orgId: orgId,

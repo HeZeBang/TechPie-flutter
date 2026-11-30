@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
+import 'tp_tap_surface.dart';
 
 /// Deadline/task row featuring title, urgency countdown, optional subtitle,
-/// and a thin rounded progress indicator bar.
+/// and a rounded progress indicator bar.
 class TpProgressRow extends StatelessWidget {
   const TpProgressRow({
     super.key,
@@ -13,12 +14,14 @@ class TpProgressRow extends StatelessWidget {
     required this.trailingLabel,
     required this.progress,
     required this.color,
+    this.trailingColor,
+    this.highlightTrailing = false,
     this.subtitle,
     this.onTap,
     this.showDivider = false,
     this.padding = const EdgeInsets.symmetric(
       horizontal: TpTokens.cardPaddingHorizontal,
-      vertical: 10,
+      vertical: 11,
     ),
   });
 
@@ -26,6 +29,8 @@ class TpProgressRow extends StatelessWidget {
   final String trailingLabel;
   final double progress;
   final Color color;
+  final Color? trailingColor;
+  final bool highlightTrailing;
   final String? subtitle;
   final VoidCallback? onTap;
   final bool showDivider;
@@ -34,7 +39,32 @@ class TpProgressRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final clamped = progress.clamp(0.05, 1.0);
+    final resolvedTrailingColor = trailingColor ?? color;
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    final Widget trailing = highlightTrailing
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: resolvedTrailingColor.withValues(
+                alpha: colors.isDark ? 0.08 : 0.10,
+              ),
+              borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+            ),
+            child: Text(
+              trailingLabel,
+              style: TpTypography.badge(resolvedTrailingColor),
+            ),
+          )
+        : Text(
+            trailingLabel,
+            style: TpTypography.badge(resolvedTrailingColor),
+          );
+    final titleText = Text(
+      title,
+      style: TpTypography.itemTitle(colors),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
 
     final body = Padding(
       padding: padding,
@@ -42,26 +72,29 @@ class TpProgressRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: TpTypography.itemTitle(colors),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: TpTokens.space2),
-              Text(
-                trailingLabel,
-                style: TpTypography.badge(color),
-                maxLines: 1,
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 250 * textScale) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    titleText,
+                    const SizedBox(height: TpTokens.space1),
+                    trailing,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleText),
+                  const SizedBox(width: TpTokens.space2),
+                  trailing,
+                ],
+              );
+            },
           ),
           if (subtitle != null && subtitle!.isNotEmpty) ...[
-            const SizedBox(height: 2),
+            const SizedBox(height: 3),
             Text(
               subtitle!,
               style: TpTypography.itemMeta(colors),
@@ -69,8 +102,12 @@ class TpProgressRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-          const SizedBox(height: TpTokens.space2),
-          TpProgressBar(progress: clamped, color: color),
+          const SizedBox(height: 7),
+          TpProgressBar(
+            progress: progress,
+            color: color,
+            height: TpTokens.progressBarHeight,
+          ),
         ],
       ),
     );
@@ -81,13 +118,9 @@ class TpProgressRow extends StatelessWidget {
         if (onTap == null)
           body
         else
-          InkWell(
+          TpTapSurface(
+            style: TpTapFeedbackStyle.row,
             onTap: onTap,
-            hoverColor: colors.textPrimary.withValues(
-              alpha: colors.isDark ? 0.06 : 0.04,
-            ),
-            splashColor: colors.brandSoft,
-            highlightColor: colors.surfacePressed.withValues(alpha: 0.35),
             child: body,
           ),
         if (showDivider)
@@ -102,13 +135,13 @@ class TpProgressRow extends StatelessWidget {
   }
 }
 
-/// Reusable thin rounded progress bar (4dp height, subtle neutral track).
+/// Reusable thin rounded progress bar (3dp height, subtle neutral track).
 class TpProgressBar extends StatelessWidget {
   const TpProgressBar({
     super.key,
     required this.progress,
     required this.color,
-    this.height = TpTokens.progressBarHeight,
+    this.height = 3.0,
   });
 
   final double progress;

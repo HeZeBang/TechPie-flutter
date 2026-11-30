@@ -10,6 +10,7 @@ import '../models/third_party_account.dart';
 import '../models/user_session.dart';
 import '../services/api_base_url.dart';
 import '../services/auth_service.dart';
+import '../services/class_reminder_service.dart';
 import '../services/deadline_widget_service.dart';
 import '../services/feedback_service.dart';
 import '../services/http_client.dart';
@@ -29,24 +30,25 @@ import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/desktop_popup.dart';
+import '../widgets/experience_plan_notice.dart';
 import '../widgets/ids_rebind_banner.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/uni_auth_login.dart';
 import '../widgets/update_dialogs.dart';
 import 'account_deletion_page.dart';
+import 'debug_log_page.dart';
 import 'developer_options_page.dart';
 import 'feedback_page.dart';
-import 'huawei_watch_page.dart';
 import 'sync_settings_page.dart';
 import 'third_party_accounts_page.dart';
 import 'third_party_bind_page.dart';
-import 'watch_settings_page.dart';
 import 'wearables_page.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -137,10 +139,12 @@ class _SettingsBodyState extends State<_SettingsBody> {
     final capability = _islandCapability;
     if (capability == null) return '显示当前课程、下一节课和即将到期的截止日期';
     if (!capability.notificationsEnabled) return '请允许 TechPie 发送通知';
-    return switch (capability.backend) {
+    return switch (capability.displayBackend) {
       'hyper_island' => '通过 HyperOS 超级岛显示',
       'live_update' => '通过 Android 实时通知显示',
-      _ => '通过普通常驻通知显示',
+      _ when capability.islandLikely && !capability.islandGranted =>
+        '尚未授权 HyperOS 超级岛，当前通过普通常驻通知显示',
+      _ => '通过普通常驻通知显示（非 HyperOS 超级岛）',
     };
   }
 
@@ -245,6 +249,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
             sp.syncService,
             if (sp.telemetry != null) sp.telemetry!,
             if (sp.spendingAlertService != null) sp.spendingAlertService!,
+            if (sp.classReminderService != null) sp.classReminderService!,
           ]),
           builder: (context, _) {
             final session = auth.session;
@@ -252,53 +257,29 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
             final island = sp.islandService;
             final spending = sp.spendingAlertService;
+            final classReminders = sp.classReminderService;
             final hasDeadlineWidgets = !kIsWeb &&
                 defaultTargetPlatform == TargetPlatform.linux &&
                 sp.deadlineWidgetService != null;
             final hasIsland = island != null && island.supported;
             final hasSpending = spending != null && spending.supported;
+            final hasClassReminders =
+                classReminders != null && classReminders.supported;
 
             final deviceEntries = <Widget Function(bool showDivider)>[
               if (WearablesPage.isSupported)
                 (showDivider) => TpListRow(
+                      key: const ValueKey('settings.wearables'),
                       icon: TpIcons.watch,
                       iconColor: colors.textSecondary,
                       title: '穿戴设备',
-                      subtitle: '小米手环、华为手表与 Apple Watch',
+                      subtitle: isAndroid() ? '小米穿戴与 Huawei Watch' : 'Apple Watch',
                       showChevron: true,
                       showDivider: showDivider,
                       onTap: () => unawaited(
                         pushAdaptivePage<void>(
                           context,
                           builder: (_) => const WearablesPage(),
-                        ),
-                      ),
-                    ),
-              if (_showsHuaweiWatch)
-                (showDivider) => TpListRow(
-                      icon: TpIcons.watch,
-                      iconColor: colors.textSecondary,
-                      title: 'Huawei Watch',
-                      showChevron: true,
-                      showDivider: showDivider,
-                      onTap: () => unawaited(
-                        pushAdaptivePage<void>(
-                          context,
-                          builder: (_) => const HuaweiWatchPage(),
-                        ),
-                      ),
-                    ),
-              if (supportsAppleWatch())
-                (showDivider) => TpListRow(
-                      icon: TpIcons.watch,
-                      iconColor: colors.textSecondary,
-                      title: 'Apple Watch',
-                      showChevron: true,
-                      showDivider: showDivider,
-                      onTap: () => unawaited(
-                        pushAdaptivePage<void>(
-                          context,
-                          builder: (_) => const WatchSettingsPage(),
                         ),
                       ),
                     ),
@@ -360,6 +341,51 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                       onTap: () =>
                           unawaited(spending.setEnabled(!spending.enabled)),
+                    ),
+              if (hasClassReminders)
+                (showDivider) => TpListRow(
+                      key: const ValueKey('settings.class-reminders'),
+                      icon: TpIcons.clock,
+                      iconColor: colors.textSecondary,
+                      title: '课前与考前提醒',
+                      subtitle: '在上课和考试开始前发送本地通知（含教室与考场信息）',
+                      showDivider: showDivider,
+                      trailing: AdaptiveSwitch(
+                        value: classReminders.enabled,
+                        onChanged: (value) =>
+                            unawaited(classReminders.setEnabled(value)),
+                      ),
+                      onTap: () => unawaited(
+                        classReminders.setEnabled(!classReminders.enabled),
+                      ),
+                    ),
+              if (hasClassReminders && classReminders.enabled)
+                (showDivider) => TpListRow(
+                      key: const ValueKey('settings.class-reminder-lead'),
+                      icon: TpIcons.sliders,
+                      iconColor: colors.textSecondary,
+                      title: '提前提醒时间',
+                      showDivider: showDivider,
+                      trailing: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 132),
+                        child: AdaptiveSelect(
+                          accessibilityLabel: '提前提醒时间',
+                          value: '${classReminders.leadMinutes}',
+                          useIosNativeMenu: true,
+                          width: 124,
+                          options: [
+                            for (final m
+                                in ClassReminderService.supportedLeadMinutes)
+                              AdaptiveSelectOption(
+                                value: '$m',
+                                label: '提前 $m 分钟',
+                              ),
+                          ],
+                          onChanged: (value) => unawaited(
+                            classReminders.setLeadMinutes(int.parse(value)),
+                          ),
+                        ),
+                      ),
                     ),
             ];
 
@@ -463,12 +489,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             title: '问题反馈 / 功能建议',
                             showChevron: true,
                             showDivider: true,
-                            onTap: () => unawaited(() async {
-                              if (!auth.isLoggedIn) {
-                                await startUniAuthLogin(context);
-                              }
-                              if (!context.mounted || !auth.isLoggedIn) return;
-                              await pushAdaptivePage<void>(
+                            onTap: () => unawaited(
+                              pushAdaptivePage<void>(
                                 context,
                                 builder: (_) => FeedbackPage(
                                   telemetry: sp.telemetry,
@@ -477,23 +499,54 @@ class _SettingsBodyState extends State<_SettingsBody> {
                                     apiBaseUrl(sp.storageService),
                                   ),
                                 ),
-                              );
-                            }()),
+                              ),
+                            ),
                           ),
-                          if (sp.telemetry case final metrics?)
+                          TpListRow(
+                            key: const ValueKey('settings.diagnostics-logs'),
+                            icon: TpIcons.document,
+                            iconColor: colors.textSecondary,
+                            title: '诊断日志',
+                            subtitle: logger.enabled
+                                ? '已开启脱敏记录 · ${logger.entries.length} 条'
+                                : '按需记录脱敏请求耗时，用于排查网络异常',
+                            showChevron: true,
+                            showDivider: true,
+                            onTap: () => unawaited(
+                              pushAdaptivePage<void>(
+                                context,
+                                builder: (_) => const DebugLogPage(),
+                              ),
+                            ),
+                          ),
+                          if (sp.telemetry case final metrics?) ...[
                             TpListRow(
                               key: const ValueKey('settings.usage-statistics'),
                               icon: TpIcons.privacy,
                               iconColor: colors.textSecondary,
-                              title: '发送匿名使用统计',
-                              subtitle: '统计活跃安装、登录、功能使用、反馈送达和录播加载耗时。仅使用随机安装标识，不含账号及校园内容。',
+                              title: '用户体验计划',
+                              subtitle: metrics.enabled
+                                  ? '已参与，感谢帮助我们改进 TechPie（可随时关闭）'
+                                  : '未参与，开启后仅发送匿名统计以帮助改进体验',
                               showDivider: true,
                               trailing: AdaptiveSwitch(
                                 value: metrics.enabled,
-                                onChanged: (value) => unawaited(metrics.setEnabled(value)),
+                                onChanged: (value) => changeExperiencePlan(context, metrics, value),
                               ),
-                              onTap: () => unawaited(metrics.setEnabled(!metrics.enabled)),
+                              onTap: () => changeExperiencePlan(context, metrics, !metrics.enabled),
                             ),
+                            TpListRow(
+                              icon: TpIcons.info,
+                              iconColor: colors.textSecondary,
+                              title: '查看用户体验计划说明',
+                              showChevron: true,
+                              showDivider: true,
+                              onTap: () => showDialog<void>(
+                                context: context,
+                                builder: (_) => const ExperiencePlanNotice(),
+                              ),
+                            ),
+                          ],
                           TpListRow(
                             icon: TpIcons.privacy,
                             iconColor: colors.textSecondary,
@@ -523,12 +576,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
                                     : '点击检查 $updateSourceLabel 最新版本'),
                             value: _appVersion.isEmpty ? null : 'v$_appVersion',
                             trailing: _checkingUpdate
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
+                                ? const AdaptiveActivityIndicator(
+                                    size: 18,
+                                    strokeWidth: 2,
                                   )
                                 : null,
                             showChevron: !_checkingUpdate,
@@ -688,7 +738,10 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 children: [
                   Row(
                     children: [
-                      const TpAvatarBadge(text: 'GP', size: 46),
+                      const TpBrandMark(
+                        size: 40,
+                        variant: TpBrandMarkVariant.badge,
+                      ),
                       const SizedBox(width: TpTokens.space3),
                       Expanded(
                         child: Column(
@@ -760,8 +813,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
       ),
     );
   }
-
-  bool get _showsHuaweiWatch => isAndroid();
 
   Widget _buildThemeModeRow(
     TpColors colors,
@@ -1273,28 +1324,12 @@ class _ProxySettingsDialogState extends State<_ProxySettingsDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('启用应用代理', style: TpTypography.itemTitle(colors)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '使用自定义 HTTP 代理转发请求',
-                        style: TpTypography.itemMeta(colors),
-                      ),
-                    ],
-                  ),
-                ),
-                AdaptiveSwitch(
-                  key: const ValueKey('settings.app-proxy-enabled'),
-                  value: _enabled,
-                  onChanged: (value) => setState(() => _enabled = value),
-                ),
-              ],
+            AdaptiveSwitchRow(
+              key: const ValueKey('settings.app-proxy-enabled'),
+              title: '启用应用代理',
+              subtitle: '使用自定义 HTTP 代理转发请求',
+              value: _enabled,
+              onChanged: (value) => setState(() => _enabled = value),
             ),
             const SizedBox(height: TpTokens.space3),
             TextField(
@@ -1331,23 +1366,17 @@ class _SettingsBrandFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Padding(
-      key: const ValueKey('settings.brand-footer'),
-      padding: const EdgeInsets.only(bottom: TpTokens.space4),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const TpBrandMark(size: 20),
-          const SizedBox(height: TpTokens.space2),
-          Text(
-            'TechPie · Built with Flutter by GeekPie_',
-            style: TpTypography.cardMeta(colors).copyWith(
-              color: colors.textMuted,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+    return const Padding(
+      key: ValueKey('settings.brand-footer'),
+      padding: EdgeInsets.only(top: TpTokens.space2, bottom: TpTokens.space4),
+      child: TpBrandLockup(
+        markSize: 22,
+        wordmarkSize: 15,
+        subtitleSize: 11.5,
+        axis: Axis.vertical,
+        showSubtitle: true,
+        subtitlePrefix: 'ShanghaiTech · GeekPie',
+        subtitleAccentSuffix: '',
       ),
     );
   }

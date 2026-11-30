@@ -5,6 +5,7 @@ import '../../theme/tp_density.dart';
 import '../../theme/tp_icons.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
+import 'tp_tap_surface.dart';
 
 /// Unified grouped list row for settings, account hubs, and detail sheets.
 class TpListRow extends StatelessWidget {
@@ -35,7 +36,7 @@ class TpListRow extends StatelessWidget {
   final bool showChevron;
   final bool showDivider;
   final bool destructive;
-  final int subtitleMaxLines;
+  final int? subtitleMaxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -49,74 +50,94 @@ class TpListRow extends StatelessWidget {
 
     final row = Padding(
       padding: density.rowPadding,
-      child: Row(
-        children: [
-          if (leading != null) ...[
-            SizedBox(
-              width: density.iconSize,
-              height: density.iconSize,
-              child: Center(child: leading),
-            ),
-            const SizedBox(width: TpTokens.space3),
-          ] else if (icon != null) ...[
-            Icon(
-              icon,
-              size: density.iconSize,
-              color: effectiveIconColor,
-            ),
-            const SizedBox(width: TpTokens.space3),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TpTypography.itemTitle(colors).copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: effectiveTitleColor,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxWidth = constraints.maxWidth;
+          final maxValueWidth = maxWidth.isFinite
+              ? (maxWidth * 0.42).clamp(64.0, 160.0)
+              : 160.0;
+          final maxTrailingWidth = maxWidth.isFinite
+              ? (maxWidth * 0.58).clamp(48.0, maxWidth)
+              : double.infinity;
+
+          return Row(
+            children: [
+              if (leading != null) ...[
+                SizedBox(
+                  width: density.iconSize,
+                  height: density.iconSize,
+                  child: Center(child: leading),
                 ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: TpTypography.itemMeta(colors),
-                    maxLines: subtitleMaxLines,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+                const SizedBox(width: TpTokens.space3),
+              ] else if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: density.iconSize,
+                  color: effectiveIconColor,
+                ),
+                const SizedBox(width: TpTokens.space3),
               ],
-            ),
-          ),
-          if (value != null && value!.isNotEmpty) ...[
-            const SizedBox(width: TpTokens.space2),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                value!,
-                style: TpTypography.itemMeta(colors),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: TpTypography.itemTitle(colors).copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: effectiveTitleColor,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: TpTypography.itemMeta(colors),
+                        maxLines: subtitleMaxLines,
+                        overflow: subtitleMaxLines == null
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
-          if (trailing != null) ...[
-            const SizedBox(width: TpTokens.space2),
-            trailing!,
-          ] else if (showChevron) ...[
-            const SizedBox(width: TpTokens.space1),
-            Icon(
-              TpIcons.chevronRight,
-              size: TpTokens.iconS,
-              color: colors.textMuted,
-            ),
-          ],
-        ],
+              if (value != null && value!.isNotEmpty) ...[
+                const SizedBox(width: TpTokens.space2),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxValueWidth),
+                  child: Text(
+                    value!,
+                    style: TpTypography.itemMeta(colors),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                  ),
+                ),
+              ],
+              if (trailing != null) ...[
+                const SizedBox(width: TpTokens.space2),
+                Flexible(
+                  flex: 0,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxTrailingWidth),
+                    child: trailing!,
+                  ),
+                ),
+              ] else if (showChevron) ...[
+                const SizedBox(width: TpTokens.space1),
+                Icon(
+                  TpIcons.chevronRight,
+                  size: TpTokens.iconS,
+                  color: colors.textMuted,
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
 
@@ -130,13 +151,9 @@ class TpListRow extends StatelessWidget {
         if (onTap == null)
           row
         else
-          InkWell(
+          TpTapSurface(
+            style: TpTapFeedbackStyle.row,
             onTap: onTap,
-            hoverColor: colors.textPrimary.withValues(
-              alpha: colors.isDark ? 0.06 : 0.04,
-            ),
-            splashColor: colors.brandSoft,
-            highlightColor: colors.surfacePressed.withValues(alpha: 0.35),
             child: row,
           ),
         if (showDivider)

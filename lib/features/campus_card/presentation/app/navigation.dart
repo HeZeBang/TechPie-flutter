@@ -30,7 +30,10 @@ Future<T?> pushCampusCardPage<T>(
 /// Sends the feature to its payment code: back to it when the feature opened
 /// there, otherwise pushed above the feature's first page (one back away).
 Future<void> goToCampusCardPay(BuildContext context, WidgetRef ref) async {
-  if (ref.read(campusCardEntryProvider) == CampusCardEntry.paymentCode) {
+  final entry =
+      CampusCardHostScope.maybeEntryOf(context) ??
+      ref.read(campusCardEntryProvider);
+  if (entry == CampusCardEntry.paymentCode) {
     Navigator.of(context).popUntil((route) => route.isFirst);
     return;
   }
@@ -47,18 +50,32 @@ class CampusCardHostScope extends InheritedWidget {
   const CampusCardHostScope({
     super.key,
     required this.navigator,
+    this.entry,
+    this.onOpenAccount,
     required super.child,
   });
 
   final NavigatorState navigator;
+  final CampusCardEntry? entry;
+  final VoidCallback? onOpenAccount;
 
   static NavigatorState? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<CampusCardHostScope>()
       ?.navigator;
 
+  static CampusCardEntry? maybeEntryOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<CampusCardHostScope>()
+      ?.entry;
+
+  static VoidCallback? maybeOpenAccountOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<CampusCardHostScope>()
+      ?.onOpenAccount;
+
   @override
   bool updateShouldNotify(CampusCardHostScope oldWidget) =>
-      navigator != oldWidget.navigator;
+      navigator != oldWidget.navigator ||
+      entry != oldWidget.entry ||
+      onOpenAccount != oldWidget.onOpenAccount;
 }
 
 /// The feature's back action: its own page first, and the page the host is

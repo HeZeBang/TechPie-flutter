@@ -17,12 +17,12 @@ void main() {
       addTearDown(controller.dispose);
       await controller.submitCode('RAW%2F+SCAN');
       await controller.submitPassword('123456');
-      expect(repository.requests.length, notSent ? 3 : 2);
-      expect(controller.state.phase, notSent
-          ? ScanFlowPhase.passwordRequired : ScanFlowPhase.failed,);
+      expect(repository.requests.length, notSent ? 4 : 2);
+      expect(controller.state.phase,
+          notSent ? ScanFlowPhase.succeeded : ScanFlowPhase.failed,);
       if (notSent) {
-        expect(repository.requests.last, ('RAW%2F+SCAN', null));
-        expect(controller.state.pendingServerQrCode, 'FRESH');
+        expect(repository.requests[2], ('RAW%2F+SCAN', null));
+        expect(repository.requests[3], ('FRESH', '123456'));
       }
     });
   }
@@ -101,6 +101,50 @@ void main() {
       expect(controller.state.success!.amount, const MoneyFen(880));
     },
   );
+
+  test(
+    'wrong six-digit password stays on passwordRequired for retry without rescanning',
+    () async {
+      final repository = _WrongPasswordThenSuccessRepository();
+      final controller = ScanPaymentController(repository: repository);
+      addTearDown(controller.dispose);
+
+      await controller.submitCode('CLIENT-QR');
+      expect(controller.state.phase, ScanFlowPhase.passwordRequired);
+      expect(controller.state.pendingServerQrCode, 'SERVER-CHALLENGE');
+
+      await controller.submitPassword('000000');
+      expect(controller.state.phase, ScanFlowPhase.passwordRequired);
+      expect(controller.state.pendingServerQrCode, 'SERVER-CHALLENGE');
+      expect(controller.state.message, '消费密码错误，请重试');
+
+      await controller.submitPassword('123456');
+      expect(controller.state.phase, ScanFlowPhase.succeeded);
+      expect(repository.requests.last, ('SERVER-CHALLENGE', '123456'));
+    },
+  );
+}
+
+final class _WrongPasswordThenSuccessRepository
+    implements ScanPaymentRepository {
+  final List<(String, String?)> requests = [];
+
+  @override
+  Future<ScanPaymentResult> submit({
+    required String qrCode,
+    required DateTime payTime,
+    String? password,
+    PaymentRequestContext? context,
+  }) async {
+    requests.add((qrCode, password));
+    if (password == null) {
+      return const ScanPasswordRequired(serverQrCode: 'SERVER-CHALLENGE');
+    }
+    if (password != '123456') {
+      return const ScanFailed(message: '消费密码错误，请重试', code: '2005');
+    }
+    return const ScanSucceeded(kind: ScanSuccessKind.payment);
+  }
 }
 
 final class _ScanRepository implements ScanPaymentRepository {
@@ -145,6 +189,9 @@ final class _ExpiredScanRepository implements ScanPaymentRepository {
   Future<ScanPaymentResult> submit({required String qrCode,
     required DateTime payTime, String? password, PaymentRequestContext? context,}) async {
     requests.add((qrCode, password));
+    if (password != null && qrCode == 'FRESH') {
+      return const ScanSucceeded(kind: ScanSuccessKind.payment);
+    }
     if (password != null) {
       throw AppFailure(FailureKind.authenticationExpired, 'expired',
         code: 'AUTH_PAYMENT_CONTEXT_EXPIRED', requestNotSent: notSent,);

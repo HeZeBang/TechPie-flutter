@@ -51,8 +51,8 @@ void main() {
     addTearDown(repository.dispose);
     await repository.initialize();
     final directory = repository.current;
-    expect(directory.version, 5);
-    expect(directory.entries, hasLength(9));
+    expect(directory.version, 6);
+    expect(directory.entries, hasLength(14));
     expect(directory.resolve('243000125', '0238')!.alias, '丝路二楼 · 米粉');
     expect(directory.resolve('243000125', '0237')!.alias, '丝路二楼 · 炸鸡');
     expect(directory.resolve('243000125', '0235')!.alias, '丝路二楼 · 煲仔饭');
@@ -62,12 +62,22 @@ void main() {
     expect(directory.resolve('243000161', '0209')!.alias, '尚科二楼 · 铁板窗口');
     expect(directory.resolve('243000381', '0310')!.alias, '白玉兰一楼 · 麻辣香锅');
     expect(directory.resolve('243000381', '0315')!.alias, '白玉兰一楼 · 港式烧腊窗口');
+    expect(directory.resolve('243000161', '0202')!.alias, '尚科二楼 · 麻辣烫·麻辣拌');
+    expect(directory.resolve('243000161', '0212')!.alias, '尚科二楼 · 面档');
+    expect(directory.resolve('243000161', '0205')!.alias, '尚科一楼 · 快餐');
+    expect(directory.resolve('243000161', '0203')!.alias, '尚科一楼 · 快餐');
+    expect(directory.resolve('243000082', '1616')!.alias, '图书馆一楼 · 文印室');
     for (final pair in [
       ('243000125', '0235'),
       ('243000481', '0302'),
       ('243000481', '0305'),
       ('243000161', '0213'),
       ('243000161', '0209'),
+      ('243000161', '0202'),
+      ('243000161', '0212'),
+      ('243000161', '0205'),
+      ('243000161', '0203'),
+      ('243000082', '1616'),
       ('243000381', '0310'),
       ('243000381', '0315'),
     ]) {

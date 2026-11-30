@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:techpie/utils/platform.dart';
+import 'package:techpie/widgets/adaptive_switch.dart';
 import 'package:techpie/widgets/page_refresh.dart';
 
 import '../../app/app_providers.dart';
@@ -174,9 +175,11 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
     }
     final revision = ++_activityRevision;
     if (defer) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_applyActivity(revision));
-      });
+      unawaited(
+        Future<void>.microtask(() {
+          unawaited(_applyActivity(revision));
+        }),
+      );
     } else {
       // Backgrounding may stop frame delivery, so release resources now.
       unawaited(_applyActivity(revision));
@@ -186,7 +189,10 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
   Future<void> _applyActivity(int revision) async {
     if (!mounted || revision != _activityRevision) return;
     if (_active) {
-      await ref.read(manualOfflineModeProvider.notifier).restored;
+      final offlineMode = ref.read(manualOfflineModeProvider.notifier);
+      if (!offlineMode.isRestored) {
+        await offlineMode.restored;
+      }
       if (!mounted || revision != _activityRevision) return;
       await _paymentCodes.enter(online: !ref.read(manualOfflineModeProvider));
     } else {
@@ -586,11 +592,13 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
         !_offline &&
         !_offlineBusy &&
         _offlineError == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _active) {
-          unawaited(_generateOffline(card, switching: true, automatic: true));
-        }
-      });
+      unawaited(
+        Future<void>.microtask(() {
+          if (mounted && _active) {
+            unawaited(_generateOffline(card, switching: true, automatic: true));
+          }
+        }),
+      );
     }
 
     final transactionPage = transactions.valueOrNull;
@@ -804,7 +812,7 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                 sliver: switch (transactions) {
                   AsyncData(:final value) => TransactionList(
                       showAllRecords: showAllRecords,
-                      aliases: ref.watch(merchantAliasConfigProvider),
+                      aliases: ref.watch(effectiveMerchantAliasConfigProvider),
                       items: value.items
                           .where(
                             (record) =>
@@ -932,15 +940,15 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                       AppleListRow(
                         label: '离线付款码',
                         verticalPadding: 4,
-                        trailing: Switch.adaptive(
+                        trailing: AdaptiveSwitch(
                           // The switch is the user's mode, not "an offline code happens
                           // to be on screen". An unavailable grant only blocks turning
                           // the mode on; turning it off remains available.
                           value: manualOffline,
-                          activeTrackColor: context.gpColors.action,
-                          onChanged: canToggleOffline
-                              ? (value) => Navigator.pop(sheetContext, value)
-                              : null,
+                          enabled: canToggleOffline,
+                          semanticLabel: '离线付款码',
+                          onChanged: (value) =>
+                              Navigator.pop(sheetContext, value),
                         ),
                       ),
                     ],

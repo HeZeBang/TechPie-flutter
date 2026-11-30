@@ -18,6 +18,7 @@ import '../models/campus_identity.dart';
 import '../models/course_table.dart';
 import '../models/custom_course.dart';
 import '../models/graduate_schedule.dart';
+import '../models/home_layout.dart';
 import '../models/ids_passkey.dart';
 import '../models/oa_gym.dart';
 import '../models/quick_shortcuts.dart';
@@ -26,6 +27,7 @@ import '../models/third_party_account.dart';
 import '../models/user_session.dart';
 import '../models/wearable_device.dart';
 import '../utils/secure_storage.dart';
+import 'startup_trace.dart';
 import 'sync_envelope.dart';
 
 class StorageService {
@@ -48,60 +50,70 @@ class StorageService {
   static const _scheduleShowGhostCoursesKey = 'schedule_show_ghost_courses';
   static const _deadlinesShowAssignmentsKey = 'deadlines_show_assignments';
   static const _deadlinesShowExamsKey = 'deadlines_show_exams';
+  static const _homeMobileLayoutKey = 'home_mobile_layout_v1';
+  static const _homeDesktopLayoutKey = 'home_desktop_layout_v1';
   static const _proxyUrlKey = 'app_proxy_url';
   static const _proxyEnabledKey = 'app_proxy_enabled';
 
   final FlutterSecureStorage _secure;
   final SharedPreferences _prefs;
 
-  StorageService(this._prefs) : _secure = appSecureStorage;
+  StorageService(this._prefs)
+      : _secure = appSecureStorage,
+        hideCampusCardBalanceNotifier = ValueNotifier<bool>(
+          _prefs.getBool(_hideCampusCardBalanceKey) ?? false,
+        );
+
+  final ValueNotifier<int> pinnedQuickFeaturesVersion = ValueNotifier<int>(0);
+  final ValueNotifier<bool> hideCampusCardBalanceNotifier;
+
+  /// Every secure read in the boot path goes through here so the trace can
+  /// show both the key and the platform-channel cost. Values are never logged.
+  Future<String?> _readSecure(String key) async {
+    if (!startupTraceEnabled) return _secure.read(key: key);
+    final watch = Stopwatch()..start();
+    final value = await _secure.read(key: key);
+    StartupTrace.mark('secure.read $key ${watch.elapsedMilliseconds}ms');
+    return value;
+  }
 
   String? get campusWebOwner => _prefs.getString('campus_web_owner');
   Future<void> setCampusWebOwner(String owner) => _prefs.setString('campus_web_owner', owner);
 
-  bool get bandReminderEnabled =>
-      _prefs.getBool('band_reminder_enabled') ?? false;
-  Future<void> setBandReminderEnabled(bool value) =>
-      _prefs.setBool('band_reminder_enabled', value);
-
-  int get bandReminderLeadMinutes =>
-      _prefs.getInt('band_reminder_lead_minutes') ?? 10;
-  Future<void> setBandReminderLeadMinutes(int value) =>
-      _prefs.setInt('band_reminder_lead_minutes', value);
-
-  bool get bandAssignmentReminderEnabled =>
-      _prefs.getBool('band_assignment_reminder_enabled') ?? true;
-  Future<void> setBandAssignmentReminderEnabled(bool value) =>
-      _prefs.setBool('band_assignment_reminder_enabled', value);
-
-  // 手环离线支付凭证（私钥+离线授权）下发开关。
-  bool get bandOfflineCredEnabled =>
-      _prefs.getBool('band_offline_cred_enabled') ?? false;
-  Future<void> setBandOfflineCredEnabled(bool value) =>
-      _prefs.setBool('band_offline_cred_enabled', value);
-
   List<WearableDevice>? get storedWearableDevices {
     final raw = _prefs.getString('wearable_devices');
     if (raw == null) return null;
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return null;
-    final devices = <WearableDevice>[];
-    for (final item in decoded) {
-      final device = WearableDevice.fromJson(item);
-      if (device != null) devices.add(device);
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return null;
+      return decoded.map(WearableDevice.fromJson).whereType<WearableDevice>().toList();
+    } on FormatException {
+      return null;
     }
-    return devices;
   }
 
-  Future<void> setWearableDevices(List<WearableDevice> devices) =>
-      _prefs.setString(
+  Future<void> setWearableDevices(List<WearableDevice> devices) => _prefs.setString(
         'wearable_devices',
-        jsonEncode([for (final device in devices) device.toJson()]),
+        jsonEncode([
+          for (final device in devices) device.toJson(),
+        ]),
       );
 
   List<String>? get pinnedQuickFeatureIds => _prefs.getStringList('pinned_quick_features');
-  Future<void> setPinnedQuickFeatureIds(List<String> ids) =>
-      _prefs.setStringList('pinned_quick_features', pinnedShortcutIds(ids));
+  Future<void> setPinnedQuickFeatureIds(List<String> ids) async {
+    await _prefs.setStringList('pinned_quick_features', pinnedShortcutIds(ids));
+    pinnedQuickFeaturesVersion.value++;
+  }
+
+  HomeMobileLayout get homeMobileLayout =>
+      HomeMobileLayout.decode(_prefs.getString(_homeMobileLayoutKey));
+  Future<void> setHomeMobileLayout(HomeMobileLayout layout) =>
+      _prefs.setString(_homeMobileLayoutKey, layout.encode());
+
+  HomeDesktopLayout get homeDesktopLayout =>
+      HomeDesktopLayout.decode(_prefs.getString(_homeDesktopLayoutKey));
+  Future<void> setHomeDesktopLayout(HomeDesktopLayout layout) =>
+      _prefs.setString(_homeDesktopLayoutKey, layout.encode());
 
   String _studyPlanKey(bool full) =>
       '${_campusCachePrefix}study_plan_${full ? 'catalog' : 'progress'}';
@@ -131,7 +143,7 @@ class StorageService {
   }
 
   Future<UserSession?> loadSession() async {
-    final raw = await _secure.read(key: _sessionKey);
+    final raw = await _readSecure(_sessionKey);
     if (raw == null) return null;
     return UserSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   }
@@ -145,11 +157,27 @@ class StorageService {
       ? _prefs.remove('$_emapCachePrefix$feature')
       : _prefs.setString('$_emapCachePrefix$feature', value);
 
-  Future<void> clearCampusCaches() async {
+  bool _isScheduleCacheKey(String key) =>
+      key == _semestersKey ||
+      key == _selectedSemesterKey ||
+      key == 'schedule_campus_identity' ||
+      key == 'graduate_schedule' ||
+      key == 'graduate_schedule_v2' ||
+      key == 'graduate_schedule_owner' ||
+      key.startsWith('graduate_scheme_') ||
+      key.startsWith(_courseTablePrefix) ||
+      key.startsWith(_termBeginPrefix) ||
+      key.startsWith('cached_course_table') ||
+      key.startsWith('cached_term_begin');
+
+  Future<void> clearCampusCaches({bool includeSchedule = true}) async {
     final keys = _prefs
         .getKeys()
         .where(
-          (k) => k.startsWith(_emapCachePrefix) || k.startsWith(_campusCachePrefix),
+          (k) =>
+              k.startsWith(_emapCachePrefix) ||
+              k.startsWith(_campusCachePrefix) ||
+              (includeSchedule && _isScheduleCacheKey(k)),
         )
         .toList();
     for (final key in keys) {
@@ -166,7 +194,7 @@ class StorageService {
       _secure.write(key: 'third_party_ids_pending', value: jsonEncode({'account': account, 'credential': credential.toJson()}));
 
   Future<({String account, IdsPasskey credential})?> loadIdsCandidate() async {
-    final value = await _secure.read(key: 'third_party_ids_pending');
+    final value = await _readSecure('third_party_ids_pending');
     if (value == null) return null;
     final json = jsonDecode(value) as Map<String, dynamic>;
     return (account: json['account'] as String, credential: IdsPasskey.fromJson((json['credential'] as Map).cast<String, dynamic>()));
@@ -178,12 +206,15 @@ class StorageService {
 
   List<SyncTombstone> loadThirdPartyTombstones() =>
       (jsonDecode(_prefs.getString('third_party_tombstones') ?? '[]') as List)
-          .map((entry) => SyncTombstone.fromJson((entry as Map).cast<String, dynamic>())).toList();
+          .map((entry) => SyncTombstone.tryFromJson((entry as Map).cast<String, dynamic>()))
+          .whereType<SyncTombstone>()
+          .toList();
   Future<void> saveThirdPartyTombstones(List<SyncTombstone> tombstones) =>
       _prefs.setString('third_party_tombstones', jsonEncode(tombstones.map((t) => t.toJson()).toList()));
 
   // Secure third-party account storage (one secure key per platform)
   static const _thirdPartyKeyPrefix = 'third_party_';
+  static const _legacyCampusIdsCheckedKey = 'legacy_campus_ids_checked_v1';
   static const _legacyCampusKeys = [
     '${_thirdPartyKeyPrefix}cpdaily',
     '${_thirdPartyKeyPrefix}egate',
@@ -198,7 +229,7 @@ class StorageService {
   }
 
   Future<ThirdPartyAccount?> loadThirdPartyAccount(ThirdPartyPlatform p) async {
-    final raw = await _secure.read(key: _thirdPartyKey(p));
+    final raw = await _readSecure(_thirdPartyKey(p));
     if (raw == null) return null;
     try {
       return ThirdPartyAccount.fromJson(
@@ -213,21 +244,28 @@ class StorageService {
     final result = <ThirdPartyAccount>[];
     for (final p in ThirdPartyPlatform.values) {
       var acc = await loadThirdPartyAccount(p);
-      // Read published campus accounts under their old keys. All writes use ids.
-      if (p == ThirdPartyPlatform.ids && acc == null) {
-        for (final legacyKey in _legacyCampusKeys) {
-          final raw = await _secure.read(key: legacyKey);
-          if (raw == null) continue;
-          try {
-            acc = ThirdPartyAccount.fromJson(
-              jsonDecode(raw) as Map<String, dynamic>,
-            );
-          } catch (_) {
-            continue;
+      // Read published campus accounts under their old keys once per install.
+      // All writes use ids, so gating avoids two extra secure-storage reads on
+      // every cold boot when the user has not bound IDS.
+      if (p == ThirdPartyPlatform.ids) {
+        if (acc == null && _prefs.getBool(_legacyCampusIdsCheckedKey) != true) {
+          for (final legacyKey in _legacyCampusKeys) {
+            final raw = await _readSecure(legacyKey);
+            if (raw == null) continue;
+            try {
+              acc = ThirdPartyAccount.fromJson(
+                jsonDecode(raw) as Map<String, dynamic>,
+              );
+            } catch (_) {
+              continue;
+            }
+            await saveThirdPartyAccount(acc);
+            await _secure.delete(key: legacyKey);
+            break;
           }
-          await saveThirdPartyAccount(acc);
-          await _secure.delete(key: legacyKey);
-          break;
+        }
+        if (_prefs.getBool(_legacyCampusIdsCheckedKey) != true) {
+          await _prefs.setBool(_legacyCampusIdsCheckedKey, true);
         }
       }
       if (acc != null) result.add(acc);
@@ -241,7 +279,7 @@ class StorageService {
       for (final key in _legacyCampusKeys) {
         await _secure.delete(key: key);
       }
-      await clearCampusCaches();
+      await clearCampusCaches(includeSchedule: false);
     }
   }
 
@@ -263,7 +301,7 @@ class StorageService {
   }
 
   Future<String?> loadDerivedCookie(String nodeId) async {
-    return _secure.read(key: '$_derivedCookieKeyPrefix$nodeId');
+    return _readSecure('$_derivedCookieKeyPrefix$nodeId');
   }
 
   Future<void> clearDerivedCookie(String nodeId) async {
@@ -320,10 +358,32 @@ class StorageService {
   Future<void> setSpendingAlertsEnabled(bool value) => _prefs.setBool('spending_alerts_enabled', value);
   Future<void> reloadNotificationPreferences() => _prefs.reload();
 
+  bool get classRemindersEnabled =>
+      _prefs.getBool('class_reminders_enabled') ?? false;
+  Future<void> setClassRemindersEnabled(bool value) =>
+      _prefs.setBool('class_reminders_enabled', value);
+
+  int get classReminderLeadMinutes {
+    final raw = _prefs.getInt('class_reminder_lead_minutes') ?? 15;
+    return const {10, 15, 20, 30}.contains(raw) ? raw : 15;
+  }
+
+  Future<void> setClassReminderLeadMinutes(int minutes) =>
+      _prefs.setInt('class_reminder_lead_minutes', minutes);
+
+  /// Opt-in sanitized in-memory diagnostics ring buffer (safe in release builds).
+  bool get diagnosticsLoggingEnabled =>
+      _prefs.getBool('diagnostics_logging_enabled') ?? false;
+  Future<void> setDiagnosticsLoggingEnabled(bool value) =>
+      _prefs.setBool('diagnostics_logging_enabled', value);
+
   // SharedPreferences for non-sensitive data
   bool get debugMode =>
       !kReleaseMode && (_prefs.getBool(_debugModeKey) ?? false);
   Future<void> setDebugMode(bool value) => _prefs.setBool(_debugModeKey, value);
+
+  bool get effectiveDiagnosticsEnabled =>
+      diagnosticsLoggingEnabled || debugMode;
 
   bool get debugForceIdsRebindBanner =>
       !kReleaseMode && (_prefs.getBool('debug_force_ids_rebind_banner') ?? false);
@@ -357,8 +417,10 @@ class StorageService {
 
   bool get hideCampusCardBalance =>
       _prefs.getBool(_hideCampusCardBalanceKey) ?? false;
-  Future<void> setHideCampusCardBalance(bool value) =>
-      _prefs.setBool(_hideCampusCardBalanceKey, value);
+  Future<void> setHideCampusCardBalance(bool value) async {
+    await _prefs.setBool(_hideCampusCardBalanceKey, value);
+    hideCampusCardBalanceNotifier.value = value;
+  }
 
   bool get desktopSidebarCollapsed =>
       _prefs.getBool(_desktopSidebarCollapsedKey) ?? false;
@@ -424,7 +486,7 @@ class StorageService {
   String? get syncLastAt => _prefs.getString(_syncLastAtKey);
   Future<void> setSyncLastAt(String iso) => _prefs.setString(_syncLastAtKey, iso);
 
-  Future<String?> loadSyncMasterKey() => _secure.read(key: _syncMasterKeyKey);
+  Future<String?> loadSyncMasterKey() => _readSecure(_syncMasterKeyKey);
   Future<void> saveSyncMasterKey(String serialized) =>
       _secure.write(key: _syncMasterKeyKey, value: serialized);
   Future<void> clearSyncMasterKey() => _secure.delete(key: _syncMasterKeyKey);
@@ -658,13 +720,40 @@ class StorageService {
   Future<void> setSelectedSemester(String id) => _prefs.setString(_selectedSemesterKey, id);
 
   static const _customCoursesPrefix = 'schedule_custom_courses_';
+  static const _customCoursesMigratedPrefix = 'schedule_custom_courses_migrated_';
 
   String? _customCoursesKey(String semesterId, String? owner) {
-    if (!semesterId.startsWith(graduateSemesterPrefix)) {
-      return '$_customCoursesPrefix$semesterId';
+    if (semesterId.startsWith(graduateSemesterPrefix)) {
+      // Older graduate entries have no owner and cannot be assigned safely.
+      return owner == null ? null : '$_customCoursesPrefix${semesterId}_$owner';
     }
-    // Older graduate entries have no owner and cannot be assigned safely.
-    return owner == null ? null : '$_customCoursesPrefix${semesterId}_$owner';
+    return owner == null
+        ? '$_customCoursesPrefix$semesterId'
+        : '$_customCoursesPrefix${semesterId}_$owner';
+  }
+
+  String? _migrateLegacyUndergraduateCustomCourses(
+    String semesterId,
+    String owner,
+  ) {
+    final scopedKey = '$_customCoursesPrefix${semesterId}_$owner';
+    final existingScoped = _prefs.getString(scopedKey);
+    if (existingScoped != null) return existingScoped;
+
+    final migratedKey = '$_customCoursesMigratedPrefix$semesterId';
+    if (_prefs.getString(migratedKey) != null) return null;
+
+    final legacyKey = '$_customCoursesPrefix$semesterId';
+    final legacyRaw = _prefs.getString(legacyKey);
+    if (legacyRaw == null) return null;
+
+    final cachedOwner = loadSemesters()?.owner;
+    if (cachedOwner != null && cachedOwner != owner) return null;
+
+    unawaited(_prefs.setString(scopedKey, legacyRaw));
+    unawaited(_prefs.setString(migratedKey, owner));
+    unawaited(_prefs.remove(legacyKey));
+    return legacyRaw;
   }
 
   Future<void> saveCustomCourses(
@@ -674,12 +763,28 @@ class StorageService {
   }) async {
     final key = _customCoursesKey(semesterId, owner);
     if (key == null) return;
+    if (owner != null && !semesterId.startsWith(graduateSemesterPrefix)) {
+      final migratedKey = '$_customCoursesMigratedPrefix$semesterId';
+      final legacyKey = '$_customCoursesPrefix$semesterId';
+      if (_prefs.getString(migratedKey) == null &&
+          _prefs.containsKey(legacyKey)) {
+        final cachedOwner = loadSemesters()?.owner;
+        if (cachedOwner == null || cachedOwner == owner) {
+          await _prefs.setString(migratedKey, owner);
+          await _prefs.remove(legacyKey);
+        }
+      }
+    }
     await _prefs.setString(key, jsonEncode(courses.map((course) => course.toJson()).toList()));
   }
 
   List<CustomCourse> loadCustomCourses(String semesterId, {String? owner}) {
     final key = _customCoursesKey(semesterId, owner);
-    final raw = key == null ? null : _prefs.getString(key);
+    final raw = key == null
+        ? null
+        : (owner != null && !semesterId.startsWith(graduateSemesterPrefix)
+            ? _migrateLegacyUndergraduateCustomCourses(semesterId, owner)
+            : _prefs.getString(key));
     if (raw == null) return const [];
     try {
       final decoded = jsonDecode(raw);

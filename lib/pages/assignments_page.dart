@@ -4,13 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../models/assignment.dart';
 import '../models/assignment_overrides.dart';
+import '../models/feature.dart';
 import '../services/assignment_service.dart';
 import '../services/deadline_reminder_service.dart';
 import '../services/service_provider.dart';
+import '../theme/deadline_urgency.dart';
 import '../theme/theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/adaptive_motion.dart';
@@ -21,6 +22,8 @@ import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_popup_menu_button.dart';
+import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
@@ -28,12 +31,17 @@ import '../widgets/desktop_popup.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/swipeable_card.dart';
-import 'custom_deadline_editor_page.dart';
+import 'deadline_detail_sheet.dart';
+import 'deadline_editor_page.dart';
+import 'generic_webview_page.dart';
 import 'hidden_assignments_page.dart';
 import 'third_party_accounts_page.dart';
 
 class AssignmentsPage extends StatefulWidget {
-  const AssignmentsPage({super.key});
+  const AssignmentsPage({super.key, this.platformFilter});
+
+  /// Overrides the tab's saved filters for this page instance only.
+  final String? platformFilter;
 
   @override
   State<AssignmentsPage> createState() => _AssignmentsPageState();
@@ -42,6 +50,8 @@ class AssignmentsPage extends StatefulWidget {
 enum _SelectionPurpose { manage, reminders }
 
 class _AssignmentsPageState extends State<AssignmentsPage> {
+  static const _ecourseWebLabel = '打开 E 云课堂网页';
+
   bool _pastCollapsed = true;
   bool _completedCollapsed = true;
   _SelectionPurpose? _selectionPurpose;
@@ -87,7 +97,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
   void _startCountdownTimer() {
     _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    _countdownTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) {
         setState(() {});
       }
@@ -100,8 +110,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final sp = ServiceProvider.of(context);
     if (!_filterPrefsLoaded) {
       _filterPrefsLoaded = true;
-      _showAssignments = sp.storageService.deadlinesShowAssignments;
-      _showExams = sp.storageService.deadlinesShowExams;
+      if (widget.platformFilter != null) {
+        _showExams = false;
+      } else {
+        _showAssignments = sp.storageService.deadlinesShowAssignments;
+        _showExams = sp.storageService.deadlinesShowExams;
+      }
     }
     final service = sp.assignmentService;
     if (!identical(_assignmentService, service)) {
@@ -149,8 +163,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     _reminderSelectionEpoch = null;
   }
 
-  void _enterSelectionWith(AssignmentService service, String key, int epoch) {
-    if (_selectionMode ||
+  void _enterManageSelection(
+    AssignmentService service,
+    int epoch, {
+    String? key,
+  }) {
+    if (!mounted ||
+        _selectionMode ||
         !identical(_assignmentService, service) ||
         epoch != service.identityEpoch) {
       return;
@@ -158,7 +177,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     setState(() {
       _selectionPurpose = _SelectionPurpose.manage;
       _manageSelectionEpoch = epoch;
-      _selected.add(key);
+      if (key != null) _selected.add(key);
     });
   }
 
@@ -189,11 +208,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void _toggleSelection(String key) {
     if (_remindersBusy) return;
     setState(() {
-      if (_selected.remove(key)) {
-        if (_selected.isEmpty && !_selectingReminders) _clearSelection();
-      } else {
-        _selected.add(key);
-      }
+      if (_selected.remove(key)) return;
+      _selected.add(key);
     });
   }
 
@@ -202,7 +218,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     setState(() {
       if (allKeys.every(_selected.contains)) {
         _selected.clear();
-        if (!_selectingReminders) _clearSelection();
       } else {
         _selected
           ..clear()
@@ -218,7 +233,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       _selected
         ..clear()
         ..addAll(next);
-      if (_selected.isEmpty) _clearSelection();
     });
   }
 
@@ -310,9 +324,15 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   Future<void> _refresh(AssignmentService service) async {
-    await service.fetchAssignments();
+    if (widget.platformFilter != null && !service.loading) {
+      await service.fetchPlatform(widget.platformFilter!);
+    } else {
+      await service.fetchAssignments();
+    }
     if (!mounted) return;
-    final hasError = service.error != null;
+    final hasError = service.error != null ||
+        (widget.platformFilter != null &&
+            service.platformErrors.containsKey(widget.platformFilter));
     showAdaptiveFeedback(
       context: context,
       message: hasError ? '刷新失败' : '已刷新',
@@ -320,6 +340,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           ? AdaptiveFeedbackStyle.error
           : AdaptiveFeedbackStyle.success,
       duration: const Duration(seconds: 2),
+    );
+  }
+
+  void _openEcourseWebsite(BuildContext context) {
+    unawaited(
+      pushAdaptivePage<void>(
+        context,
+        builder: (_) => const GenericWebViewPage(
+          title: 'E 云课堂',
+          url: 'https://ecourse.shanghaitech.edu.cn/',
+          cookieType: CookieType.ecourse,
+        ),
+      ),
     );
   }
 
@@ -334,8 +367,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       listenable: assignmentService,
       builder: (context, _) {
         final now = DateTime.now();
+        final platformFilter = widget.platformFilter;
         final allVisible = assignmentService.visibleAssignments
-            .where((a) => !a.isExpiredAt(now))
+            .where(
+              (a) =>
+                  !a.isExpiredAt(now) &&
+                  (platformFilter == null || a.platform == platformFilter),
+            )
             .toList();
         final visible = _filterAssignments(allVisible);
         return AdaptiveNavigationScaffold(
@@ -373,7 +411,87 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     DeadlineReminderService? reminders,
     List<Assignment> visible,
   ) {
+    final platformFilter = widget.platformFilter;
+    if (platformFilter != null) {
+      final ecourse = platformFilter == 'ecourse';
+      final showEcourseWebsite = ecourse && visible.isNotEmpty;
+      final title = ecourse
+          ? 'E 云课堂作业'
+          : '${_formatPlatformLabel(platformFilter)}作业';
+      return AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
+          title: title,
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              title: '返回',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回',
+              placementGroup: 'leading-main',
+            ),
+          ],
+          trailingItems: [
+            if (showEcourseWebsite)
+              const IosNativeNavigationBarItem(
+                id: 'ecourse-web',
+                sfSymbol: 'safari',
+                accessibilityLabel: _ecourseWebLabel,
+              ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'ecourse-web') {
+              _openEcourseWebsite(context);
+            } else if (id == 'back') {
+              unawaited(maybePopAdaptivePage<void>(context));
+            }
+          },
+        ),
+        material: () => BlurredAppBar(
+          title: Text(title),
+          actions: [
+            if (showEcourseWebsite)
+              IconButton(
+                tooltip: _ecourseWebLabel,
+                onPressed: () => _openEcourseWebsite(context),
+                icon: const Icon(TpIcons.globe),
+              ),
+            if (isDesktop())
+              PageRefreshButton(
+                onRefresh: () => _refresh(service),
+                refreshing: service.loading,
+              ),
+          ],
+        ),
+      );
+    }
     final canManageReminders = reminders != null && visible.isNotEmpty;
+    final epoch = service.identityEpoch;
+    final VoidCallback? select = visible.isEmpty
+        ? null
+        : () => _enterManageSelection(service, epoch);
+
+    void handleMenuSelection(String value) {
+      switch (value) {
+        case 'toggleAssignments':
+          _toggleAssignmentsVisibility();
+        case 'toggleExams':
+          _toggleExamsVisibility();
+        case 'select':
+          select?.call();
+        case 'addDeadline':
+          unawaited(DeadlineEditorPage.open(context));
+        case 'manageReminders':
+          unawaited(_enterReminderSelection(service, reminders, visible));
+        case 'hidden':
+          unawaited(
+            pushAdaptivePage<void>(
+              context,
+              builder: (_) => const HiddenAssignmentsPage(),
+            ),
+          );
+      }
+    }
+
     return AdaptiveNavigationScaffold.adaptiveBar(
       ios: () => IosNativeNavigationBar(
         title: 'Deadlines',
@@ -401,6 +519,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 title: '',
                 displayInline: true,
                 children: [
+                  if (select != null)
+                    const IosNativeNavigationBarMenuItem(
+                      value: 'select',
+                      title: '选择',
+                      sfSymbol: 'checkmark.circle',
+                    ),
                   const IosNativeNavigationBarMenuItem(
                     value: 'addDeadline',
                     title: '添加 Deadline',
@@ -421,25 +545,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             ],
           ),
         ],
-        onMenuSelected: (_, value) {
-          switch (value) {
-            case 'toggleAssignments':
-              _toggleAssignmentsVisibility();
-            case 'toggleExams':
-              _toggleExamsVisibility();
-            case 'addDeadline':
-              unawaited(CustomDeadlineEditorPage.open(context));
-            case 'manageReminders':
-              unawaited(_enterReminderSelection(service, reminders, visible));
-            case 'hidden':
-              unawaited(
-                pushAdaptivePage<void>(
-                  context,
-                  builder: (_) => const HiddenAssignmentsPage(),
-                ),
-              );
-          }
-        },
+        onMenuSelected: (_, value) => handleMenuSelection(value),
       ),
       material: () => BlurredAppBar(
         title: const Text('Deadlines'),
@@ -460,77 +566,54 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   reminders,
                   visible,
                   canManageReminders: canManageReminders,
+                  onSelect: select,
                 ),
               ),
             )
           else
-            PopupMenuButton<String>(
-              icon: const Icon(TpIcons.more),
+            AdaptivePopupMenuButton<String>(
+              icon: TpIcons.more,
+              sfSymbol: 'ellipsis',
               tooltip: '更多操作',
-              onSelected: (v) {
-                switch (v) {
-                  case 'toggleAssignments':
-                    _toggleAssignmentsVisibility();
-                  case 'toggleExams':
-                    _toggleExamsVisibility();
-                  case 'addDeadline':
-                    unawaited(CustomDeadlineEditorPage.open(context));
-                  case 'manageReminders':
-                    unawaited(
-                      _enterReminderSelection(service, reminders, visible),
-                    );
-                  case 'hidden':
-                    unawaited(
-                      pushAdaptivePage<void>(
-                        context,
-                        builder: (_) => const HiddenAssignmentsPage(),
-                      ),
-                    );
-                }
-              },
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(
+              onSelected: handleMenuSelection,
+              items: [
+                AdaptivePopupMenuItem<String>(
                   value: 'toggleAssignments',
+                  label: '显示作业',
                   checked: _showAssignments,
-                  child: const Text('显示作业'),
                 ),
-                CheckedPopupMenuItem(
+                AdaptivePopupMenuItem<String>(
                   value: 'toggleExams',
+                  label: '显示考试',
                   checked: _showExams,
-                  child: const Text('显示考试'),
                 ),
-                const PopupMenuDivider(),
-                const PopupMenuItem(
-                  value: 'addDeadline',
-                  child: Row(
-                    children: [
-                      Icon(TpIcons.add, size: TpTokens.iconM),
-                      SizedBox(width: TpTokens.space3),
-                      Text('添加 Deadline'),
-                    ],
+                const AdaptivePopupMenuItem<String>.divider(),
+                if (select != null)
+                  const AdaptivePopupMenuItem<String>(
+                    value: 'select',
+                    label: '选择',
+                    icon: TpIcons.checkCircle,
+                    sfSymbol: 'checkmark.circle',
                   ),
+                const AdaptivePopupMenuItem<String>(
+                  value: 'addDeadline',
+                  label: '添加 Deadline',
+                  icon: TpIcons.add,
+                  sfSymbol: 'plus',
                 ),
                 if (reminders != null)
-                  PopupMenuItem(
+                  AdaptivePopupMenuItem<String>(
                     value: 'manageReminders',
+                    label: '添加到提醒事项',
+                    icon: TpIcons.checkCircle,
+                    sfSymbol: 'checklist',
                     enabled: canManageReminders,
-                    child: const Row(
-                      children: [
-                        Icon(TpIcons.checkCircle, size: TpTokens.iconM),
-                        SizedBox(width: TpTokens.space3),
-                        Text('添加到提醒事项'),
-                      ],
-                    ),
                   ),
-                PopupMenuItem(
+                AdaptivePopupMenuItem<String>(
                   value: 'hidden',
-                  child: Row(
-                    children: [
-                      const Icon(TpIcons.eyeOff, size: TpTokens.iconM),
-                      const SizedBox(width: TpTokens.space3),
-                      Text('查看已忽略 (${service.overrides.hidden.length})'),
-                    ],
-                  ),
+                  label: '查看已忽略 (${service.overrides.hidden.length})',
+                  icon: TpIcons.eyeOff,
+                  sfSymbol: 'eye.slash',
                 ),
               ],
             ),
@@ -545,6 +628,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     DeadlineReminderService? reminders,
     List<Assignment> visible, {
     required bool canManageReminders,
+    required VoidCallback? onSelect,
   }) {
     showDesktopPopover(
       anchorContext: anchorContext,
@@ -587,12 +671,21 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 ),
                 child: Divider(height: 1, thickness: 0.5, color: colors.divider),
               ),
+              if (onSelect != null)
+                DesktopMenuRow(
+                  leading: const Icon(TpIcons.checkCircle, size: TpTokens.iconM),
+                  title: Text('选择', style: TpTypography.itemTitle(colors)),
+                  onTap: () {
+                    close();
+                    onSelect();
+                  },
+                ),
               DesktopMenuRow(
                 leading: const Icon(TpIcons.add, size: TpTokens.iconM),
                 title: Text('添加 Deadline', style: TpTypography.itemTitle(colors)),
                 onTap: () {
                   close();
-                  unawaited(CustomDeadlineEditorPage.open(context));
+                  unawaited(DeadlineEditorPage.open(context));
                 },
               ),
               if (reminders != null)
@@ -685,9 +778,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final selectedCount = visibleKeys.intersection(_selected).length;
     final allSelected =
         visibleKeys.isNotEmpty && selectedCount == visibleKeys.length;
-    final title = _loadingReminders
+    final selectionStatus = _loadingReminders
         ? '正在读取提醒事项…'
-        : _selectingReminders && selectedCount == 0
+        : selectedCount == 0
             ? '选择截止事项'
             : '已选择 $selectedCount 个';
     final hasChanges = visibleKeys.any(
@@ -701,7 +794,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
     return AdaptiveNavigationScaffold.adaptiveBar(
       ios: () => IosNativeNavigationBar(
-        title: title,
+        title: selectionStatus,
+        largeTitleMode: true,
         selectionMode: true,
         leadingItems: [
           IosNativeNavigationBarItem(
@@ -741,12 +835,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   title: '反选',
                   sfSymbol: 'arrow.triangle.2.circlepath',
                 ),
-                IosNativeNavigationBarMenuItem(
-                  value: 'resetSelected',
-                  title: '重置状态',
-                  sfSymbol: 'arrow.counterclockwise',
-                  destructive: _selected.isNotEmpty,
-                ),
+                if (_selected.isNotEmpty)
+                  const IosNativeNavigationBarMenuItem(
+                    value: 'resetSelected',
+                    title: '重置状态',
+                    sfSymbol: 'arrow.counterclockwise',
+                    destructive: true,
+                  ),
               ],
             ),
         ],
@@ -775,10 +870,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           onPressed: _remindersBusy ? null : _exitSelection,
           tooltip: '退出多选',
         ),
-        title: Text(title),
+        title: Text(selectionStatus),
         actions: [
           IconButton(
-            icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+            icon: Icon(allSelected ? TpIcons.deselect : TpIcons.selectAll),
             tooltip: allSelected ? '全不选' : '全选',
             onPressed: _remindersBusy || visibleKeys.isEmpty
                 ? null
@@ -788,7 +883,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             TextButton(onPressed: save, child: Text(saveLabel))
           else ...[
             IconButton(
-              icon: const Icon(Icons.flip_to_front),
+              icon: const Icon(TpIcons.invertSelection),
               tooltip: '反选',
               onPressed: () => _invertSelection(visible),
             ),
@@ -812,7 +907,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     List<Assignment> filtered,
     double topInset,
   ) {
-    final banner = _PlatformErrorsBanner(service: service);
+    final banner = _PlatformErrorsBanner(
+      service: service,
+      platformFilter: widget.platformFilter,
+    );
 
     if (allVisible.isEmpty) {
       return Column(
@@ -860,17 +958,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
   Widget _emptyState(BuildContext context, AssignmentService service) {
     final colors = context.tpColors;
-    final hasSources = ServiceProvider.of(context)
-        .thirdPartyAuthService
-        .boundPlatforms
-        .isNotEmpty;
-    final title = !hasSources
-        ? '连接课程平台以获取Deadlines'
-        : service.loading
-            ? '正在同步截止日期…'
-            : !service.hasCachedData
-                ? '尚未成功同步截止日期'
-                : '近期暂无待办截止事项';
+    final accounts = ServiceProvider.of(context).thirdPartyAuthService;
+    final ecourse = widget.platformFilter == 'ecourse';
+    final hasSources = ecourse ? accounts.hasIdsBinding : accounts.boundPlatforms.isNotEmpty;
+    final ecourseUnavailable = ecourse && !service.supportsEcourseSync;
+    final title = switch (
+        (ecourseUnavailable, hasSources, service.loading, service.hasCachedData)) {
+      (true, _, _, _) => '暂无法同步 E 云课堂作业',
+      (_, false, _, _) =>
+        ecourse ? '绑定校园账号后查看作业' : '连接课程平台以获取Deadlines',
+      (_, _, true, _) => '正在同步截止日期…',
+      (_, _, _, false) => '尚未成功同步截止日期',
+      _ => ecourse ? '暂无 E 云课堂作业' : '近期暂无待办截止事项',
+    };
 
     return TpCard(
       padding: const EdgeInsets.symmetric(
@@ -900,10 +1000,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             style: TpTypography.cardTitle(colors).copyWith(fontSize: 16),
             textAlign: TextAlign.center,
           ),
-          if (!hasSources) ...[
+          if (!hasSources && !ecourseUnavailable) ...[
             const SizedBox(height: TpTokens.space2),
             Text(
-              '绑定 eGate / Gradescope / Hydro 后将自动聚合全部作业与考试截止时间',
+              ecourse
+                  ? '通过校园账号同步 E 云课堂作业'
+                  : '绑定 eGate / Gradescope / Hydro 后将自动聚合全部作业与考试截止时间',
               style: TpTypography.itemMeta(colors),
               textAlign: TextAlign.center,
             ),
@@ -922,7 +1024,17 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               ),
             ),
           ],
-          if (service.error != null) ...[
+          if (ecourse) ...[
+            const SizedBox(height: TpTokens.space4),
+            AdaptiveButton(
+              icon: TpIcons.globe,
+              sfSymbol: 'safari',
+              label: _ecourseWebLabel,
+              height: 48,
+              onPressed: () => _openEcourseWebsite(context),
+            ),
+          ],
+          if (service.error != null && !ecourseUnavailable) ...[
             const SizedBox(height: TpTokens.space3),
             Text(
               service.error!,
@@ -1041,20 +1153,27 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                                   ),
                                 ),
                                 const SizedBox(width: TpTokens.space2),
-                                TpBadge(
-                                  label: '${upcoming.length} 项',
-                                  tone: upcoming.isEmpty
-                                      ? TpBadgeTone.muted
-                                      : TpBadgeTone.brand,
+                                Flexible(
+                                  flex: 0,
+                                  child: TpBadge(
+                                    label: '${upcoming.length} 项',
+                                    tone: upcoming.isEmpty
+                                        ? TpBadgeTone.muted
+                                        : TpBadgeTone.brand,
+                                  ),
                                 ),
                               ],
                             ),
                           ),
                           const SizedBox(width: TpTokens.space2),
-                          Text(
-                            upcoming.isEmpty ? '今天 $todayShort' : '按紧迫度排序',
-                            maxLines: 1,
-                            style: TpTypography.cardMeta(colors),
+                          Flexible(
+                            flex: 0,
+                            child: Text(
+                              upcoming.isEmpty ? '今天 $todayShort' : '按紧迫度排序',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TpTypography.cardMeta(colors),
+                            ),
                           ),
                         ],
                       ),
@@ -1078,10 +1197,20 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                             if (!_showAssignments && !_showExams) ...[
                               const SizedBox(height: TpTokens.space2),
                               TextButton(
-                                onPressed: () => setState(() {
-                                  _showAssignments = true;
-                                  _showExams = true;
-                                }),
+                                onPressed: () {
+                                  setState(() {
+                                    _showAssignments = true;
+                                    _showExams = true;
+                                  });
+                                  if (widget.platformFilter == null) {
+                                    final storage =
+                                        ServiceProvider.of(context).storageService;
+                                    unawaited(
+                                      storage.setDeadlinesShowAssignments(true),
+                                    );
+                                    unawaited(storage.setDeadlinesShowExams(true));
+                                  }
+                                },
                                 child: const Text('恢复显示全部'),
                               ),
                             ],
@@ -1229,10 +1358,17 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       selected: selected,
       selectionMode: _selectionMode && !_loadingReminders,
       showDivider: !isLast,
-      onTap: () => unawaited(_onTapItem(context, service, a, selectionKey)),
+      onTap: _selectionMode
+          ? () => _toggleSelection(selectionKey)
+          : a is CustomDeadline
+              ? null
+              : () => unawaited(openDeadlineDetails(context, a)),
       onLongPress: _selectionMode
           ? null
-          : () => _enterSelectionWith(service, key, epoch),
+          : () => _enterManageSelection(service, epoch, key: key),
+      editAction: !_selectionMode && a.kind != DeadlineKind.exam
+          ? DeadlineEditButton(assignment: a)
+          : null,
       onQuickToggleComplete: isDesktop() && !_selectionMode
           ? () => unawaited(_toggleCompleted(context, service, a))
           : null,
@@ -1310,54 +1446,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       },
     );
   }
-
-  Future<void> _onTapItem(
-    BuildContext context,
-    AssignmentService service,
-    Assignment a,
-    String key,
-  ) async {
-    if (_selectionMode) {
-      _toggleSelection(key);
-      return;
-    }
-    if (a is CustomDeadline) {
-      await CustomDeadlineEditorPage.open(context, deadline: a);
-      return;
-    }
-    final url = a.url;
-    if (url == null || url.isEmpty) {
-      final itemLabel = a.kind == DeadlineKind.exam ? '考试' : '作业';
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开$itemLabel',
-        iosMessage: '这个$itemLabel没有可打开的链接。',
-        feedbackMessage: '该$itemLabel没有链接',
-      );
-      return;
-    }
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开作业',
-        iosMessage: '链接格式无效。',
-        feedbackMessage: '链接无法解析',
-        style: AdaptiveFeedbackStyle.error,
-      );
-      return;
-    }
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
-      await showAdaptiveContextualNotice(
-        context: context,
-        iosTitle: '无法打开作业',
-        iosMessage: '目前无法打开这个链接。',
-        feedbackMessage: '无法打开链接',
-        style: AdaptiveFeedbackStyle.error,
-      );
-    }
-  }
 }
 
 class _SectionToggleRow extends StatelessWidget {
@@ -1423,7 +1511,7 @@ class _SectionToggleRow extends StatelessWidget {
               duration: appAnimationDuration(context, TgMotion.short),
               curve: TgMotion.easeOutQuint,
               child: Icon(
-                Icons.chevron_right,
+                TpIcons.chevronRight,
                 size: TpTokens.iconS + 2,
                 color: trailingColor,
               ),
@@ -1436,8 +1524,10 @@ class _SectionToggleRow extends StatelessWidget {
 }
 
 class _PlatformErrorsBanner extends StatefulWidget {
+  const _PlatformErrorsBanner({required this.service, this.platformFilter});
+
   final AssignmentService service;
-  const _PlatformErrorsBanner({required this.service});
+  final String? platformFilter;
 
   @override
   State<_PlatformErrorsBanner> createState() => _PlatformErrorsBannerState();
@@ -1462,7 +1552,9 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final errors = widget.service.platformErrors;
+    final filter = widget.platformFilter;
+    final errors = widget.service.platformErrors.entries
+        .where((entry) => filter == null || entry.key == filter);
     if (errors.isEmpty) return const SizedBox.shrink();
     final colors = context.tpColors;
 
@@ -1477,7 +1569,7 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final entry in errors.entries)
+            for (final entry in errors)
               Padding(
                 padding: const EdgeInsets.only(bottom: TpTokens.space2),
                 child: TpCard(
@@ -1498,7 +1590,7 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                       const SizedBox(width: TpTokens.space2),
                       Expanded(
                         child: Text(
-                          '${entry.key}: ${entry.value}',
+                          '${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}: ${entry.value}',
                           style: TpTypography.itemMeta(colors).copyWith(
                             color: colors.dangerRed,
                             fontWeight: FontWeight.w500,
@@ -1507,20 +1599,17 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                       ),
                       IconButton(
                         icon: _retrying.contains(entry.key)
-                            ? SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: colors.dangerRed,
-                                ),
+                            ? AdaptiveActivityIndicator(
+                                size: 16,
+                                strokeWidth: 2,
+                                color: colors.dangerRed,
                               )
                             : const Icon(TpIcons.refresh, size: TpTokens.iconS),
                         onPressed: _retrying.contains(entry.key)
                             ? null
                             : () => unawaited(_retryPlatform(entry.key)),
                         color: colors.dangerRed,
-                        tooltip: '重试 ${entry.key}',
+                        tooltip: '重试 ${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}',
                         constraints: const BoxConstraints.tightFor(
                           width: 36,
                           height: 36,
@@ -1544,6 +1633,7 @@ String _formatPlatformLabel(String platform) {
     'gradescope' => 'Gradescope',
     'hydro' => 'Hydro',
     'elearning' => 'eLearning',
+    'ecourse' => 'E 云课堂',
     'egate' => 'eGate',
     'exam' || 'custom' || '' => '',
     final other => other[0].toUpperCase() + other.substring(1),
@@ -1580,10 +1670,12 @@ String _formatRemainingLabel(
   if (days >= 1) {
     return remHours > 0 ? '$prefix$days 天 $remHours 小时' : '$prefix$days 天';
   }
+  if (diff.inMinutes < 1) {
+    return '$prefix不到 1 分钟';
+  }
   final hours = diff.inHours.toString().padLeft(2, '0');
   final minutes = (diff.inMinutes % 60).toString().padLeft(2, '0');
-  final seconds = (diff.inSeconds % 60).toString().padLeft(2, '0');
-  return '$prefix$hours:$minutes:$seconds';
+  return '$prefix$hours:$minutes';
 }
 
 String _formatOverdueLabel(DateTime due, DateTime now) {
@@ -1597,25 +1689,6 @@ String _formatOverdueLabel(DateTime due, DateTime now) {
   return '已逾期';
 }
 
-double _urgencyProgress({
-  required DateTime due,
-  required DateTime now,
-  required bool completed,
-  required bool isPast,
-  required bool isLateWindow,
-}) {
-  if (completed || isPast || isLateWindow) return 1.0;
-  final hoursLeft = due.difference(now).inMinutes / 60.0;
-  if (hoursLeft <= 0) return 1.0;
-  if (hoursLeft <= 24) {
-    return (0.98 - (hoursLeft / 24.0) * 0.13).clamp(0.85, 0.98);
-  }
-  if (hoursLeft <= 7 * 24) {
-    return (0.85 - ((hoursLeft - 24.0) / (6 * 24.0)) * 0.60).clamp(0.25, 0.85);
-  }
-  return 0.15;
-}
-
 class _AssignmentRow extends StatefulWidget {
   final Assignment assignment;
   final bool completed;
@@ -1623,8 +1696,9 @@ class _AssignmentRow extends StatefulWidget {
   final bool selected;
   final bool selectionMode;
   final bool showDivider;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final Widget? editAction;
   final VoidCallback? onQuickToggleComplete;
   final VoidCallback? onQuickHide;
 
@@ -1637,6 +1711,7 @@ class _AssignmentRow extends StatefulWidget {
     required this.showDivider,
     required this.onTap,
     required this.onLongPress,
+    this.editAction,
     this.onQuickToggleComplete,
     this.onQuickHide,
   });
@@ -1646,6 +1721,17 @@ class _AssignmentRow extends StatefulWidget {
 }
 
 class _AssignmentRowState extends State<_AssignmentRow> {
+  // End padding for the countdown and more button on touch layouts.
+  static const double _editRowEndPadding = TpTokens.space2;
+  static const double _selectionIconSize = TpTokens.iconM - 1;
+  static const double _selectionIconGap = 10;
+  static const double _desktopQuickActionSize = 16;
+  static const double _desktopQuickActionsGap = 6;
+  static const _desktopQuickActionConstraints = BoxConstraints.tightFor(
+    width: _desktopQuickActionSize,
+    height: _desktopQuickActionSize,
+  );
+
   bool _hovered = false;
 
   @override
@@ -1666,12 +1752,13 @@ class _AssignmentRowState extends State<_AssignmentRow> {
         !isPast;
 
     final displayDue = isLateWindow ? lateDue : assignment.due;
-    final hoursLeft = displayDue.difference(now).inHours;
-    final isCalm = !completed &&
-        !isPast &&
-        !isLateWindow &&
-        !isExamInProgress &&
-        hoursLeft >= 72;
+    final remaining = displayDue.difference(now);
+    final needsAttention = isPast || isLateWindow || isExamInProgress;
+    final urgency = DeadlineUrgency.fromRemaining(
+      remaining,
+      needsAttention: needsAttention,
+    );
+    final isCalm = !completed && urgency == DeadlineUrgency.scheduled;
     final dueShort = DateFormat('MM/dd HH:mm').format(displayDue);
 
     final subtitle = switch (assignment) {
@@ -1682,33 +1769,20 @@ class _AssignmentRowState extends State<_AssignmentRow> {
         ].join(' · '),
       _ => assignment.course.trim(),
     };
-    final notes = switch (assignment) {
-      CustomDeadline(:final notes) => notes.trim(),
-      _ => '',
+    final notes = assignment.notes.trim();
+
+    final urgencyColor = completed ? colors.successGreen : urgency.color(colors);
+    final countdownColor = isCalm ? colors.textMuted : urgencyColor;
+    final progress = completed || needsAttention ? 1.0 : deadlineUrgencyProgress(remaining);
+
+    final score = assignment.score;
+    final completionLabel = switch (assignment) {
+      CustomDeadline() => '已完成',
+      Assignment(graded: true) =>
+        score == null ? 'Graded' : 'Graded ${score.replaceAll(' / ', '/')}',
+      Assignment(submitted: true) => 'Submitted',
+      _ => '已完成',
     };
-
-    final Color urgencyColor = () {
-      if (completed) return colors.successGreen;
-      if (isPast || isLateWindow || isExamInProgress) return colors.dangerRed;
-      if (hoursLeft < 24) return colors.dangerRed;
-      if (hoursLeft < 72) return colors.warningAmber;
-      return colors.infoBlue;
-    }();
-    final Color countdownColor = isCalm ? colors.textMuted : urgencyColor;
-
-    final progress = isExamInProgress
-        ? 1.0
-        : _urgencyProgress(
-            due: displayDue,
-            now: now,
-            completed: completed,
-            isPast: isPast,
-            isLateWindow: isLateWindow,
-          );
-
-    final completedStatusLabel = (completed && assignment is! CustomDeadline)
-        ? (assignment.status == 'Graded' ? 'Graded' : 'Submitted')
-        : null;
 
     final platformLabel = _formatPlatformLabel(assignment.platform);
     final metaLeft = switch (assignment) {
@@ -1720,6 +1794,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
             assignment.course.trim(),
         ].join(' · '),
       _ => [
+          if (!completed && assignment.submitted) completionLabel,
           if (subtitle.isNotEmpty) subtitle,
           if (platformLabel.isNotEmpty) platformLabel,
           if (lateDue != null && !isLateWindow && !completed) '支持迟交',
@@ -1734,6 +1809,23 @@ class _AssignmentRowState extends State<_AssignmentRow> {
 
     final showQuickActions =
         widget.onQuickToggleComplete != null || widget.onQuickHide != null;
+    final desktop = isDesktop();
+    final canEdit = assignment.kind != DeadlineKind.exam;
+    final editButtonHeight = desktop
+        ? DeadlineEditButton.desktopSize
+        : DeadlineEditButton.mobileSize;
+    final desktopActionsWidth = (canEdit ? DeadlineEditButton.desktopSize : 0) +
+        2 * _desktopQuickActionSize +
+        _desktopQuickActionsGap;
+    final selectionIconWidth =
+        widget.selectionMode ? _selectionIconSize + _selectionIconGap : 0.0;
+    // Keep wrapped titles the same width when desktop actions are hidden.
+    final titleEndGap = desktop && !showQuickActions
+        ? TpTokens.space3 + desktopActionsWidth - selectionIconWidth
+        : TpTokens.space2;
+    final headerEndPadding = !desktop && widget.editAction != null
+        ? _editRowEndPadding
+        : TpTokens.cardPaddingHorizontal;
 
     final Widget countdownWidget = completed
         ? Row(
@@ -1746,9 +1838,13 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                 color: colors.successGreen,
               ),
               const SizedBox(width: 4),
-              Text(
-                '已完成',
-                style: TpTypography.badge(colors.successGreen),
+              Flexible(
+                child: Text(
+                  completionLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TpTypography.badge(colors.successGreen),
+                ),
               ),
             ],
           )
@@ -1757,6 +1853,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                 '考试中',
                 key: const ValueKey('in_progress'),
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TpTypography.badge(colors.dangerRed),
               )
             : (isPast
@@ -1764,6 +1861,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                     _formatOverdueLabel(finalDue, now),
                     key: const ValueKey('overdue'),
                     maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TpTypography.badge(colors.dangerRed),
                   )
                 : (isLateWindow
@@ -1771,12 +1869,14 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                         _formatRemainingLabel(lateDue, now, late: true),
                         key: const ValueKey('late_remain'),
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TpTypography.badge(colors.dangerRed),
                       )
                     : Text(
                         _formatRemainingLabel(assignment.due, now),
                         key: const ValueKey('remain'),
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TpTypography.badge(countdownColor).copyWith(
                           fontSize: 12,
                           fontWeight:
@@ -1814,9 +1914,11 @@ class _AssignmentRowState extends State<_AssignmentRow> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: TpTokens.cardPaddingHorizontal,
-                    vertical: 11,
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    TpTokens.cardPaddingHorizontal,
+                    11,
+                    0,
+                    11,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1828,31 +1930,40 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
+                          SizedBox(
+                            height: canEdit ? editButtonHeight : _selectionIconSize,
+                          ),
                           if (widget.selectionMode) ...[
                             Icon(
                               selected
-                                  ? Icons.check_circle
-                                  : Icons.radio_button_unchecked,
-                              size: TpTokens.iconM - 1,
+                                  ? TpIcons.checkCircle
+                                  : TpIcons.circle,
+                              size: _selectionIconSize,
                               color:
                                   selected ? colors.brandInk : colors.textMuted,
                             ),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: _selectionIconGap),
                           ],
                           Expanded(
                             child: Row(
                               children: [
                                 if (assignment.kind == DeadlineKind.exam) ...[
-                                  const _CompactKindTag(
-                                    label: '考试',
-                                    tone: TpBadgeTone.danger,
+                                  const Flexible(
+                                    flex: 0,
+                                    child: _CompactKindTag(
+                                      label: '考试',
+                                      tone: TpBadgeTone.danger,
+                                    ),
                                   ),
                                   const SizedBox(width: 6),
                                 ] else if (assignment.kind ==
                                     DeadlineKind.custom) ...[
-                                  const _CompactKindTag(
-                                    label: '自定义',
-                                    tone: TpBadgeTone.info,
+                                  const Flexible(
+                                    flex: 0,
+                                    child: _CompactKindTag(
+                                      label: '自定义',
+                                      tone: TpBadgeTone.info,
+                                    ),
                                   ),
                                   const SizedBox(width: 6),
                                 ],
@@ -1885,29 +1996,38 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                               ],
                             ),
                           ),
-                          const SizedBox(width: TpTokens.space3),
-                          AnimatedSwitcher(
-                            duration: appAnimationDuration(
-                              context,
-                              const Duration(milliseconds: 240),
+                          SizedBox(width: titleEndGap),
+                          Flexible(
+                            flex: 0,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: completed ? 192 : (desktop ? 180 : 112),
+                              ),
+                              child: AnimatedSwitcher(
+                                duration: appAnimationDuration(
+                                  context,
+                                  const Duration(milliseconds: 240),
+                                ),
+                                switchInCurve: appAnimationCurve(
+                                  Curves.easeOutCubic,
+                                  iosCurve: Curves.easeOut,
+                                ),
+                                switchOutCurve: appAnimationCurve(
+                                  Curves.easeInCubic,
+                                  iosCurve: Curves.easeIn,
+                                ),
+                                transitionBuilder: (child, animation) =>
+                                    FadeTransition(
+                                  opacity: animation,
+                                  child: child,
+                                ),
+                                child: countdownWidget,
+                              ),
                             ),
-                            switchInCurve: appAnimationCurve(
-                              Curves.easeOutCubic,
-                              iosCurve: Curves.easeOut,
-                            ),
-                            switchOutCurve: appAnimationCurve(
-                              Curves.easeInCubic,
-                              iosCurve: Curves.easeIn,
-                            ),
-                            transitionBuilder: (child, animation) =>
-                                FadeTransition(
-                              opacity: animation,
-                              child: child,
-                            ),
-                            child: countdownWidget,
                           ),
+                          if (widget.editAction case final action?) action,
                           if (showQuickActions) ...[
-                            const SizedBox(width: 6),
+                            const SizedBox(width: _desktopQuickActionsGap),
                             AnimatedOpacity(
                               opacity: _hovered ? 1.0 : 0.42,
                               duration: appAnimationDuration(
@@ -1929,15 +2049,12 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                                           ? colors.textMuted
                                           : colors.successGreen,
                                       tooltip: completed ? '取消完成' : '标记完成',
-                                      visualDensity: VisualDensity.compact,
+                                      visualDensity: VisualDensity.standard,
                                       style: IconButton.styleFrom(
                                         tapTargetSize:
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
-                                      constraints: const BoxConstraints.tightFor(
-                                        width: 24,
-                                        height: 24,
-                                      ),
+                                      constraints: _desktopQuickActionConstraints,
                                       padding: EdgeInsets.zero,
                                       onPressed: widget.onQuickToggleComplete,
                                     ),
@@ -1951,15 +2068,12 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                                       hoverColor: colors.dangerRed
                                           .withValues(alpha: 0.10),
                                       tooltip: '忽略',
-                                      visualDensity: VisualDensity.compact,
+                                      visualDensity: VisualDensity.standard,
                                       style: IconButton.styleFrom(
                                         tapTargetSize:
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
-                                      constraints: const BoxConstraints.tightFor(
-                                        width: 24,
-                                        height: 24,
-                                      ),
+                                      constraints: _desktopQuickActionConstraints,
                                       padding: EdgeInsets.zero,
                                       onPressed: widget.onQuickHide,
                                     ),
@@ -1967,80 +2081,82 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                               ),
                             ),
                           ],
+                          SizedBox(width: headerEndPadding),
                         ],
                       ),
                       const SizedBox(height: 3),
-                      // Row 2: Single subtle metadata line (course · platform | due time).
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              metaLeft.isNotEmpty
-                                  ? metaLeft
-                                  : (assignment is CustomDeadline
-                                      ? '自定义截止事项'
-                                      : '截止事项'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TpTypography.itemMeta(colors).copyWith(
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: TpTokens.space2),
-                          if (completedStatusLabel != null) ...[
-                            Text(
-                              completedStatusLabel,
-                              maxLines: 1,
-                              style: TpTypography.itemMeta(colors).copyWith(
-                                fontSize: 11.5,
-                                color: colors.successGreen,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            Text(
-                              ' · $dueShort',
-                              maxLines: 1,
-                              style: TpTypography.itemMeta(colors).copyWith(
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ] else
-                            Text(
-                              dueText,
-                              maxLines: 1,
-                              style: TpTypography.itemMeta(colors).copyWith(
-                                fontSize: 11.5,
-                                color: !completed && (isPast || isLateWindow)
-                                    ? colors.dangerRed
-                                    : colors.textMuted,
-                                fontWeight:
-                                    !completed && (isPast || isLateWindow)
-                                        ? FontWeight.w500
-                                        : FontWeight.w400,
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (notes.isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          notes,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TpTypography.itemMeta(colors).copyWith(
-                            fontSize: 12,
-                          ),
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          end: TpTokens.cardPaddingHorizontal,
                         ),
-                      ],
-                      const SizedBox(height: TpTokens.space2),
-                      // Row 3: Thin rounded urgency progress bar.
-                      TpProgressBar(
-                        progress: progress,
-                        color: completed
-                            ? urgencyColor.withValues(alpha: 0.45)
-                            : urgencyColor,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Row 2: Single subtle metadata line (course · platform | due time).
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    metaLeft.isNotEmpty
+                                        ? metaLeft
+                                        : (assignment is CustomDeadline
+                                            ? '自定义截止事项'
+                                            : '截止事项'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TpTypography.itemMeta(colors).copyWith(
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: TpTokens.space2),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: desktop ? 240 : 156,
+                                  ),
+                                  child: Text(
+                                    dueText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: TpTypography.itemMeta(colors).copyWith(
+                                      fontSize: 11.5,
+                                      color: !completed && (isPast || isLateWindow)
+                                          ? colors.dangerRed
+                                          : colors.textMuted,
+                                      fontWeight:
+                                          !completed && (isPast || isLateWindow)
+                                              ? FontWeight.w500
+                                              : FontWeight.w400,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (notes.isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                notes,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TpTypography.itemMeta(colors).copyWith(
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: TpTokens.space2),
+                            // Row 3: Thin rounded urgency progress bar.
+                            TpProgressBar(
+                              progress: progress,
+                              color: completed
+                                  ? urgencyColor.withValues(alpha: 0.45)
+                                  : urgencyColor,
+                              height: TpTokens.progressBarHeight,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),

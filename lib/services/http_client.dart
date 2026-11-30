@@ -54,11 +54,15 @@ class LoggingHttpClient {
 
   /// School SSO redirects can carry tickets and personal records. Log only
   /// the origin, status and structural summary, never credentials or raw bodies.
-  Future<http.Response> readOnlyGet(Uri uri, {Map<String, String>? headers}) async {
+  Future<http.Response> readOnlyGet(
+    Uri uri, {
+    Map<String, String>? headers,
+    String tag = 'schoolSchedule:readOnly',
+  }) async {
     final request = http.Request('GET', uri)
       ..followRedirects = false
       ..headers.addAll(headers ?? const {});
-    return _readSchoolRequest(request);
+    return _readSchoolRequest(request, tag: tag);
   }
 
   /// The official IDS client uses POST for these two identity reads. This exact
@@ -84,7 +88,10 @@ class LoggingHttpClient {
     return _readSchoolRequest(request);
   }
 
-  Future<http.Response> _readSchoolRequest(http.Request request) async {
+  Future<http.Response> _readSchoolRequest(
+    http.Request request, {
+    String tag = 'schoolSchedule:readOnly',
+  }) async {
     final uri = request.url;
     final http.Response response;
     try {
@@ -96,7 +103,7 @@ class LoggingHttpClient {
         method: request.method,
         uri: uri,
         error: '网络请求未完成（${error.runtimeType}）',
-        tag: 'schoolSchedule:readOnly',
+        tag: tag,
       );
       rethrow;
     }
@@ -138,7 +145,7 @@ class LoggingHttpClient {
       uri: uri,
       statusCode: response.statusCode,
       responseSummary: summary,
-      tag: 'schoolSchedule:readOnly',
+      tag: tag,
     );
     return response;
   }

@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -23,7 +25,10 @@ import club.geekpie.techpie.island.FocusSequenceStore
 import club.geekpie.techpie.island.IslandBridge
 import club.geekpie.techpie.island.IslandCapabilityProbe
 import club.geekpie.techpie.island.IslandNotificationFactory
+import club.geekpie.techpie.notification.ClassReminderBridge
 import club.geekpie.techpie.notification.SpendingNotificationBridge
+import club.geekpie.techpie.widgets.DeadlineWidgetsBridge
+import club.geekpie.techpie.widgets.HomeWidgetsBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -31,33 +36,61 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyResponsiveOrientation(resources.configuration)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyResponsiveOrientation(newConfig)
+    }
+
+    private fun applyResponsiveOrientation(config: Configuration) {
+        val target = if (config.smallestScreenWidthDp < 600) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (requestedOrientation != target) {
+            requestedOrientation = target
+        }
     }
 
     private var pendingCalendarImport: PendingCalendarImport? = null
     private var pendingVpnConsent: PendingVpnConsent? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ecardWidgets: EcardWidgetBridge? = null
+    private var deadlineWidgets: DeadlineWidgetsBridge? = null
+    private var homeWidgets: HomeWidgetsBridge? = null
     private var ecardFeedback: EcardFeedback? = null
     private var bandBridge: BandBridge? = null
     private var wearEngine: WearEngineBridge? = null
     private var islandBridge: IslandBridge? = null
     private var spendingAlerts: SpendingNotificationBridge? = null
+    private var classReminders: ClassReminderBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ecardWidgets = EcardWidgetBridge(this, flutterEngine.dartExecutor.binaryMessenger).also {
             it.capture(intent, notifyFlutter = false)
         }
+        deadlineWidgets = DeadlineWidgetsBridge(this, flutterEngine.dartExecutor.binaryMessenger).also {
+            it.capture(intent, notifyFlutter = false)
+        }
+        homeWidgets = HomeWidgetsBridge(this, flutterEngine.dartExecutor.binaryMessenger).also {
+            it.capture(intent, notifyFlutter = false)
+        }
         ecardFeedback = EcardFeedback(this, flutterEngine.dartExecutor.binaryMessenger)
-        bandBridge = BandBridge(this, flutterEngine.dartExecutor.binaryMessenger).also { it.start() }
+        // Register channels only; the Xiaomi SDK is first touched when its page opens.
+        bandBridge = BandBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         wearEngine = WearEngineBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         islandBridge = IslandBridge(
             this, flutterEngine.dartExecutor.binaryMessenger,
             IslandCapabilityProbe(this), IslandNotificationFactory(this, FocusSequenceStore(this)),
         ) { requestNotificationPermission() }
         spendingAlerts = SpendingNotificationBridge(this, flutterEngine.dartExecutor.binaryMessenger, this)
+        classReminders = ClassReminderBridge(this, flutterEngine.dartExecutor.binaryMessenger, this)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -107,6 +140,8 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         ecardWidgets?.capture(intent, notifyFlutter = true)
+        deadlineWidgets?.capture(intent, notifyFlutter = true)
+        homeWidgets?.capture(intent, notifyFlutter = true)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -116,6 +151,10 @@ class MainActivity : FlutterActivity() {
         }
         ecardWidgets?.dispose()
         ecardWidgets = null
+        deadlineWidgets?.dispose()
+        deadlineWidgets = null
+        homeWidgets?.dispose()
+        homeWidgets = null
         ecardFeedback?.dispose()
         ecardFeedback = null
         bandBridge?.dispose()
@@ -126,6 +165,8 @@ class MainActivity : FlutterActivity() {
         islandBridge = null
         spendingAlerts?.dispose()
         spendingAlerts = null
+        classReminders?.dispose()
+        classReminders = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -246,7 +287,16 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        classReminders?.onRequestPermissionsResult(requestCode)
         if (requestCode == 48293) spendingAlerts?.refreshSchedule()
+        if (requestCode == REQUEST_ISLAND_NOTIFICATION) {
+            if (grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            ) {
+                islandBridge?.onPermissionGranted()
+            }
+            return
+        }
 
         if (requestCode != REQUEST_CALENDAR_PERMISSIONS) return
 

@@ -56,7 +56,8 @@ class SyncSchema {
     if (decoded is List) {
       final accounts = decoded
           .whereType<Map<dynamic, dynamic>>()
-          .map((e) => ThirdPartyAccount.fromJson(e.cast<String, dynamic>()))
+          .map((e) => ThirdPartyAccount.tryFromJson(e.cast<String, dynamic>()))
+          .whereType<ThirdPartyAccount>()
           .toList();
       return SyncEnvelope(
         v: current,
@@ -78,13 +79,15 @@ class SyncSchema {
         m['accounts'] is List ? m['accounts'] as List : const <dynamic>[];
     final accounts = rawAccounts
         .whereType<Map<dynamic, dynamic>>()
-        .map((e) => ThirdPartyAccount.fromJson(e.cast<String, dynamic>()))
+        .map((e) => ThirdPartyAccount.tryFromJson(e.cast<String, dynamic>()))
+        .whereType<ThirdPartyAccount>()
         .toList();
     final rawTombs =
         m['tombstones'] is List ? m['tombstones'] as List : const <dynamic>[];
     final tombstones = rawTombs
         .whereType<Map<dynamic, dynamic>>()
-        .map((e) => SyncTombstone.fromJson(e.cast<String, dynamic>()))
+        .map((e) => SyncTombstone.tryFromJson(e.cast<String, dynamic>()))
+        .whereType<SyncTombstone>()
         .toList();
     return SyncEnvelope(
       v: current,
@@ -132,16 +135,24 @@ class SyncTombstone {
         'deviceId': deviceId,
       };
 
-  factory SyncTombstone.fromJson(Map<String, dynamic> json) {
+  static SyncTombstone? tryFromJson(Map<String, dynamic> json) {
+    final platform = ThirdPartyPlatform.fromId(json['platform'] as String? ?? '');
+    if (platform == null) return null;
     return SyncTombstone(
-      platform:
-          ThirdPartyPlatform.fromId(json['platform'] as String? ?? '') ??
-              ThirdPartyPlatform.gradescope,
+      platform: platform,
       deletedAt:
           DateTime.tryParse(json['deletedAt'] as String? ?? '') ??
               DateTime.fromMillisecondsSinceEpoch(0),
       deviceId: json['deviceId'] as String? ?? '',
     );
+  }
+
+  factory SyncTombstone.fromJson(Map<String, dynamic> json) {
+    final parsed = tryFromJson(json);
+    if (parsed == null) {
+      throw FormatException('Unknown third-party platform: ${json['platform']}');
+    }
+    return parsed;
   }
 }
 

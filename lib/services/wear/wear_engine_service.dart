@@ -36,6 +36,8 @@ class WearEngineService extends ChangeNotifier {
           _savedFingerprint = savedFingerprint;
           _autoSync = stored['autoSync'] == true;
           _offlineConsent = stored['offlineConsent'] == true;
+          _remindersEnabled = stored['remindersEnabled'] == true;
+          _watchRemindersEnabled = stored['watchRemindersEnabled'] == true;
         }
         for (final resource in ['account', 'ddl', 'schedule']) {
           _revisions[resource] = (stored['revisions'] as Map?)?[resource] as int? ?? 0;
@@ -46,6 +48,8 @@ class WearEngineService extends ChangeNotifier {
         _pendingClear = 'userRevoked';
         _autoSync = false;
         _offlineConsent = false;
+        _remindersEnabled = false;
+        _watchRemindersEnabled = false;
         _savedDevice = null;
         _savedFingerprint = null;
       }
@@ -145,7 +149,6 @@ class WearEngineService extends ChangeNotifier {
   }
 
   void _invalidate(String reason) {
-    _watchRemindersEnabled = false;
     _offlineApplied = false;
     _epoch++;
     _ready = false;
@@ -173,6 +176,8 @@ class WearEngineService extends ChangeNotifier {
           'pairedFingerprint': _savedFingerprint,
           'autoSync': _autoSync,
           'offlineConsent': _offlineConsent,
+          'remindersEnabled': _remindersEnabled,
+          'watchRemindersEnabled': _watchRemindersEnabled,
         }),
       );
   Map<String, dynamic> getStatus() => {
@@ -223,6 +228,8 @@ class WearEngineService extends ChangeNotifier {
     }
     _opening = true;
     try {
+      final previousReminders = _remindersEnabled;
+      final previousWatchReminders = _watchRemindersEnabled;
       await close(pauseReconnect: false);
       var epoch = _epoch;
       if (automatic) {
@@ -230,13 +237,22 @@ class WearEngineService extends ChangeNotifier {
       } else {
         await requestPermissions(notify: notify);
       }
-      _remindersEnabled = notify && (_native['permission'] as Map)['notify'] == true;
+      final samePeer =
+          _savedDevice == deviceId && _savedFingerprint == watchFingerprint;
+      final effectiveNotify = automatic ? previousReminders : notify;
+      _remindersEnabled =
+          effectiveNotify && (_native['permission'] as Map)['notify'] == true;
+      _watchRemindersEnabled =
+          (automatic || samePeer) && _pendingClear == null
+              ? previousWatchReminders
+              : false;
       if ((_native['permission'] as Map)['p2p'] != true) {
         throw const WearFailure('PERMISSION_DENIED');
       }
       if (!automatic && _pendingClear == null) {
-        if (_savedDevice != deviceId || _savedFingerprint != watchFingerprint) {
+        if (!samePeer) {
           _offlineConsent = false;
+          _watchRemindersEnabled = false;
         }
         _savedDevice = deviceId;
         _savedFingerprint = watchFingerprint;
@@ -262,6 +278,8 @@ class WearEngineService extends ChangeNotifier {
       if (_scopeHash != scopeHash || _binding == null) {
         await transport.cancelReminders();
         _checkEpoch(epoch);
+        if (automatic) _remindersEnabled = false;
+        _watchRemindersEnabled = false;
         _scopeHash = scopeHash;
         _binding = _id();
         _revisions.updateAll((_, __) => 0);
@@ -398,6 +416,11 @@ class WearEngineService extends ChangeNotifier {
     });
     if (_remindersEnabled && (_native['permission'] as Map)['notify'] == true) {
       _capabilities.add('reminder.phoneNotify');
+    } else {
+      _remindersEnabled = false;
+    }
+    if (!_capabilities.contains('reminder.watchLocal')) {
+      _watchRemindersEnabled = false;
     }
     final max = body['maxQrPayloadBytes'];
     _maxCodeBytes = max is int && max > 0 ? max.clamp(1, 1024) : 512;
@@ -883,6 +906,8 @@ class WearEngineService extends ChangeNotifier {
     try {
       await refresh(resources: ['ddl']);
       _checkEpoch(epoch);
+      await _persist();
+      _checkEpoch(epoch);
     } catch (error) {
       if (epoch == _epoch) {
         _watchRemindersEnabled = previous;
@@ -930,6 +955,7 @@ class WearEngineService extends ChangeNotifier {
       _capabilities.remove('reminder.phoneNotify');
     }
     _remindersEnabled = enabled;
+    await _persist();
     _changed();
   }
 
@@ -998,6 +1024,8 @@ class WearEngineService extends ChangeNotifier {
     _autoTimer = null;
     _offlineConsent = false;
     _offlineApplied = false;
+    _remindersEnabled = false;
+    _watchRemindersEnabled = false;
     _pendingClear = reason;
     // Stop existing sends/requests synchronously before issuing the clear command.
     final oldSession = _session;
@@ -1042,6 +1070,8 @@ class WearEngineService extends ChangeNotifier {
       _autoSync = false;
       _autoTimer?.cancel();
       _autoTimer = null;
+      _remindersEnabled = false;
+      _watchRemindersEnabled = false;
       await _persist();
     }
     if (ready && _capabilities.contains('connection.heartbeat')) {
@@ -1057,8 +1087,6 @@ class WearEngineService extends ChangeNotifier {
       }
     }
     _invalidate('PEER_NOT_READY');
-    _remindersEnabled = false;
-    _watchRemindersEnabled = false;
     await transport.cancelReminders();
     await transport.close();
     _native['device'] = 'disconnected';

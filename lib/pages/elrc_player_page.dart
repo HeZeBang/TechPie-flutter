@@ -119,7 +119,8 @@ JSON.stringify((() => {
   };
 })())
 ''');
-      final decoded = jsonDecode(result.toString());
+      var decoded = jsonDecode(result.toString());
+      if (decoded is String) decoded = jsonDecode(decoded);
       if (decoded is! Map<String, dynamic>) return;
       final seconds = decoded['seconds'];
       final playing = decoded['playing'];
@@ -169,14 +170,13 @@ JSON.stringify((() => {
 
     // WKWebView reports direct video documents as WebKit error 204 when AVKit
     // takes over playback. The video is usable; this callback is its success path.
-    if (defaultTargetPlatform == TargetPlatform.iOS && failure.errorCode == 204) {
+    if (isApplePlatform() && failure.errorCode == 204) {
       _mediaReady(_loadGeneration, 'native player accepted the media document');
       return;
     }
 
     // Replacing a media document can cancel the retired navigation.
-    if (failure.errorCode == -999 ||
-        (defaultTargetPlatform == TargetPlatform.iOS && failure.errorCode == 102)) {
+    if (failure.errorCode == -999 || (isApplePlatform() && failure.errorCode == 102)) {
       _trace('ignored retired media navigation');
       return;
     }

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
 import '../../app/app_providers.dart';
 import '../../domain/ports/platform_ports.dart';
@@ -44,8 +46,14 @@ class _SecurityPasswordScreenState
       _next,
       _confirm,
     ].every((controller) => RegExp(r'^\d{6}$').hasMatch(controller.text));
-    if (!valid || _next.text != _confirm.text) {
+    if (!valid) {
       await _showMessage('输入 6 位消费密码');
+      if (!mounted) return;
+      await ref.read(appRuntimeProvider).feedback.play(FeedbackEvent.error);
+      return;
+    }
+    if (_next.text != _confirm.text) {
+      await _showMessage('两次输入的新密码不一致');
       if (!mounted) return;
       await ref.read(appRuntimeProvider).feedback.play(FeedbackEvent.error);
       return;
@@ -74,18 +82,14 @@ class _SecurityPasswordScreenState
     }
   }
 
-  Future<void> _showMessage(String message) => showAdaptiveDialog<void>(
+  Future<void> _showMessage(String message) => showAdaptiveAlertDialog<void>(
         context: context,
         useRootNavigator: false,
-        builder: (dialogContext) => AlertDialog.adaptive(
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('完成'),
-            ),
-          ],
-        ),
+        title: '消费密码',
+        message: message,
+        actions: const [
+          AdaptiveAlertAction<void>(label: '完成', isDefault: true),
+        ],
       );
 
   @override
@@ -182,6 +186,7 @@ final class _PasswordRow extends StatelessWidget {
         obscureText: true,
         maxLength: 6,
         keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         decoration: InputDecoration(
           labelText: label,
           counterText: '',

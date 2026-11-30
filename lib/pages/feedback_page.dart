@@ -5,17 +5,22 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../services/feedback_service.dart';
+import '../services/service_provider.dart';
 import '../services/usage_telemetry.dart';
 import '../theme/theme.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_button.dart';
+import '../widgets/adaptive_checkbox.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
+import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
+import '../widgets/uni_auth_login.dart';
+import 'debug_log_page.dart';
 
 class FeedbackPage extends StatefulWidget {
   const FeedbackPage({super.key, required this.service, this.telemetry});
@@ -43,9 +48,29 @@ class _FeedbackPageState extends State<FeedbackPage> {
   bool _picking = false;
   bool _includeUsername = false;
   bool _includeEmail = false;
+  bool _includeDiagnostics = false;
   bool _busy = false;
   bool _sent = false;
   String? _error;
+
+  Future<void> _copyGroupNumber() async {
+    try {
+      await Clipboard.setData(const ClipboardData(text: _groupNumber));
+      if (!mounted) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: '群号已复制（$_groupNumber）',
+        style: AdaptiveFeedbackStyle.success,
+      );
+    } on PlatformException {
+      if (!mounted) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: '复制失败，请手动输入 $_groupNumber',
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -64,12 +89,17 @@ class _FeedbackPageState extends State<FeedbackPage> {
     _visit?.feedbackAttempt();
     String? errorMessage;
     var timedOut = false;
+    final sp = context.dependOnInheritedWidgetOfExactType<ServiceProvider>();
+    final diagnosticsTail = _includeDiagnostics && sp != null
+        ? sp.debugLogger.formatTailForFeedback()
+        : '';
     try {
       await widget.service.submit(
         _message.text,
         includeUsername: _includeUsername,
         includeEmail: _includeEmail,
         contact: _contact.text,
+        diagnostics: diagnosticsTail,
         images: _images,
         onImageChanged: _refreshImages,
       );
@@ -183,6 +213,9 @@ class _FeedbackPageState extends State<FeedbackPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
+    final sp = context.dependOnInheritedWidgetOfExactType<ServiceProvider>();
+    final loggedIn = sp?.authService.isLoggedIn ?? true;
+    final logCount = sp?.debugLogger.entries.length ?? 0;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
       context,
       extra: TpTokens.space4,
@@ -261,6 +294,66 @@ class _FeedbackPageState extends State<FeedbackPage> {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (!loggedIn) ...[
+                        TpCard(
+                          leadingIcon: TpIcons.info,
+                          title: '未登录状态反馈指引',
+                          padding: const EdgeInsets.fromLTRB(
+                            TpTokens.cardPaddingHorizontal,
+                            TpTokens.space1,
+                            TpTokens.cardPaddingHorizontal,
+                            TpTokens.space4,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                '在线提交表单需先登录 TechPie。如遇无法登录或网络异常，可直接复制交流群号反馈，或导出脱敏诊断日志协助排查。',
+                                style: TpTypography.itemMeta(colors),
+                              ),
+                              const SizedBox(height: TpTokens.space3),
+                              AdaptiveButton(
+                                label: '登录 TechPie 后在线提交',
+                                icon: TpIcons.login,
+                                sfSymbol: 'person.crop.circle.badge.plus',
+                                role: AdaptiveButtonRole.prominent,
+                                height: 42,
+                                onPressed: () => unawaited(() async {
+                                  await startUniAuthLogin(context);
+                                  if (mounted) setState(() {});
+                                }()),
+                              ),
+                              const SizedBox(height: TpTokens.space2),
+                              AdaptiveButton(
+                                key: const ValueKey('feedback.copy-qq-group'),
+                                label: '复制交流群号（$_groupNumber）',
+                                icon: TpIcons.copy,
+                                sfSymbol: 'doc.on.doc',
+                                height: 42,
+                                onPressed: () => unawaited(_copyGroupNumber()),
+                              ),
+                              if (sp != null) ...[
+                                const SizedBox(height: TpTokens.space2),
+                                AdaptiveButton(
+                                  key: const ValueKey('feedback.open-diagnostics'),
+                                  label: '查看 / 导出诊断日志',
+                                  icon: TpIcons.document,
+                                  sfSymbol: 'doc.text',
+                                  role: AdaptiveButtonRole.plain,
+                                  height: 40,
+                                  onPressed: () => unawaited(
+                                    pushAdaptivePage<void>(
+                                      context,
+                                      builder: (_) => const DebugLogPage(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: TpTokens.sectionGap),
+                      ],
                       TpCard(
                         leadingIcon: TpIcons.feedback,
                         title: '反馈内容',
@@ -307,7 +400,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                                             const Positioned.fill(
                                               child: Center(
                                                 child:
-                                                    CircularProgressIndicator(),
+                                                    AdaptiveActivityIndicator(),
                                               ),
                                             ),
                                           if (_images[i].failed)
@@ -394,7 +487,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                             ],
                             AdaptiveButton(
                               label: '添加图片（${_images.length}/9）',
-                              icon: Icons.add_photo_alternate_outlined,
+                              icon: TpIcons.imagePlus,
                               sfSymbol: 'photo.badge.plus',
                               loading: _picking,
                               height: 44,
@@ -418,26 +511,37 @@ class _FeedbackPageState extends State<FeedbackPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            CheckboxListTile(
-                              title: const Text('发送用户名'),
+                            AdaptiveCheckboxRow(
+                              title: '发送用户名',
                               value: _includeUsername,
+                              showDivider: true,
                               onChanged: _busy
                                   ? null
                                   : (value) =>
                                       setState(() => _includeUsername = value!),
-                              controlAffinity: ListTileControlAffinity.leading,
-                              contentPadding: EdgeInsets.zero,
                             ),
-                            CheckboxListTile(
-                              title: const Text('发送邮箱'),
+                            AdaptiveCheckboxRow(
+                              title: '发送邮箱',
                               value: _includeEmail,
+                              showDivider: sp != null,
                               onChanged: _busy
                                   ? null
                                   : (value) =>
                                       setState(() => _includeEmail = value!),
-                              controlAffinity: ListTileControlAffinity.leading,
-                              contentPadding: EdgeInsets.zero,
                             ),
+                            if (sp != null)
+                              AdaptiveCheckboxRow(
+                                key: const ValueKey('feedback.include-diagnostics'),
+                                title: logCount > 0
+                                    ? '附带最近诊断日志（$logCount 条，不含密码与个人隐私）'
+                                    : '附带最近诊断日志（当前无记录）',
+                                value: _includeDiagnostics && logCount > 0,
+                                onChanged: _busy || logCount == 0
+                                    ? null
+                                    : (value) => setState(
+                                          () => _includeDiagnostics = value!,
+                                        ),
+                              ),
                             const SizedBox(height: TpTokens.space2),
                             TextField(
                               controller: _contact,
@@ -473,14 +577,15 @@ class _FeedbackPageState extends State<FeedbackPage> {
                       ],
                       const SizedBox(height: TpTokens.space4),
                       AdaptiveButton(
-                        label: '提交反馈',
-                        icon: Icons.send_outlined,
+                        label: loggedIn ? '提交反馈' : '请先登录后提交',
+                        icon: TpIcons.send,
                         sfSymbol: 'paperplane',
                         role: AdaptiveButtonRole.prominent,
                         loading: _busy,
                         height: 46,
-                        onPressed:
-                            _busy || _picking ? null : () => unawaited(_submit()),
+                        onPressed: !loggedIn || _busy || _picking
+                            ? null
+                            : () => unawaited(_submit()),
                       ),
                     ],
                   ),

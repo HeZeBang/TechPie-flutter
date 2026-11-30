@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../../../theme/theme.dart';
+import '../../../utils/adaptive_motion.dart';
 import '../../../utils/haptics.dart';
 import '../../../utils/motion.dart';
 import '../../design_system/tp_brand_mark.dart';
@@ -21,8 +22,9 @@ class DesktopSidebar extends StatelessWidget {
   final ValueChanged<int> onSelected;
   final VoidCallback onToggleCollapsed;
   final VoidCallback? onOpenCommandPalette;
-  final VoidCallback? onOpenCampusServices;
+  final VoidCallback? onBrandTap;
   final DesktopSidebarAccountSummary? accountSummary;
+  final int? accountDestinationIndex;
   final VoidCallback? onOpenAccount;
 
   const DesktopSidebar({
@@ -35,8 +37,9 @@ class DesktopSidebar extends StatelessWidget {
     required this.onSelected,
     required this.onToggleCollapsed,
     this.onOpenCommandPalette,
-    this.onOpenCampusServices,
+    this.onBrandTap,
     this.accountSummary,
+    this.accountDestinationIndex,
     this.onOpenAccount,
   });
 
@@ -47,10 +50,28 @@ class DesktopSidebar extends StatelessWidget {
         ? DesktopSidebarTokens.collapsedHorizontalPadding
         : DesktopSidebarTokens.expandedHorizontalPadding;
     final itemSpacing = DesktopSidebarTokens.navItemSpacing;
-    final hasFooterItems = accountSummary != null || showToggleButton;
+    final navEntries = <_SidebarNavEntry>[
+      for (var index = 0; index < destinations.length; index++)
+        if (index != accountDestinationIndex)
+          _SidebarNavEntry(index: index, destination: destinations[index]),
+    ];
+    final showAccountFooter =
+        accountSummary != null || accountDestinationIndex != null;
+    final resolvedSummary = accountSummary ??
+        const DesktopSidebarAccountSummary(
+          displayName: '我的',
+          avatarText: '',
+          isLoggedIn: false,
+        );
+    final accountSelected = accountDestinationIndex != null &&
+        selectedIndex == accountDestinationIndex;
+
+    final sidebarBg = colors.isAmoled
+        ? const Color(0xFF0A0A0A)
+        : (colors.isDark ? const Color(0xFF141416) : const Color(0xFFF7F7F9));
 
     return ColoredBox(
-      color: colors.surface,
+      color: sidebarBg,
       child: SafeArea(
         right: false,
         bottom: false,
@@ -60,6 +81,9 @@ class DesktopSidebar extends StatelessWidget {
             _SidebarDragHeader(
               horizontalPadding: horizontalPadding,
               collapsed: collapsed,
+              showToggleButton: showToggleButton,
+              onToggleCollapsed: onToggleCollapsed,
+              onBrandTap: onBrandTap,
             ),
             if (onOpenCommandPalette != null)
               Padding(
@@ -87,64 +111,32 @@ class DesktopSidebar extends StatelessWidget {
                   children: [
                     Expanded(
                       child: SingleChildScrollView(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _SlidingSidebarNavList(
-                              destinations: destinations,
-                              selectedIndex: selectedIndex,
-                              collapsed: collapsed,
-                              itemSpacing: itemSpacing,
-                              badges: badges,
-                              onSelected: (index) {
-                                unawaited(AppHaptics.play(AppHaptics.tabSelect));
-                                onSelected(index);
-                              },
-                            ),
-                            if (onOpenCampusServices != null) ...[
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: TpTokens.space2,
-                                ),
-                                child: Divider(
-                                  height: 1,
-                                  thickness: 0.5,
-                                  color: colors.divider,
-                                ),
-                              ),
-                              _SidebarUtilityButton(
-                                buttonKey: const ValueKey(
-                                  'desktop.sidebar-campus-services',
-                                ),
-                                icon: TpIcons.activities,
-                                label: '校园服务',
-                                collapsed: collapsed,
-                                onTap: onOpenCampusServices!,
-                              ),
-                            ],
-                          ],
+                        child: _SlidingSidebarNavList(
+                          entries: navEntries,
+                          selectedIndex: selectedIndex,
+                          collapsed: collapsed,
+                          itemSpacing: itemSpacing,
+                          badges: badges,
+                          onSelected: (index) {
+                            unawaited(AppHaptics.play(AppHaptics.tabSelect));
+                            onSelected(index);
+                          },
                         ),
                       ),
                     ),
-                    if (hasFooterItems) const SizedBox(height: TpTokens.space2),
-                    if (accountSummary != null) ...[
-                      Divider(height: 1, thickness: 0.5, color: colors.divider),
+                    if (showAccountFooter) ...[
+                      const SizedBox(height: TpTokens.space2),
+                      Divider(
+                        height: 1,
+                        thickness: 0.5,
+                        color: colors.divider,
+                      ),
                       const SizedBox(height: TpTokens.space2),
                       _SidebarAccountTile(
-                        summary: accountSummary!,
+                        summary: resolvedSummary,
                         collapsed: collapsed,
+                        selected: accountSelected,
                         onTap: onOpenAccount,
-                      ),
-                    ],
-                    if (showToggleButton) ...[
-                      if (accountSummary != null)
-                        const SizedBox(height: TpTokens.space1),
-                      Align(
-                        alignment: Alignment.bottomLeft,
-                        child: _SidebarToggleButton(
-                          collapsed: collapsed,
-                          onPressed: onToggleCollapsed,
-                        ),
                       ),
                     ],
                   ],
@@ -158,9 +150,16 @@ class DesktopSidebar extends StatelessWidget {
   }
 }
 
+class _SidebarNavEntry {
+  const _SidebarNavEntry({required this.index, required this.destination});
+
+  final int index;
+  final AppDestination destination;
+}
+
 class _SlidingSidebarNavList extends StatefulWidget {
   const _SlidingSidebarNavList({
-    required this.destinations,
+    required this.entries,
     required this.selectedIndex,
     required this.collapsed,
     required this.itemSpacing,
@@ -168,7 +167,7 @@ class _SlidingSidebarNavList extends StatefulWidget {
     required this.onSelected,
   });
 
-  final List<AppDestination> destinations;
+  final List<_SidebarNavEntry> entries;
   final int selectedIndex;
   final bool collapsed;
   final double itemSpacing;
@@ -183,16 +182,24 @@ class _SlidingSidebarNavListState extends State<_SlidingSidebarNavList>
     with SingleTickerProviderStateMixin {
   late final AnimationController _indicatorIndex = AnimationController.unbounded(
     vsync: this,
-    value: widget.selectedIndex.toDouble(),
+    value: _slotFor(widget.selectedIndex).clamp(0, _maxSlot).toDouble(),
   );
+
+  int get _maxSlot =>
+      widget.entries.isEmpty ? 0 : widget.entries.length - 1;
+
+  int _slotFor(int destinationIndex) =>
+      widget.entries.indexWhere((entry) => entry.index == destinationIndex);
 
   @override
   void didUpdateWidget(covariant _SlidingSidebarNavList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectedIndex != widget.selectedIndex) {
-      final target = widget.selectedIndex.toDouble();
+    final oldSlot = _slotFor(oldWidget.selectedIndex);
+    final newSlot = _slotFor(widget.selectedIndex);
+    if (newSlot >= 0 && (oldSlot != newSlot || oldWidget.entries.length != widget.entries.length)) {
+      final target = newSlot.toDouble();
       final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduceMotion) {
+      if (reduceMotion || oldSlot < 0) {
         _indicatorIndex.value = target;
       } else {
         unawaited(
@@ -217,13 +224,12 @@ class _SlidingSidebarNavListState extends State<_SlidingSidebarNavList>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.destinations.isEmpty) return const SizedBox.shrink();
+    if (widget.entries.isEmpty) return const SizedBox.shrink();
     final colors = context.tpColors;
     final radius = BorderRadius.circular(TpTokens.radiusS);
-    final selectedBorder = colors.brand.withValues(
-      alpha: colors.isDark ? 0.30 : 0.22,
-    );
     final stride = DesktopSidebarTokens.navItemHeight + widget.itemSpacing;
+    final activeSlot = _slotFor(widget.selectedIndex);
+    final showIndicator = activeSlot >= 0;
 
     return Stack(
       clipBehavior: Clip.none,
@@ -233,7 +239,7 @@ class _SlidingSidebarNavListState extends State<_SlidingSidebarNavList>
           builder: (context, child) {
             final top = (_indicatorIndex.value * stride).clamp(
               0.0,
-              (widget.destinations.length - 1) * stride,
+              _maxSlot * stride,
             );
             return Positioned(
               left: 0,
@@ -243,49 +249,38 @@ class _SlidingSidebarNavListState extends State<_SlidingSidebarNavList>
               child: IgnorePointer(child: child),
             );
           },
-          child: Material(
-            key: const ValueKey('desktop.sidebar-active-indicator'),
-            color: colors.opaqueBrandContainer,
-            shape: RoundedRectangleBorder(
-              borderRadius: radius,
-              side: BorderSide(color: selectedBorder),
+          child: AnimatedOpacity(
+            key: const ValueKey('desktop.sidebar-active-indicator-opacity'),
+            opacity: showIndicator ? 1.0 : 0.0,
+            duration: appAnimationDuration(
+              context,
+              const Duration(milliseconds: 140),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Container(
-                  width: TpTokens.accentBarWidth,
-                  decoration: const BoxDecoration(
-                    borderRadius: BorderRadius.horizontal(
-                      right: Radius.circular(TpTokens.radiusBar),
-                    ),
-                  ),
-                  foregroundDecoration: BoxDecoration(
-                    color: colors.brand,
-                    borderRadius: const BorderRadius.horizontal(
-                      right: Radius.circular(TpTokens.radiusBar),
-                    ),
-                  ),
-                ),
-              ),
+            child: Material(
+              key: const ValueKey('desktop.sidebar-active-indicator'),
+              color: colors.brandSoft,
+              shape: RoundedRectangleBorder(borderRadius: radius),
+              clipBehavior: Clip.antiAlias,
+              child: const SizedBox.expand(),
             ),
           ),
         ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (var index = 0; index < widget.destinations.length; index++) ...[
+            for (var slot = 0; slot < widget.entries.length; slot++) ...[
               DesktopSidebarItem(
-                destination: widget.destinations[index],
-                selected: index == widget.selectedIndex,
+                key: widget.entries[slot].destination.label == '校园服务'
+                    ? const ValueKey('desktop.sidebar-campus-services')
+                    : ValueKey('desktop.sidebar-nav-${widget.entries[slot].index}'),
+                destination: widget.entries[slot].destination,
+                selected: widget.entries[slot].index == widget.selectedIndex,
                 collapsed: widget.collapsed,
                 usesSlidingIndicator: true,
-                badge: widget.badges[index],
-                onTap: () => widget.onSelected(index),
+                badge: widget.badges[widget.entries[slot].index],
+                onTap: () => widget.onSelected(widget.entries[slot].index),
               ),
-              if (index < widget.destinations.length - 1)
+              if (slot < widget.entries.length - 1)
                 SizedBox(height: widget.itemSpacing),
             ],
           ],
@@ -298,86 +293,240 @@ class _SlidingSidebarNavListState extends State<_SlidingSidebarNavList>
 class _SidebarDragHeader extends StatelessWidget {
   final double horizontalPadding;
   final bool collapsed;
+  final bool showToggleButton;
+  final VoidCallback onToggleCollapsed;
+  final VoidCallback? onBrandTap;
 
   const _SidebarDragHeader({
     required this.horizontalPadding,
     required this.collapsed,
+    required this.showToggleButton,
+    required this.onToggleCollapsed,
+    this.onBrandTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final topInset = isMacOsDesktop() ? macOsTitlebarInset : 0.0;
-    return MacOsWindowDragRegion(
-      child: SizedBox(
-        height: DesktopSidebarTokens.headerHeight + topInset,
-        child: Padding(
+    final isMac = isMacOsDesktop();
+    if (collapsed) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isMac)
+            const MacOsWindowDragRegion(
+              child: SizedBox(
+                height: DesktopSidebarTokens.macOsTitlebarRowHeight,
+              ),
+            ),
+          if (showToggleButton)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                horizontalPadding,
+                isMac ? 4 : DesktopSidebarTokens.headerTopPadding,
+                horizontalPadding,
+                TpTokens.space2,
+              ),
+              child: Center(
+                child: _SidebarToggleButton(
+                  collapsed: true,
+                  compact: false,
+                  onPressed: onToggleCollapsed,
+                ),
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              showToggleButton
+                  ? 0
+                  : (isMac ? 4 : DesktopSidebarTokens.headerTopPadding),
+              horizontalPadding,
+              DesktopSidebarTokens.headerBottomPadding,
+            ),
+            child: Center(
+              child: _SidebarBrandTile(
+                canShowLabel: false,
+                compactCollapsed: true,
+                onTap: onBrandTap,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final minExpandedWidth = DesktopSidebarTokens.iconColumnWidth +
+            DesktopSidebarTokens.brandTextGap +
+            DesktopSidebarTokens.minLabelWidth;
+        final innerWidth = (constraints.maxWidth - 2 * horizontalPadding)
+            .clamp(0.0, double.infinity);
+        final canShowLabel = innerWidth >= minExpandedWidth;
+
+        if (isMac) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: DesktopSidebarTokens.macOsTitlebarRowHeight,
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: MacOsWindowDragRegion(
+                        child: SizedBox.expand(),
+                      ),
+                    ),
+                    if (showToggleButton && canShowLabel)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          right: (horizontalPadding - 2).clamp(0.0, 24.0),
+                        ),
+                        child: _SidebarToggleButton(
+                          collapsed: false,
+                          compact: true,
+                          onPressed: onToggleCollapsed,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  horizontalPadding,
+                  2,
+                  horizontalPadding,
+                  DesktopSidebarTokens.headerBottomPadding,
+                ),
+                child: _SidebarBrandTile(
+                  canShowLabel: canShowLabel,
+                  onTap: onBrandTap,
+                ),
+              ),
+            ],
+          );
+        }
+
+        final canShowToggleWithLabel = showToggleButton &&
+            innerWidth >=
+                minExpandedWidth +
+                    TpTokens.space1 +
+                    DesktopSidebarTokens.toggleButtonSize;
+
+        return Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
-            DesktopSidebarTokens.headerTopPadding + topInset,
+            DesktopSidebarTokens.headerTopPadding,
             horizontalPadding,
             DesktopSidebarTokens.headerBottomPadding,
           ),
-          child: _SidebarBrand(collapsed: collapsed),
-        ),
-      ),
+          child: SizedBox(
+            height: DesktopSidebarTokens.brandHeight,
+            child: Row(
+              children: [
+                Expanded(
+                  child: _SidebarBrandTile(
+                    canShowLabel: canShowLabel,
+                    onTap: onBrandTap,
+                  ),
+                ),
+                if (canShowToggleWithLabel) ...[
+                  const SizedBox(width: TpTokens.space1),
+                  _SidebarToggleButton(
+                    collapsed: false,
+                    compact: true,
+                    onPressed: onToggleCollapsed,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-class _SidebarBrand extends StatelessWidget {
-  final bool collapsed;
+class _SidebarBrandTile extends StatelessWidget {
+  const _SidebarBrandTile({
+    required this.canShowLabel,
+    this.compactCollapsed = false,
+    this.onTap,
+  });
 
-  const _SidebarBrand({required this.collapsed});
+  final bool canShowLabel;
+  final bool compactCollapsed;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
+    final radius = BorderRadius.circular(TpTokens.radiusS);
 
-    return SizedBox(
-      height: DesktopSidebarTokens.brandHeight,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final canShowLabel = !collapsed &&
-              constraints.maxWidth >=
-                  DesktopSidebarTokens.iconColumnWidth +
-                      DesktopSidebarTokens.brandTextGap +
-                      DesktopSidebarTokens.minLabelWidth;
-
-          final logo = SizedBox(
-            width: DesktopSidebarTokens.iconColumnWidth,
+    final Widget content = compactCollapsed
+        ? const SizedBox(
+            width: 44,
+            height: DesktopSidebarTokens.brandHeight,
             child: Center(
               child: TpBrandMark(
-                size: 40,
-                semanticLabel: canShowLabel ? null : 'TechPie',
+                size: DesktopSidebarTokens.brandIconSize,
+                semanticLabel: 'TechPie',
               ),
             ),
-          );
-
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.start,
-            children: [
-              if (!canShowLabel)
-                Tooltip(message: 'TechPie', child: logo)
-              else
-                logo,
-              if (canShowLabel) ...[
-                const SizedBox(width: DesktopSidebarTokens.brandTextGap),
-                Expanded(
-                  child: Text(
-                    'TechPie',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TpTypography.cardTitle(colors).copyWith(
-                      fontSize: 17.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
+          )
+        : SizedBox(
+            height: DesktopSidebarTokens.brandHeight,
+            child: Row(
+              mainAxisAlignment: canShowLabel
+                  ? MainAxisAlignment.start
+                  : MainAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: DesktopSidebarTokens.iconColumnWidth,
+                  child: Center(
+                    child: TpBrandMark(
+                      size: DesktopSidebarTokens.brandIconSize,
+                      semanticLabel: canShowLabel ? null : 'TechPie',
                     ),
                   ),
                 ),
+                if (canShowLabel) ...[
+                  const SizedBox(width: DesktopSidebarTokens.brandTextGap),
+                  const Expanded(child: TpBrandWordmark(fontSize: 17.5)),
+                  const SizedBox(width: TpTokens.space2),
+                ],
               ],
-            ],
+            ),
           );
-        },
+
+    final tile = Material(
+      key: const ValueKey('desktop.sidebar-brand'),
+      type: MaterialType.transparency,
+      shape: RoundedRectangleBorder(borderRadius: radius),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: onTap,
+              borderRadius: radius,
+              hoverColor: colors.textPrimary.withValues(
+                alpha: colors.isDark ? 0.05 : 0.035,
+              ),
+              highlightColor: colors.textPrimary.withValues(alpha: 0.06),
+              splashColor: colors.brand.withValues(alpha: 0.08),
+              child: content,
+            ),
+    );
+
+    if (onTap == null) return tile;
+    return Semantics(
+      button: true,
+      label: 'TechPie 返回首页',
+      child: Tooltip(
+        message: '返回首页',
+        child: tile,
       ),
     );
   }
@@ -410,13 +559,10 @@ class _SidebarCommandTrigger extends StatelessWidget {
 
         final button = Material(
           key: const ValueKey('desktop.command-palette-trigger'),
-          color: colors.surfaceSubtle,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: colors.border == Colors.transparent
-                ? BorderSide.none
-                : BorderSide(color: colors.border),
-          ),
+          color: colors.isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : colors.textPrimary.withValues(alpha: 0.055),
+          shape: RoundedRectangleBorder(borderRadius: radius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -425,13 +571,19 @@ class _SidebarCommandTrigger extends StatelessWidget {
               alpha: colors.isDark ? 0.06 : 0.04,
             ),
             child: SizedBox(
-              height: 36,
+              height: 32,
               child: Row(
                 children: [
-                  const SizedBox(
-                    width: DesktopSidebarTokens.iconColumnWidth,
+                  SizedBox(
+                    width: canShowLabel
+                        ? DesktopSidebarTokens.iconColumnWidth
+                        : constraints.maxWidth,
                     child: Center(
-                      child: Icon(TpIcons.search, size: 16),
+                      child: Icon(
+                        TpIcons.search,
+                        size: 14.5,
+                        color: colors.textMuted,
+                      ),
                     ),
                   ),
                   if (canShowLabel) ...[
@@ -451,11 +603,10 @@ class _SidebarCommandTrigger extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: colors.surface,
+                          color: colors.isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : colors.surface,
                           borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-                          border: colors.border == Colors.transparent
-                              ? Border.all(color: colors.divider, width: 0.5)
-                              : Border.all(color: colors.border, width: 0.75),
                         ),
                         child: Text(
                           shortcutLabel,
@@ -479,98 +630,17 @@ class _SidebarCommandTrigger extends StatelessWidget {
   }
 }
 
-class _SidebarUtilityButton extends StatelessWidget {
-  const _SidebarUtilityButton({
-    required this.buttonKey,
-    required this.icon,
-    required this.label,
-    required this.collapsed,
-    required this.onTap,
-  });
-
-  final Key buttonKey;
-  final IconData icon;
-  final String label;
-  final bool collapsed;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final radius = BorderRadius.circular(TpTokens.radiusS);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final canShowLabel = !collapsed &&
-            constraints.maxWidth >=
-                DesktopSidebarTokens.iconColumnWidth +
-                    DesktopSidebarTokens.navItemTextGap +
-                    DesktopSidebarTokens.minLabelWidth;
-        final item = Semantics(
-          button: true,
-          label: label,
-          child: Material(
-            key: buttonKey,
-            color: colors.surface,
-            shape: RoundedRectangleBorder(borderRadius: radius),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: radius,
-              hoverColor: colors.textPrimary.withValues(
-                alpha: colors.isDark ? 0.06 : 0.04,
-              ),
-              child: SizedBox(
-                height: DesktopSidebarTokens.navItemHeight,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: DesktopSidebarTokens.iconColumnWidth,
-                      child: Center(
-                        child: Icon(
-                          icon,
-                          size: TpTokens.iconM,
-                          color: colors.textMuted,
-                        ),
-                      ),
-                    ),
-                    if (canShowLabel) ...[
-                      const SizedBox(width: DesktopSidebarTokens.navItemTextGap),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TpTypography.itemTitle(colors).copyWith(
-                            fontSize: 14,
-                            color: colors.textSecondary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: TpTokens.space3),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-        if (canShowLabel) return item;
-        return Tooltip(message: label, child: item);
-      },
-    );
-  }
-}
-
 class _SidebarAccountTile extends StatelessWidget {
   const _SidebarAccountTile({
     required this.summary,
     required this.collapsed,
+    required this.selected,
     this.onTap,
   });
 
   final DesktopSidebarAccountSummary summary;
   final bool collapsed;
+  final bool selected;
   final VoidCallback? onTap;
 
   @override
@@ -594,8 +664,8 @@ class _SidebarAccountTile extends StatelessWidget {
                     DesktopSidebarTokens.navItemTextGap +
                     DesktopSidebarTokens.minLabelWidth;
         final avatar = Container(
-          width: 30,
-          height: 30,
+          width: 28,
+          height: 28,
           decoration: BoxDecoration(
             color: summary.isLoggedIn ? colors.brandSoft : colors.surfaceSubtle,
             shape: BoxShape.circle,
@@ -605,70 +675,113 @@ class _SidebarAccountTile extends StatelessWidget {
               ? Text(
                   summary.avatarText,
                   style: TpTypography.badge(colors.brandInk).copyWith(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                   ),
                 )
-              : Icon(TpIcons.profile, size: 15, color: colors.textMuted),
+              : Icon(
+                  TpIcons.profile,
+                  size: 14.5,
+                  color: selected ? colors.brandInk : colors.textMuted,
+                ),
         );
 
-        final tile = Material(
-          key: const ValueKey('desktop.sidebar-account'),
-          color: Colors.transparent,
-          shape: RoundedRectangleBorder(borderRadius: radius),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: radius,
-            hoverColor: colors.textPrimary.withValues(
-              alpha: colors.isDark ? 0.06 : 0.04,
-            ),
-            child: SizedBox(
-              height: DesktopSidebarTokens.navItemHeight,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: DesktopSidebarTokens.iconColumnWidth,
-                    child: Center(child: avatar),
-                  ),
-                  if (canShowLabel) ...[
-                    const SizedBox(width: DesktopSidebarTokens.navItemTextGap),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TpTypography.itemTitle(colors).copyWith(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            status,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TpTypography.cardMeta(colors).copyWith(
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
+        final tile = Semantics(
+          selected: selected,
+          button: true,
+          label: summary.isLoggedIn ? '我的：$title' : '我的',
+          child: SizedBox(
+            height: collapsed ? 42 : 46,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (selected)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        key: const ValueKey(
+                          'desktop.sidebar-account-active-bar',
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.brandSoft,
+                          borderRadius: radius,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: TpTokens.space2),
-                  ],
-                ],
-              ),
+                  ),
+                Material(
+                  key: const ValueKey('desktop.sidebar-account'),
+                  type: MaterialType.transparency,
+                  shape: RoundedRectangleBorder(borderRadius: radius),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onTap,
+                    borderRadius: radius,
+                    hoverColor: colors.textPrimary.withValues(
+                      alpha: colors.isDark ? 0.06 : 0.04,
+                    ),
+                    highlightColor: colors.textPrimary.withValues(alpha: 0.06),
+                    splashColor: colors.brand.withValues(alpha: 0.08),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: canShowLabel
+                              ? DesktopSidebarTokens.iconColumnWidth
+                              : constraints.maxWidth,
+                          child: Center(child: avatar),
+                        ),
+                        if (canShowLabel) ...[
+                          const SizedBox(
+                            width: DesktopSidebarTokens.navItemTextGap,
+                          ),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      TpTypography.itemTitle(colors).copyWith(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: selected
+                                        ? colors.brandInk
+                                        : colors.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  status,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TpTypography.cardMeta(colors).copyWith(
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            TpIcons.settings,
+                            size: 15,
+                            color: selected ? colors.brandInk : colors.textMuted,
+                          ),
+                          const SizedBox(width: TpTokens.space2),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );
 
         if (canShowLabel) return tile;
         return Tooltip(
-          message: summary.isLoggedIn ? '$title · $status' : status,
+          message: summary.isLoggedIn ? '我的 · $title ($status)' : '我的 · $status',
           child: tile,
         );
       },
@@ -678,40 +791,37 @@ class _SidebarAccountTile extends StatelessWidget {
 
 class _SidebarToggleButton extends StatelessWidget {
   final bool collapsed;
+  final bool compact;
   final VoidCallback onPressed;
 
   const _SidebarToggleButton({
     required this.collapsed,
+    required this.compact,
     required this.onPressed,
   });
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
+    final shortcutHint = isMacOsDesktop() ? '⌘\\' : 'Ctrl+\\';
+    final width = compact
+        ? DesktopSidebarTokens.toggleButtonSize
+        : DesktopSidebarTokens.iconColumnWidth;
+    final height = compact ? DesktopSidebarTokens.toggleButtonSize : 34.0;
 
     return IconButton(
       key: const ValueKey('desktop.sidebar-toggle'),
-      tooltip: collapsed ? '展开侧边栏' : '收起侧边栏',
+      tooltip: collapsed
+          ? '展开侧边栏 ($shortcutHint)'
+          : '收起侧边栏 ($shortcutHint)',
       onPressed: onPressed,
-      icon: SizedBox(
-        width: DesktopSidebarTokens.iconColumnWidth,
-        height: DesktopSidebarTokens.navItemHeight,
-        child: Center(
-          child: Icon(
-            collapsed ? TpIcons.sidebarExpand : TpIcons.sidebarCollapse,
-            size: TpTokens.iconM,
-          ),
-        ),
+      icon: Icon(
+        collapsed ? TpIcons.sidebarExpand : TpIcons.sidebarCollapse,
+        size: DesktopSidebarTokens.toggleIconSize,
       ),
       style: IconButton.styleFrom(
-        fixedSize: const Size(
-          DesktopSidebarTokens.iconColumnWidth,
-          DesktopSidebarTokens.navItemHeight,
-        ),
-        minimumSize: const Size(
-          DesktopSidebarTokens.iconColumnWidth,
-          DesktopSidebarTokens.navItemHeight,
-        ),
+        fixedSize: Size(width, height),
+        minimumSize: Size(width, height),
         padding: EdgeInsets.zero,
         foregroundColor: colors.textMuted,
         backgroundColor: Colors.transparent,

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../models/third_party_account.dart';
+import '../ecourse_client.dart';
 import '../http_client.dart';
 import 'cookie_provider.dart';
 import 'session_node.dart';
@@ -37,6 +38,7 @@ class SessionTree extends ChangeNotifier {
     this.recordRenewStatus,
     this.persistProbe,
     this.persistRenewTimestamp,
+    this.awaitHydration,
   }) {
     ids = SessionNode(
       id: 'ids',
@@ -117,6 +119,15 @@ class SessionTree extends ChangeNotifier {
         bodyRegex: RegExp(r'欢迎[，,]\s*(.+?)\s*&ndash;'),
       ),
     );
+    ecourse = SessionNode(
+      id: EcourseClient.platform,
+      persist: persist,
+      http: http,
+      baseUrl: baseUrl,
+      parent: ids,
+      localCookieMint: localCookieMint,
+      renewMode: RenewMode.parentCookie,
+    );
     egateApp = SessionNode(
       id: 'egateApp',
       persist: persist,
@@ -160,6 +171,7 @@ class SessionTree extends ChangeNotifier {
     ids.attachChild(oa);
     ids.attachChild(eams);
     ids.attachChild(elearning);
+    ids.attachChild(ecourse);
     ids.attachChild(egateApp);
 
     // Only top-level node notifications propagate up to the tree (facade →
@@ -171,6 +183,9 @@ class SessionTree extends ChangeNotifier {
     for (final n in [ids, gradescope, hydro]) {
       n.addListener(notifyListeners);
     }
+    for (final n in [ids, gradescope, hydro, eams, elearning, egateApp, oa]) {
+      n.awaitHydration = awaitHydration;
+    }
   }
   final Future<ThirdPartyAccount> Function(ThirdPartyAccount current)? localAccountRenew;
   final bool Function()? localCanRenew;
@@ -178,6 +193,9 @@ class SessionTree extends ChangeNotifier {
   final PersistAccount persist;
   final PersistDerivedCookie? persistDerived;
   final PersistProbe? persistProbe;
+
+  /// Optional boot gate shared by every node. Null means no gating.
+  final Future<void> Function()? awaitHydration;
   final PersistRenewStatus? recordRenewStatus;
   final PersistRenewTimestamp? persistRenewTimestamp;
   final LoggingHttpClient http;
@@ -188,6 +206,7 @@ class SessionTree extends ChangeNotifier {
   late final SessionNode hydro;
   late final SessionNode eams;
   late final SessionNode elearning;
+  late final SessionNode ecourse;
   late final SessionNode egateApp;
   late final SessionNode oa;
 
@@ -252,6 +271,7 @@ class SessionTree extends ChangeNotifier {
     SessionNode node,
     Future<CookieAction<T>> Function(CookieProvider provider) action,
   ) async {
+    await awaitHydration?.call();
     int? parentEpochBeforeChildRenew;
     // First level: single-node renew-retry (handles initial minting + 401).
     var result = await _renewRetry(
@@ -318,8 +338,10 @@ class SessionTree extends ChangeNotifier {
   /// the new parent tgc. Best effort: null means nothing fresh could be
   /// produced (the page should still open and fall back to the campus SSO
   /// redirect).
-  Future<CookieProvider?> freshCookie(SessionNode node) async =>
-      await _ensureUsable(node) ? node.cookieProvider : null;
+  Future<CookieProvider?> freshCookie(SessionNode node) async {
+    await awaitHydration?.call();
+    return await _ensureUsable(node) ? node.cookieProvider : null;
+  }
 
   /// Renews [node] when its schedule says it is due, parent first, minting the
   /// downstream cookie when it is missing. Returns whether the node can be
@@ -350,7 +372,7 @@ class SessionTree extends ChangeNotifier {
     for (final n in [ids, gradescope, hydro]) {
       n.removeListener(notifyListeners);
     }
-    for (final n in [ids, gradescope, hydro, eams, elearning, egateApp, oa]) {
+    for (final n in [ids, gradescope, hydro, eams, elearning, ecourse, egateApp, oa]) {
       n.dispose();
     }
     super.dispose();

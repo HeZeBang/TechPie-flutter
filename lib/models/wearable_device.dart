@@ -6,6 +6,8 @@ class WearableDevice {
   final String name;
 
   bool get isAppleWatch => id == 'apple-watch';
+  bool get isHuaweiWatch => id == 'huawei-watch';
+  bool get isXiaomi => !isAppleWatch && !isHuaweiWatch;
   bool get isBand => id.startsWith('band');
 
   Map<String, Object?> toJson() => {'id': id, 'name': name};
@@ -20,15 +22,15 @@ class WearableDevice {
 }
 
 const appleWatchDevice = WearableDevice(id: 'apple-watch', name: 'Apple Watch');
+const huaweiWatchDevice = WearableDevice(id: 'huawei-watch', name: 'Huawei Watch');
 
 /// 节点名（如「小米手环9 NFC版」）与目录名归一化后做包含匹配，
 /// 且只让最长命中的目录名匹配，避免一个节点被多个条目认领。
 bool matchesConnectedNode(WearableDevice device, String? nodeName) {
+  if (!device.isXiaomi) return false;
   if (nodeName == null || nodeName.isEmpty) return false;
-  String norm(String s) => s
-      .toLowerCase()
-      .replaceAll('xiaomi', '小米')
-      .replaceAll(RegExp(r'\s|小米'), '');
+  String norm(String s) =>
+      s.toLowerCase().replaceAll('xiaomi', '小米').replaceAll(RegExp(r'\s|小米'), '');
   final node = norm(nodeName);
   final self = norm(device.name);
   if (!node.contains(self)) return false;

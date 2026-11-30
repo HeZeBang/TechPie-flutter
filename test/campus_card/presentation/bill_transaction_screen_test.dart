@@ -127,5 +127,64 @@ void main() {
         expect(find.textContaining(uncachedId), findsNothing);
       },
     );
+
+    testWidgets(
+      'supports setting and clearing a local custom merchant note',
+      (tester) async {
+        final record = TransactionRecord(
+          id: 'DETAIL-NOTE-001',
+          occurredAt: DateTime(2026, 11, 30, 12, 15, 0),
+          title: '消费',
+          merchantName: '上海科技大学餐厅',
+          merchantId: '243000161',
+          posCode: '0202',
+          amount: const MoneyFen(-1500),
+          kind: TransactionKind.consumption,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              merchantAliasConfigProvider
+                  .overrideWithValue(const MerchantAliasConfig.empty()),
+              transactionDetailProvider(
+                'DETAIL-NOTE-001',
+              ).overrideWith((ref) async => record),
+            ],
+            child: const MaterialApp(
+              home: BillTransactionScreen(transactionId: 'DETAIL-NOTE-001'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('本地商户备注'), findsOneWidget);
+        expect(find.text('未设置'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('local-merchant-note-row')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('local-merchant-note-input')),
+          '我的常去麻辣烫',
+        );
+        await tester.tap(find.byKey(const Key('local-merchant-note-save')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('我的常去麻辣烫'), findsNWidgets(2));
+        expect(
+          (await SharedPreferences.getInstance())
+              .getString(LocalMerchantNotesController.preferenceKey),
+          contains('我的常去麻辣烫'),
+        );
+
+        await tester.tap(find.byKey(const Key('local-merchant-note-row')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('local-merchant-note-clear')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('我的常去麻辣烫'), findsNothing);
+        expect(find.text('未设置'), findsOneWidget);
+      },
+    );
   });
 }

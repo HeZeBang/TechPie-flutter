@@ -48,7 +48,10 @@ void main() {
     expect(await service.readOpenId(), isNull);
     expect(service.configured, isFalse);
 
-    await service.connect(openId);
+    service.onBindingChanged = () async {
+      await service.applySyncBinding(await service.readSyncBinding());
+    };
+    await service.connect(openId).timeout(const Duration(seconds: 2));
 
     expect(auth.signInCalls, 1);
     expect(await service.readOpenId(), openId);
@@ -57,6 +60,23 @@ void main() {
     expect(await sessionStore.readOpenIdChannel(), EcardOpenIdChannel.alipay);
     expect(service.openIdChannel, EcardOpenIdChannel.alipay);
     expect((await service.readSyncBinding())!.channel, EcardOpenIdChannel.alipay);
+    await service.disconnect().timeout(const Duration(seconds: 2));
+    expect(await service.readOpenId(), isNull);
+  });
+
+  test('watchSync builds the runtime on first read before warm-up', () async {
+    final runtime = await buildDemoRuntime();
+    final service = CampusCardService.withStore(
+      InMemorySecureCredentialStore(),
+      runtimeFactory: () => runtime,
+    );
+    addTearDown(service.dispose);
+
+    // The frame-time warm-up may not have run yet; a page is allowed to reach
+    // this getter first and must not hit a late-initialized field.
+    final first = service.watchSync;
+    final second = service.watchSync;
+    expect(identical(first, second), isTrue);
   });
 }
 

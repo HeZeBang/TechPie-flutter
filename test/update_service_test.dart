@@ -7,6 +7,8 @@ import 'package:techpie/services/update_service.dart';
 import 'package:techpie/utils/product_version.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   testWidgets(
     'uses the App Store catalog for public releases on iOS',
     (tester) async {
@@ -15,6 +17,7 @@ void main() {
           expect(request.url.host, 'itunes.apple.com');
           expect(request.url.path, '/lookup');
           expect(request.url.queryParameters['id'], '6771316576');
+          expect(request.url.queryParameters['country'], 'cn');
           return _jsonResponse({
             'results': [
               {'trackId': 123, 'version': '9.9.9'},
@@ -197,6 +200,52 @@ void main() {
       () => unreachable.checkForUpdate(const ProductVersion(1, 0, 1)),
       throwsA(isA<UpdateCheckException>()),
     );
+  });
+
+  test('disables GitHub update prompts on macOS and Linux Flatpak', () async {
+    var networkCalls = 0;
+    final flatpakOrMacService = UpdateService(
+      environment: const {'FLATPAK_ID': 'club.geekpie.TechPie'},
+      client: _FakeClient((_) async {
+        networkCalls++;
+        return _jsonResponse({'tag_name': 'v9.9.9', 'name': 'v9.9.9', 'body': 'n'});
+      }),
+    );
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      expect(
+        await flatpakOrMacService.checkForUpdate(const ProductVersion(1, 0, 1)),
+        isNull,
+      );
+      expect(networkCalls, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      expect(
+        await flatpakOrMacService.checkForUpdate(const ProductVersion(1, 0, 1)),
+        isNull,
+      );
+      expect(networkCalls, 0);
+
+      final nativeLinuxService = UpdateService(
+        environment: const {},
+        client: _FakeClient((_) async {
+          networkCalls++;
+          return _jsonResponse({'tag_name': 'v9.9.9', 'name': 'v9.9.9', 'body': 'n'});
+        }),
+      );
+      final release = await nativeLinuxService.checkForUpdate(
+        const ProductVersion(1, 0, 1),
+      );
+      expect(release?.name, 'v9.9.9');
+      expect(networkCalls, 1);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }
 

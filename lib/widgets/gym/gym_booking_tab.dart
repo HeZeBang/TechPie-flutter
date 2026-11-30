@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import '../../models/oa_gym.dart';
 import '../../services/service_provider.dart';
 import '../../theme/theme.dart';
+import '../adaptive_alert_dialog.dart';
 import '../adaptive_button.dart';
 import '../adaptive_date_picker.dart';
+import '../adaptive_progress_indicator.dart';
 import '../app_shell/app_shell_metrics.dart';
 import '../design_system/design_system.dart';
 import 'gym_shared.dart';
@@ -29,6 +31,7 @@ class _GymBookingTabState extends State<GymBookingTab>
   bool _submitting = false;
   String? _error;
   String? _result;
+  bool _resultAllSuccess = true;
   int _availabilityRequest = 0;
   bool _initialized = false;
 
@@ -49,14 +52,19 @@ class _GymBookingTabState extends State<GymBookingTab>
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     final maxDate = now.hour >= 12
         ? DateTime(now.year, now.month, now.day + 2)
         : DateTime(now.year, now.month, now.day + 1);
+    final currentDay = DateTime(_date.year, _date.month, _date.day);
+    final initialDate = currentDay.isBefore(today)
+        ? today
+        : (currentDay.isAfter(maxDate) ? maxDate : currentDay);
     final picked = await showAdaptiveDatePicker(
       context: context,
       title: '预约日期',
-      initialDate: _date,
-      firstDate: DateTime(now.year, now.month, now.day),
+      initialDate: initialDate,
+      firstDate: today,
       lastDate: maxDate,
     );
     if (picked == null) return;
@@ -114,25 +122,55 @@ class _GymBookingTabState extends State<GymBookingTab>
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     if (_selectedCourts.isEmpty) {
       setState(
         () => _error = _selectedSlots.isEmpty ? '请选择有效时间段' : '请先选择可预约场地',
       );
       return;
     }
-    setState(() {
-      _submitting = true;
-      _error = null;
-      _result = null;
-    });
 
-    final service = ServiceProvider.of(context).oaGymService;
-    final messages = <String>[];
     final date = _dateString;
     final selections = {
       for (final entry in _selectedCourts.entries)
         entry.key: Set<int>.of(entry.value),
     };
+    final summaryLines = <String>[];
+    for (final entry in selections.entries) {
+      final parts = entry.key.split('|');
+      final sport = OaSport.values.firstWhere((item) => item.id == parts[0]);
+      final slot = int.parse(parts[1]);
+      final courts = entry.value.toList()..sort();
+      summaryLines.add(
+        '${sport.label} ${oaTimeSlots[slot - 1].range}：'
+        '${courts.map((c) => '$c号').join('、')}',
+      );
+    }
+
+    final confirmed = await showAdaptiveAlertDialog<bool>(
+      context: context,
+      title: '确认提交场馆预约？',
+      message: '日期：$date\n${summaryLines.join('\n')}',
+      actions: const [
+        AdaptiveAlertAction<bool>(label: '取消', value: false),
+        AdaptiveAlertAction<bool>(
+          label: '确认预约',
+          value: true,
+          isDefault: true,
+        ),
+      ],
+    );
+    if (!mounted || confirmed != true || _submitting) return;
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+      _result = null;
+      _resultAllSuccess = true;
+    });
+
+    final service = ServiceProvider.of(context).oaGymService;
+    final messages = <String>[];
     final submitted = <String>{};
     var allSuccess = true;
     try {
@@ -160,17 +198,23 @@ class _GymBookingTabState extends State<GymBookingTab>
       if (!mounted) return;
       setState(() {
         _result = messages.join('\n');
+        _resultAllSuccess = allSuccess;
         if (allSuccess) _selectedCourts.clear();
       });
       await _refreshAvailability(preserveResult: true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      final errorMessage = e.toString();
       if (messages.isNotEmpty) {
         setState(() {
           _result = messages.join('\n');
+          _resultAllSuccess = allSuccess;
           _selectedCourts.clear();
         });
+        await _refreshAvailability(preserveResult: true);
+      }
+      if (mounted) {
+        setState(() => _error = errorMessage);
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -297,13 +341,19 @@ class _GymBookingTabState extends State<GymBookingTab>
                             Expanded(
                               child: Text(
                                 '预约日期',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TpTypography.itemTitle(colors)
                                     .copyWith(fontWeight: FontWeight.w500),
                               ),
                             ),
-                            Text(
-                              _dateString,
-                              style: TpTypography.itemMeta(colors),
+                            Flexible(
+                              child: Text(
+                                _dateString,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TpTypography.itemMeta(colors),
+                              ),
                             ),
                             const SizedBox(width: TpTokens.space1),
                             Icon(
@@ -317,14 +367,16 @@ class _GymBookingTabState extends State<GymBookingTab>
                     ),
                     Divider(height: 1, thickness: 0.5, color: colors.divider),
                     const SizedBox(height: TpTokens.space3),
-                    Row(
+                    Wrap(
+                      spacing: TpTokens.space2,
+                      runSpacing: TpTokens.space1,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           '时间段',
                           style: TpTypography.itemTitle(colors)
                               .copyWith(fontSize: 14),
                         ),
-                        const SizedBox(width: TpTokens.space2),
                         Text(
                           oaEndpointRangeLabel(_startHour, _endHour),
                           style: TpTypography.itemMeta(colors),
@@ -388,7 +440,7 @@ class _GymBookingTabState extends State<GymBookingTab>
                 const SizedBox(height: TpTokens.sectionGap),
               ],
               if (_result != null) ...[
-                GymMessageCard(message: _result!, isError: false),
+                GymMessageCard(message: _result!, isError: !_resultAllSuccess),
                 const SizedBox(height: TpTokens.sectionGap),
               ],
               if (_checking)
@@ -397,15 +449,13 @@ class _GymBookingTabState extends State<GymBookingTab>
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
+                      const AdaptiveActivityIndicator(size: 18, strokeWidth: 2),
                       const SizedBox(width: TpTokens.space3),
-                      Text(
-                        '正在查询 ${_availability.length}/${_sports.length * _selectedSlots.length} 个时段',
-                        style: TpTypography.itemMeta(colors),
+                      Flexible(
+                        child: Text(
+                          '正在查询 ${_availability.length}/${_sports.length * _selectedSlots.length} 个时段',
+                          style: TpTypography.itemMeta(colors),
+                        ),
                       ),
                     ],
                   ),
@@ -448,7 +498,7 @@ class _GymBookingTabState extends State<GymBookingTab>
                 onPressed: _submitting || _checking || _selectedCount == 0
                     ? null
                     : _submit,
-                icon: Icons.send,
+                icon: TpIcons.send,
                 sfSymbol: 'paperplane.fill',
                 label:
                     _selectedCount == 0 ? '提交预约' : '提交预约 ($_selectedCount)',
@@ -507,7 +557,10 @@ class _AvailabilitySlot extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     time.range,
@@ -516,7 +569,6 @@ class _AvailabilitySlot extends StatelessWidget {
                       fontFeatures: TpTypography.tabularFigures,
                     ),
                   ),
-                  const SizedBox(width: TpTokens.space2),
                   TpBadge(label: badgeLabel, tone: badgeTone),
                 ],
               ),

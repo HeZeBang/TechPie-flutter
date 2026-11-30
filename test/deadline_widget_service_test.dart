@@ -144,6 +144,7 @@ void main() {
       return call.method == 'consumePendingRoute';
     });
     var opened = 0;
+    service.initializeRoutes();
     service.initialize();
     await tester.pump();
     service.setOpenHandler(() async {
@@ -151,6 +152,7 @@ void main() {
     });
     await tester.pump();
     expect(opened, 1);
+    expect(calls.where((c) => c.method == 'consumePendingRoute'), hasLength(1));
     await messenger.handlePlatformMessage(
       channel.name,
       const StandardMethodCodec().encodeMethodCall(const MethodCall('openDeadlines')),

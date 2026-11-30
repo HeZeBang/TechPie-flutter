@@ -48,8 +48,11 @@ final class Sm2OfflineCrypto {
   static const defaultUserId = '1234567812345678';
 
   static final _generator = _EcPoint(gx, gy);
+  static final _sqrtExponent = (p + BigInt.one) >> 2;
 
   final Random _random;
+  String? _cachedCompressedKey;
+  _EcPoint? _cachedPublicKey;
 
   Sm2KeyPair generateKeyPair() {
     // d = n - 1 would make (1 + d)^-1 undefined during SM2 signing.
@@ -67,21 +70,14 @@ final class Sm2OfflineCrypto {
     );
   }
 
-  /// 穿戴端 ZA 计算需要未压缩公钥坐标；从私钥推导保证两者一致。
-  static ({String x, String y}) publicKeyCoordinates(String privateKeyHex) {
-    final privateKey = _parsePrivateKey(privateKeyHex);
-    final publicKey = _multiply(privateKey, _generator);
-    if (publicKey.isInfinity) throw StateError('Invalid SM2 public key');
-    return (x: _hex(publicKey.x!).toUpperCase(), y: _hex(publicKey.y!).toUpperCase());
-  }
-
   String sign({
     required String privateKeyHex,
     required List<int> message,
     String userId = defaultUserId,
+    String? publicKeyCompressed,
   }) {
     final privateKey = _parsePrivateKey(privateKeyHex);
-    final publicKey = _multiply(privateKey, _generator);
+    final publicKey = _resolvePublicKey(privateKey, publicKeyCompressed);
     final e = _digestForSignature(publicKey, message, userId);
     while (true) {
       final k = _randomScalar(maxExclusive: n);
@@ -93,6 +89,38 @@ final class Sm2OfflineCrypto {
       if (s == BigInt.zero) continue;
       return '${_hex(r)}${_hex(s)}'.toUpperCase();
     }
+  }
+
+  _EcPoint _resolvePublicKey(BigInt privateKey, String? publicKeyCompressed) {
+    if (publicKeyCompressed != null) {
+      final normalized = publicKeyCompressed.trim().toUpperCase();
+      if (_cachedCompressedKey == normalized && _cachedPublicKey != null) {
+        return _cachedPublicKey!;
+      }
+      final decompressed = _decompressPublicKey(normalized);
+      if (decompressed != null) {
+        _cachedCompressedKey = normalized;
+        _cachedPublicKey = decompressed;
+        return decompressed;
+      }
+    }
+    return _multiply(privateKey, _generator);
+  }
+
+  static _EcPoint? _decompressPublicKey(String compressedHex) {
+    if (!RegExp(r'^0[23][0-9A-F]{64}$').hasMatch(compressedHex)) return null;
+    final x = BigInt.parse(compressedHex.substring(2), radix: 16);
+    if (x >= p) return null;
+    final rhs = _mod(x * x * x + a * x + b, p);
+    var y = rhs.modPow(_sqrtExponent, p);
+    if (_mod(y * y, p) != rhs) return null;
+    final expectedOdd = compressedHex.startsWith('03');
+    if (y.isOdd != expectedOdd) {
+      y = y == BigInt.zero ? BigInt.zero : p - y;
+    }
+    if (y.isOdd != expectedOdd) return null;
+    final point = _EcPoint(x, y);
+    return _isOnCurve(point) ? point : null;
   }
 
   bool verify({
@@ -147,6 +175,7 @@ final class Sm2OfflineCrypto {
     required String deviceCode,
     required String privateKeyHex,
     required DateTime now,
+    String? publicKeyCompressed,
   }) {
     if (authorInfo.isEmpty ||
         authorInfo.length.isOdd ||
@@ -158,7 +187,7 @@ final class Sm2OfflineCrypto {
     final messageHex =
         '${authorInfo.toUpperCase()}${buildTimeCrc(deviceCode: deviceCode, now: now)}';
     final message = _hexDecode(messageHex);
-    return '$messageHex${sign(privateKeyHex: privateKeyHex, message: message)}';
+    return '$messageHex${sign(privateKeyHex: privateKeyHex, message: message, publicKeyCompressed: publicKeyCompressed)}';
   }
 
   BigInt _randomScalar({required BigInt maxExclusive}) {

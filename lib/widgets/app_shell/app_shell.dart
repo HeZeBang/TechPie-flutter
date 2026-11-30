@@ -22,6 +22,7 @@ import '../../utils/platform.dart';
 import '../../utils/user_display_name.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_page_navigation.dart';
+import '../../widgets/home/home_refresh_coordinator.dart';
 import 'app_destination.dart';
 import 'desktop/desktop_command_palette.dart';
 import 'desktop/desktop_shell.dart';
@@ -66,11 +67,20 @@ SidebarBadgeData? computeDeadlineSidebarBadge(
 /// window, and on the root navigator otherwise. A value set before the shell
 /// mounts waits for it, which is what a cold start needs.
 final appShellPendingEcardEntry = ValueNotifier<CampusCardEntry?>(null);
+final appShellPendingSchedule = ValueNotifier<bool>(false);
 final appShellPendingDeadlines = ValueNotifier<bool>(false);
 final appShellPendingTab = ValueNotifier<int?>(null);
+final appShellPendingHomeEdit = ValueNotifier<bool>(false);
+final appShellPendingCommandId = ValueNotifier<String?>(null);
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
+
+  static const int homeTabIndex = 0;
+  static const int scheduleTabIndex = 1;
+  static const int deadlinesTabIndex = 2;
+  static const int accountTabIndex = 3;
+  static const int campusServicesTabIndex = 4;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -82,12 +92,17 @@ class _AppShellState extends State<AppShell> {
   /// The tab the campus card lives in on iOS: it is entered from Home's feature
   /// grid, so a widget or shortcut opens it there too, the way a system app's
   /// widget opens its content where that content belongs.
-  static const int _campusCardTab = 0;
+  static const int _campusCardTab = AppShell.homeTabIndex;
 
-  int _selectedIndex = 0;
-  int _previousSelectedIndex = 0;
+  int _selectedIndex = AppShell.homeTabIndex;
+  int _previousSelectedIndex = AppShell.homeTabIndex;
   bool _sidebarCollapsed = false;
   bool _sidebarPrefLoaded = false;
+  final _homeRefresh = HomeRefreshCoordinator();
+  late final _homePage = HomePage(
+    key: const ValueKey('home'),
+    refreshCoordinator: _homeRefresh,
+  );
 
   /// Per-tab navigation stacks, hero controllers, and primary scroll
   /// controllers. Used on iOS (like UITabBarController) and in DesktopShell so
@@ -130,19 +145,43 @@ class _AppShellState extends State<AppShell> {
       selectedSfSymbol: 'person.fill',
       page: SettingsPage(key: ValueKey('settings')),
     ),
+    AppDestination(
+      label: '校园服务',
+      icon: TpIcons.activities,
+      selectedIcon: TpIcons.activities,
+      sfSymbol: 'square.grid.2x2',
+      selectedSfSymbol: 'square.grid.2x2.fill',
+      page: CampusServicesPage(
+        key: ValueKey('campus_services'),
+        isRootDestination: true,
+      ),
+    ),
   ];
+
+  static final List<AppDestination> _mobileDestinations =
+      _destinations.sublist(0, 4);
 
   @override
   void initState() {
     super.initState();
     appShellPendingEcardEntry.addListener(_showPendingEcardEntry);
+    appShellPendingSchedule.addListener(_showSchedule);
     appShellPendingDeadlines.addListener(_showDeadlines);
     appShellPendingTab.addListener(_showPendingTab);
+    appShellPendingCommandId.addListener(_executePendingCommand);
+    if (appShellPendingSchedule.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showSchedule());
+    }
     if (appShellPendingDeadlines.value) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _showDeadlines());
     }
     if (appShellPendingTab.value != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _showPendingTab());
+    }
+    if (appShellPendingCommandId.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _executePendingCommand(),
+      );
     }
     if (appShellPendingEcardEntry.value != null) {
       // Deferred: a push during the first build is a build-time side effect.
@@ -154,9 +193,12 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _homeRefresh.dispose();
     appShellPendingEcardEntry.removeListener(_showPendingEcardEntry);
+    appShellPendingSchedule.removeListener(_showSchedule);
     appShellPendingDeadlines.removeListener(_showDeadlines);
     appShellPendingTab.removeListener(_showPendingTab);
+    appShellPendingCommandId.removeListener(_executePendingCommand);
     for (final controller in _tabHeroControllers.values) {
       controller.dispose();
     }
@@ -171,14 +213,33 @@ class _AppShellState extends State<AppShell> {
     if (!mounted || target == null) return;
     appShellPendingTab.value = null;
     if (target < 0 || target >= _destinations.length) return;
+    if (target == AppShell.campusServicesTabIndex &&
+        !(_desktopShellEnabled && usesDesktopSidebarShell(context))) {
+      _openCampusServices();
+      return;
+    }
     _onDestinationSelected(target);
+  }
+
+  void _showSchedule() {
+    if (!mounted || !appShellPendingSchedule.value) return;
+    appShellPendingSchedule.value = false;
+    _tabNavigatorKeys[AppShell.scheduleTabIndex]
+        ?.currentState
+        ?.popUntil((route) => route.isFirst);
+    _onDestinationSelected(AppShell.scheduleTabIndex);
   }
 
   void _showDeadlines() {
     if (!mounted || !appShellPendingDeadlines.value) return;
     appShellPendingDeadlines.value = false;
-    _tabNavigatorKeys[2]?.currentState?.popUntil((route) => route.isFirst);
-    _onDestinationSelected(2);
+    const index = AppShell.deadlinesTabIndex;
+    final wasSelected = _selectedIndex == index;
+    _onDestinationSelected(index);
+    if (!wasSelected) {
+      final navigator = _tabNavigatorKeys[index]?.currentState;
+      if (navigator != null) _popTabToRoot(navigator);
+    }
   }
 
   /// Pushes the entry onto the visible navigation stack.
@@ -212,13 +273,29 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  void _onDestinationSelected(int index) {
+  void _onDestinationSelected(int index, {bool donateSpotlight = true}) {
     if (index == _selectedIndex) {
       _returnToTabRoot(index);
       return;
     }
-    const features = ['home', 'schedule', 'deadlines', 'settings'];
+    const features = [
+      'home',
+      'schedule',
+      'deadlines',
+      'settings',
+      'campus_services',
+    ];
     context.getInheritedWidgetOfExactType<ServiceProvider>()?.telemetry?.featureOpened(features[index]);
+    if (donateSpotlight) {
+      const tabCommandIds = [
+        'tab.home',
+        'tab.schedule',
+        'tab.deadlines',
+        'tab.settings',
+        'tab.campus_services',
+      ];
+      _donateSpotlightCommandById(tabCommandIds[index]);
+    }
     _previousSelectedIndex = _selectedIndex;
     setState(() => _selectedIndex = index);
   }
@@ -228,7 +305,7 @@ class _AppShellState extends State<AppShell> {
   void _returnToTabRoot(int index) {
     final navigator = _tabNavigatorKeys[index]?.currentState;
     if (navigator != null && navigator.canPop()) {
-      navigator.popUntil((route) => route.isFirst);
+      _popTabToRoot(navigator);
       return;
     }
     final controller = _tabScrollControllers[index];
@@ -247,6 +324,17 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  void _popTabToRoot(NavigatorState navigator) {
+    // popUntil skips PopScope, so hand a blocked route the back attempt.
+    var blocked = false;
+    navigator.popUntil((route) {
+      if (route.isFirst) return true;
+      blocked = route.popDisposition == RoutePopDisposition.doNotPop;
+      return blocked;
+    });
+    if (blocked) unawaited(navigator.maybePop<void>());
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -259,6 +347,11 @@ class _AppShellState extends State<AppShell> {
       if (storage != null) {
         _sidebarCollapsed = storage.desktopSidebarCollapsed;
       }
+    }
+    final services =
+        context.dependOnInheritedWidgetOfExactType<ServiceProvider>();
+    if (services?.spotlightService?.enabled == true) {
+      _syncSpotlightCommands();
     }
   }
 
@@ -282,11 +375,18 @@ class _AppShellState extends State<AppShell> {
   void _navigateBackInActiveTab() {
     final navigator = _tabNavigatorKeys[_selectedIndex]?.currentState;
     if (navigator != null && navigator.canPop()) {
-      navigator.pop();
+      unawaited(navigator.maybePop<void>());
     }
   }
 
-  void _openCampusServices() {
+  void _openCampusServices({bool donateSpotlight = true}) {
+    if (_desktopShellEnabled && usesDesktopSidebarShell(context)) {
+      _onDestinationSelected(
+        AppShell.campusServicesTabIndex,
+        donateSpotlight: donateSpotlight,
+      );
+      return;
+    }
     final services =
         context.getInheritedWidgetOfExactType<ServiceProvider>();
     if (services == null) return;
@@ -296,6 +396,15 @@ class _AppShellState extends State<AppShell> {
         builder: (_) => CampusServicesPage(storage: services.storageService),
       ),
     );
+  }
+
+  void _onDesktopShortcutTab(int index) {
+    if (index == AppShell.campusServicesTabIndex &&
+        !(_desktopShellEnabled && usesDesktopSidebarShell(context))) {
+      _openCampusServices();
+      return;
+    }
+    _onDestinationSelected(index);
   }
 
   void _refreshWorkbenchData() {
@@ -335,14 +444,21 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  void _openCommandPalette({required bool allowSidebarToggle}) {
-    if (closeDesktopCommandPaletteIfOpen()) return;
+  void _openHomeEditMode() {
+    _onDestinationSelected(0, donateSpotlight: false);
+    appShellPendingHomeEdit.value = true;
+  }
+
+  List<DesktopCommandItem> _buildCommandPaletteItems({
+    required bool allowSidebarToggle,
+    bool stableTitlesForSpotlight = false,
+  }) {
     final services =
         context.getInheritedWidgetOfExactType<ServiceProvider>();
     final isMac = isMacOsDesktop();
     final mod = isMac ? '⌘' : 'Ctrl ';
 
-    final items = <DesktopCommandItem>[
+    return <DesktopCommandItem>[
       DesktopCommandItem(
         id: 'tab.home',
         title: '首页',
@@ -350,8 +466,8 @@ class _AppShellState extends State<AppShell> {
         group: '导航',
         icon: TpIcons.home,
         shortcutLabel: '${mod}1',
-        keywords: const ['home', 'shouye'],
-        onExecute: () => _onDestinationSelected(0),
+        keywords: const ['home', 'shou ye'],
+        onExecute: () => _onDestinationSelected(0, donateSpotlight: false),
       ),
       DesktopCommandItem(
         id: 'tab.schedule',
@@ -360,8 +476,9 @@ class _AppShellState extends State<AppShell> {
         group: '导航',
         icon: TpIcons.schedule,
         shortcutLabel: '${mod}2',
-        keywords: const ['schedule', 'kebiao', 'timetable'],
-        onExecute: () => _onDestinationSelected(1),
+        aliases: const ['cls'],
+        keywords: const ['schedule', 'ke biao', 'timetable'],
+        onExecute: () => _onDestinationSelected(1, donateSpotlight: false),
       ),
       DesktopCommandItem(
         id: 'tab.deadlines',
@@ -370,8 +487,19 @@ class _AppShellState extends State<AppShell> {
         group: '导航',
         icon: TpIcons.deadlines,
         shortcutLabel: '${mod}3',
-        keywords: const ['deadline', 'ddl', 'assignments', 'zuoye'],
-        onExecute: () => _onDestinationSelected(2),
+        aliases: const ['ddl'],
+        keywords: const ['deadline', 'assignments', 'zuo ye'],
+        onExecute: () => _onDestinationSelected(2, donateSpotlight: false),
+      ),
+      DesktopCommandItem(
+        id: 'tab.campus_services',
+        title: '校园服务',
+        subtitle: '浏览全部校内应用与首页快捷入口',
+        group: '导航',
+        icon: TpIcons.activities,
+        shortcutLabel: '${mod}4',
+        keywords: const ['services', 'campus', 'fu wu', 'more', '更多', '校园服务中心'],
+        onExecute: () => _openCampusServices(donateSpotlight: false),
       ),
       DesktopCommandItem(
         id: 'tab.settings',
@@ -379,20 +507,13 @@ class _AppShellState extends State<AppShell> {
         subtitle: '账号绑定、云同步与外观设置',
         group: '导航',
         icon: TpIcons.profile,
-        shortcutLabel: '${mod}4',
-        keywords: const ['settings', 'me', 'wode', 'shezhi'],
-        onExecute: () => _onDestinationSelected(3),
-      ),
-      if (services != null)
-        DesktopCommandItem(
-          id: 'service.hub',
-          title: '校园服务中心',
-          subtitle: '浏览全部校园服务与首页快捷编辑',
-          group: '校园服务',
-          icon: TpIcons.activities,
-          keywords: const ['services', 'fuwu', 'more', '更多'],
-          onExecute: _openCampusServices,
+        shortcutLabel: '${mod}5',
+        keywords: const ['settings', 'me', 'wo de', 'she zhi'],
+        onExecute: () => _onDestinationSelected(
+          AppShell.accountTabIndex,
+          donateSpotlight: false,
         ),
+      ),
       if (services != null)
         for (final feature in featureEntries)
           DesktopCommandItem(
@@ -401,6 +522,9 @@ class _AppShellState extends State<AppShell> {
             subtitle: feature.subtitle,
             group: '校园服务',
             icon: feature.icon.icon ?? TpIcons.activities,
+            aliases: feature.id == 'elrc_recordings'
+                ? const ['elrc']
+                : const <String>[],
             keywords: <String>[...feature.keywords, feature.category.label],
             onExecute: () =>
                 openCampusFeature(_activeNavigationContext(), feature),
@@ -413,22 +537,33 @@ class _AppShellState extends State<AppShell> {
           group: '快捷操作',
           icon: TpIcons.refresh,
           shortcutLabel: '${mod}R',
-          keywords: const ['refresh', 'sync', 'shuaxin'],
+          keywords: const ['refresh', 'sync', 'shua xin'],
           onExecute: _refreshWorkbenchData,
         ),
       if (allowSidebarToggle)
         DesktopCommandItem(
           id: 'action.toggle_sidebar',
-          title: _sidebarCollapsed ? '展开侧边栏' : '收起侧边栏',
+          title: stableTitlesForSpotlight
+              ? '切换侧边栏'
+              : (_sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'),
           subtitle: '切换桌面侧栏折叠状态',
           group: '快捷操作',
           icon: _sidebarCollapsed
               ? TpIcons.sidebarExpand
               : TpIcons.sidebarCollapse,
           shortcutLabel: '$mod\\',
-          keywords: const ['sidebar', 'cebianlan', 'collapse'],
+          keywords: const ['sidebar', 'ce bian lan', 'collapse', '收起侧边栏', '展开侧边栏'],
           onExecute: _onSidebarToggleCollapsed,
         ),
+      DesktopCommandItem(
+        id: 'action.edit_home',
+        title: '定制主页控件',
+        subtitle: '排序、增删或切换校园卡展示样式',
+        group: '快捷操作',
+        icon: TpIcons.dashboard,
+        keywords: const ['home', 'widget', 'layout', 'ding zhi', 'zhu ye', '定制', '主页', '组件', '排序'],
+        onExecute: _openHomeEditMode,
+      ),
       if (services != null)
         DesktopCommandItem(
           id: 'action.toggle_theme',
@@ -436,11 +571,95 @@ class _AppShellState extends State<AppShell> {
           subtitle: '在浅色与深色模式之间快速切换',
           group: '快捷操作',
           icon: TpIcons.palette,
-          keywords: const ['theme', 'dark', 'light', '外观'],
+          keywords: const ['theme', 'dark', 'light', 'wai guan', '外观'],
           onExecute: _toggleLightDarkTheme,
         ),
     ];
+  }
 
+  void _syncSpotlightCommands() {
+    final spotlight = context
+        .getInheritedWidgetOfExactType<ServiceProvider>()
+        ?.spotlightService;
+    if (spotlight == null || !spotlight.enabled) return;
+    unawaited(
+      spotlight.syncCommands(
+        _buildCommandPaletteItems(
+          allowSidebarToggle: true,
+          stableTitlesForSpotlight: true,
+        ),
+      ),
+    );
+  }
+
+  void _donateSpotlightCommand(DesktopCommandItem item) {
+    final spotlight = context
+        .getInheritedWidgetOfExactType<ServiceProvider>()
+        ?.spotlightService;
+    if (spotlight == null || !spotlight.enabled) return;
+    unawaited(spotlight.donateCommandUsage(item));
+  }
+
+  void _donateSpotlightCommandById(String commandId) {
+    final spotlight = context
+        .getInheritedWidgetOfExactType<ServiceProvider>()
+        ?.spotlightService;
+    if (spotlight == null || !spotlight.enabled) return;
+    for (final item in _buildCommandPaletteItems(
+      allowSidebarToggle: true,
+      stableTitlesForSpotlight: true,
+    )) {
+      if (item.id == commandId) {
+        unawaited(spotlight.donateCommandUsage(item));
+        return;
+      }
+    }
+  }
+
+  void _executePendingCommand() {
+    final commandId = appShellPendingCommandId.value;
+    if (!mounted || commandId == null) return;
+    appShellPendingCommandId.value = null;
+    closeDesktopCommandPaletteIfOpen();
+    final items = _buildCommandPaletteItems(
+      allowSidebarToggle: true,
+      stableTitlesForSpotlight: true,
+    );
+    for (final item in items) {
+      if (item.id == commandId) {
+        _donateSpotlightCommand(item);
+        item.onExecute();
+        if (commandId.startsWith('tab.') || commandId == 'action.edit_home') {
+          final navigator = _tabNavigatorKeys[_selectedIndex]?.currentState;
+          if (navigator != null && navigator.canPop()) {
+            _popTabToRoot(navigator);
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  void _openCommandPalette({required bool allowSidebarToggle}) {
+    if (closeDesktopCommandPaletteIfOpen()) return;
+    final items = _buildCommandPaletteItems(
+      allowSidebarToggle: allowSidebarToggle,
+    ).map((item) {
+      return DesktopCommandItem(
+        id: item.id,
+        title: item.title,
+        subtitle: item.subtitle,
+        group: item.group,
+        icon: item.icon,
+        shortcutLabel: item.shortcutLabel,
+        aliases: item.aliases,
+        keywords: item.keywords,
+        onExecute: () {
+          _donateSpotlightCommand(item);
+          item.onExecute();
+        },
+      );
+    }).toList(growable: false);
     unawaited(showDesktopCommandPalette(context: context, items: items));
   }
 
@@ -471,17 +690,22 @@ class _AppShellState extends State<AppShell> {
   Widget _buildPageView(
     BuildContext context, {
     required bool usePerTabNavigators,
+    required int selectedIndex,
+    required int previousSelectedIndex,
   }) {
     return AppDestinationSwitcher(
-      selectedIndex: _selectedIndex,
-      previousSelectedIndex: _previousSelectedIndex,
+      selectedIndex: selectedIndex,
+      previousSelectedIndex: previousSelectedIndex,
       preserveVisitedPages: usePerTabNavigators,
       animationsEnabled: !MediaQuery.disableAnimationsOf(context),
       pages: [
         for (var index = 0; index < _destinations.length; index++)
-          usePerTabNavigators
-              ? _buildTabNavigator(index, _destinations[index].page)
-              : _destinations[index].page,
+          if (index == AppShell.homeTabIndex)
+            usePerTabNavigators ? _buildTabNavigator(index, _homePage) : _homePage
+          else
+            usePerTabNavigators
+                ? _buildTabNavigator(index, _destinations[index].page)
+                : _destinations[index].page,
       ],
     );
   }
@@ -498,9 +722,14 @@ class _AppShellState extends State<AppShell> {
 
     // Only the selected tab answers a system back: an offstage tab with pages
     // of its own must not pop behind the user's back.
-    return NavigatorPopHandler(
+    return NavigatorPopHandler<void>(
       enabled: index == _selectedIndex,
-      onPopWithResult: (_) => navigatorKey.currentState?.pop(),
+      onPopWithResult: (_) {
+        final navigator = navigatorKey.currentState;
+        if (index == _selectedIndex && navigator != null) {
+          unawaited(navigator.maybePop<void>());
+        }
+      },
       child: HeroControllerScope(
         controller: _tabHeroControllers.putIfAbsent(
           index,
@@ -529,9 +758,30 @@ class _AppShellState extends State<AppShell> {
     final effectiveSidebarCollapsed = autoCollapsedRail || _sidebarCollapsed;
     final showSidebarToggle = !autoCollapsedRail;
 
+    final clampedToMobile =
+        !desktopShell && _selectedIndex >= _mobileDestinations.length;
+    final effectiveSelectedIndex =
+        clampedToMobile ? AppShell.homeTabIndex : _selectedIndex;
+    final effectivePreviousIndex =
+        !desktopShell && _previousSelectedIndex >= _mobileDestinations.length
+            ? AppShell.homeTabIndex
+            : _previousSelectedIndex;
+
+    if (clampedToMobile) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (!(_desktopShellEnabled && usesDesktopSidebarShell(context)) &&
+            _selectedIndex >= _mobileDestinations.length) {
+          setState(() => _selectedIndex = AppShell.homeTabIndex);
+        }
+      });
+    }
+
     final pageView = _buildPageView(
       context,
       usePerTabNavigators: isIos() || desktopShell || isDesktop(),
+      selectedIndex: effectiveSelectedIndex,
+      previousSelectedIndex: effectivePreviousIndex,
     );
 
     final services =
@@ -550,16 +800,16 @@ class _AppShellState extends State<AppShell> {
       if (listenables.isEmpty) {
         shellWidget = DesktopShell(
           destinations: _destinations,
-          selectedIndex: _selectedIndex,
+          selectedIndex: effectiveSelectedIndex,
           sidebarCollapsed: effectiveSidebarCollapsed,
           showToggleButton: showSidebarToggle,
           onDestinationSelected: _onDestinationSelected,
           onToggleSidebarCollapsed: _onSidebarToggleCollapsed,
           onOpenCommandPalette: () =>
               _openCommandPalette(allowSidebarToggle: showSidebarToggle),
-          onOpenCampusServices:
-              services == null ? null : _openCampusServices,
-          onOpenAccount: () => _onDestinationSelected(3),
+          onBrandTap: () => _onDestinationSelected(AppShell.homeTabIndex),
+          accountDestinationIndex: AppShell.accountTabIndex,
+          onOpenAccount: () => _onDestinationSelected(AppShell.accountTabIndex),
           child: pageView,
         );
       } else {
@@ -570,7 +820,7 @@ class _AppShellState extends State<AppShell> {
                 computeDeadlineSidebarBadge(services!.assignmentService);
             return DesktopShell(
               destinations: _destinations,
-              selectedIndex: _selectedIndex,
+              selectedIndex: effectiveSelectedIndex,
               sidebarCollapsed: effectiveSidebarCollapsed,
               showToggleButton: showSidebarToggle,
               badges: deadlineBadge == null ? const {} : {2: deadlineBadge},
@@ -578,9 +828,11 @@ class _AppShellState extends State<AppShell> {
               onToggleSidebarCollapsed: _onSidebarToggleCollapsed,
               onOpenCommandPalette: () =>
                   _openCommandPalette(allowSidebarToggle: showSidebarToggle),
-              onOpenCampusServices: _openCampusServices,
+              onBrandTap: () => _onDestinationSelected(AppShell.homeTabIndex),
               accountSummary: _buildAccountSummary(services),
-              onOpenAccount: () => _onDestinationSelected(3),
+              accountDestinationIndex: AppShell.accountTabIndex,
+              onOpenAccount: () =>
+                  _onDestinationSelected(AppShell.accountTabIndex),
               child: child!,
             );
           },
@@ -589,8 +841,8 @@ class _AppShellState extends State<AppShell> {
       }
     } else {
       shellWidget = MobileShell(
-        destinations: _destinations,
-        selectedIndex: _selectedIndex,
+        destinations: _mobileDestinations,
+        selectedIndex: effectiveSelectedIndex,
         onDestinationSelected: _onDestinationSelected,
         child: pageView,
       );
@@ -599,14 +851,14 @@ class _AppShellState extends State<AppShell> {
     if (!isDesktop()) return shellWidget;
 
     return DesktopWorkbenchChrome(
-      onSelectTab: _onDestinationSelected,
+      onSelectTab: _onDesktopShortcutTab,
       onToggleCommandPalette: () =>
           _openCommandPalette(allowSidebarToggle: desktopShell && showSidebarToggle),
       onRefresh: _refreshWorkbenchData,
       onNavigateBack: _navigateBackInActiveTab,
       canNavigateBack: _canNavigateBackInActiveTab,
-      onOpenCampusServices: _openCampusServices,
       onToggleTheme: _toggleLightDarkTheme,
+      onEditHomeLayout: _openHomeEditMode,
       sidebarCollapsed: effectiveSidebarCollapsed,
       onToggleSidebar:
           desktopShell && showSidebarToggle ? _onSidebarToggleCollapsed : null,

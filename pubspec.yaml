@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.0+32
+version: 1.1.1+33
 
 environment:
   sdk: ">=3.6.2 <4.0.0"
@@ -177,10 +177,9 @@ flutter_launcher_icons:
   image_path: "assets/icon/icon.png"
   android: true
   min_sdk_android: 21
-  adaptive_icon_background: "#FFFFFF"
-  # Use the source directly: Git symlinks may become text files on Windows.
-  adaptive_icon_foreground: "assets/icon/icon.png"
-  adaptive_icon_monochrome: "assets/icon/icon.png"
+  adaptive_icon_background: "assets/icon/icon_background.png"
+  adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+  adaptive_icon_monochrome: "assets/icon/icon_monochrome.png"
   ios: true
   remove_alpha_ios: true
   web:
@@ -190,11 +189,11 @@ flutter_launcher_icons:
     theme_color: "#FFFFFF"
   windows:
     generate: true
-    image_path: "assets/icon/icon.png"
+    image_path: "assets/icon/icon_macos.png"
     icon_size: 256
   macos:
     generate: true
-    image_path: "assets/icon/icon.png"
+    image_path: "assets/icon/icon_macos.png"
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -205,6 +204,9 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  licenses:
+    - assets/fonts/PlusJakartaSans-OFL.txt
 
   assets:
     - assets/icon/icon.png
@@ -229,6 +231,12 @@ flutter:
       fonts:
         - asset: assets/fonts/rmedium.ttf
           weight: 500
+    # Plus Jakarta Sans ExtraBold (SIL OFL 1.1, subset to ASCII + middot)
+    # for grounded, steady TechPie wordmark rendering across all platforms.
+    - family: TechPieBrand
+      fonts:
+        - asset: assets/fonts/PlusJakartaSans-ExtraBold-Brand.ttf
+          weight: 800
 
   # To add assets to your application, add an assets section, like this:
   # assets:

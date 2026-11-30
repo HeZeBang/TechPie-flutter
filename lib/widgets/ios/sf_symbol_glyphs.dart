@@ -48,6 +48,7 @@ const _glyphs = <String, IconData>{
   'plus.rectangle.on.rectangle': CupertinoIcons.plus_rectangle_on_rectangle,
   'qrcode.viewfinder': CupertinoIcons.qrcode_viewfinder,
   'rectangle.portrait.and.arrow.right': CupertinoIcons.square_arrow_right,
+  'slider.horizontal.3': CupertinoIcons.slider_horizontal_3,
   'square.and.arrow.down': CupertinoIcons.square_arrow_down,
   'square.grid.2x2': CupertinoIcons.square_grid_2x2,
   'trash': CupertinoIcons.trash,
