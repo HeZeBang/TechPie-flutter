@@ -218,6 +218,9 @@ final class _PaymentScannerOverlays extends StatelessWidget {
                       key: const ValueKey('scan-password-popup'),
                       card: card,
                       feedback: feedback,
+                      errorMessage: scan.message == '调试支付请求'
+                          ? null
+                          : scan.message,
                       onSubmit: onPassword,
                       onCancel: onCancelPassword,
                     )
@@ -402,12 +405,14 @@ final class _PayAuthorizationOverlay extends StatelessWidget {
     required this.feedback,
     required this.onSubmit,
     required this.onCancel,
+    this.errorMessage,
   });
 
   final CampusCard? card;
   final FeedbackPort feedback;
   final ValueChanged<String> onSubmit;
   final VoidCallback onCancel;
+  final String? errorMessage;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -467,6 +472,7 @@ final class _PayAuthorizationOverlay extends StatelessWidget {
                 ],
                 SixDigitPasswordPanel(
                   feedback: feedback,
+                  errorMessage: errorMessage,
                   onSubmit: onSubmit,
                   onCancel: onCancel,
                 ),

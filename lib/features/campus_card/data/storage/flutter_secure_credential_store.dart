@@ -18,14 +18,21 @@ final class FlutterSecureCredentialStore implements SecureCredentialStore {
   final FlutterSecureStorage _storage;
   static final _storageMutex = AsyncMutex();
   static const _journalKey = 'geekpay.secure.journal';
+  bool _journalRecovered = false;
 
   Future<T> _withStorage<T>(Future<T> Function() operation) =>
       _guardPlatformStorage(
         () => _storageMutex.protect(() async {
-          await _recoverInterruptedUpdate();
+          await _recoverJournalIfNeeded();
           return operation();
         }),
       );
+
+  Future<void> _recoverJournalIfNeeded() async {
+    if (_journalRecovered) return;
+    await _recoverInterruptedUpdate();
+    _journalRecovered = true;
+  }
 
   @override
   Future<String?> read(String key) =>
@@ -56,6 +63,7 @@ final class FlutterSecureCredentialStore implements SecureCredentialStore {
       }
       // The rollback snapshot is encrypted by the same secure store as the
       // credentials. Readers restore the last complete session after interruption.
+      _journalRecovered = false;
       await _storage.write(
         key: _journalKey,
         value: jsonEncode({'version': 1, 'before': before}),
@@ -68,6 +76,7 @@ final class FlutterSecureCredentialStore implements SecureCredentialStore {
         }
       }
       await _storage.delete(key: _journalKey);
+      _journalRecovered = true;
     });
   }
 

@@ -520,6 +520,7 @@ void main() {
 
       expect(tester.widget<CNTabBar>(find.byType(CNTabBar)).currentIndex, 1);
       expect(find.byType(SchedulePage), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 600));
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );

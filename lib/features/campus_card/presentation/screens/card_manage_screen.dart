@@ -629,7 +629,7 @@ final class _ActivitySliver extends ConsumerWidget {
                 TransactionList(
                   showAllRecords: showAllRecords,
                   items: value.items,
-                  aliases: ref.watch(merchantAliasConfigProvider),
+                  aliases: ref.watch(effectiveMerchantAliasConfigProvider),
                   onTap: (record) => unawaited(
                     pushCampusCardPage<void>(context, builder: (_) => BillTransactionScreen(transactionId: record.id)),
                   ),

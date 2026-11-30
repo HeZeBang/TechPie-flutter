@@ -20,6 +20,9 @@ abstract final class TpIcons {
   static const IconData wallet = LucideIcons.wallet;
   static const IconData qrCode = LucideIcons.qr_code;
   static const IconData scan = LucideIcons.scan_line;
+  static const IconData flashOn = LucideIcons.zap;
+  static const IconData flashOff = LucideIcons.zap_off;
+  static const IconData image = LucideIcons.image;
   static const IconData recordings = LucideIcons.video;
   static const IconData classroom = LucideIcons.monitor;
   static const IconData building = LucideIcons.building;

@@ -162,7 +162,8 @@ final class SpendingAlertService extends ChangeNotifier implements SpendingAlert
 
   static String _body(TransactionRecord record) {
     final amount = record.amount.toYuanFixed();
-    final merchant = record.merchantName ?? record.location ?? record.title;
+    final merchant =
+        record.merchantAlias ?? record.merchantName ?? record.location ?? record.title;
     return [
       amount.startsWith('-') ? amount : '-$amount',
       if (merchant.isNotEmpty) merchant,

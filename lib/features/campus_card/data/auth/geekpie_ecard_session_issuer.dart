@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/errors/app_failure.dart';
 import '../../domain/models/auth_models.dart';
@@ -20,10 +21,19 @@ abstract interface class EcardSessionIssuer {
 final class GeekPieEcardSessionIssuer implements EcardSessionIssuer {
   GeekPieEcardSessionIssuer({required Uri Function() endpoint, Dio? dio})
       : _endpoint = endpoint,
-        _dio = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 6),
-          receiveTimeout: const Duration(seconds: 25), sendTimeout: const Duration(seconds: 6),),);
+        _dio = dio ??
+            Dio(
+              BaseOptions(
+                connectTimeout: const Duration(seconds: 6),
+                receiveTimeout: const Duration(seconds: 10),
+                sendTimeout: const Duration(seconds: 6),
+              ),
+            );
   final Uri Function() _endpoint;
   final Dio _dio;
+
+  @visibleForTesting
+  Duration? get receiveTimeoutForTesting => _dio.options.receiveTimeout;
 
   @override
   Future<IssuedEcardSession> issue(String openId, {EcardOpenIdChannel channel = EcardOpenIdChannel.wechat}) async {

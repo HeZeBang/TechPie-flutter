@@ -44,15 +44,18 @@ final class MerchantAliasConfig {
         updatedAt = null,
         entries = const [],
         _index = const {},
-        _blocked = const {};
+        _blocked = const {},
+        _localNotes = const {};
 
   MerchantAliasConfig._(
     this.version,
     this.updatedAt,
-    List<MerchantAlias> records,
-  )   : entries = List.unmodifiable(records),
+    List<MerchantAlias> records, {
+    Map<String, String> localNotes = const {},
+  })  : entries = List.unmodifiable(records),
         _index = {},
-        _blocked = {} {
+        _blocked = {},
+        _localNotes = Map.unmodifiable(localNotes) {
     for (final record in records) {
       if (_index.containsKey(record.key) || !record.enabled) {
         _blocked.add(record.key);
@@ -61,11 +64,34 @@ final class MerchantAliasConfig {
     }
   }
 
+  MerchantAliasConfig._withNotes(
+    MerchantAliasConfig base,
+    Map<String, String> localNotes,
+  )   : version = base.version,
+        updatedAt = base.updatedAt,
+        entries = base.entries,
+        _index = base._index,
+        _blocked = base._blocked,
+        _localNotes = Map.unmodifiable(localNotes);
+
   final int version;
   final DateTime? updatedAt;
   final List<MerchantAlias> entries;
   final Map<String, MerchantAlias> _index;
   final Set<String> _blocked;
+  final Map<String, String> _localNotes;
+
+  MerchantAliasConfig withLocalNotes(Map<String, String> localNotes) {
+    if (localNotes.isEmpty && _localNotes.isEmpty) return this;
+    return MerchantAliasConfig._withNotes(this, localNotes);
+  }
+
+  String? localNoteFor(String? merchantId, String? posCode) {
+    if (merchantId == null || _localNotes.isEmpty) return null;
+    final terminal = merchantIdentityKey(merchantId, posCode);
+    final merchant = merchantIdentityKey(merchantId, null);
+    return _localNotes[terminal] ?? _localNotes[merchant];
+  }
 
   factory MerchantAliasConfig.decode(String source) {
     if (utf8.encode(source).length > 1024 * 1024) {
@@ -139,8 +165,9 @@ final class MerchantAliasConfig {
 
   TransactionRecord apply(TransactionRecord record) {
     final match = resolve(record.merchantId, record.posCode);
+    final customNote = localNoteFor(record.merchantId, record.posCode);
     return record.withMerchantAlias(
-      match?.alias,
+      customNote ?? match?.alias,
       dining: match?.category == 'dining',
     );
   }

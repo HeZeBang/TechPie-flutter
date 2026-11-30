@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,7 +41,26 @@ class CampusCardFeature extends ConsumerStatefulWidget {
 class _CampusCardFeatureState extends ConsumerState<CampusCardFeature> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _nativeChromeObserver = CNTabBarRouteObserver();
+  late final HeroController _heroController =
+      MaterialApp.createMaterialHeroController();
+  late final _InnerNavigatorObserver _depthObserver =
+      _InnerNavigatorObserver(_handleCanPopChanged);
+  bool _canPopInnerNavigator = false;
   void Function()? _unregister;
+
+  void _handleCanPopChanged(bool canPop) {
+    if (!mounted || _canPopInnerNavigator == canPop) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _canPopInnerNavigator != canPop) {
+          setState(() => _canPopInnerNavigator = canPop);
+        }
+      });
+    } else {
+      setState(() => _canPopInnerNavigator = canPop);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -56,6 +76,7 @@ class _CampusCardFeatureState extends ConsumerState<CampusCardFeature> {
   @override
   void dispose() {
     _unregister?.call();
+    _heroController.dispose();
     super.dispose();
   }
 
@@ -87,18 +108,51 @@ class _CampusCardFeatureState extends ConsumerState<CampusCardFeature> {
         // A system back pops the feature's own pages while it has any, and only
         // then reaches the host — which is what pops the feature itself.
         child: NavigatorPopHandler<Object?>(
-          onPopWithResult: (_) => _navigatorKey.currentState?.pop(),
-          child: Navigator(
-            key: _navigatorKey,
-            observers: [_nativeChromeObserver],
-            onGenerateRoute: (settings) => adaptivePageRoute<Object?>(
-              settings: settings,
-              builder: (_) => const _EntryGate(),
+          enabled: _canPopInnerNavigator,
+          onPopWithResult: (_) {
+            unawaited(_navigatorKey.currentState?.maybePop());
+          },
+          child: HeroControllerScope(
+            controller: _heroController,
+            child: Navigator(
+              key: _navigatorKey,
+              observers: [_nativeChromeObserver, _depthObserver],
+              onGenerateRoute: (settings) => adaptivePageRoute<Object?>(
+                settings: settings,
+                builder: (_) => const _EntryGate(),
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+final class _InnerNavigatorObserver extends NavigatorObserver {
+  _InnerNavigatorObserver(this._onCanPopChanged);
+
+  final ValueChanged<bool> _onCanPopChanged;
+  int _activeRoutes = 0;
+
+  void _notify() => _onCanPopChanged(_activeRoutes > 1);
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _activeRoutes++;
+    _notify();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_activeRoutes > 0) _activeRoutes--;
+    _notify();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_activeRoutes > 0) _activeRoutes--;
+    _notify();
   }
 }
 
@@ -111,7 +165,9 @@ final class _EntryGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authControllerProvider);
     final snapshot = auth.valueOrNull;
-    final entry = ref.watch(campusCardEntryProvider);
+    final entry =
+        CampusCardHostScope.maybeEntryOf(context) ??
+        ref.watch(campusCardEntryProvider);
 
     ref.listen(authControllerProvider, (previous, next) {
       if (next.valueOrNull?.state == AuthState.authenticated) return;
@@ -133,10 +189,12 @@ final class _EntryGate extends ConsumerWidget {
       // exposing an unpainted frame, and only show a subtle indicator if local
       // session restore takes longer than a brief threshold.
       null => const _SessionRestoreWaitingPage(),
-      AuthState.authenticated =>
-        entry == CampusCardEntry.cardManagement
-            ? const CardManageScreen()
-            : const PaymentCodePage(),
+      AuthState.authenticated => KeyedSubtree(
+          key: ValueKey(snapshot?.session?.subjectId),
+          child: entry == CampusCardEntry.cardManagement
+              ? const CardManageScreen()
+              : const PaymentCodePage(),
+        ),
       // Only a genuinely missing account is a sign-in: an expired session (or one
       // that could not be read) means the saved binding is still there, so the
       // restore screen offers the retry that fixes it instead of asking for the
