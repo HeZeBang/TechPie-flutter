@@ -2,6 +2,10 @@
 
 The collector writes opt-in app events to SQLite. Its command-line report combines aggregate usage counts with store installation counts supplied by distributors. Run the following commands from the repository root with Python 3.9 or later.
 
+## User consent
+
+The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal clears the installation identifier and the local queue. Withdrawal affects the device. Operators handle deletion requests and delete or anonymize server records once their stated purpose ends. The bundled collector has no automatic expiry job.
+
 ## Run locally
 
 Start the collector on `127.0.0.1:8787`. The command creates the database. Use the same file for imports and reporting.
