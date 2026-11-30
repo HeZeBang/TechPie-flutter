@@ -52,7 +52,7 @@ class ExperiencePlanNotice extends StatelessWidget {
               ),
               const _Section(
                 '谁可以使用',
-                'GeekPie Club 的 TechPie 开发团队通过 manage.techpie.dzhes.app 加密接收数据，保存在团队管理的日本东京 Oracle Cloud 服务器，仅供团队内部统计使用情况、排查故障。团队绝不出售、公开或向第三方提供数据供其使用。受托服务商仅按委托提供网络和托管服务；依法必须披露时，仅提供法定范围内的数据。',
+                'GeekPie Club 的 TechPie 开发团队通过 techpie.services.geekpie.club 加密接收数据，保存在团队管理的日本东京 Oracle Cloud 服务器，仅供团队内部统计使用情况、排查故障。团队绝不出售、公开或向第三方提供数据供其使用。受托服务商仅按委托提供网络和托管服务；依法必须披露时，仅提供法定范围内的数据。',
               ),
               const _Section(
                 '保存与撤回',
