@@ -575,12 +575,12 @@ final transactionFeedProvider = AsyncNotifierProvider.family<
 
 final class TransactionFeedController
     extends FamilyAsyncNotifier<TransactionPage, TransactionDateRange> {
-  bool _loadingMore = false;
+  Future<void>? _nextPage;
   int _generation = 0;
   @override
   Future<TransactionPage> build(TransactionDateRange arg) async {
     _generation++;
-    _loadingMore = false;
+    _nextPage = null;
     ref.onDispose(() => _generation++);
     final range = arg;
     final debug = debugModeFeaturesAvailable && ref.watch(debugModeProvider);
@@ -597,16 +597,32 @@ final class TransactionFeedController
     return _withDebugTransactions(page);
   }
 
-  Future<void> loadMore() async {
+  Future<void> loadMore() {
+    final pending = _nextPage;
+    if (pending != null) return pending;
+    final current = state.asData?.value;
+    if (current == null || !current.hasMore) return Future<void>.value();
     final generation = _generation;
-    final current = state.valueOrNull;
-    if (current == null || !current.hasMore || _loadingMore) return;
-    _loadingMore = true;
-    final port = ref.read(appRuntimeProvider).transactions;
-    if (port is! DateRangeTransactionHistoryPort) {
-      _loadingMore = false;
-      return;
+    return _nextPage = _loadNextPage(current, generation).whenComplete(() {
+      if (generation == _generation) _nextPage = null;
+    });
+  }
+
+  Future<TransactionPage> loadAll() async {
+    final generation = _generation;
+    var page = await future;
+    while (page.hasMore) {
+      await loadMore();
+      if (generation != _generation) {
+        throw StateError('Transaction history was refreshed');
+      }
+      page = await future;
     }
+    return page;
+  }
+
+  Future<void> _loadNextPage(TransactionPage current, int generation) async {
+    final port = ref.read(appRuntimeProvider).transactions;
     try {
       final next = await (port as DateRangeTransactionHistoryPort).timelineRange(
         begin: arg.begin,
@@ -637,8 +653,6 @@ final class TransactionFeedController
       );
     } catch (error, stackTrace) {
       if (generation == _generation) state = AsyncError(error, stackTrace);
-    } finally {
-      if (generation == _generation) _loadingMore = false;
     }
   }
 }
