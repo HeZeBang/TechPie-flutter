@@ -151,7 +151,7 @@ class _LibraryReservationRecordsPageState
         _loading = false;
       });
       if (!_history && requestedPage == 1 && (_reminders?.enabled ?? false)) {
-        unawaited(_reminders?.synchronize());
+        unawaited(_reminders?.synchronize(firstPage: result));
       }
     } catch (error) {
       if (!mounted || request != _request || _identityKey != expectedKey) {
@@ -375,6 +375,7 @@ class _LibraryReservationRecordsPageState
             TpListRow(
               title: '系统签到提醒',
               subtitle: '签到截止前 15 分钟通知',
+              onTap: () => unawaited(reminders.setEnabled(!reminders.enabled)),
               trailing: AdaptiveSwitch(
                 value: reminders.enabled,
                 semanticLabel: '系统签到提醒',

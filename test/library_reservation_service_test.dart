@@ -1,17 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/pages/library_reservation_page.dart';
+import 'package:techpie/services/auth_service.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/library_reservation_service.dart';
+import 'package:techpie/services/library_sign_in_reminder_service.dart';
 import 'package:techpie/services/storage_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
+import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/theme/theme.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 
@@ -276,6 +281,7 @@ void main() {
       cancellations++;
       expect(request.url.path, endsWith('/my/reservations/42/cancel'));
       expect(await request.finalize().bytesToString(), isEmpty);
+      if (cancellationStatus == 200) return _json({'code': 0});
       return _json({'code': 40101, 'msg': 'expired'}, status: cancellationStatus);
     });
     final service = LibraryReservationService(auth, client: client);
@@ -322,6 +328,11 @@ void main() {
       throwsA(isA<LibraryReservationException>()),
     );
     expect(cancellations, 2);
+    final refreshed = await service.listReservations(history: false, page: 2);
+    expect(service.cancellationAwaitingConfirmation(refreshed.records.single), isFalse);
+    cancellationStatus = 200;
+    await service.cancelReservation(refreshed.records.single);
+    expect(cancellations, 3);
   });
 
   test('preflight rejects barred and newly occupied bookings and guards an uncertain write',
@@ -331,6 +342,9 @@ void main() {
     final response = Completer<http.Response>();
     var blacklisted = true;
     var available = false;
+    var matchingReservation = true;
+    var scope = 'all';
+    var userType = 'student';
     var posts = 0;
     final client = _FakeClient((request) async {
       if (request.url.path.endsWith('/login') &&
@@ -352,12 +366,41 @@ void main() {
           'data': {'access_token': 'token'},
         });
       }
-      final preflight = _policyResponse(request, blacklisted: blacklisted) ??
+      if (request.url.path.endsWith('/my/reservations/list')) {
+        return _json({
+          'code': 0,
+          'data': {
+            'total': matchingReservation ? 1 : 0,
+            'list': [
+              if (matchingReservation)
+                {
+                  'reservationId': '42',
+                  'spaceId': 'booth',
+                  'spaceName': '静音舱',
+                  'typeName': '静音舱',
+                  'reservationType': 'SILENT_BOOTH',
+                  'reserveDate': '2026-11-20',
+                  'startTime': '10:00',
+                  'endTime': '11:00',
+                  'reservationStatus': 'WAIT_SIGN',
+                  'reservationStatusStr': '待签到',
+                },
+            ],
+          },
+        });
+      }
+      final preflight = _policyResponse(
+            request,
+            blacklisted: blacklisted,
+            scope: scope,
+            userType: userType,
+          ) ??
           _bookingPreflightResponse(request, available: available);
       if (preflight != null) return preflight;
       expect(request.method, 'POST');
       expect(request.url.path, endsWith('/reservations'));
       posts++;
+      if (posts > 1) return _json({'code': 0});
       submitted.complete();
       return response.future;
     });
@@ -389,6 +432,16 @@ void main() {
 
     await expectLater(book(), rejectedWith('暂停预约'));
     blacklisted = false;
+    scope = ' TEACHER ';
+    userType = 'Teacher';
+    expect((await service.bookingPolicy(LibrarySpaceType.silent)).violations, 0);
+    userType = 'postgraduate';
+    expect((await service.bookingPolicy(LibrarySpaceType.silent)).violations, 0);
+    userType = 'student';
+    await expectLater(book(), rejectedWith('未向此账号开放'));
+    scope = 'student,teacher';
+    expect((await service.bookingPolicy(LibrarySpaceType.silent)).violations, 0);
+    scope = 'all';
     await expectLater(book(), rejectedWith('已不可预约'));
     expect(posts, 0);
 
@@ -400,6 +453,84 @@ void main() {
     await firstResult;
     await expectLater(book(), rejectedWith('结果待确认'));
     expect(posts, 1);
+    await service.listReservations(history: false, page: 1);
+    await expectLater(book(), rejectedWith('已有预约'));
+    expect(posts, 1);
+
+    matchingReservation = false;
+    await service.listReservations(history: false, page: 1);
+    await book();
+    expect(posts, 2);
+  });
+
+  test('reminders reuse current records, throttle resume refresh, and reuse OAuth', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final bindings = await _auth();
+    final storage = StorageService(await SharedPreferences.getInstance());
+    await storage.setPrivacyAccepted(true);
+    await storage.setLibrarySignInRemindersEnabled(true);
+    final primary = _SignedInAuth(storage, LoggingHttpClient(DebugLogger()), UniAuthService());
+    addTearDown(primary.dispose);
+    var logins = 0;
+    var reads = 0;
+    final school = LibraryReservationService(
+      bindings,
+      auth: primary,
+      client: _FakeClient((request) async {
+        if (request.url.path.endsWith('/login') &&
+            request.url.host == 'libspace.shanghaitech.edu.cn') {
+          logins++;
+          return _response('', 302, {
+            'location': 'https://ids.shanghaitech.edu.cn/authserver/oauth2.0/authorize?state=s',
+          });
+        }
+        if (request.url.host == 'ids.shanghaitech.edu.cn') {
+          return _response('', 302, {
+            'location': 'https://libspace.shanghaitech.edu.cn/login?code=c&state=s',
+          });
+        }
+        if (request.url.path.endsWith('/callBack')) {
+          return _json({
+            'code': 0,
+            'data': {'access_token': 'token'},
+          });
+        }
+        expect(request.url.path, endsWith('/my/reservations/list'));
+        reads++;
+        return _json({
+          'code': 0,
+          'data': {'total': 0, 'list': <Object>[]},
+        });
+      }),
+    );
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('techpie/library_reminders');
+    var schedules = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'schedule') schedules++;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final reminders = LibrarySignInReminderService(
+      storage,
+      primary,
+      bindings,
+      reservationService: school,
+    );
+    addTearDown(reminders.dispose);
+
+    await reminders.synchronize(firstPage: (records: [], hasMore: false));
+    await reminders.synchronize();
+    expect(schedules, 1);
+    expect(reads, 0);
+    expect(logins, 0);
+
+    await reminders.synchronize(force: true);
+    await reminders.synchronize(force: true);
+    expect(schedules, 3);
+    expect(reads, 2);
+    expect(logins, 1);
   });
 
   test('study and silent spaces use different published fallback windows', () {
@@ -532,12 +663,17 @@ Future<ThirdPartyAuthService> _auth() async {
   return auth;
 }
 
-http.Response? _policyResponse(http.BaseRequest request, {bool blacklisted = false}) {
+http.Response? _policyResponse(
+  http.BaseRequest request, {
+  bool blacklisted = false,
+  String scope = 'all',
+  String userType = 'student',
+}) {
   if (request.url.path.endsWith('/me')) {
     return _json({
       'code': 0,
       'data': {
-        'userType': 'student',
+        'userType': userType,
         'violationCountList': [
           if (blacklisted)
             {'reservationType': 'SILENT_BOOTH', 'blacklisted': true, 'blacklistReason': '暂停预约'},
@@ -550,7 +686,7 @@ http.Response? _policyResponse(http.BaseRequest request, {bool blacklisted = fal
       'code': 0,
       'data': [
         for (final type in LibrarySpaceType.values)
-          {'spaceType': type.apiValue, 'openScope': 'all'},
+          {'spaceType': type.apiValue, 'openScope': scope},
       ],
     });
   }
@@ -607,6 +743,13 @@ http.Response _response(
   Map<String, String> headers,
 ) =>
     http.Response(body, status, headers: headers);
+
+class _SignedInAuth extends AuthService {
+  _SignedInAuth(super.storage, super.http, super.uniAuth);
+
+  @override
+  bool get isLoggedIn => true;
+}
 
 class _FakeClient extends http.BaseClient {
   _FakeClient(this.handler);

@@ -9,6 +9,7 @@ void main() {
     String start = '09:30',
     String status = 'WAIT_SIGN',
     String? signInEnd,
+    List<String> dates = const [],
   }) =>
       LibraryReservationRecord(
         id: id,
@@ -21,6 +22,7 @@ void main() {
         status: status,
         spaceType: type,
         signInEnd: signInEnd,
+        dates: dates,
       );
 
   test('uses the school deadline and schedules 15 minutes before it in campus time', () {
@@ -46,7 +48,7 @@ void main() {
       ],
       DateTime.utc(2026, 11, 30, 1, 15),
     );
-    expect(reminders.map((reminder) => reminder['id']), ['queued']);
+    expect(reminders.map((reminder) => reminder['id']), ['queued:2026-11-30']);
   });
 
   test('moves a fallback deadline crossing midnight onto the next campus day', () {
@@ -56,5 +58,27 @@ void main() {
     );
     expect(reminders.single['fireAt'], DateTime.utc(2026, 11, 30, 16, 15).millisecondsSinceEpoch);
     expect(reminders.single['body'], contains('次日 00:30'));
+  });
+
+  test('continuous study reservations schedule each known day separately', () {
+    final reminders = buildLibrarySignInNotifications(
+      [
+        record(
+          dates: ['2026-11-30', '2026-12-01', '2026-12-02'],
+          signInEnd: '10:20',
+        ),
+      ],
+      DateTime.utc(2026, 11, 30, 1),
+    );
+    expect(reminders.map((item) => item['id']), [
+      '42:2026-11-30',
+      '42:2026-12-01',
+      '42:2026-12-02',
+    ]);
+    expect(reminders.map((item) => item['fireAt']), [
+      DateTime.utc(2026, 11, 30, 2, 5).millisecondsSinceEpoch,
+      DateTime.utc(2026, 12, 1, 2, 15).millisecondsSinceEpoch,
+      DateTime.utc(2026, 12, 2, 2, 15).millisecondsSinceEpoch,
+    ]);
   });
 }

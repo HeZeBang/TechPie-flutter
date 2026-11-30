@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -133,8 +134,15 @@ internal class LocalReminderScheduler private constructor(
 
     @Synchronized
     fun cancel(context: Context, id: String): Boolean {
-        schedule(context, readItems(context).filterNot { it.id == id })
-        context.getSystemService(NotificationManager::class.java)?.cancel(tag, id.hashCode())
+        fun matches(candidate: String): Boolean = candidate == id || candidate.startsWith("$id:")
+        schedule(context, readItems(context).filterNot { matches(it.id) })
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager?.activeNotifications
+            ?.filter {
+                it.tag == tag && (it.id == id.hashCode() ||
+                    matches(it.notification.extras.getString(EXTRA_ID).orEmpty()))
+            }
+            ?.forEach { manager.cancel(tag, it.id) }
         return true
     }
 
@@ -211,6 +219,7 @@ internal class LocalReminderScheduler private constructor(
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setGroup(tag)
+            .addExtras(Bundle().apply { putString(EXTRA_ID, id) })
             .build()
         try {
             NotificationManagerCompat.from(context).notify(tag, notifId, notification)

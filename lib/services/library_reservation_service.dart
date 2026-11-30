@@ -118,6 +118,8 @@ class LibraryReservationRecord {
     this.signInStart,
     this.signInEnd,
     this.cancellationAllowed = true,
+    this.roomId,
+    this.dates = const [],
   }) : _status = status;
 
   final String id;
@@ -132,9 +134,14 @@ class LibraryReservationRecord {
   final String? signInStart;
   final String? signInEnd;
   final bool cancellationAllowed;
+  final String? roomId;
+  final List<String> dates;
 
+  Iterable<String> get reservationDates => dates.isEmpty ? [date] : dates;
   bool get awaitsSignIn => _status == 'WAIT_SIGN' || _status == 'INIT';
   bool get canCancel => awaitsSignIn && cancellationAllowed;
+  bool get canRemindOnLaterDays =>
+      spaceType == LibrarySpaceType.study && (awaitsSignIn || _status == 'IN_USE');
 
   ({String? start, String? end}) get signInWindow {
     final type = spaceType;
@@ -148,6 +155,9 @@ class LibraryReservationRecord {
       end: signInEnd ?? _offsetTime(startTime, endOffset),
     );
   }
+
+  String? get dailySignInDeadline =>
+      spaceType == LibrarySpaceType.study ? _offsetTime(startTime, 60) : null;
 
   String? get signInLocation => switch (spaceType) {
         LibrarySpaceType.study => '请到预约研习室门口刷本人校园一卡通。连续预约期间，每天按当天预约开始时间签到。',
@@ -171,6 +181,18 @@ class LibraryReservationRecord {
 }
 
 typedef LibraryBookingPolicy = ({int violations, int? remainingViolations});
+typedef LibraryReservationPageData = ({
+  List<LibraryReservationRecord> records,
+  bool hasMore,
+});
+typedef _BookingAttempt = ({
+  LibrarySpaceType type,
+  String roomId,
+  String roomName,
+  List<String> dates,
+  int start,
+  int end,
+});
 
 class LibraryReservationException implements Exception {
   const LibraryReservationException(this.message);
@@ -211,7 +233,11 @@ class LibraryReservationService {
   String? _token;
   Future<String>? _handshake;
   final _writesInFlight = <String>{};
-  final _unconfirmedWrites = <String>{};
+  final _unconfirmedWrites = <String, int>{};
+  final _unconfirmedBookings = <String, _BookingAttempt>{};
+  final _confirmedBookings = <String, _BookingAttempt>{};
+  int _writeRevision = 0;
+  int _currentRefreshRevision = 0;
 
   static DateTime get campusNow => DateTime.now().toUtc().add(const Duration(hours: 8));
 
@@ -242,6 +268,8 @@ class LibraryReservationService {
     _handshake = null;
     _writesInFlight.clear();
     _unconfirmedWrites.clear();
+    _unconfirmedBookings.clear();
+    _confirmedBookings.clear();
   }
 
   void close() {
@@ -252,6 +280,8 @@ class LibraryReservationService {
     _handshake = null;
     _writesInFlight.clear();
     _unconfirmedWrites.clear();
+    _unconfirmedBookings.clear();
+    _confirmedBookings.clear();
     _auth?.removeListener(_onIdentityChanged);
     _tpAuth.removeListener(_onIdentityChanged);
     _tpAuth.idsNode.removeListener(_onIdentityChanged);
@@ -278,7 +308,6 @@ class LibraryReservationService {
     }
     _onIdentityChanged();
     if (expectedGeneration != _generation) {
-      _token = null;
       throw const LibraryReservationException('账号已切换，请重新操作');
     }
     if (_auth != null && !_auth.isLoggedIn) {
@@ -496,13 +525,98 @@ class LibraryReservationService {
     );
   }
 
-  Future<({List<LibraryReservationRecord> records, bool hasMore})>
-      listReservations({
+  Future<LibraryReservationPageData> listReservations({
     required bool history,
     required int page,
   }) async {
+    final generation = _beginOperation();
+    final writeRevision = _writeRevision;
+    final refresh = !history && page == 1 ? ++_currentRefreshRevision : null;
+    final result = await _readReservations(history, page, generation);
+    if (history) return result;
+    for (final record in result.records) {
+      _clearUnconfirmed('cancel:${record.id}', writeRevision);
+    }
+    if (refresh != null && (_unconfirmedWrites.isNotEmpty || _confirmedBookings.isNotEmpty)) {
+      try {
+        final current = await _readCurrentReservations(generation, firstPage: result);
+        if (refresh != _currentRefreshRevision) return result;
+        final cancellations =
+            _unconfirmedWrites.keys.where((key) => key.startsWith('cancel:')).toList();
+        for (final key in cancellations) {
+          _clearUnconfirmed(key, writeRevision);
+        }
+        final attempts = {..._confirmedBookings, ..._unconfirmedBookings};
+        for (final entry in attempts.entries) {
+          if (current.any((record) => _matchesBooking(record, entry.value))) {
+            if (_clearUnconfirmed(entry.key, writeRevision)) {
+              _confirmedBookings[entry.key] = entry.value;
+            }
+          } else if (_clearUnconfirmed(entry.key, writeRevision)) {
+            _confirmedBookings.remove(entry.key);
+          }
+        }
+      } on Exception {
+        // An incomplete refresh cannot confirm that an attempted booking is absent.
+      }
+    }
+    return result;
+  }
+
+  Future<List<LibraryReservationRecord>> currentReservations({
+    LibraryReservationPageData? firstPage,
+  }) =>
+      _readCurrentReservations(_beginOperation(), firstPage: firstPage);
+
+  Future<List<LibraryReservationRecord>> _readCurrentReservations(
+    int generation, {
+    LibraryReservationPageData? firstPage,
+  }) async {
+    final records = <LibraryReservationRecord>[];
+    for (var page = 1; page <= 20; page++) {
+      final result =
+          (page == 1 ? firstPage : null) ?? await _readReservations(false, page, generation);
+      _checkGeneration(generation);
+      records.addAll(result.records);
+      if (!result.hasMore) return records;
+      if (result.records.isEmpty) break;
+    }
+    throw const LibraryReservationException('预约记录未完整加载，请刷新后重试');
+  }
+
+  bool _clearUnconfirmed(String key, int writeRevision) {
+    final pending = _unconfirmedWrites[key];
+    if (pending != null && pending > writeRevision) return false;
+    _unconfirmedWrites.remove(key);
+    _unconfirmedBookings.remove(key);
+    return true;
+  }
+
+  static bool _matchesBooking(LibraryReservationRecord record, _BookingAttempt attempt) {
+    if (const {'CANCELED', 'CANCELLED', 'DONE', 'COMPLETED', 'VIOLATED', 'VIOLATION'}
+        .contains(record._status)) {
+      return false;
+    }
+    final sameRoom = record.roomId == null
+        ? record.name.trim() == attempt.roomName.trim() &&
+            (record.spaceType == null || record.spaceType == attempt.type)
+        : record.roomId == attempt.roomId;
+    if (!sameRoom || !record.reservationDates.any(attempt.dates.contains)) return false;
+    try {
+      final start = _time(record.startTime.split(':').take(2).join(':'));
+      final end = _time(record.endTime.split(':').take(2).join(':'));
+      return start < attempt.end && end > attempt.start;
+    } on LibraryReservationException {
+      return true;
+    }
+  }
+
+  Future<LibraryReservationPageData> _readReservations(
+    bool history,
+    int page,
+    int opGen,
+  ) async {
     if (page < 1) throw const LibraryReservationException('预约页码无效');
-    final opGen = _beginOperation();
     const pageSize = 10;
     final data = _mapData(
       await _safeRead(
@@ -545,6 +659,8 @@ class LibraryReservationService {
           statusLabel is! String) {
         throw const LibraryReservationException('图书馆返回了无效的预约信息');
       }
+      final reservationDates = _reservationDates(date, value);
+      final firstDate = reservationDates.firstOrNull ?? date;
       return LibraryReservationRecord(
         id: id,
         name: name,
@@ -557,9 +673,11 @@ class LibraryReservationService {
         spaceType: LibrarySpaceType.values
             .where((space) => space.apiValue == value['reservationType'] || space.label == type)
             .firstOrNull,
-        signInStart: _signInTime(value['signInStartTime'], date),
-        signInEnd: _signInTime(value['signInEndTime'], date),
+        signInStart: _signInTime(value['signInStartTime'], firstDate),
+        signInEnd: _signInTime(value['signInEndTime'], firstDate),
         cancellationAllowed: _cancellationAllowed(value['canCancel']),
+        roomId: value['spaceId']?.toString(),
+        dates: reservationDates,
       );
     });
     return (
@@ -592,7 +710,7 @@ class LibraryReservationService {
   }
 
   bool cancellationAwaitingConfirmation(LibraryReservationRecord record) =>
-      record.canCancel && _unconfirmedWrites.contains('cancel:${record.id}');
+      record.canCancel && _unconfirmedWrites.containsKey('cancel:${record.id}');
 
   Future<LibraryBookingPolicy> bookingPolicy(LibrarySpaceType type) =>
       _bookingPolicy(type, _beginOperation());
@@ -616,7 +734,9 @@ class LibraryReservationService {
         .whereType<Map<String, dynamic>>()
         .where((entry) => entry['spaceType'] == type.apiValue)
         .firstOrNull?['openScope'];
-    if (scope != 'all' && !(scope == 'student' && profile['userType'] == 'student')) {
+    final requiredRole = _campusRole(scope);
+    final accountRole = _campusRole(profile['userType']);
+    if (requiredRole != null && accountRole != null && requiredRole != accountRole) {
       throw const LibraryReservationException('学校当前未向此账号开放该类空间');
     }
     final restriction = (rules as List?)
@@ -652,83 +772,100 @@ class LibraryReservationService {
     final opGen = _beginOperation();
     final dateLabels = dates.map(_date).toList();
     final key = jsonEncode([type.apiValue, room.id, dateLabels, start, end]);
-    await _guardWrite(key, opGen, () async {
-      final policy = await _bookingPolicy(type, opGen);
-      if (policy.violations != acknowledgedViolations) {
-        throw const LibraryReservationException('违约记录已变化，请重新确认后提交');
-      }
-      final now = _now();
-      final today = DateTime.utc(now.year, now.month, now.day);
-      final days = dates.map((day) => DateTime.utc(day.year, day.month, day.day)).toList();
-      final todayMinutes = now.hour * 60 + now.minute;
-      if (days.isEmpty ||
-          days.first.isBefore(today) ||
-          (days.first == today && start <= todayMinutes) ||
-          (!continuous && days.length != 1) ||
-          days.last.difference(days.first).inDays != days.length - 1 ||
-          days.indexed.any((entry) => entry.$2.difference(days.first).inDays != entry.$1)) {
-        throw const LibraryReservationException('预约日期或时段已失效，请重新选择');
-      }
-      final availability = await load(
-        type,
-        days.first,
-        through: continuous ? days.last : null,
-        roomId: room.id,
-      );
-      _checkGeneration(opGen);
-      final currentRoom = availability.rooms.where((value) => value.id == room.id).firstOrNull;
-      final validDuration = continuous
-          ? start == availability.openStart && end == availability.openEnd
-          : end - start >= availability.minMinutes && end - start <= availability.maxMinutes;
-      if (currentRoom == null ||
-          !validDuration ||
-          days.last.difference(today).inDays >= availability.cycleDays ||
-          start < availability.openStart ||
-          end > availability.openEnd ||
-          (start - availability.openStart) % availability.stepMinutes != 0 ||
-          (end - start) % availability.stepMinutes != 0 ||
-          !Iterable<int>.generate((end - start) ~/ availability.stepMinutes).every(
-            (step) =>
-                availability.statusAt(currentRoom, start + step * availability.stepMinutes) ==
-                LibrarySlotStatus.available,
-          )) {
-        throw const LibraryReservationException('所选时段已不可预约，请刷新后重新选择');
-      }
-      final capacity = currentRoom.capacity;
-      if (type == LibrarySpaceType.discussion &&
-          capacity != null &&
-          capacity > 0 &&
-          participants.length + 1 > capacity) {
-        throw const LibraryReservationException('参加人数超过房间容量');
-      }
-      await _write(
-        http.Request('POST', _uri('/reservations'))
-          ..headers['Content-Type'] = 'application/json'
-          ..body = jsonEncode({
-            'spaceId': room.id,
-            'spaceType': type.apiValue,
-            'dates': dateLabels,
-            'continuous': continuous,
-            'startTime': _formatTime(start),
-            'endTime': _formatTime(end),
-            'meetingType': meetingType,
-            'title': topic,
-            'inviterList':
-                participants.map((p) => {'inviterName': p.name, 'inviterNo': p.number}).toList(),
-          }),
-        expectedGeneration: opGen,
-        unknownMessage: '预约结果未知，请在“我的预约”核对后再操作',
-        expiredMessage: '登录已过期，请重试预约',
-      );
-    });
+    final attempt = (
+      type: type,
+      roomId: room.id,
+      roomName: room.name,
+      dates: dateLabels,
+      start: start,
+      end: end,
+    );
+    await _guardWrite(
+      key,
+      opGen,
+      () async {
+        final policy = await _bookingPolicy(type, opGen);
+        if (policy.violations != acknowledgedViolations) {
+          throw const LibraryReservationException('违约记录已变化，请重新确认后提交');
+        }
+        final now = _now();
+        final today = DateTime.utc(now.year, now.month, now.day);
+        final days = dates.map((day) => DateTime.utc(day.year, day.month, day.day)).toList();
+        final todayMinutes = now.hour * 60 + now.minute;
+        if (days.isEmpty ||
+            days.first.isBefore(today) ||
+            (days.first == today && start <= todayMinutes) ||
+            (!continuous && days.length != 1) ||
+            days.last.difference(days.first).inDays != days.length - 1 ||
+            days.indexed.any((entry) => entry.$2.difference(days.first).inDays != entry.$1)) {
+          throw const LibraryReservationException('预约日期或时段已失效，请重新选择');
+        }
+        final availability = await load(
+          type,
+          days.first,
+          through: continuous ? days.last : null,
+          roomId: room.id,
+        );
+        _checkGeneration(opGen);
+        final currentRoom = availability.rooms.where((value) => value.id == room.id).firstOrNull;
+        final validDuration = continuous
+            ? start == availability.openStart && end == availability.openEnd
+            : end - start >= availability.minMinutes && end - start <= availability.maxMinutes;
+        if (currentRoom == null ||
+            !validDuration ||
+            days.last.difference(today).inDays >= availability.cycleDays ||
+            start < availability.openStart ||
+            end > availability.openEnd ||
+            (start - availability.openStart) % availability.stepMinutes != 0 ||
+            (end - start) % availability.stepMinutes != 0 ||
+            !Iterable<int>.generate((end - start) ~/ availability.stepMinutes).every(
+              (step) =>
+                  availability.statusAt(currentRoom, start + step * availability.stepMinutes) ==
+                  LibrarySlotStatus.available,
+            )) {
+          throw const LibraryReservationException('所选时段已不可预约，请刷新后重新选择');
+        }
+        final capacity = currentRoom.capacity;
+        if (type == LibrarySpaceType.discussion &&
+            capacity != null &&
+            capacity > 0 &&
+            participants.length + 1 > capacity) {
+          throw const LibraryReservationException('参加人数超过房间容量');
+        }
+        await _write(
+          http.Request('POST', _uri('/reservations'))
+            ..headers['Content-Type'] = 'application/json'
+            ..body = jsonEncode({
+              'spaceId': room.id,
+              'spaceType': type.apiValue,
+              'dates': dateLabels,
+              'continuous': continuous,
+              'startTime': _formatTime(start),
+              'endTime': _formatTime(end),
+              'meetingType': meetingType,
+              'title': topic,
+              'inviterList':
+                  participants.map((p) => {'inviterName': p.name, 'inviterNo': p.number}).toList(),
+            }),
+          expectedGeneration: opGen,
+          unknownMessage: '预约结果未知，请在“我的预约”核对后再操作',
+          expiredMessage: '登录已过期，请重试预约',
+        );
+      },
+      booking: attempt,
+    );
   }
 
   Future<void> _guardWrite(
     String key,
     int expectedGeneration,
-    Future<void> Function() write,
-  ) async {
-    if (_unconfirmedWrites.contains(key)) {
+    Future<void> Function() write, {
+    _BookingAttempt? booking,
+  }) async {
+    if (_confirmedBookings.containsKey(key)) {
+      throw const LibraryReservationException('同一时段已有预约，请到“我的预约”查看');
+    }
+    if (_unconfirmedWrites.containsKey(key)) {
       throw const LibraryReservationException('上次提交结果待确认，请先到“我的预约”核对');
     }
     if (!_writesInFlight.add(key)) {
@@ -737,7 +874,10 @@ class LibraryReservationService {
     try {
       await write();
     } on _UnconfirmedLibraryWrite {
-      if (expectedGeneration == _generation) _unconfirmedWrites.add(key);
+      if (expectedGeneration == _generation) {
+        _unconfirmedWrites[key] = ++_writeRevision;
+        if (booking != null) _unconfirmedBookings[key] = booking;
+      }
       rethrow;
     } finally {
       if (expectedGeneration == _generation) _writesInFlight.remove(key);
@@ -1046,6 +1186,47 @@ class LibraryReservationService {
     final seconds = campus.second == 0 ? '' : ':${campus.second.toString().padLeft(2, '0')}';
     return '${date == reservationDate ? '' : '$date '}$clock$seconds';
   }
+
+  static List<String> _reservationDates(String date, Map<dynamic, dynamic> row) {
+    final shownDates =
+        RegExp(r'\d{4}-\d{2}-\d{2}').allMatches(date).map((match) => match[0]!).toList();
+    final supplied = row['dates'] ?? row['reserveDates'];
+    final explicit = supplied is List
+        ? supplied.whereType<String>().where(_validDate).toSet().toList()
+        : <String>[];
+    if (explicit.isNotEmpty) return List.unmodifiable(explicit..sort());
+
+    final first = row['reserveStartDate'] ?? row['startDate'] ?? shownDates.firstOrNull;
+    if (first is! String || !_validDate(first)) return const [];
+    final last = row['reserveEndDate'] ??
+        row['endDate'] ??
+        (shownDates.length == 2 ? shownDates.last : null);
+    if (last is String && _validDate(last)) {
+      final start = DateTime.parse('${first}T00:00:00Z');
+      final end = DateTime.parse('${last}T00:00:00Z');
+      final days = end.difference(start).inDays;
+      if (days >= 0 && days < 7) {
+        return List.unmodifiable([
+          for (var offset = 0; offset <= days; offset++) _date(start.add(Duration(days: offset))),
+        ]);
+      }
+    }
+    return [first];
+  }
+
+  static bool _validDate(String value) {
+    final parsed = DateTime.tryParse('${value}T00:00:00Z');
+    return parsed != null && _date(parsed) == value;
+  }
+
+  static String? _campusRole(Object? value) => switch (value) {
+        String role => switch (role.trim().toLowerCase()) {
+            'student' => 'student',
+            'teacher' => 'teacher',
+            _ => null,
+          },
+        _ => null,
+      };
 
   static bool _cancellationAllowed(Object? value) =>
       !const [false, 0, '0', 'false'].contains(value);

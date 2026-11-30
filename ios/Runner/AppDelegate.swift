@@ -38,10 +38,9 @@ final class ClassReminderBridge {
         result(false)
         return
       }
-      let identifiers = [prefix + id]
-      center.removePendingNotificationRequests(withIdentifiers: identifiers)
-      center.removeDeliveredNotifications(withIdentifiers: identifiers)
-      result(true)
+      clearAll(center: center, matchingId: id) {
+        DispatchQueue.main.async { result(true) }
+      }
     case "preview":
       let details = (call.arguments as? [String: Any]) ?? [:]
       center.getNotificationSettings { settings in
@@ -97,14 +96,23 @@ final class ClassReminderBridge {
     }
   }
 
-  private func clearAll(center: UNUserNotificationCenter, completion: @escaping () -> Void) {
+  private func clearAll(
+    center: UNUserNotificationCenter,
+    matchingId: String? = nil,
+    completion: @escaping () -> Void
+  ) {
+    func matches(_ identifier: String) -> Bool {
+      guard let matchingId else { return identifier.hasPrefix(prefix) }
+      let base = prefix + matchingId
+      return identifier == base || identifier.hasPrefix(base + ":")
+    }
     center.getPendingNotificationRequests { pending in
-      let pendingIds = pending.map(\.identifier).filter { $0.hasPrefix(self.prefix) }
+      let pendingIds = pending.map(\.identifier).filter(matches)
       if !pendingIds.isEmpty {
         center.removePendingNotificationRequests(withIdentifiers: pendingIds)
       }
       center.getDeliveredNotifications { delivered in
-        let deliveredIds = delivered.map { $0.request.identifier }.filter { $0.hasPrefix(self.prefix) }
+        let deliveredIds = delivered.map { $0.request.identifier }.filter(matches)
         if !deliveredIds.isEmpty {
           center.removeDeliveredNotifications(withIdentifiers: deliveredIds)
         }

@@ -110,8 +110,9 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
       _service = widget.service;
       _ownsService = false;
     } else if (_thirdPartyAuth != null) {
-      _service = LibraryReservationService(_thirdPartyAuth!, auth: _auth);
-      _ownsService = true;
+      _service =
+          _reminders?.reservations ?? LibraryReservationService(_thirdPartyAuth!, auth: _auth);
+      _ownsService = _reminders == null;
     }
     _date = _day(
       _service?.currentCampusTime ?? LibraryReservationService.campusNow,
@@ -360,7 +361,9 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         topic: details.topic,
         participants: details.participants,
       );
-      if (_reminders?.enabled ?? false) unawaited(_reminders?.synchronize());
+      if (_reminders?.enabled ?? false) {
+        unawaited(_reminders?.synchronize(force: true));
+      }
       if (!mounted || !_isReady || _identityKey != expectedKey) return;
       showAdaptiveFeedback(
         context: context,

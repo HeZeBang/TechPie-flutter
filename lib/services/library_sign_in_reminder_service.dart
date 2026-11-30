@@ -16,22 +16,26 @@ List<Map<String, Object>> buildLibrarySignInNotifications(
 ) {
   final items = <String, Map<String, Object>>{};
   for (final record in records) {
-    final end = record.signInWindow.end;
-    if (!record.awaitsSignIn || end == null) continue;
-    final deadline = _campusInstant(record.date, end);
-    if (deadline == null) continue;
-    final fireAt = deadline.subtract(const Duration(minutes: 15));
-    if (!fireAt.isAfter(now)) continue;
-    items[record.id] = {
-      'id': record.id,
-      'fireAt': fireAt.millisecondsSinceEpoch,
-      'expiresAt': deadline.millisecondsSinceEpoch,
-      'title': '图书馆签到提醒',
-      'body': [
-        '${record.name}，请在 $end 前签到。',
-        if (record.signInLocation case final location?) location,
-      ].join('\n'),
-    };
+    for (final (index, date) in record.reservationDates.indexed) {
+      if (!(index == 0 ? record.awaitsSignIn : record.canRemindOnLaterDays)) continue;
+      final end = index == 0 ? record.signInWindow.end : record.dailySignInDeadline;
+      if (end == null) continue;
+      final deadline = _campusInstant(date, end);
+      if (deadline == null) continue;
+      final fireAt = deadline.subtract(const Duration(minutes: 15));
+      if (!fireAt.isAfter(now)) continue;
+      final id = '${record.id}:$date';
+      items[id] = {
+        'id': id,
+        'fireAt': fireAt.millisecondsSinceEpoch,
+        'expiresAt': deadline.millisecondsSinceEpoch,
+        'title': '图书馆签到提醒',
+        'body': [
+          '${record.name}，请在 $end 前签到。',
+          if (record.signInLocation case final location?) location,
+        ].join('\n'),
+      };
+    }
   }
   final sorted = items.values.toList()
     ..sort((a, b) => (a['fireAt']! as int).compareTo(b['fireAt']! as int));
@@ -54,21 +58,31 @@ DateTime? _campusInstant(String reservationDate, String timeLabel) {
 /// Mirrors the current library reservations into a separate OS notification
 /// queue. The school is read only while TechPie is running.
 final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBindingObserver {
-  LibrarySignInReminderService(this._storage, this._auth, this._bindings);
+  LibrarySignInReminderService(
+    this._storage,
+    this._auth,
+    this._bindings, {
+    LibraryReservationService? reservationService,
+  }) : _providedReservations = reservationService;
 
   static const _channel = MethodChannel('techpie/library_reminders');
   final StorageService _storage;
   final AuthService _auth;
   final ThirdPartyAuthService _bindings;
+  final LibraryReservationService? _providedReservations;
+  late final reservations =
+      _providedReservations ?? LibraryReservationService(_bindings, auth: _auth);
   final _cancelled = <String>{};
   Future<void> _nativeOperations = Future.value();
+  Future<void>? _activeSync;
+  DateTime? _lastReadAttempt;
   String? _seenOwner;
   int _revision = 0;
   bool _started = false;
   bool _disposed = false;
   bool? _preciseDelivery;
 
-  bool get supported => isAndroid() || isIos();
+  bool get supported => isAndroid() || isIos() || isMacOs();
   bool get enabled => supported && _storage.librarySignInRemindersEnabled;
   bool get needsExactAlarmPermission => enabled && _preciseDelivery == false;
   String? get _owner => _storage.privacyAccepted && _auth.isLoggedIn && _bindings.hasIdsBinding
@@ -90,7 +104,8 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
     if (owner == _seenOwner) return;
     _seenOwner = owner;
     _cancelled.clear();
-    unawaited(synchronize());
+    _lastReadAttempt = null;
+    unawaited(synchronize(force: true));
   }
 
   @override
@@ -104,14 +119,32 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
     if (_disposed) return;
     notifyListeners();
     if (value) await _invoke('requestPermission');
-    await synchronize();
+    await synchronize(force: true);
   }
 
-  Future<void> synchronize() async {
-    if (!supported || _disposed) return;
+  Future<void> synchronize({
+    bool force = false,
+    LibraryReservationPageData? firstPage,
+  }) {
+    if (!supported || _disposed) return Future.value();
+    final active = _activeSync;
+    if (active != null && !force && firstPage == null) return active;
+    final operation = _synchronize(force: force, firstPage: firstPage);
+    _activeSync = operation;
+    return operation.whenComplete(() {
+      if (identical(_activeSync, operation)) _activeSync = null;
+    });
+  }
+
+  Future<void> _synchronize({
+    required bool force,
+    required LibraryReservationPageData? firstPage,
+  }) async {
     final revision = ++_revision;
-    final owner = enabled ? _owner : null;
     bool isCurrent() => !_disposed && _revision == revision;
+    await _bindings.deferredHydration;
+    if (!isCurrent()) return;
+    final owner = enabled ? _owner : null;
     await _native(() async {
       if (!isCurrent() || _storage.librarySignInReminderOwner == owner) return;
       if (await _invoke('cancelAll')) {
@@ -119,25 +152,32 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       }
     });
     if (!isCurrent() || owner == null || _storage.librarySignInReminderOwner != owner) return;
+    var preciseChanged = false;
     if (isAndroid()) {
       final precise = await _invoke('canSchedulePrecisely');
       if (!isCurrent()) return;
       if (_preciseDelivery != precise) {
+        preciseChanged = true;
         _preciseDelivery = precise;
         notifyListeners();
       }
     }
 
-    final school = LibraryReservationService(_bindings, auth: _auth);
+    final lastAttempt = _lastReadAttempt;
+    final now = DateTime.now();
+    if (!force &&
+        !preciseChanged &&
+        firstPage == null &&
+        lastAttempt != null &&
+        now.difference(lastAttempt) < const Duration(minutes: 2)) {
+      return;
+    }
+    _lastReadAttempt = now;
     try {
-      final records = <LibraryReservationRecord>[];
-      for (var page = 1;; page++) {
-        final result = await school.listReservations(history: false, page: page);
-        if (!isCurrent()) return;
-        records.addAll(result.records);
-        if (!result.hasMore) break;
-        if (page >= 20 || result.records.isEmpty) return;
-      }
+      final records = firstPage != null && !firstPage.hasMore
+          ? firstPage.records
+          : await reservations.currentReservations(firstPage: firstPage);
+      if (!isCurrent() || _owner != owner) return;
       final items = buildLibrarySignInNotifications(
         records.where((record) => !_cancelled.contains(record.id)),
         DateTime.now(),
@@ -147,8 +187,6 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       });
     } on Exception {
       // Keep confirmed reminders when a school refresh fails.
-    } finally {
-      school.close();
     }
   }
 
@@ -165,6 +203,7 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
     if (!supported) return;
     _revision++;
     _cancelled.clear();
+    _lastReadAttempt = null;
     await _native(() async {
       if (await _invoke('cancelAll')) await _storage.setLibrarySignInReminderOwner(null);
     });
@@ -202,6 +241,7 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
   void dispose() {
     _disposed = true;
     _revision++;
+    reservations.close();
     if (_started) {
       WidgetsBinding.instance.removeObserver(this);
       _auth.removeListener(_onIdentityChanged);
