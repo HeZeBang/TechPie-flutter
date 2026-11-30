@@ -461,6 +461,8 @@ class _LibraryReservationRecordsPageState
 
   Widget _recordCard(BuildContext context, LibraryReservationRecord record) {
     final cancelling = _cancellingId == record.id;
+    final cancellationUnconfirmed = widget.service.cancellationAwaitingConfirmation(record);
+    final signIn = record.signInWindow;
     return TpCard(
       padding: const EdgeInsets.fromLTRB(
         TpTokens.cardPaddingHorizontal,
@@ -498,7 +500,20 @@ class _LibraryReservationRecordsPageState
               ),
             ],
           ),
-          if (!_history && record.canCancel) ...[
+          if (!_history && record.awaitsSignIn) ...[
+            const SizedBox(height: TpTokens.space2),
+            if (signIn.end case final deadline?)
+              Text('请在 $deadline 前签到', style: TpTypography.itemTitle(context.tpColors)),
+            if (signIn.start case final start?)
+              Text('签到开始 $start', style: TpTypography.itemMeta(context.tpColors)),
+            if (record.signInLocation case final location?)
+              Text(location, style: TpTypography.itemMeta(context.tpColors)),
+          ],
+          if (cancellationUnconfirmed) ...[
+            const SizedBox(height: TpTokens.space2),
+            Text('取消结果待确认，请核对预约状态。', style: TpTypography.itemMeta(context.tpColors)),
+          ],
+          if (!_history && record.canCancel && !cancellationUnconfirmed) ...[
             const SizedBox(height: TpTokens.space3),
             Align(
               alignment: AlignmentDirectional.centerEnd,

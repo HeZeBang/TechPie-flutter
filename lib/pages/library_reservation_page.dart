@@ -308,6 +308,8 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
     final dates = continuous ? _days(_date, _endDate ?? _date) : [_date];
     setState(() => _submitting = true);
     try {
+      final policy = await _service!.bookingPolicy(type);
+      if (!mounted || !_isReady || _identityKey != expectedKey) return;
       final details = type == LibrarySpaceType.discussion
           ? await _discussionDetails(expectedKey)
           : const _DiscussionDetails();
@@ -317,13 +319,21 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
           _identityKey != expectedKey) {
         return;
       }
+      final remainingViolations = policy.remainingViolations;
       final confirmed = await showAdaptiveAlertDialog<bool>(
         context: context,
         title: '确认预约',
-        message: '${type.label} · ${room.name}\n'
-            '${_dateLabel(dates.first)}'
-            '${dates.length > 1 ? ' 至 ${_dateLabel(dates.last)}' : ''}\n'
-            '${_time(start)}–${_time(end)}',
+        message: [
+          '${type.label} · ${room.name}',
+          '${_dateLabel(dates.first)}'
+              '${dates.length > 1 ? ' 至 ${_dateLabel(dates.last)}' : ''}',
+          '${_time(start)}–${_time(end)}',
+          if (policy.violations > 0) '该类空间已有 ${policy.violations} 次违约记录。',
+          if (policy.violations > 0 &&
+              remainingViolations != null &&
+              remainingViolations > 0)
+            '再发生 $remainingViolations 次违约可能影响预约。',
+        ].join('\n'),
         actions: const [
           AdaptiveAlertAction(label: '取消', value: false),
           AdaptiveAlertAction(label: '提交预约', value: true, isDefault: true),
@@ -342,6 +352,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         start: start,
         end: end,
         continuous: continuous,
+        acknowledgedViolations: policy.violations,
         meetingType: details.meetingType,
         topic: details.topic,
         participants: details.participants,
