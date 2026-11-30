@@ -109,3 +109,17 @@ def import_installs(db, source):
                 INSERT INTO store_install VALUES (?, ?, ?, ?)
                 ON CONFLICT(day, distributor, platform) DO UPDATE SET installs=excluded.installs
             """, (day, distributor, platform, int(installs)))
+
+
+def prune_events(db, before_ms):
+    if not is_ms(before_ms):
+        raise ValueError('Invalid retention cutoff')
+    with db:
+        return db.execute('DELETE FROM event WHERE at < ?', (before_ms,)).rowcount
+
+
+def delete_installation(db, installation):
+    if not matches(installation, ID):
+        raise ValueError('Invalid installation')
+    with db:
+        return db.execute('DELETE FROM event WHERE installation = ?', (installation,)).rowcount

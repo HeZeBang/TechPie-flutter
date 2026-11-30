@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/island_background_refresh.dart';
 import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/campus_identity.dart';
 import 'package:techpie/models/course.dart';
@@ -1467,6 +1468,17 @@ void main() {
       expect(h.requests.any((r) => r.url.path.endsWith('loadKbxx.do')), isTrue);
     });
   }
+
+  test('Android background refresh preserves the bound graduate timetable', () async {
+    final h = await harness();
+    addTearDown(h.schedule.dispose);
+    await h.schedule.fetchAll();
+    expect(h.storage.loadGraduateSchedule(), isNotNull);
+    expect(h.storage.selectedSemester, semester);
+    await runIslandTimelineRebuild();
+    expect(h.storage.loadGraduateSchedule(), isNotNull);
+    expect(h.storage.selectedSemester, semester);
+  });
 
   test('startup clears graduate caches left by an older unbound installation', () async {
     final h = await harness();

@@ -229,12 +229,14 @@ class ClassReminderBridge(
 ) {
     private val appContext = context.applicationContext
     private val channel = MethodChannel(messenger, "techpie/class_reminders")
+    private var pendingPermission: MethodChannel.Result? = null
 
     init {
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "requestPermission" -> result.success(requestPermission())
+                    "requestPermission" -> requestPermission(result)
+                    "permissionGranted" -> result.success(permissionGranted())
                     "schedule" -> result.success(handleSchedule(call))
                     "cancelAll" -> result.success(ClassReminderScheduler.cancelAll(appContext))
                     else -> result.notImplemented()
@@ -258,21 +260,41 @@ class ClassReminderBridge(
         return ClassReminderScheduler.schedule(appContext, items)
     }
 
-    private fun requestPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        val granted = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted && activity != null) {
-            ActivityCompat.requestPermissions(
-                activity,
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                48294,
-            )
+    private fun permissionGranted(): Boolean =
+        NotificationManagerCompat.from(appContext).areNotificationsEnabled()
+
+    private fun requestPermission(result: MethodChannel.Result) {
+        if (permissionGranted() ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            activity == null ||
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(permissionGranted())
+            return
         }
-        return granted
+        pendingPermission = result
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQUEST_CLASS_REMINDER_PERMISSION,
+        )
     }
 
-    fun dispose() = channel.setMethodCallHandler(null)
+    fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode != REQUEST_CLASS_REMINDER_PERMISSION) return
+        val result = pendingPermission
+        pendingPermission = null
+        result?.success(permissionGranted())
+    }
+
+    fun dispose() {
+        pendingPermission?.success(false)
+        pendingPermission = null
+        channel.setMethodCallHandler(null)
+    }
+
+    private companion object {
+        const val REQUEST_CLASS_REMINDER_PERMISSION = 48294
+    }
 }

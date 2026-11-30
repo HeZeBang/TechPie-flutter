@@ -39,6 +39,9 @@ final class TransactionSummary {
 bool _isIncoming(TransactionRecord record) =>
     record.amount.value > 0 && record.kind != TransactionKind.consumption;
 
+bool _isExpense(TransactionRecord record) =>
+    record.kind == TransactionKind.consumption || record.amount.value < 0;
+
 /// Filters and resolves merchant aliases/notes on [items] for display, summary
 /// aggregation, and CSV export.
 List<TransactionRecord> filterTransactions(
@@ -52,9 +55,8 @@ List<TransactionRecord> filterTransactions(
   final out = <TransactionRecord>[];
   for (final raw in items) {
     if (!isTransactionVisible(raw, showAllRecords: showAllRecords)) continue;
-    final incoming = _isIncoming(raw);
-    if (filter == TransactionFilterKind.expense && incoming) continue;
-    if (filter == TransactionFilterKind.income && !incoming) continue;
+    if (filter == TransactionFilterKind.expense && !_isExpense(raw)) continue;
+    if (filter == TransactionFilterKind.income && !_isIncoming(raw)) continue;
 
     final resolved = aliases.apply(raw);
     if (needle.isNotEmpty) {
@@ -86,7 +88,7 @@ TransactionSummary summarizeTransactions(Iterable<TransactionRecord> items) {
     if (_isIncoming(record)) {
       totalIncomeFen += fen;
       incomeCount++;
-    } else {
+    } else if (_isExpense(record)) {
       totalExpenseFen += fen;
       expenseCount++;
       if (record.isDining) {
@@ -139,9 +141,12 @@ String formatTransactionsCsv(Iterable<TransactionRecord> items) {
         ? '0.00'
         : '${incoming ? '+' : '-'}$amountYuan';
     final balanceYuan = record.balance?.toYuanFixed() ?? '';
-    final category = incoming
-        ? '入账'
-        : (record.isDining ? '餐饮消费' : '其他消费');
+    final category = switch ((incoming, _isExpense(record), record.isDining)) {
+      (true, _, _) => '入账',
+      (_, true, true) => '餐饮消费',
+      (_, true, false) => '其他消费',
+      _ => '账户操作',
+    };
 
     buf.writeln(
       [

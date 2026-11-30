@@ -25,6 +25,9 @@ Future<void> runIslandTimelineRebuild() async {
     final uniAuth = UniAuthService(logger: logger);
     final auth = AuthService(storage, http, uniAuth, logger: logger);
     final thirdParty = ThirdPartyAuthService(storage, http);
+    await auth.loadSession();
+    await thirdParty.initializeCritical();
+
     final schedule = ScheduleService(storage, http, auth, thirdParty);
     final assignments = AssignmentService(
       storage,

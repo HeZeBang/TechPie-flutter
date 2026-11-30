@@ -20,11 +20,19 @@ class UsageTelemetry extends ChangeNotifier {
     http.Client Function()? clientFactory,
   })  : _now = clock ?? DateTime.now,
         _clientFactory = clientFactory ?? createTelemetryClient {
-    _launch = _now();
+    // The old opt-in covered a different notice. Never restore its identifier or queue.
+    if (_prefs.containsKey('usage_metrics_v1')) unawaited(_prefs.remove('usage_metrics_v1'));
     _firstSession = !existingInstall && !_prefs.containsKey(_seenKey);
     if (!_prefs.containsKey(_seenKey)) unawaited(_prefs.setBool(_seenKey, true));
-    final raw = _prefs.getString(_stateKey);
-    if (raw != null) {
+    final previous = _prefs.get('experience_plan_notice_v1');
+    final raw = _prefs.get(_stateKey) ?? (previous == false ? false : null);
+    if (previous != null) {
+      // A refusal also covers the Tokyo collector. A grant needs the updated notice.
+      if (raw == false) unawaited(_prefs.setBool(_stateKey, false));
+      unawaited(_prefs.remove('experience_plan_notice_v1'));
+    }
+    _answered = raw == false;
+    if (raw is String) {
       try {
         final state = jsonDecode(raw);
         if (state
@@ -35,6 +43,7 @@ class UsageTelemetry extends ChangeNotifier {
             }
             when RegExp(r'^[0-9a-f]{32}$').hasMatch(id) &&
                 events.every((e) => e is Map<String, dynamic>)) {
+          _answered = true;
           _installation = id;
           _logged = logged;
           _events.addAll(events.cast<Map<String, dynamic>>());
@@ -48,7 +57,7 @@ class UsageTelemetry extends ChangeNotifier {
   }
 
   static const _seenKey = 'usage_launch_seen_v1';
-  static const _stateKey = 'usage_metrics_v1';
+  static const _stateKey = 'experience_plan_notice_tokyo_v2';
   static final _random = Random.secure();
   static String _id() =>
       List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
@@ -58,10 +67,10 @@ class UsageTelemetry extends ChangeNotifier {
   final DateTime Function() _now;
   final http.Client Function() _clientFactory;
   final List<Map<String, dynamic>> _events = [];
-  late final DateTime _launch;
+  bool _answered = false;
+  bool get hasDecision => _answered;
   late bool _firstSession;
   bool _logged = false;
-  DateTime? _firstLoginInSession;
   String? _installation;
   DateTime? _lastOpen;
   Timer? _timer;
@@ -71,7 +80,8 @@ class UsageTelemetry extends ChangeNotifier {
   bool get enabled => !_disposed && _installation != null;
 
   Future<void> setEnabled(bool value) async {
-    if (enabled == value) return;
+    if (_answered && enabled == value) return;
+    _answered = true;
     if (!value) {
       _installation = null;
       _timer?.cancel();
@@ -82,33 +92,23 @@ class UsageTelemetry extends ChangeNotifier {
       _logged = false;
       _lastOpen = null;
       _firstSession = false;
-      _firstLoginInSession = null;
       _retry = const Duration(seconds: 10);
-      final removed = _prefs.remove(_stateKey);
+      final saved = _prefs.setBool(_stateKey, false);
       notifyListeners();
-      await removed;
+      await saved;
       return;
     }
     _installation = _id();
-    if (_firstSession) {
-      _event('first_launch', time: _launch);
-      if (_firstLoginInSession != null) _login(_firstLoginInSession!);
-    }
+    if (_firstSession) _event('first_launch');
     opened();
     notifyListeners();
     await _save();
   }
 
   void firstLogin() {
-    final now = _now();
-    _firstLoginInSession ??= now;
-    if (enabled) _login(now);
-  }
-
-  void _login(DateTime time) {
-    if (_logged) return;
+    if (!enabled || _logged) return;
     _logged = true;
-    _event('first_login', time: time);
+    _event('first_login');
   }
 
   void opened() {

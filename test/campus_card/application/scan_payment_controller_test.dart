@@ -17,12 +17,12 @@ void main() {
       addTearDown(controller.dispose);
       await controller.submitCode('RAW%2F+SCAN');
       await controller.submitPassword('123456');
-      expect(repository.requests.length, notSent ? 3 : 2);
-      expect(controller.state.phase, notSent
-          ? ScanFlowPhase.passwordRequired : ScanFlowPhase.failed,);
+      expect(repository.requests.length, notSent ? 4 : 2);
+      expect(controller.state.phase,
+          notSent ? ScanFlowPhase.succeeded : ScanFlowPhase.failed,);
       if (notSent) {
-        expect(repository.requests.last, ('RAW%2F+SCAN', null));
-        expect(controller.state.pendingServerQrCode, 'FRESH');
+        expect(repository.requests[2], ('RAW%2F+SCAN', null));
+        expect(repository.requests[3], ('FRESH', '123456'));
       }
     });
   }
@@ -189,6 +189,9 @@ final class _ExpiredScanRepository implements ScanPaymentRepository {
   Future<ScanPaymentResult> submit({required String qrCode,
     required DateTime payTime, String? password, PaymentRequestContext? context,}) async {
     requests.add((qrCode, password));
+    if (password != null && qrCode == 'FRESH') {
+      return const ScanSucceeded(kind: ScanSuccessKind.payment);
+    }
     if (password != null) {
       throw AppFailure(FailureKind.authenticationExpired, 'expired',
         code: 'AUTH_PAYMENT_CONTEXT_EXPIRED', requestNotSent: notSent,);
