@@ -6,8 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/service_provider.dart';
 import 'adaptive_alert_dialog.dart';
 import 'adaptive_button.dart';
-import 'adaptive_checkbox.dart';
 import 'design_system/tp_brand_mark.dart';
+import 'experience_plan_notice.dart';
 
 const privacyPolicyUrl = 'https://techpie.geekpie.club/privacy';
 
@@ -34,30 +34,34 @@ class PrivacyGate extends StatefulWidget {
 }
 
 class _PrivacyGateState extends State<PrivacyGate> {
-  bool _shareUsage = false;
-
-  Future<void> _accept() async {
-    final services = ServiceProvider.of(context);
-    await services.storageService.setPrivacyAccepted(true);
-    if (_shareUsage) await services.telemetry?.setEnabled(true);
-    if (mounted) setState(() {});
-  }
-
   @override
   Widget build(BuildContext context) {
-    final storage = ServiceProvider.of(context).storageService;
-    if (storage.privacyAccepted) return widget.child;
-    return PrivacyConsentPage(
-      onAccept: _accept,
-      usageChoice: ServiceProvider.of(context).telemetry == null
-          ? null
-          : AdaptiveCheckboxRow(
-              title: '发送匿名使用统计（可选）',
-              subtitle: '用随机安装标识统计登录、功能使用、反馈送达和录播加载。不会发送账号或校园内容，可在设置中关闭。',
-              subtitleMaxLines: 4,
-              value: _shareUsage,
-              onChanged: (value) => setState(() => _shareUsage = value == true),
-            ),
+    final services = ServiceProvider.of(context);
+    if (!services.storageService.privacyAccepted) {
+      return PrivacyConsentPage(
+        onAccept: () async {
+          await services.storageService.setPrivacyAccepted(true);
+          if (mounted) setState(() {});
+        },
+      );
+    }
+    final metrics = services.telemetry;
+    if (metrics == null) return widget.child;
+    return ListenableBuilder(
+      listenable: metrics,
+      child: widget.child,
+      builder: (context, child) {
+        if (metrics.hasDecision) return child!;
+        // Keep deep links and Home behind the decision, including after upgrades.
+        return Scaffold(
+          body: Stack(
+            children: [
+              const ModalBarrier(dismissible: false, color: Colors.black26),
+              SafeArea(child: ExperiencePlanNotice(onDecision: metrics.setEnabled)),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -68,13 +72,11 @@ class PrivacyConsentPage extends StatelessWidget {
     super.key,
     required this.onAccept,
     this.onDecline,
-    this.usageChoice,
     this.compact = false,
   });
 
   final Future<void> Function() onAccept;
   final VoidCallback? onDecline;
-  final Widget? usageChoice;
 
   /// Dialog-sized instead of full-screen.
   final bool compact;
@@ -130,7 +132,6 @@ class PrivacyConsentPage extends StatelessWidget {
             label: const Text('查看《隐私政策》'),
           ),
         ),
-        if (usageChoice != null) usageChoice!,
         const SizedBox(height: 8),
         Row(
           children: [
