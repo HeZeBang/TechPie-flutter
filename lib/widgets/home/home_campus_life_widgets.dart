@@ -470,3 +470,47 @@ class _CounselingHomeWidget extends StatelessWidget {
         child: SizedBox.shrink(),
       );
 }
+
+class _LibraryReservationHomeWidget extends StatelessWidget {
+  const _LibraryReservationHomeWidget();
+
+  @override
+  Widget build(BuildContext context) {
+    final sp = ServiceProvider.of(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([sp.authService, sp.thirdPartyAuthService]),
+      builder: (context, _) {
+        final ready =
+            sp.authService.isLoggedIn && sp.thirdPartyAuthService.hasIdsBinding;
+        final limit = _CampusWidgetSize.previewLimit(context, 3);
+        final spaces = LibrarySpaceType.values.take(limit).toList();
+        return _CampusServiceCard(
+          id: HomeWidgetId.campusLibrary,
+          child: !ready
+              ? _CompactPromptBody(
+                  icon: TpIcons.library,
+                  title: '预约空间',
+                  subtitle: _compactNoticeText(sp),
+                )
+              : Column(
+                  children: [
+                    for (final (index, space) in spaces.indexed)
+                      TpListRow(
+                        title: space.label,
+                        showChevron: true,
+                        showDivider: index < spaces.length - 1,
+                        onTap: () => unawaited(
+                          pushAdaptivePage<void>(
+                            context,
+                            builder: (_) =>
+                                LibraryReservationPage(initialType: space),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}
