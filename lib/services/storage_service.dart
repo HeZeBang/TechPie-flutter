@@ -343,6 +343,21 @@ class StorageService {
   Future<void> setClassRemindersEnabled(bool value) =>
       _prefs.setBool('class_reminders_enabled', value);
 
+  bool get librarySignInRemindersEnabled =>
+      _prefs.getBool('library_sign_in_reminders_enabled') ?? false;
+  Future<void> setLibrarySignInRemindersEnabled(bool value) =>
+      _prefs.setBool('library_sign_in_reminders_enabled', value);
+
+  String? get librarySignInReminderOwner =>
+      _prefs.getString('library_sign_in_reminder_owner');
+  Future<void> setLibrarySignInReminderOwner(String? owner) async {
+    if (owner == null) {
+      await _prefs.remove('library_sign_in_reminder_owner');
+    } else {
+      await _prefs.setString('library_sign_in_reminder_owner', owner);
+    }
+  }
+
   int get classReminderLeadMinutes {
     final raw = _prefs.getInt('class_reminder_lead_minutes') ?? 15;
     return const {10, 15, 20, 30}.contains(raw) ? raw : 15;

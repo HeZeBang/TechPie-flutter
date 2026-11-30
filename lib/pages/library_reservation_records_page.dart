@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
 import '../services/library_reservation_service.dart';
+import '../services/library_sign_in_reminder_service.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../theme/theme.dart';
@@ -15,6 +17,7 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
+import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/design_system/design_system.dart';
@@ -40,6 +43,7 @@ class _LibraryReservationRecordsPageState
     extends State<LibraryReservationRecordsPage> {
   AuthService? _auth;
   ThirdPartyAuthService? _thirdPartyAuth;
+  LibrarySignInReminderService? _reminders;
   String _identityKey = '';
   List<LibraryReservationRecord> _records = const [];
   bool _history = false;
@@ -73,6 +77,7 @@ class _LibraryReservationRecordsPageState
     final services = ServiceProvider.of(context);
     _auth = services.authService;
     _thirdPartyAuth = services.thirdPartyAuthService;
+    _reminders = services.librarySignInReminderService;
     _identityKey = _computeIdentityKey();
     _auth!.addListener(_onIdentityChanged);
     _thirdPartyAuth!.addListener(_onIdentityChanged);
@@ -145,6 +150,9 @@ class _LibraryReservationRecordsPageState
         _page = requestedPage;
         _loading = false;
       });
+      if (!_history && requestedPage == 1 && (_reminders?.enabled ?? false)) {
+        unawaited(_reminders?.synchronize());
+      }
     } catch (error) {
       if (!mounted || request != _request || _identityKey != expectedKey) {
         return;
@@ -208,6 +216,7 @@ class _LibraryReservationRecordsPageState
     setState(() => _cancellingId = record.id);
     try {
       await widget.service.cancelReservation(record);
+      unawaited(_reminders?.reservationCancelled(record.id));
       if (!mounted || request != _request || _identityKey != expectedKey) {
         return;
       }
@@ -341,6 +350,10 @@ class _LibraryReservationRecordsPageState
                             onChanged: (index) => _selectHistory(index == 1),
                           ),
                           const SizedBox(height: TpTokens.sectionGap),
+                          if (_reminders case final reminders? when reminders.supported) ...[
+                            _reminderSettings(reminders),
+                            const SizedBox(height: TpTokens.sectionGap),
+                          ],
                           ..._buildRecordsContent(context),
                         ],
                       ),
@@ -349,6 +362,57 @@ class _LibraryReservationRecordsPageState
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _reminderSettings(LibrarySignInReminderService reminders) {
+    return ListenableBuilder(
+      listenable: reminders,
+      builder: (context, _) => TpCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TpListRow(
+              title: '系统签到提醒',
+              subtitle: '签到截止前 15 分钟通知',
+              trailing: AdaptiveSwitch(
+                value: reminders.enabled,
+                semanticLabel: '系统签到提醒',
+                onChanged: (value) => unawaited(reminders.setEnabled(value)),
+              ),
+            ),
+            if (reminders.needsExactAlarmPermission)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: AdaptiveButton(
+                  label: '允许准时提醒',
+                  icon: TpIcons.clock,
+                  sfSymbol: 'clock',
+                  role: AdaptiveButtonRole.plain,
+                  onPressed: () => unawaited(reminders.openExactAlarmSettings()),
+                ),
+              ),
+            if (kDebugMode && reminders.enabled)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: AdaptiveButton(
+                  label: '发送测试通知',
+                  icon: TpIcons.bell,
+                  sfSymbol: 'bell',
+                  role: AdaptiveButtonRole.plain,
+                  onPressed: () async {
+                    if (await reminders.preview() || !context.mounted) return;
+                    showAdaptiveFeedback(
+                      context: context,
+                      message: '请在系统设置中允许 TechPie 发通知',
+                      style: AdaptiveFeedbackStyle.info,
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 

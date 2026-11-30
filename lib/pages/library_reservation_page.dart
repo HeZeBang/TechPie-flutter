@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
 import '../services/library_reservation_service.dart';
+import '../services/library_sign_in_reminder_service.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../theme/theme.dart';
@@ -42,6 +43,7 @@ class LibraryReservationPage extends StatefulWidget {
 
 class _LibraryReservationPageState extends State<LibraryReservationPage> {
   LibraryReservationService? _service;
+  LibrarySignInReminderService? _reminders;
   bool _ownsService = false;
   AuthService? _auth;
   ThirdPartyAuthService? _thirdPartyAuth;
@@ -99,6 +101,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         context.dependOnInheritedWidgetOfExactType<ServiceProvider>();
     _auth = services?.authService;
     _thirdPartyAuth = services?.thirdPartyAuthService;
+    _reminders = services?.librarySignInReminderService;
     _auth?.addListener(_onIdentityChanged);
     _thirdPartyAuth?.addListener(_onIdentityChanged);
     _thirdPartyAuth?.idsNode.addListener(_onIdentityChanged);
@@ -357,6 +360,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         topic: details.topic,
         participants: details.participants,
       );
+      if (_reminders?.enabled ?? false) unawaited(_reminders?.synchronize());
       if (!mounted || !_isReady || _identityKey != expectedKey) return;
       showAdaptiveFeedback(
         context: context,

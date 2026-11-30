@@ -35,6 +35,7 @@ import 'services/home_widgets_service.dart';
 import 'services/http_client.dart';
 import 'services/ids/ids_client.dart';
 import 'services/island_service.dart';
+import 'services/library_sign_in_reminder_service.dart';
 import 'services/oa_gym_service.dart';
 import 'services/pnp_minor_service.dart';
 import 'services/schedule_service.dart';
@@ -211,6 +212,11 @@ Future<void> _realMain(SharedPreferences prefs) async {
     scheduleService,
     assignmentService,
   );
+  final librarySignInReminderService = LibrarySignInReminderService(
+    storageService,
+    authService,
+    thirdPartyAuthService,
+  );
   final deadlineWidgetService = DeadlineWidgetService(
     assignmentService,
     enabled: kIsWeb ||
@@ -255,6 +261,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     await storageService.clearCampusCaches();
     await islandService.clearOnLogout();
     await classReminderService.clearOnLogout();
+    await librarySignInReminderService.clearOnLogout();
     debugLogger.clear();
     await CampusFileShare.clearScopedFiles();
     oaGymService.clearSession();
@@ -359,6 +366,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
       spotlightService: spotlightService,
       islandService: islandService,
       classReminderService: classReminderService,
+      librarySignInReminderService: librarySignInReminderService,
     ),
   );
 
@@ -389,6 +397,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     islandService.start();
     StartupTrace.mark('island_start');
     classReminderService.start();
+    librarySignInReminderService.start();
     StartupTrace.mark('class_reminder_start');
     unawaited(campusCardService.refreshAccount());
 
@@ -612,6 +621,7 @@ class TechPieApp extends StatefulWidget {
   final SpotlightService? spotlightService;
   final IslandService? islandService;
   final ClassReminderService? classReminderService;
+  final LibrarySignInReminderService? librarySignInReminderService;
 
   const TechPieApp({
     super.key,
@@ -640,6 +650,7 @@ class TechPieApp extends StatefulWidget {
     this.spotlightService,
     this.islandService,
     this.classReminderService,
+    this.librarySignInReminderService,
   });
 
   @override
@@ -845,6 +856,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     _studyPlanService.dispose();
     widget.islandService?.dispose();
     widget.classReminderService?.dispose();
+    widget.librarySignInReminderService?.dispose();
     _holidayTravel.dispose();
     _studentLeave.dispose();
     _studentAllowanceService.dispose();
@@ -990,6 +1002,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
         holidayTravelService: _holidayTravel,
         islandService: widget.islandService,
         classReminderService: widget.classReminderService,
+        librarySignInReminderService: widget.librarySignInReminderService,
         child: MaterialApp(
           navigatorKey: _navigatorKey,
           scaffoldMessengerKey: rootMessengerKey,

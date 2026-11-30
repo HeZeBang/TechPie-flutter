@@ -5,11 +5,17 @@ import UserNotifications
 import WidgetKit
 
 final class ClassReminderBridge {
-  private static let prefix = "techpie.class_reminder."
+  private let prefix: String
+  private let channelName: String
   private var channel: FlutterMethodChannel?
 
+  init(channelName: String = "techpie/class_reminders", prefix: String = "techpie.class_reminder.") {
+    self.channelName = channelName
+    self.prefix = prefix
+  }
+
   func configure(messenger: FlutterBinaryMessenger) {
-    let ch = FlutterMethodChannel(name: "techpie/class_reminders", binaryMessenger: messenger)
+    let ch = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
     ch.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -27,6 +33,35 @@ final class ClassReminderBridge {
       clearAll(center: center) {
         DispatchQueue.main.async { result(true) }
       }
+    case "cancel":
+      guard let id = (call.arguments as? [String: Any])?["id"] as? String else {
+        result(false)
+        return
+      }
+      let identifiers = [prefix + id]
+      center.removePendingNotificationRequests(withIdentifiers: identifiers)
+      center.removeDeliveredNotifications(withIdentifiers: identifiers)
+      result(true)
+    case "preview":
+      let details = (call.arguments as? [String: Any]) ?? [:]
+      center.getNotificationSettings { settings in
+        let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        guard allowed else {
+          DispatchQueue.main.async { result(false) }
+          return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = (details["title"] as? String) ?? ""
+        content.body = (details["body"] as? String) ?? ""
+        content.sound = .default
+        let request = UNNotificationRequest(
+          identifier: self.prefix + "test", content: content,
+          trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        )
+        center.add(request) { error in
+          DispatchQueue.main.async { result(error == nil) }
+        }
+      }
     case "schedule":
       let raw = (call.arguments as? [String: Any])?["items"] as? [[String: Any]] ?? []
       clearAll(center: center) {
@@ -42,13 +77,14 @@ final class ClassReminderBridge {
           content.title = String(title.prefix(120))
           content.body = String(((item["body"] as? String) ?? "").prefix(300))
           content.sound = .default
-          let comps = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second],
+          let calendar = Calendar.current
+          let comps = calendar.dateComponents(
+            [.year, .month, .day, .hour, .minute, .second, .timeZone],
             from: fireDate
           )
           let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
           let request = UNNotificationRequest(
-            identifier: Self.prefix + id,
+            identifier: self.prefix + id,
             content: content,
             trigger: trigger
           )
@@ -63,12 +99,12 @@ final class ClassReminderBridge {
 
   private func clearAll(center: UNUserNotificationCenter, completion: @escaping () -> Void) {
     center.getPendingNotificationRequests { pending in
-      let pendingIds = pending.map(\.identifier).filter { $0.hasPrefix(Self.prefix) }
+      let pendingIds = pending.map(\.identifier).filter { $0.hasPrefix(self.prefix) }
       if !pendingIds.isEmpty {
         center.removePendingNotificationRequests(withIdentifiers: pendingIds)
       }
       center.getDeliveredNotifications { delivered in
-        let deliveredIds = delivered.map { $0.request.identifier }.filter { $0.hasPrefix(Self.prefix) }
+        let deliveredIds = delivered.map { $0.request.identifier }.filter { $0.hasPrefix(self.prefix) }
         if !deliveredIds.isEmpty {
           center.removeDeliveredNotifications(withIdentifiers: deliveredIds)
         }
@@ -91,6 +127,9 @@ final class ClassReminderBridge {
   private let homeWidgetsBridge = HomeWidgetsBridge()
   private let deadlineReminderBridge = DeadlineReminderBridge()
   private let classReminderBridge = ClassReminderBridge()
+  private let libraryReminderBridge = ClassReminderBridge(
+    channelName: "techpie/library_reminders", prefix: "techpie.library_reminder."
+  )
 
   override func application(
     _ application: UIApplication,
@@ -149,6 +188,7 @@ final class ClassReminderBridge {
     homeWidgetsBridge.configure(messenger: registrar.messenger())
     deadlineReminderBridge.configure(messenger: registrar.messenger())
     classReminderBridge.configure(messenger: registrar.messenger())
+    libraryReminderBridge.configure(messenger: registrar.messenger())
 
     let platformChannel = FlutterMethodChannel(
       name: "techpie/platform", binaryMessenger: registrar.messenger()
