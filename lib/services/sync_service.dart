@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/ecard_sync_binding.dart';
 import '../models/third_party_account.dart';
+import 'api_base_url.dart';
 import 'auth_service.dart';
 import 'debug_logger.dart';
 import 'storage_service.dart';
@@ -33,12 +34,7 @@ class SyncOutcome {
   });
 }
 
-/// Outcome of a single Casdoor write call. Casdoor returns HTTP 200 for ALL
-/// outcomes (even authz denials — the `WriteHeader(403)` is commented out in
-/// `routers/base.go`), so [ok] is decided by the JSON body's `status` field,
-/// NOT the HTTP status. [msg] carries Casdoor's error message (e.g.
-/// "Unauthorized operation", "Access token has expired") so the UI can surface
-/// the real reason instead of a generic "写入失败".
+/// Result of writing a cloud backup.
 class SyncCasdoorResult {
   final bool ok;
   final int? httpStatus;
@@ -56,23 +52,18 @@ class SyncCasdoorResult {
 
 /// End-to-end-encrypted cloud sync of third-party account bindings.
 ///
-/// Storage backend is Casdoor itself: the encrypted blob lives in the signed-in
-/// user's `User.properties["techpie_sync"]` field, written via Casdoor's
-/// self-service `POST /api/update-user?id=<owner>/<name>&columns=properties`
-/// using the user's own OAuth access token (the same `geekpieToken` used for
-/// TechPie auth). The TechPie Node backend is not involved in sync at all.
+/// The encrypted blob stays in Casdoor's user properties. TechPie applies
+/// writes through a versioned endpoint so devices can merge concurrent edits.
+///
 ///
 /// The blob is AES-256-GCM encrypted with a key derived (PBKDF2, 200k iters)
 /// from a user-chosen master password. The server only ever sees ciphertext.
 /// Each device caches the derived key in secure storage so it does not need to
 /// re-prompt on every push; a new device restores by entering the password once.
 class SyncService extends ChangeNotifier {
-  /// Casdoor base URL. Hardcoded (mirrors [UniAuthService] config) — sync talks
-  /// to Casdoor directly, never to the TechPie backend, so it does NOT use
-  /// [apiBaseUrl] / the localhost toggle.
   static const String _casdoorBaseUrl = 'https://auth.geekpie.club';
   static const String _blobKey = 'techpie_sync';
-  static const String _columnsQuery = 'columns=properties';
+  static final _backupWriteUri = Uri.parse('$prodApiBaseUrl/sync/backup');
 
   final AuthService _auth;
   final ThirdPartyAuthService _tpAuth;
@@ -191,12 +182,6 @@ class SyncService extends ChangeNotifier {
 
   String? _token() => _auth.session?.geekpieToken;
 
-  Future<String?> _requireToken() async {
-    final token = _token();
-    if (token == null || token.isEmpty) return null;
-    return token;
-  }
-
   Map<String, String> _authHeaders(String token) => {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json; charset=UTF-8',
@@ -227,218 +212,68 @@ class SyncService extends ChangeNotifier {
     }
   }
 
-  /// POST a user object to `/api/update-user`, persisting only the `properties`
-  /// column. [body] should be a *minimal* object carrying `owner`, `name`, and
-  /// `properties` — NOT the full get-account echo (avoids re-sending password /
-  /// accessToken / roles / groups). Pass [id] = `<owner>/<name>` so Casbin's
-  /// object-identity resolution is unambiguous (it prefers the `id` query param
-  /// over body parsing).
-  Future<SyncCasdoorResult> _putAccount(
-    String token,
-    Map<String, dynamic> body,
-    String id,
-  ) async {
-    final uri = Uri.parse(
-      '$_casdoorBaseUrl/api/update-user'
-      '?id=${Uri.encodeQueryComponent(id)}&$_columnsQuery',
-    );
-    http.Response resp;
-    try {
-      resp = await _client.post(
-        uri,
-        headers: _authHeaders(token),
-        body: jsonEncode(body),
-      );
-    } catch (e) {
-      _debugLog('update-user transport error: ${e.runtimeType}');
-      return SyncCasdoorResult(false, msg: '网络错误: $e');
+  Future<String?> _readBlob({bool requireReadableAccount = false}) async {
+    final token = _token();
+    final account = token == null || token.isEmpty ? null : await _getAccount(token);
+    if (account == null || account['status'] == 'error') {
+      if (requireReadableAccount) throw StateError('无法读取云端备份');
+      return null;
     }
-
-    // Casdoor returns 200 even on authz denial, but a real 401 means the token
-    // is gone — try one refresh + retry before giving up.
-    if (resp.statusCode == 401) {
-      // The 401 is proof the token is refused, so this renewal does not
-      // second-guess it against the stored expiry.
-      final renewResult = await _auth.tryRenewSession(force: true);
-      if (renewResult.isUsable) {
-        final t2 = _token();
-        if (t2 == null || t2.isEmpty) {
-          return const SyncCasdoorResult(false, httpStatus: 401, msg: '登录已过期，请重新登录');
-        }
-        try {
-          resp = await _client.post(
-            uri,
-            headers: _authHeaders(t2),
-            body: jsonEncode(body),
-          );
-        } catch (e) {
-          return SyncCasdoorResult(false, msg: '网络错误: $e');
-        }
-      } else if (renewResult == SessionRenewalResult.transientError) {
-        return const SyncCasdoorResult(false, httpStatus: 401, msg: '网络异常，续期失败，请稍后重试');
-      } else {
-        return const SyncCasdoorResult(false, httpStatus: 401, msg: '登录已过期，请重新登录');
-      }
-    }
-
-    dynamic decoded;
-    try {
-      decoded = resp.body.isEmpty ? null : jsonDecode(resp.body);
-    } catch (_) {
-      _debugLog('update-user non-JSON HTTP ${resp.statusCode}');
-      return SyncCasdoorResult(false, httpStatus: resp.statusCode, msg: '响应非 JSON');
-    }
-
-    final statusOk = decoded is Map && decoded['status'] == 'ok';
-    final dataStr = decoded is Map ? decoded['data']?.toString() : null;
-    final msgStr = decoded is Map ? decoded['msg']?.toString() : null;
-    // data="Unaffected" is still success (no-op write). Only status!="ok" is failure.
-    if (!statusOk) {
-      _debugLog('update-user denied: HTTP ${resp.statusCode}');
-      return SyncCasdoorResult(false, httpStatus: resp.statusCode, msg: msgStr);
-    }
-    _debugLog('update-user ok: HTTP ${resp.statusCode}');
-    return SyncCasdoorResult(true, httpStatus: resp.statusCode, msg: dataStr);
+    final user = account['data'] is Map ? account['data'] as Map : account;
+    final properties = user['properties'];
+    final blob = properties is Map ? properties[_blobKey] : null;
+    return blob is String && blob.isNotEmpty ? blob : null;
   }
 
-  // -- Blob access --------------------------------------------------------------
-
-  /// Read both the Casdoor account payload and the encrypted sync blob (if any)
-  /// in a single `/api/get-account` round-trip so read-modify-write paths can
-  /// reuse the resolved user identity without fetching `/api/get-account` twice.
-  Future<({Map<String, dynamic>? account, String? blob})> _readAccountAndBlob({
-    bool requireReadableAccount = false,
-  }) async {
-    final token = await _requireToken();
-    if (token == null) return (account: null, blob: null);
-    final account = await _getAccount(token);
-    if (account == null) {
-      if (requireReadableAccount) throw StateError('无法读取云端同步状态');
-      return (account: null, blob: null);
-    }
-    final props = account['data'] is Map
-        ? (account['data'] as Map)['properties']
-        : account['properties'];
-    if (props is! Map) return (account: account, blob: null);
-    final v = props[_blobKey];
-    return (
-      account: account,
-      blob: v is String && v.isNotEmpty ? v : null,
-    );
-  }
-
-  /// Read the encrypted blob from the user's properties, or null if absent.
-  Future<String?> _readBlob({bool requireReadableAccount = false}) async =>
-      (await _readAccountAndBlob(requireReadableAccount: requireReadableAccount))
-          .blob;
-
-  /// Resolve the user's `(owner, name)` identity from a get-account response.
-  ///
-  /// Casdoor's `GetAccount` sets `Sub = user.Id` (= `"<owner>/<name>"`) and
-  /// `Data = <masked user>` (which also carries `owner`/`name`/`id`). Different
-  /// Casdoor versions / masking configs populate these inconsistently, so we
-  /// try several sources in order of reliability and return the first that
-  /// yields both a non-empty owner and name:
-  ///   1. top-level `sub`           (= user.Id, always set by GetAccount)
-  ///   2. `data.id`                 (= user.Id)
-  ///   3. `data.owner` + `data.name` (the split fields)
-  ///   4. top-level `name` + `data.owner`
-  /// `owner`/`name` are the user's EXISTING Casdoor identity — there is nothing
-  /// to "create"; if all sources are empty the token isn't actually
-  /// authenticated and the caller should re-login.
-  ({String owner, String name})? _resolveOwnerName(Map<String, dynamic> account) {
-    String? splitOwner(String id) {
-      if (id.isEmpty) return null;
-      final idx = id.indexOf('/');
-      return idx > 0 ? id.substring(0, idx) : (id.isNotEmpty ? id : null);
-    }
-
-    String? splitName(String id) {
-      if (id.isEmpty) return null;
-      final idx = id.indexOf('/');
-      return idx >= 0 && idx < id.length - 1 ? id.substring(idx + 1) : null;
-    }
-
-    final data = account['data'] is Map ? account['data'] as Map : null;
-
-    // 1. top-level sub
-    final sub = account['sub']?.toString() ?? '';
-    if (sub.isNotEmpty) {
-      final o = splitOwner(sub), n = splitName(sub);
-      if (o != null && n != null && o.isNotEmpty && n.isNotEmpty) {
-        return (owner: o, name: n);
-      }
-    }
-    // 2. data.id
-    if (data != null) {
-      final id = data['id']?.toString() ?? '';
-      if (id.isNotEmpty) {
-        final o = splitOwner(id), n = splitName(id);
-        if (o != null && n != null && o.isNotEmpty && n.isNotEmpty) {
-          return (owner: o, name: n);
-        }
-      }
-    }
-    // 3. data.owner + data.name
-    if (data != null) {
-      final o = data['owner']?.toString() ?? '';
-      final n = data['name']?.toString() ?? '';
-      if (o.isNotEmpty && n.isNotEmpty) {
-        return (owner: o, name: n);
-      }
-    }
-    // 4. top-level name + data.owner
-    if (data != null) {
-      final o = data['owner']?.toString() ?? '';
-      final n = account['name']?.toString() ?? '';
-      if (o.isNotEmpty && n.isNotEmpty) {
-        return (owner: o, name: n);
-      }
-    }
-    return null;
-  }
-
-  /// Write the encrypted blob (or clear it if [blob] is null) to properties.
-  /// Builds a MINIMAL body `{owner, name, properties}` so we never echo
-  /// password/accessToken/roles/groups back to Casdoor; passes `id=<owner>/<name>`
-  /// so Casbin self-update authz matches cleanly.
   Future<SyncCasdoorResult> _writeBlob(
     String? blob, {
-    Map<String, dynamic>? prefetchedAccount,
+    required String? expected,
+    required String? userId,
   }) async {
-    final token = await _requireToken();
-    if (token == null) {
-      return const SyncCasdoorResult(false, msg: '未登录主账号');
-    }
-    final account = prefetchedAccount ?? await _getAccount(token);
-    if (account == null) {
-      return const SyncCasdoorResult(false, msg: '无法读取云端账号');
-    }
-    final id = _resolveOwnerName(account);
-    if (id == null) {
-      _debugLog('get-account missing owner/name');
-      return const SyncCasdoorResult(
-        false,
-        msg: '无法解析云端账号身份，请重新登录主账号',
+    const signedOut = SyncCasdoorResult(false, msg: '未登录主账号');
+    if (userId == null || _auth.session?.userId != userId) return signedOut;
+    final token = _token();
+    if (token == null || token.isEmpty) return signedOut;
+    final body = jsonEncode({'expected': expected, 'value': blob});
+    Future<http.Response> write(String accessToken) => _client.post(
+          _backupWriteUri,
+          headers: _authHeaders(accessToken),
+          body: body,
+        );
+
+    try {
+      var response = await write(token);
+      if (_auth.session?.userId != userId) return signedOut;
+      if (response.statusCode == 401) {
+        final renewal = await _auth.tryRenewSession(force: true);
+        if (_auth.session?.userId != userId) return signedOut;
+        final renewedToken = _token();
+        if (renewal.isUsable && renewedToken != null && renewedToken.isNotEmpty) {
+          response = await write(renewedToken);
+        } else if (renewal == SessionRenewalResult.transientError) {
+          return const SyncCasdoorResult(false, httpStatus: 401, msg: '网络异常，续期失败，请稍后重试');
+        } else {
+          return const SyncCasdoorResult(false, httpStatus: 401, msg: '登录已过期，请重新登录');
+        }
+      }
+      if (_auth.session?.userId != userId) return signedOut;
+      final status = response.statusCode;
+      _debugLog('backup write: HTTP $status');
+      if (status == 409) {
+        return const SyncCasdoorResult(false, httpStatus: 409, msg: '云端备份已更新，请重试');
+      }
+      final result = jsonDecode(response.body);
+      return SyncCasdoorResult(
+        status == 200 && result is Map && result['success'] == true,
+        httpStatus: status,
+        msg: result is Map ? result['error']?.toString() : null,
       );
+    } on FormatException {
+      return const SyncCasdoorResult(false, msg: '云同步服务暂不可用');
+    } on Exception catch (error) {
+      _debugLog('backup write transport error: ${error.runtimeType}');
+      return const SyncCasdoorResult(false, msg: '未能确认云端写入结果');
     }
-    final user = (account['data'] is Map
-        ? (account['data'] as Map)
-        : account) as Map<String, dynamic>;
-    final props =
-        (user['properties'] as Map?)?.cast<String, String>() ?? <String, String>{};
-    final updated = Map<String, String>.from(props);
-    if (blob == null) {
-      updated.remove(_blobKey);
-    } else {
-      updated[_blobKey] = blob;
-    }
-    final body = <String, dynamic>{
-      'owner': id.owner,
-      'name': id.name,
-      'properties': updated,
-    };
-    return _putAccount(token, body, '${id.owner}/${id.name}');
   }
 
   // -- Public API ---------------------------------------------------------------
@@ -481,14 +316,11 @@ class SyncService extends ChangeNotifier {
   /// envelope plaintext. Accounts are stamped with this device's id and a
   /// fresh [updatedAt] only via [touchLocal]; already-stamped accounts pass
   /// through unchanged.
-  Future<String> _serializeEnvelope() async {
-    final env = SyncEnvelope.fromLocal(
-      ecard: await _ecard?.readSyncBinding(),
-      accounts: _tpAuth.accountsForSync,
-      tombstones: _tombstones,
-    );
-    return env.encode();
-  }
+  Future<SyncEnvelope> _localEnvelope() async => SyncEnvelope.fromLocal(
+        ecard: await _ecard?.readSyncBinding(),
+        accounts: _tpAuth.accountsForSync,
+        tombstones: _tombstones,
+      );
 
   /// Stamp [acc] with this device's id and the current wall clock, producing
   /// a new [ThirdPartyAccount] that wins LWW against any older copy. Called
@@ -553,59 +385,44 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<SyncCasdoorResult> _pushOnce() async {
-    if (!enabled || _cachedKey == null) {
+    final key = _cachedKey;
+    final userId = _auth.session?.userId;
+    if (!enabled || key == null) {
       return const SyncCasdoorResult(false, msg: '云同步未开启或缺少主密码');
     }
-    var payload = await _serializeEnvelope();
-    Map<String, dynamic>? prefetchedAccount;
-    // Read-modify-write against the copy in the cloud: this device may be behind
-    // it (a newer binding or deletion on another device, or a field a newer
-    // build wrote), and a blind push would delete what this device has never seen.
-    try {
-      final snapshot = await _readAccountAndBlob(requireReadableAccount: true);
-      prefetchedAccount = snapshot.account;
-      final remoteBlob = snapshot.blob;
-      if (remoteBlob != null) {
+
+    late SyncCasdoorResult res;
+    late SyncEnvelope uploaded;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final remoteBlob = await _readBlob(requireReadableAccount: true);
+        if (remoteBlob == null) {
+          res = const SyncCasdoorResult(false, msg: '云端备份已关闭');
+          break;
+        }
+        final local = await _localEnvelope();
         final dot = remoteBlob.indexOf('.');
-        final plain = dot < 0 ? null : await SyncCrypto.decrypt(remoteBlob.substring(dot + 1), _cachedKey!.key);
+        final plain = dot < 0
+            ? null
+            : await SyncCrypto.decrypt(remoteBlob.substring(dot + 1), key.key);
         final remote = plain == null ? null : SyncEnvelope.decode(plain);
-        if (remote == null) throw StateError('无法解密云端同步状态，请先恢复云同步');
-        final local = SyncEnvelope.decode(payload)!;
-        final merged = local.mergeWith(remote);
-        payload = SyncEnvelope(
-          v: local.v,
-          accounts: merged.accounts,
-          tombstones: merged.tombstones,
-          // Without an eCard store this build has no opinion on the binding, so
-          // the cloud's copy is the one that stands.
-          ecard: _ecard == null
-              ? remote.ecard
-              : (local.ecard?.merge(remote.ecard) ?? remote.ecard),
-          unknown: merged.unknown,
-        ).encode();
+        if (remote == null) throw StateError('无法解密云端备份');
+        uploaded = local.mergeWith(remote);
+        final inner = await SyncCrypto.encrypt(uploaded.encode(), key.key);
+        res = await _writeBlob(
+          '${base64.encode(key.salt)}.$inner',
+          expected: remoteBlob,
+          userId: userId,
+        );
+      } catch (_) {
+        res = const SyncCasdoorResult(false, msg: '无法读取云端备份，请先恢复或重试云同步');
       }
-    } catch (_) {
-      _lastError = '无法核对云端备份，请先恢复或重试云同步';
-      notifyListeners();
-      return SyncCasdoorResult(false, msg: _lastError);
+      if (res.httpStatus != 409) break;
     }
-    // Reuse the cached salt so other devices' cached keys keep working.
-    final salted = base64.encode(_cachedKey!.salt);
-    final inner = await SyncCrypto.encrypt(payload, _cachedKey!.key);
-    final blob = '$salted.$inner';
-    final res = await _writeBlob(blob, prefetchedAccount: prefetchedAccount);
+
     _lastError = res.ok ? null : res.msg;
     if (res.ok) {
-      final uploaded = SyncEnvelope.decode(payload)!;
-      // Reconcile the uploaded snapshot against current local state so any
-      // binding/tombstone created while _writeBlob was in flight is preserved,
-      // while remote bindings from other devices are adopted locally.
-      final currentLocal = SyncEnvelope.fromLocal(
-        ecard: await _ecard?.readSyncBinding(),
-        accounts: _tpAuth.accountsForSync,
-        tombstones: _tombstones,
-      );
-      final settled = currentLocal.mergeWith(uploaded);
+      final settled = (await _localEnvelope()).mergeWith(uploaded);
       await _mergeTombstones(settled.tombstones);
       final removed = ThirdPartyPlatform.values
           .where((p) => !settled.accounts.any((a) => a.platform == p))
@@ -621,8 +438,8 @@ class SyncService extends ChangeNotifier {
       await _ecard?.applySyncBinding(settled.ecard);
       _lastSyncAt = DateTime.now();
       await _storage.setSyncLastAt(_lastSyncAt!.toIso8601String());
-      notifyListeners();
     }
+    notifyListeners();
     return res;
   }
 
@@ -756,8 +573,9 @@ class SyncService extends ChangeNotifier {
     if (password.isEmpty) {
       return const SyncOutcome(ok: false, message: '主密码不能为空');
     }
-    final snapshot = await _readAccountAndBlob();
-    final remoteExists = snapshot.blob != null;
+    final userId = _auth.session?.userId;
+    final previous = await _readBlob();
+    final remoteExists = previous != null;
     if (remoteExists && !overwriteRemote) {
       // Cloud already has a backup — user should restore, not set up fresh.
       return const SyncOutcome(
@@ -765,11 +583,12 @@ class SyncService extends ChangeNotifier {
         message: '云端已存在备份，请改用「恢复」并输入主密码',
       );
     }
-    final payload = await _serializeEnvelope();
-    final encrypted = await SyncCrypto.encryptWithNewKey(payload, password);
+    final payload = await _localEnvelope();
+    final encrypted = await SyncCrypto.encryptWithNewKey(payload.encode(), password);
     final res = await _writeBlob(
       encrypted.blob,
-      prefetchedAccount: snapshot.account,
+      expected: previous,
+      userId: userId,
     );
     if (!res.ok) {
       _lastError = res.msg;
@@ -779,13 +598,13 @@ class SyncService extends ChangeNotifier {
       );
     }
     await _cacheKey(encrypted.cachedKey);
-    await _tpAuth.markIdsBackedUp(SyncEnvelope.decode(payload)?.ids);
+    await _tpAuth.markIdsBackedUp(payload.ids);
     await _storage.setSyncEnabled(true);
     _lastSyncAt = DateTime.now();
     await _storage.setSyncLastAt(_lastSyncAt!.toIso8601String());
     _needsRestore = false;
     _lastError = null;
-    if (jsonEncode(SyncEnvelope.decode(payload)?.ids?.toJson()) !=
+    if (jsonEncode(payload.ids?.toJson()) !=
         jsonEncode(_tpAuth.idsBinding?.toJson())) {
       final latest = await push();
       if (!latest.ok) return SyncOutcome(ok: false, message: latest.describe('最新 IDS 绑定备份失败'));
@@ -857,8 +676,8 @@ class SyncService extends ChangeNotifier {
     if (newPassword.isEmpty) {
       return const SyncOutcome(ok: false, message: '新主密码不能为空');
     }
-    final snapshot = await _readAccountAndBlob();
-    final blob = snapshot.blob;
+    final userId = _auth.session?.userId;
+    final blob = await _readBlob();
     if (blob == null) {
       return const SyncOutcome(ok: false, message: '云端没有备份，无法验证旧密码');
     }
@@ -869,7 +688,8 @@ class SyncService extends ChangeNotifier {
     final encrypted = await SyncCrypto.encryptWithNewKey(plain, newPassword);
     final res = await _writeBlob(
       encrypted.blob,
-      prefetchedAccount: snapshot.account,
+      expected: blob,
+      userId: userId,
     );
     if (!res.ok) {
       _lastError = res.msg;
@@ -886,7 +706,9 @@ class SyncService extends ChangeNotifier {
   /// Disable sync and wipe the cloud blob + local key. Bindings on this device
   /// are kept; other devices keep their local copies but lose cloud backup.
   Future<SyncOutcome> disable() async {
-    final res = await _writeBlob(null);
+    final userId = _auth.session?.userId;
+    final previous = await _readBlob();
+    final res = await _writeBlob(null, expected: previous, userId: userId);
     if (!res.ok) {
       _lastError = res.msg;
       return SyncOutcome(ok: false, message: res.describe('清除云端备份失败'));

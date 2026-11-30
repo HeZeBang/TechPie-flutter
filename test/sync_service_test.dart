@@ -25,6 +25,48 @@ import 'package:techpie/services/uni_auth_service.dart';
 import 'support/fake_ids_client.dart';
 
 void main() {
+  test('simultaneous backups merge after a version conflict', () async {
+    final first = await _Fixture.withSession();
+    expect((await first.sync.setupWithMasterPassword('review-fixture')).ok, isTrue);
+    final second = await _Fixture.withSession(server: first.server);
+    expect((await second.sync.restoreWithMasterPassword('review-fixture')).ok, isTrue);
+    first.tpAuth.onBindingsChanged = null;
+    second.tpAuth.onBindingsChanged = null;
+
+    await first.tpAuth.replaceAll([
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.gradescope,
+        account: 'example-grade',
+        token: 'fixture-grade',
+        boundAt: DateTime.utc(2026, 11, 30),
+      ),
+    ]);
+    await second.tpAuth.replaceAll([
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.hydro,
+        account: 'example-hydro',
+        token: 'fixture-hydro',
+        boundAt: DateTime.utc(2026, 11, 30),
+      ),
+    ]);
+
+    first.server.pauseNextWrite();
+    final release = first.server.releaseNextWrite!;
+    final firstUpload = first.sync.push();
+    await first.server.nextWriteStarted!.future;
+    try {
+      expect((await second.sync.push()).ok, isTrue);
+    } finally {
+      release.complete();
+    }
+    expect((await firstUpload).ok, isTrue);
+    final plain = (await SyncCrypto.decryptWithSalt(
+      first.server.properties['techpie_sync']!, 'review-fixture',
+    ))!;
+    expect(SyncEnvelope.decode(plain)!.accounts.map((a) => a.platform).toSet(),
+      {ThirdPartyPlatform.gradescope, ThirdPartyPlatform.hydro},);
+  });
+
   test('a legacy cloud configuration is preserved and requests Passkey migration', () async {
     final fixture = await _Fixture.withSession();
     final legacy = ThirdPartyAccount(
@@ -595,7 +637,7 @@ void main() {
       expect(res.message, contains('登录已过期，请重新登录'));
     });
 
-    test('retries update-user with renewed access token when refresh succeeds', () async {
+    test('retries the backup write with a renewed access token when refresh succeeds', () async {
       final server = _FakeCasdoor()..requiredUpdateToken = 'fresh-at';
       final fx = await _Fixture.withSession(
         server: server,
@@ -727,17 +769,9 @@ void main() {
 // Test fixture: in-memory Casdoor stand-in + real services backed by it.
 // ---------------------------------------------------------------------------
 
-/// An in-memory stand-in for Casdoor's /api/get-account + /api/update-user.
-/// Holds the user's `properties` map so writes are visible to subsequent reads.
-/// Models Casdoor's real quirks: HTTP 200 for ALL outcomes (incl. authz denial),
-/// success body `{status:ok,data:"Affected"|"Unaffected"}`, denial body
-/// `{status:error,msg:"Unauthorized operation"}`, and `?id=<owner>/<name>` +
-/// `?columns=properties` query params. When [enforceAuthz] is true (default),
-/// an update-user call whose `id` query param does not match the body's
-/// `owner/name` is denied — mirroring Casbin's self-update matcher.
+/// In-memory Casdoor reads and versioned TechPie writes.
 class _FakeCasdoor {
   final Map<String, String> properties = {};
-  bool enforceAuthz = true;
   bool rejectUpdateUserWith401 = false;
   String? requiredUpdateToken;
   Completer<void>? nextWriteStarted;
@@ -762,45 +796,29 @@ class _FakeCasdoor {
         return http.Response(body, 200);
       }
       if (request.method == 'POST' &&
-          request.url.path == '/api/update-user') {
+          request.url.path == '/api/sync/backup') {
         if (rejectUpdateUserWith401 ||
             (requiredUpdateToken != null &&
                 request.headers['Authorization'] != 'Bearer $requiredUpdateToken')) {
           return http.Response('Unauthorized', 401);
         }
         final decoded = jsonDecode(request.body) as Map<String, dynamic>;
-        // Casbin self-update authz: id query must match body owner/name.
-        if (enforceAuthz) {
-          final idQuery = request.url.queryParameters['id'] ?? '';
-          final bodyId =
-              '${decoded['owner'] ?? ''}/${decoded['name'] ?? ''}';
-          if (idQuery != bodyId) {
-            return http.Response(
-              jsonEncode({
-                'status': 'error',
-                'msg': 'Unauthorized operation',
-              }),
-              200, // Casdoor returns 200 even on denial.
-            );
-          }
-        }
         final pause = releaseNextWrite;
         if (pause != null) {
           releaseNextWrite = null;
           nextWriteStarted!.complete();
           await pause.future;
         }
-        final props =
-            (decoded['properties'] as Map?)?.cast<String, String>();
-        if (props != null) {
-          properties
-            ..clear()
-            ..addAll(props);
+        if (decoded['expected'] != properties['techpie_sync']) {
+          return http.Response(jsonEncode({'success': false}), 409);
         }
-        return http.Response(
-          jsonEncode({'status': 'ok', 'data': 'Affected'}),
-          200,
-        );
+        final value = decoded['value'] as String?;
+        if (value == null) {
+          properties.remove('techpie_sync');
+        } else {
+          properties['techpie_sync'] = value;
+        }
+        return http.Response(jsonEncode({'success': true}), 200);
       }
       if (request.method == 'POST' && request.url.path == '/api/auth/geekpie') {
         return http.Response(
