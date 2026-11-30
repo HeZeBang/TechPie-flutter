@@ -128,7 +128,6 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
           title: '学生活动',
           url: 'https://egate.shanghaitech.edu.cn/xsfw/sys/xshdapp/*default/index.do',
           cookieType: CookieType.egateApp,
-          closeDesktopWindowOnAccountChange: true,
         ),
       );
       return;

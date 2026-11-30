@@ -84,7 +84,6 @@ class _CounselingPanelsState extends State<CounselingPanels> {
           title: '校园心理咨询',
           url: CounselingService.webUrl,
           cookieType: CookieType.egateApp,
-          closeDesktopWindowOnAccountChange: true,
         ),
       ),
     );

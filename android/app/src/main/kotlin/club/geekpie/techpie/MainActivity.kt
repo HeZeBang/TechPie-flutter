@@ -282,6 +282,7 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        classReminders?.onRequestPermissionsResult(requestCode)
         if (requestCode == 48293) spendingAlerts?.refreshSchedule()
         if (requestCode == REQUEST_ISLAND_NOTIFICATION) {
             if (grantResults.isNotEmpty() &&

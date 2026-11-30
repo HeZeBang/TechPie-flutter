@@ -103,11 +103,12 @@ void main() {
       () async {
     final now = DateTime(2026, 11, 30, 8, 0); // Monday 08:00 local
     final calls = <MethodCall>[];
+    var permissionGranted = true;
     const channel = MethodChannel('test/class_reminders');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
-      return true;
+      return call.method == 'requestPermission' ? permissionGranted : true;
     });
     addTearDown(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -218,8 +219,9 @@ void main() {
 
       calls.clear();
       await service.setLeadMinutes(20);
+      expect(calls.map((call) => call.method), ['permissionGranted', 'schedule']);
       final updatedCourse =
-          ((calls.single.arguments as Map<Object?, Object?>)['items']
+          ((calls.last.arguments as Map<Object?, Object?>)['items']
                   as List<Object?>)
               .cast<Map<Object?, Object?>>()
               .firstWhere(
@@ -233,6 +235,16 @@ void main() {
       calls.clear();
       await service.clearOnLogout();
       expect(calls.single.method, 'cancelAll');
+
+      await service.setEnabled(false);
+      calls.clear();
+      permissionGranted = false;
+      var switchUpdates = 0;
+      service.addListener(() => switchUpdates++);
+      await service.setEnabled(true);
+      expect(service.enabled, isFalse);
+      expect(switchUpdates, 1);
+      expect(calls.map((call) => call.method), ['requestPermission']);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
