@@ -166,7 +166,7 @@ void main() {
         findsOneWidget,
       );
       if (optIn) {
-        await tester.tap(find.text('我的').first);
+        await tester.tap(find.byKey(const ValueKey('desktop.sidebar-account')));
         await tester.pumpAndSettle();
         final plan = find.byKey(const ValueKey('settings.usage-statistics'));
         await tester.scrollUntilVisible(plan, 240, scrollable: find.byType(Scrollable).last);
