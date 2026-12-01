@@ -62,6 +62,38 @@ class TpCampusCardStrip extends StatelessWidget {
     return expandedCard ? _buildExpandedEntityCard(context) : _buildCompactStrip(context);
   }
 
+  static double _contrastRatio(Color a, Color b) {
+    final l1 = a.computeLuminance();
+    final l2 = b.computeLuminance();
+    return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
+  }
+
+  static Color _blendOver(Color foreground, Color background, double alpha) =>
+      Color.alphaBlend(foreground.withValues(alpha: alpha), background);
+
+  /// Resolves a WCAG-AA contrast-safe fill for the compact campus-card hero.
+  /// When [TpColors.onBrand] is light (e.g. white on default TechRed Dark
+  /// `#E03140` or iOS System Blue `#007AFF`/`#0A84FF`), tones down bright fills
+  /// so primary text, secondary metadata (78% alpha), and the 18%-overlay pay
+  /// pill all maintain >= 4.5:1 contrast while preserving the accent hue.
+  static Color compactHeroBackground(TpColors colors) {
+    final bg = colors.brand;
+    final fg = colors.onBrand;
+    if (fg.computeLuminance() <= 0.5) return bg;
+
+    final hsl = HSLColor.fromColor(bg);
+    var lightness =
+        colors.isDark && hsl.lightness > 0.34 ? 0.34 : hsl.lightness;
+    var candidate = hsl.withLightness(lightness).toColor();
+    while (lightness > 0.12 &&
+        (_contrastRatio(fg, _blendOver(fg, candidate, 0.18)) < 4.6 ||
+            _contrastRatio(_blendOver(fg, candidate, 0.78), candidate) < 4.6)) {
+      lightness = (lightness - 0.02).clamp(0.12, 1.0);
+      candidate = hsl.withLightness(lightness).toColor();
+    }
+    return candidate;
+  }
+
   Widget _balanceRetry(Color color) {
     return TextButton(
       key: const ValueKey('home.campus-card-balance-retry'),
@@ -382,7 +414,10 @@ class TpCampusCardStrip extends StatelessWidget {
 
   Widget _buildCompactStrip(BuildContext context) {
     final colors = context.tpColors;
+    final heroBackground = compactHeroBackground(colors);
     final heroForeground = colors.onBrand;
+    final heroLabelForeground = heroForeground.withValues(alpha: 0.90);
+    final heroMetaForeground = heroForeground.withValues(alpha: 0.78);
     final canToggleBalance = configured && onToggleHideBalance != null;
     final hasVisibleBalance =
         configured && !hideBalance && balanceText != null && balanceText!.isNotEmpty;
@@ -394,7 +429,7 @@ class TpCampusCardStrip extends StatelessWidget {
         style: TpTypography.itemTitle(colors).copyWith(
           fontSize: 14,
           fontWeight: FontWeight.w500,
-          color: heroForeground,
+          color: heroLabelForeground,
         ),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -408,7 +443,7 @@ class TpCampusCardStrip extends StatelessWidget {
               style: TpTypography.cardMeta(colors).copyWith(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w500,
-                color: heroForeground,
+                color: heroMetaForeground,
               ),
             ),
             TextSpan(
@@ -434,7 +469,7 @@ class TpCampusCardStrip extends StatelessWidget {
               style: TpTypography.cardMeta(colors).copyWith(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w500,
-                color: heroForeground,
+                color: heroMetaForeground,
               ),
             ),
             TextSpan(
@@ -470,7 +505,7 @@ class TpCampusCardStrip extends StatelessWidget {
       pressedScale: 0.98,
       child: TpCard(
         key: const ValueKey('home.campus-card-strip'),
-        color: colors.brand,
+        color: heroBackground,
         borderColor: colors.isDark ? heroForeground.withValues(alpha: 0.10) : Colors.transparent,
         onTap: onOpenPayCode,
         enablePressScale: false,
@@ -542,7 +577,7 @@ class TpCampusCardStrip extends StatelessWidget {
                         style: TpTypography.cardMeta(colors).copyWith(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: heroForeground,
+                          color: heroLabelForeground,
                         ),
                         maxLines: 1,
                       ),
@@ -558,7 +593,7 @@ class TpCampusCardStrip extends StatelessWidget {
                           const SizedBox(width: 4),
                           _BalanceEyeButton(
                             hidden: hideBalance,
-                            color: heroForeground,
+                            color: heroMetaForeground,
                             iconSize: 15,
                             hitSize: 44,
                             onTap: onToggleHideBalance!,

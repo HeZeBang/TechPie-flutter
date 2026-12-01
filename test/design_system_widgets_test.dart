@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/theme/theme.dart';
@@ -206,15 +208,38 @@ void main() {
     expect(payTaps, 4);
   });
 
-  testWidgets('TpCampusCardStrip compact hero follows brand and onBrand colors', (tester) async {
-    for (final tp in [
-      TpColors.light(
-        accent: const Color(0xFF2E7D32),
-        onAccent: Colors.white,
+  testWidgets('TpCampusCardStrip compact hero follows brand and onBrand colors with AA contrast', (tester) async {
+    double contrastRatio(Color a, Color b) {
+      final l1 = a.computeLuminance();
+      final l2 = b.computeLuminance();
+      return (math.max(l1, l2) + 0.05) / (math.min(l1, l2) + 0.05);
+    }
+
+    for (final (name, tp, expectExactBrand) in [
+      ('techRed light', TpColors.light(), true),
+      ('techRed dark', TpColors.dark(), false),
+      (
+        'iosBlue light',
+        TpColors.light(accent: const Color(0xFF007AFF), onAccent: Colors.white),
+        false,
       ),
-      TpColors.dark(
-        accent: const Color(0xFFFFD54F),
-        onAccent: const Color(0xFF211A00),
+      (
+        'iosBlue dark',
+        TpColors.dark(accent: const Color(0xFF0A84FF), onAccent: Colors.white),
+        false,
+      ),
+      (
+        'm3 green light',
+        TpColors.light(accent: const Color(0xFF2E7D32), onAccent: Colors.white),
+        false,
+      ),
+      (
+        'm3 yellow dark',
+        TpColors.dark(
+          accent: const Color(0xFFFFD54F),
+          onAccent: const Color(0xFF211A00),
+        ),
+        true,
       ),
     ]) {
       await tester.pumpWidget(
@@ -222,6 +247,7 @@ void main() {
           TpCampusCardStrip(
             configured: true,
             balanceText: '¥ 128.50',
+            onToggleHideBalance: () {},
             onOpenPayCode: () {},
           ),
           theme: ThemeData(
@@ -238,15 +264,59 @@ void main() {
       final material = tester.widget<Material>(
         find.descendant(of: card, matching: find.byType(Material)).first,
       );
-      expect(material.color, tp.brand);
+      final bg = material.color!;
+      expect(bg, TpCampusCardStrip.compactHeroBackground(tp), reason: name);
+      if (expectExactBrand) {
+        expect(bg, tp.brand, reason: name);
+      }
 
       final balance = tester.widget<Text>(find.text('余额 ¥ 128.50'));
       final balanceSpans = (balance.textSpan! as TextSpan).children!;
+      final metaSpan = balanceSpans.first as TextSpan;
       final valueSpan = balanceSpans.last as TextSpan;
-      expect(valueSpan.style?.color, tp.onBrand);
+      expect(valueSpan.style?.color, tp.onBrand, reason: name);
+      expect(
+        metaSpan.style?.color,
+        tp.onBrand.withValues(alpha: 0.78),
+        reason: name,
+      );
+
+      final titleLabel = tester.widget<Text>(find.text('校园卡'));
+      expect(
+        titleLabel.style?.color,
+        tp.onBrand.withValues(alpha: 0.90),
+        reason: name,
+      );
+
+      final eyeIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(const ValueKey('home.campus-card-balance-toggle')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(eyeIcon.color, tp.onBrand.withValues(alpha: 0.78), reason: name);
 
       final payLabel = tester.widget<Text>(find.text('付款码'));
-      expect(payLabel.style?.color, tp.onBrand);
+      expect(payLabel.style?.color, tp.onBrand, reason: name);
+
+      final effectiveMeta = Color.alphaBlend(metaSpan.style!.color!, bg);
+      final effectivePillBg =
+          Color.alphaBlend(tp.onBrand.withValues(alpha: 0.18), bg);
+      expect(
+        contrastRatio(tp.onBrand, bg),
+        greaterThanOrEqualTo(4.5),
+        reason: '$name primary contrast',
+      );
+      expect(
+        contrastRatio(effectiveMeta, bg),
+        greaterThanOrEqualTo(4.5),
+        reason: '$name secondary meta contrast',
+      );
+      expect(
+        contrastRatio(tp.onBrand, effectivePillBg),
+        greaterThanOrEqualTo(4.5),
+        reason: '$name pay pill contrast',
+      );
     }
   });
 
