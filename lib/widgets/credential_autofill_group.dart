@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../utils/platform.dart' show isAndroid;
+
 /// Offers existing credentials during third-party sign-in and verification.
 class CredentialAutofillGroup extends AutofillGroup {
   const CredentialAutofillGroup({super.key, required super.child})
@@ -13,9 +15,10 @@ class CredentialAutofillGroup extends AutofillGroup {
 class _CredentialAutofillGroupState extends AutofillGroupState {
   @override
   TextInputConnection attach(TextInputClient trigger, TextInputConfiguration configuration) {
-    if (configuration.enableIMEPersonalizedLearning) return super.attach(trigger, configuration);
-    // Flutter 3.41.9 drops the focused field's IME privacy flag when it adds the
-    // other fields. Preserve it when attaching a password field to the keyboard.
+    if (!isAndroid() || configuration.enableIMEPersonalizedLearning) {
+      return super.attach(trigger, configuration);
+    }
+    // Flutter 3.41.9 drops Android's IME privacy flag when grouping fields.
     return TextInput.attach(trigger, _GroupedInputConfiguration(configuration, autofillClients));
   }
 }
