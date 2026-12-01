@@ -14,6 +14,7 @@ import '../app/navigation.dart';
 import '../icons/platform_icons.dart';
 import '../theme/colors.dart';
 import '../widgets/apple_wallet_components.dart';
+import '../widgets/campus_card_pin_field.dart';
 import '../widgets/gp_state.dart';
 
 final class SecurityLimitScreen extends ConsumerStatefulWidget {
@@ -304,12 +305,8 @@ final class _LimitEditorSheetState extends State<_LimitEditorSheet> {
             _AmountField(label: '单日限额', controller: _daily),
             if (widget.needsPassword) ...[
               const SizedBox(height: 12),
-              TextField(
+              CampusCardPinField(
                 controller: _password,
-                obscureText: true,
-                maxLength: 6,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(
                   labelText: '消费密码',
                   counterText: '',
