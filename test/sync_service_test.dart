@@ -763,6 +763,159 @@ void main() {
     expect(await fresh.storage.loadSyncMasterKey(), isNull);
     expect(devA.server.properties['techpie_sync'], isNotNull);
   });
+
+  group('SyncService account read 401 renewal, 401 body preservation, and logout guard', () {
+    test('renews expired access token on 401 get-account across probe, pull, and push', () async {
+      final server = _FakeCasdoor();
+      final devA = await _Fixture.withSession(server: server);
+      devA.tpAuth.onBindingsChanged = null;
+      await devA.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'alice@example.edu',
+          token: 'gs-1',
+          boundAt: DateTime.utc(2026, 2, 1),
+          updatedAt: DateTime.utc(2026, 2, 1),
+          deviceId: 'devA',
+        ),
+      ]);
+      expect((await devA.sync.setupWithMasterPassword('pw')).ok, isTrue);
+
+      var refreshCount = 0;
+      final fx = await _Fixture.withSession(
+        server: server,
+        refreshToken: 'rt-1',
+        uniAuth: UniAuthService(
+          refreshRequest: (_) async {
+            refreshCount++;
+            return http.Response(
+              jsonEncode({
+                'access_token': 'fresh-at-$refreshCount',
+                'refresh_token': 'rt-${refreshCount + 1}',
+                'expires_in': 3600,
+              }),
+              200,
+            );
+          },
+        ),
+      );
+      fx.tpAuth.onBindingsChanged = null;
+
+      server.requiredGetAccountToken = 'fresh-at-1';
+      expect(await fx.sync.probeRemoteBackup(), isTrue);
+      expect(fx.auth.session?.geekpieToken, 'fresh-at-1');
+
+      server.requiredGetAccountToken = 'fresh-at-2';
+      server.requiredUpdateToken = 'fresh-at-2';
+      expect((await fx.sync.restoreWithMasterPassword('pw')).ok, isTrue);
+      expect(fx.auth.session?.geekpieToken, 'fresh-at-2');
+
+      // Update cloud blob from devA while temporarily allowing devA's token on write.
+      server.requiredGetAccountToken = null;
+      server.requiredUpdateToken = null;
+      await devA.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'alice@example.edu',
+          token: 'gs-2',
+          boundAt: DateTime.utc(2026, 2, 1),
+          updatedAt: DateTime.utc(2026, 2, 2),
+          deviceId: 'devA',
+        ),
+      ]);
+      expect((await devA.sync.push()).ok, isTrue);
+
+      server.requiredGetAccountToken = 'fresh-at-3';
+      server.requiredUpdateToken = 'fresh-at-3';
+      await fx.sync.pull();
+      expect(fx.auth.session?.geekpieToken, 'fresh-at-3');
+      expect(fx.tpAuth.account(ThirdPartyPlatform.gradescope)?.token, 'gs-2');
+
+      await fx.tpAuth.replaceAll([
+        ...fx.tpAuth.accounts,
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.hydro,
+          account: 'hydro-1',
+          token: 'h-1',
+          boundAt: DateTime.utc(2026, 2, 3),
+          updatedAt: DateTime.utc(2026, 2, 3),
+          deviceId: 'fx',
+        ),
+      ]);
+      server.requiredGetAccountToken = 'fresh-at-4';
+      server.requiredUpdateToken = 'fresh-at-4';
+      final pushRes = await fx.sync.push();
+      expect(pushRes.ok, isTrue);
+      expect(fx.auth.session?.geekpieToken, 'fresh-at-4');
+    });
+
+    test('preserves 401 status and expired message when retried write still gets plain-text 401', () async {
+      final server = _FakeCasdoor();
+      final fx = await _Fixture.withSession(
+        server: server,
+        refreshToken: 'rt-1',
+        uniAuth: UniAuthService(
+          refreshRequest: (_) async => http.Response(
+            jsonEncode({
+              'access_token': 'fresh-at',
+              'refresh_token': 'rt-2',
+              'expires_in': 3600,
+            }),
+            200,
+          ),
+        ),
+      );
+      expect((await fx.sync.setupWithMasterPassword('pw')).ok, isTrue);
+
+      server.rejectUpdateUserWith401 = true;
+      final res = await fx.sync.push();
+      expect(res.ok, isFalse);
+      expect(res.httpStatus, 401);
+      expect(res.msg, contains('登录已过期'));
+      expect(res.msg, isNot(contains('云同步服务暂不可用')));
+    });
+
+    test('aborts cleanly without re-persisting state if primary account logs out mid-push', () async {
+      final fx = await _Fixture.withSession();
+      fx.auth.onLogout = fx.sync.clearLocalStateOnLogout;
+      fx.tpAuth.onBindingsChanged = null;
+      await fx.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'alice@example.edu',
+          token: 'gs-1',
+          boundAt: DateTime.utc(2026, 2, 1),
+          updatedAt: DateTime.utc(2026, 2, 1),
+        ),
+      ]);
+      expect((await fx.sync.setupWithMasterPassword('pw')).ok, isTrue);
+
+      await fx.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.hydro,
+          account: 'hydro-1',
+          token: 'h-1',
+          boundAt: DateTime.utc(2026, 2, 2),
+          updatedAt: DateTime.utc(2026, 2, 2),
+        ),
+      ]);
+      fx.server.pauseNextWrite();
+      final release = fx.server.releaseNextWrite!;
+      final pendingPush = fx.sync.push();
+      await fx.server.nextWriteStarted!.future;
+
+      await fx.auth.logout();
+      release.complete();
+
+      final pushRes = await pendingPush;
+      expect(pushRes.ok, isFalse);
+      expect(fx.sync.enabled, isFalse);
+      expect(fx.sync.hasLocalKey, isFalse);
+      expect(fx.sync.lastSyncAt, isNull);
+      expect(fx.storage.syncLastAt ?? '', isEmpty);
+      expect(fx.storage.loadThirdPartyTombstones(), isEmpty);
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -774,6 +927,7 @@ class _FakeCasdoor {
   final Map<String, String> properties = {};
   bool rejectUpdateUserWith401 = false;
   String? requiredUpdateToken;
+  String? requiredGetAccountToken;
   Completer<void>? nextWriteStarted;
   Completer<void>? releaseNextWrite;
   void pauseNextWrite() {
@@ -784,6 +938,10 @@ class _FakeCasdoor {
   http.Client toHttpClient() {
     return MockClient((request) async {
       if (request.method == 'GET' && request.url.path == '/api/get-account') {
+        if (requiredGetAccountToken != null &&
+            request.headers['Authorization'] != 'Bearer $requiredGetAccountToken') {
+          return http.Response('Unauthorized', 401);
+        }
         final body = jsonEncode({
           'status': 'ok',
           'data': {
