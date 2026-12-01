@@ -154,7 +154,9 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
       showAdaptiveFeedback(
         context: context,
         message: reply,
-        style: AdaptiveFeedbackStyle.success,
+        style: EgateAppService.actionConfirmed(reply)
+            ? AdaptiveFeedbackStyle.success
+            : AdaptiveFeedbackStyle.info,
       );
       await Future.wait([_load(), widget.onChanged()]);
     } catch (e) {

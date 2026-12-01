@@ -417,6 +417,16 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       onTap: () =>
                           unawaited(libraryReminders.setEnabled(!libraryReminders.enabled)),
                     ),
+              if (libraryReminders != null && libraryReminders.needsNotificationPermission)
+                (showDivider) => TpListRow(
+                      title: '在系统设置中允许通知',
+                      subtitle: 'TechPie 需要通知权限才能发送图书馆签到提醒。',
+                      icon: TpIcons.bell,
+                      iconColor: colors.textSecondary,
+                      showChevron: true,
+                      showDivider: showDivider,
+                      onTap: () => unawaited(libraryReminders.openNotificationSettings()),
+                    ),
               if (libraryReminders != null && libraryReminders.needsExactAlarmPermission)
                 (showDivider) => TpListRow(
                       title: '允许图书馆准时提醒',

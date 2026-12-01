@@ -8,9 +8,10 @@ import 'campus_session.dart';
 import 'eams_html_parser.dart';
 
 class EmapPageResult {
-  const EmapPageResult(this.rows, this.totalSize);
+  const EmapPageResult(this.rows, this.totalSize, {this.hasExplicitTotal = true});
   final List<Map<String, dynamic>> rows;
   final int totalSize;
+  final bool hasExplicitTotal;
 }
 
 class EmapClient {
@@ -158,7 +159,11 @@ class EmapClient {
     if (rows is! List || total == null || !rows.every((v) => v is Map<String, dynamic>)) {
       throw CampusRequestException.invalid;
     }
-    return EmapPageResult(rows.cast<Map<String, dynamic>>(), total);
+    return EmapPageResult(
+      rows.cast<Map<String, dynamic>>(),
+      total,
+      hasExplicitTotal: rawTotal != null,
+    );
   }
 
   Future<Map<String, dynamic>> getAction({

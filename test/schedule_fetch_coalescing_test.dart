@@ -173,6 +173,57 @@ void main() {
     );
   });
 
+  test('caches the current timetable for reminders while browsing an earlier term', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    await storage.saveThirdPartyAccount(FakeIdsClient.account('20240001'));
+    await storage.setClassRemindersEnabled(true);
+    await storage.setSelectedSemester('archived');
+    await storage.saveSemesters(
+      const SemesterInfo(
+        semesters: {
+          '2025-2026': {'秋': 'sem-1'},
+          '2024-2025': {'秋': 'archived'},
+        },
+        defaultSemester: 'sem-1',
+        tableId: '123',
+      ),
+    );
+    final server = _AnsweringClient([], includeArchived: true);
+    final client = LoggingHttpClient(DebugLogger(), inner: server);
+    final auth = AuthService(storage, client, UniAuthService());
+    final accounts = ThirdPartyAuthService(storage, client, idsClient: FakeIdsClient());
+    await accounts.initialize();
+    final schedule = ScheduleService(
+      storage,
+      client,
+      auth,
+      accounts,
+      eamsTransport: eamsTransport(server),
+      eamsInterval: Duration.zero,
+    );
+    addTearDown(schedule.dispose);
+    await schedule.loadCachedData();
+    expect(schedule.courseTableFor('sem-1'), isNull);
+
+    await schedule.fetchAll();
+
+    expect(schedule.error, isNull);
+    expect(schedule.selectedSemesterId, 'archived');
+    expect(storage.selectedSemester, 'archived');
+    expect(schedule.dailyScheduleTerm(current: true).table, isNotNull);
+    expect(schedule.dailyScheduleTerm(current: true).calendar, isNotNull);
+
+    server.requests.clear();
+    await schedule.fetchAll();
+    expect(
+      _pathsOf(server.requests).where((path) => path == '/eams/courseTableForStd!courseTable.action'),
+      hasLength(2),
+    );
+    expect(schedule.selectedSemesterId, 'archived');
+  });
+
   test('fetchTermBegin authenticates directly against eGate via IDS and isolates CASTGC', () async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
@@ -318,9 +369,10 @@ class _CalendarCasClient extends http.BaseClient {
 /// Answers the three timetable endpoints successfully, so a round can finish and
 /// the service can record which account it fetched for.
 class _AnsweringClient extends http.BaseClient {
-  _AnsweringClient(this.requests);
+  _AnsweringClient(this.requests, {this.includeArchived = false});
 
   final List<Uri> requests;
+  final bool includeArchived;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -332,7 +384,8 @@ class _AnsweringClient extends http.BaseClient {
         'datas': {'uid': '20240001', 'categoryName': '学生/本科生'},
       }),
       '/eams/courseTableForStd.action' => scheduleEntry('sem-1'),
-      '/eams/dataQuery.action' => semesterOptions('2025-2026', 'sem-1'),
+      '/eams/dataQuery.action' => semesterOptions('2025-2026', 'sem-1') +
+          (includeArchived ? semesterOptions('2024-2025', 'archived') : ''),
       '/eams/courseTableForStd!courseTable.action' => emptyTimetable,
       SchoolCalendarClient.calendarPath => jsonEncode({
           'code': 200,

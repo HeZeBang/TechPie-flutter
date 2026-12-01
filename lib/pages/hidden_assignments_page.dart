@@ -91,7 +91,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
   }
 
   void _onServiceChanged() {
-    final hidden = _service!.overrides.hidden;
+    final hidden = _service!.hiddenKeys;
     if (!_selectionMode) return;
     if (hidden.every(_restoring.contains)) {
       _exitSelectionMode();
@@ -144,13 +144,14 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
     final service = ServiceProvider.of(context).assignmentService;
     final keys = _selected.where((key) => !_restoring.contains(key)).toList();
     if (keys.isEmpty) return;
+    final epoch = service.identityEpoch;
     setState(() => _restoring.addAll(keys));
     _exitSelectionMode();
     var restored = 0;
     var failed = 0;
     for (final key in keys) {
       try {
-        await service.unhide(key);
+        await service.unhide(key, epoch: epoch);
         restored++;
       } catch (_) {
         failed++;
@@ -185,7 +186,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
     return ListenableBuilder(
       listenable: service,
       builder: (context, _) {
-        final hiddenKeys = service.overrides.hidden
+        final hiddenKeys = service.hiddenKeys
             .where((key) => !_restoring.contains(key))
             .toList();
         final selectedAll =

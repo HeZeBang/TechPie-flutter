@@ -124,10 +124,24 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
     }
   }
 
-  Future<void> _refreshActivity() async {
-    final provider = transactionFeedProvider(_transactionQuery);
-    ref.invalidate(provider);
-    await ref.read(provider.future);
+  Future<void> _refreshCard() async {
+    final balance = ref.read(cardControllerProvider.notifier).refresh();
+    try {
+      if (_segment == 1) {
+        final provider = transactionFeedProvider(_transactionQuery);
+        ref.invalidate(provider);
+        await Future.wait([balance, ref.read(provider.future)]);
+      } else {
+        await balance;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: GpStateView.safeUiError(error),
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
   }
 
   Future<void> _pickRange() async {
@@ -387,8 +401,8 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
       key: const Key('card-manage-page'),
       body: AppleWalletPage(
         child: ApplePinnedHeaderLayout(
-          refreshAction: isDesktop() && _segment == 1 && card != null
-              ? PageRefreshButton(onRefresh: _refreshActivity)
+          refreshAction: isDesktop() && card != null
+              ? PageRefreshButton(onRefresh: _refreshCard)
               : null,
           leading: CampusCardHeaderAction(
             id: 'back',
@@ -425,8 +439,7 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
                   parent: AlwaysScrollableScrollPhysics(),
                 ),
                 slivers: [
-                  if (_segment == 1)
-                    EcardSliverRefreshControl(onRefresh: _refreshActivity),
+                  EcardSliverRefreshControl(onRefresh: _refreshCard),
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(
                       20,
@@ -550,12 +563,14 @@ final class _InformationTab extends ConsumerWidget {
               value: card.departmentName ?? card.schoolName ?? '—',
             ),
             AppleListRow(label: '账户状态', value: _status(context)),
+            if (card.detailsAvailable)
+              AppleListRow(label: '卡内余额', value: '¥${card.balance.toYuanFixed()}'),
             AppleListRow(
               label: '有效期',
               value: _date(context, card.validUntil),
             ),
             AppleListRow(
-              label: '最近登录',
+              label: '最近交易',
               value: _date(context, card.lastTransactionAt),
             ),
           ],
@@ -716,7 +731,7 @@ final class _InformationTab extends ConsumerWidget {
                 const _RechargeStepRow(
                   step: '2',
                   title: '微信 / 企业微信充值',
-                  detail: '进入微信「上海科技大学企业号 → 校园一卡通」在线充值，充值成功后回到本页下拉即可刷新最新余额。',
+                  detail: '进入微信「上海科技大学企业号 → 校园一卡通」在线充值。充值后可在校园卡页面下拉刷新余额，桌面端可点击刷新按钮。',
                 ),
                 const SizedBox(height: 12),
                 const _RechargeStepRow(

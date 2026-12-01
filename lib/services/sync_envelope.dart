@@ -199,13 +199,13 @@ class SyncEnvelope {
       });
 
   static SyncEnvelope? decode(String plaintext) {
-    dynamic decoded;
     try {
-      decoded = jsonDecode(plaintext);
-    } catch (_) {
+      return SyncSchema.migrate(jsonDecode(plaintext));
+    } on FormatException {
+      return null;
+    } on TypeError {
       return null;
     }
-    return SyncSchema.migrate(decoded);
   }
 
   /// Build an envelope from the local account list, preserving tombstones

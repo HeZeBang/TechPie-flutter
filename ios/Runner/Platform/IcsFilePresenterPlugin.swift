@@ -167,54 +167,138 @@ final class IcsFilePresenterPlugin: NSObject, FlutterPlugin {
       sources.first
   }
 
+  private struct CalendarEventDetails: Hashable {
+    let title: String
+    let start: Date
+    let end: Date
+    let location: String
+    let notes: String
+
+    init(title: String, start: Date, end: Date, location: String, notes: String) {
+      self.title = title
+      self.start = start
+      self.end = end
+      self.location = location
+      self.notes = notes
+    }
+
+    init(event: EKEvent) {
+      self.init(
+        title: event.title ?? "", start: event.startDate, end: event.endDate,
+        location: event.location ?? "", notes: event.notes ?? ""
+      )
+    }
+  }
+
+  private struct CalendarImportEvent {
+    let url: URL
+    let fields: CalendarEventDetails
+    let structuredLocation: EKStructuredLocation?
+
+    init?(_ raw: [String: Any]) {
+      guard
+        let uid = raw["id"] as? String, uid.hasSuffix("@techpie"),
+        let title = raw["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        let startMillis = raw["startMillis"] as? NSNumber,
+        let endMillis = raw["endMillis"] as? NSNumber,
+        endMillis.doubleValue > startMillis.doubleValue
+      else { return nil }
+
+      var link = URLComponents()
+      link.scheme = "techpie"
+      link.host = "schedule"
+      link.queryItems = [URLQueryItem(name: "event", value: uid)]
+      guard let url = link.url else { return nil }
+      self.url = url
+      fields = CalendarEventDetails(
+        title: title,
+        start: Date(timeIntervalSince1970: startMillis.doubleValue / 1000),
+        end: Date(timeIntervalSince1970: endMillis.doubleValue / 1000),
+        location: raw["location"] as? String ?? "",
+        notes: raw["notes"] as? String ?? ""
+      )
+      if
+        let locationTitle = raw["structuredLocationTitle"] as? String,
+        let latitude = raw["structuredLocationLatitude"] as? NSNumber,
+        let longitude = raw["structuredLocationLongitude"] as? NSNumber
+      {
+        let location = EKStructuredLocation(title: locationTitle)
+        location.geoLocation = CLLocation(latitude: latitude.doubleValue, longitude: longitude.doubleValue)
+        structuredLocation = location
+      } else {
+        structuredLocation = nil
+      }
+    }
+  }
+
   private func importEvents(
     _ rawEvents: [[String: Any]],
     into calendar: EKCalendar
   ) throws -> Int {
-    var importedCount = 0
+    let incoming = rawEvents.compactMap(CalendarImportEvent.init)
+    guard !incoming.isEmpty else { return 0 }
 
-    for rawEvent in rawEvents {
-      guard
-        let title = rawEvent["title"] as? String,
-        let startMillis = rawEvent["startMillis"] as? NSNumber,
-        let endMillis = rawEvent["endMillis"] as? NSNumber
-      else {
+    let urls = Set(incoming.map(\.url))
+    let days = Set(incoming.map { Calendar.current.startOfDay(for: $0.fields.start) })
+    var existing = [URL: EKEvent]()
+    var legacy = [CalendarEventDetails: Int]()
+    for day in days {
+      guard let end = Calendar.current.date(byAdding: .day, value: 1, to: day) else { continue }
+      let predicate = eventStore.predicateForEvents(withStart: day, end: end, calendars: [calendar])
+      for event in eventStore.events(matching: predicate) where event.startDate >= day && event.startDate < end {
+        if let url = event.url, urls.contains(url) {
+          existing[url] = event
+        } else if !event.isAllDay && !event.hasRecurrenceRules {
+          legacy[CalendarEventDetails(event: event), default: 0] += 1
+        }
+      }
+    }
+
+    // Event identifiers locate events moved to another date outside the query above.
+    // Check the calendar and URL since EventKit identifiers can change when syncing.
+    let indexKey = "techpie.calendar_events." + calendar.calendarIdentifier
+    var indexedIds = UserDefaults.standard.dictionary(forKey: indexKey) as? [String: String] ?? [:]
+    var handled = Set<URL>()
+    var changed = [EKEvent]()
+    for item in incoming where handled.insert(item.url).inserted {
+      let marker = item.url.absoluteString
+      let indexed = indexedIds[marker].flatMap { eventStore.event(withIdentifier: $0) }
+      let saved = existing[item.url] ?? indexed.flatMap {
+        $0.calendar.calendarIdentifier == calendar.calendarIdentifier && $0.url == item.url ? $0 : nil
+      }
+      let fields = item.fields
+      if let saved, CalendarEventDetails(event: saved) == fields {
+        indexedIds[marker] = saved.eventIdentifier
+        continue
+      }
+      if saved == nil, let count = legacy[fields], count > 0 {
+        // Older imports have no stable ID. Count exact matches without editing them.
+        legacy[fields] = count - 1
         continue
       }
 
-      let event = EKEvent(eventStore: eventStore)
+      let event = saved ?? EKEvent(eventStore: eventStore)
       event.calendar = calendar
-      event.title = title
-      event.startDate = Date(timeIntervalSince1970: startMillis.doubleValue / 1000)
-      event.endDate = Date(timeIntervalSince1970: endMillis.doubleValue / 1000)
-      event.location = rawEvent["location"] as? String
-
-      let notes = rawEvent["notes"] as? String
-      if let notes, !notes.isEmpty {
-        event.notes = notes
-      }
-
-      if
-        let locationTitle = rawEvent["structuredLocationTitle"] as? String,
-        let latitude = rawEvent["structuredLocationLatitude"] as? NSNumber,
-        let longitude = rawEvent["structuredLocationLongitude"] as? NSNumber
-      {
-        let structuredLocation = EKStructuredLocation(title: locationTitle)
-        structuredLocation.geoLocation = CLLocation(
-          latitude: latitude.doubleValue,
-          longitude: longitude.doubleValue
-        )
-        event.structuredLocation = structuredLocation
-      }
-
+      event.url = item.url
+      event.title = fields.title
+      event.startDate = fields.start
+      event.endDate = fields.end
+      event.timeZone = TimeZone(identifier: "Asia/Shanghai")
+      event.location = fields.location
+      event.notes = fields.notes
+      event.structuredLocation = item.structuredLocation
       try eventStore.save(event, span: .thisEvent, commit: false)
-      importedCount += 1
+      changed.append(event)
     }
-
-    if importedCount > 0 {
+    if !changed.isEmpty {
       try eventStore.commit()
+      for event in changed {
+        if let marker = event.url?.absoluteString {
+          indexedIds[marker] = event.eventIdentifier
+        }
+      }
     }
-
-    return importedCount
+    UserDefaults.standard.set(indexedIds, forKey: indexKey)
+    return handled.count
   }
 }

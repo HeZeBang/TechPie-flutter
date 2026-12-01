@@ -38,6 +38,7 @@ class StorageService {
   static const _colorSchemeKey = 'color_scheme';
   static const _useLocalhostKey = 'use_localhost';
   static const _syncEnabledKey = 'sync_enabled';
+  static const _syncOwnerKey = 'sync_owner';
   static const _syncLastAtKey = 'sync_last_at';
   static const _syncMasterKeyKey = 'sync_master_key'; // secure storage
   static const _deviceIdKey = 'device_id';
@@ -477,6 +478,9 @@ class StorageService {
   // piece — it lives in secure storage, never in SharedPreferences.
   bool get syncEnabled => _prefs.getBool(_syncEnabledKey) ?? false;
   Future<void> setSyncEnabled(bool value) => _prefs.setBool(_syncEnabledKey, value);
+
+  String? get syncOwner => _prefs.getString(_syncOwnerKey);
+  Future<void> setSyncOwner(String owner) => _prefs.setString(_syncOwnerKey, owner);
 
   String? get syncLastAt => _prefs.getString(_syncLastAtKey);
   Future<void> setSyncLastAt(String iso) => _prefs.setString(_syncLastAtKey, iso);

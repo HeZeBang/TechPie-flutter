@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../features/campus_card/core/async_mutex.dart';
 import '../models/user_session.dart';
 import '../utils/user_display_name.dart';
 import 'api_base_url.dart';
@@ -54,6 +55,8 @@ class AuthService extends ChangeNotifier {
   final LoggingHttpClient _http;
   final UniAuthService _uniAuth;
 
+  late final _sessionCommits = AsyncMutex();
+  int _sessionGeneration = 0;
   UserSession? _session;
   bool _loading = false;
 
@@ -62,6 +65,18 @@ class AuthService extends ChangeNotifier {
   UserSession? get session => _session;
   bool get isLoggedIn => _session != null;
   bool get loading => _loading;
+  int get sessionGeneration => _sessionGeneration;
+
+  /// Commits local work only while the originating sign-in is still current.
+  /// Authentication changes wait for this short persistence phase.
+  Future<T?> commitForSession<T>(
+    int generation,
+    Future<T> Function() commit,
+  ) =>
+      _sessionCommits.protect(() async {
+        if (_session == null || _sessionGeneration != generation) return null;
+        return await commit();
+      });
 
   // Optional callback fired after primary-account logout so dependent
   // services (e.g. third-party bindings) can clear themselves. Injected
@@ -82,10 +97,11 @@ class AuthService extends ChangeNotifier {
   /// Load the persisted session from secure storage. Pure local I/O —
   /// safe to await on the boot critical path. Network token renewal is
   /// the caller's responsibility (kick it off after `runApp`).
-  Future<void> loadSession() async {
-    _session = await _storage.loadSession();
-    notifyListeners();
-  }
+  Future<void> loadSession() => _sessionCommits.protect(() async {
+        _session = await _storage.loadSession();
+        _sessionGeneration++;
+        notifyListeners();
+      });
 
   /// Backwards-compatible alias. Network renew is no longer awaited here;
   /// use [tryRenewSession] explicitly if you need it.
@@ -162,6 +178,7 @@ class AuthService extends ChangeNotifier {
 
   Future<SessionRenewalResult> _performRenewal() async {
     final session = _session;
+    final generation = _sessionGeneration;
     if (session == null) return SessionRenewalResult.unavailable;
     final refreshToken = session.geekpieRefreshToken;
     if (refreshToken == null || refreshToken.isEmpty) {
@@ -170,49 +187,40 @@ class AuthService extends ChangeNotifier {
 
     try {
       final tokens = await _uniAuth.refresh(refreshToken);
-      final current = _session;
-      if (current == null ||
-          current.userId != session.userId ||
-          current.geekpieRefreshToken != refreshToken) {
-        return SessionRenewalResult.unavailable;
-      }
-      final nextRefreshToken =
-          (tokens.refreshToken != null && tokens.refreshToken!.isNotEmpty)
-              ? tokens.refreshToken!
-              : refreshToken;
-      final jwtDisplayName = casdoorDisplayNameFromJwt(
-        tokens.accessToken,
-        currentSessionUserName: current.userName,
-      );
-      final updated = current.copyWith(
-        userName: jwtDisplayName ?? current.userName,
-        geekpieToken: tokens.accessToken,
-        geekpieExpiresAt: tokens.expiresAt ?? current.geekpieExpiresAt,
-        geekpieRefreshToken: nextRefreshToken,
-      );
-      _session = updated;
-      await _storage.saveSession(updated);
-      if (!identical(_session, updated)) {
-        if (_session == null) {
-          await _storage.clearSession();
+      final committed = await commitForSession(generation, () async {
+        final current = _session!;
+        if (current.geekpieRefreshToken != refreshToken) {
+          return SessionRenewalResult.unavailable;
         }
-        return SessionRenewalResult.unavailable;
-      }
-      notifyListeners();
-      return SessionRenewalResult.renewed;
+        final rotated = tokens.refreshToken;
+        final jwtDisplayName = casdoorDisplayNameFromJwt(
+          tokens.accessToken,
+          currentSessionUserName: current.userName,
+        );
+        final updated = current.copyWith(
+          userName: jwtDisplayName ?? current.userName,
+          geekpieToken: tokens.accessToken,
+          geekpieExpiresAt: tokens.expiresAt ?? current.geekpieExpiresAt,
+          geekpieRefreshToken: rotated != null && rotated.isNotEmpty ? rotated : refreshToken,
+        );
+        _session = updated;
+        await _storage.saveSession(updated);
+        notifyListeners();
+        return SessionRenewalResult.renewed;
+      });
+      return committed ?? SessionRenewalResult.unavailable;
     } on SsoRefreshException catch (e) {
-      if (_session == null ||
+      if (_sessionGeneration != generation ||
           _session?.userId != session.userId ||
           _session?.geekpieRefreshToken != refreshToken) {
         return SessionRenewalResult.unavailable;
       }
-      final result = e.isInvalidGrant
-          ? SessionRenewalResult.expired
-          : SessionRenewalResult.transientError;
+      final result =
+          e.isInvalidGrant ? SessionRenewalResult.expired : SessionRenewalResult.transientError;
       _logRenewalOutcome(result, e);
       return result;
     } catch (e) {
-      if (_session == null ||
+      if (_sessionGeneration != generation ||
           _session?.userId != session.userId ||
           _session?.geekpieRefreshToken != refreshToken) {
         return SessionRenewalResult.unavailable;
@@ -232,16 +240,17 @@ class AuthService extends ChangeNotifier {
     final parts = <String>[
       'token refresh: outcome=${result.name}',
       'error=${error.runtimeType}',
-      if (error is SsoRefreshException && error.statusCode != null)
-        'status=${error.statusCode}',
+      if (error is SsoRefreshException && error.statusCode != null) 'status=${error.statusCode}',
       if (error is SsoRefreshException &&
           const {
-            'invalid_grant', 'invalid_token', 'invalid_client',
-            'server_error', 'temporarily_unavailable',
+            'invalid_grant',
+            'invalid_token',
+            'invalid_client',
+            'server_error',
+            'temporarily_unavailable',
           }.contains(error.oauthError))
         'oauth=${error.oauthError}',
-      if (error is SsoRefreshException && error.cause != null)
-        'cause=${error.cause.runtimeType}',
+      if (error is SsoRefreshException && error.cause != null) 'cause=${error.cause.runtimeType}',
     ];
     final line = parts.join(' ');
     if (kDebugMode) debugPrint('[sso] $line');
@@ -257,6 +266,7 @@ class AuthService extends ChangeNotifier {
   // -- GeekPie Uni-Auth Login --
 
   Future<UserSession> geekpieLogin(SsoTokens tokens) async {
+    final generation = _sessionGeneration;
     _loading = true;
     notifyListeners();
     try {
@@ -279,8 +289,7 @@ class AuthService extends ChangeNotifier {
           ) ??
           rawUserName;
 
-      _renewal = null;
-      _session = UserSession(
+      final next = UserSession(
         userId: data['userId'] as String? ?? '',
         userName: resolvedUserName,
         schoolName: '上海科技大学',
@@ -290,14 +299,25 @@ class AuthService extends ChangeNotifier {
         geekpieRefreshToken: tokens.refreshToken,
       );
 
-      await _storage.saveSession(_session!);
-      notifyListeners();
+      await _sessionCommits.protect(() async {
+        if (_sessionGeneration != generation) {
+          throw StateError('登录状态已变化，请重新登录');
+        }
+        if (_session != null && _session?.userId != next.userId) {
+          await _logout();
+        }
+        await _storage.saveSession(next);
+        _renewal = null;
+        _session = next;
+        _sessionGeneration++;
+        notifyListeners();
+      });
       final hook = onLogin;
       if (hook != null) {
         // Fire-and-forget: a sync pull failure must not break login UX.
         unawaited(hook());
       }
-      return _session!;
+      return next;
     } finally {
       _loading = false;
       notifyListeners();
@@ -307,8 +327,11 @@ class AuthService extends ChangeNotifier {
   Future<void> deleteAccount({
     required String expectedUserId,
   }) async {
+    final generation = _sessionGeneration;
     void checkIdentity() {
-      if (expectedUserId.isEmpty || _session?.userId != expectedUserId) {
+      if (expectedUserId.isEmpty ||
+          _session?.userId != expectedUserId ||
+          _sessionGeneration != generation) {
         throw Exception('登录账号已变化，请重新打开注销页面。');
       }
     }
@@ -321,27 +344,34 @@ class AuthService extends ChangeNotifier {
       throw Exception('登录已失效，请重新登录。');
     }
     await _uniAuth.deleteAccount(token, expectedUserId);
-    if (_session?.userId == expectedUserId) {
+    await commitForSession(generation, () async {
       await _storage.setSyncEnabled(false);
       await _storage.clearSyncMasterKey();
       await _storage.setSyncLastAt('');
-      await logout();
-    }
+      await _logout();
+    });
   }
 
   // -- Logout --
 
-  Future<void> logout() async {
+  Future<void> logout() => _sessionCommits.protect(_logout);
+
+  Future<void> _logout() async {
     _renewal = null;
     _session = null;
+    _sessionGeneration++;
     notifyListeners();
-    await _storage.clearSession();
-    if (onLogout != null) {
-      try {
-        await onLogout!();
-      } catch (_) {}
+    try {
+      await _storage.clearSession();
+    } finally {
+      final hook = onLogout;
+      if (hook != null) {
+        try {
+          await hook();
+        } catch (_) {}
+      }
+      notifyListeners();
     }
-    notifyListeners();
   }
 
   // -- Private helpers --

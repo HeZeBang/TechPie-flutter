@@ -292,8 +292,6 @@ Future<void> _realMain(SharedPreferences prefs) async {
     }
     try {
       await syncService.pull();
-    } on NeedMasterPassword {
-      // Settings UI surfaces the restore banner.
     } catch (_) {}
   };
 
@@ -552,8 +550,6 @@ Future<void> _realMain(SharedPreferences prefs) async {
       if (syncService.enabled) {
         try {
           await syncService.pull();
-        } on NeedMasterPassword {
-          // Surface via the settings/banner UI; not a toast.
         } catch (_) {
           // Network/Casdoor hiccup — next manual sync retries.
         }

@@ -118,8 +118,7 @@ class SyncCrypto {
   /// Decrypt a self-contained blob (salt + nonce + ciphertext + tag) given the
   /// master password, returning both the decrypted plaintext and the derived
   /// [CachedSyncKey] so restore/password-change flows avoid deriving twice.
-  static Future<({String plaintext, CachedSyncKey cachedKey})?>
-      decryptAndDeriveKey(
+  static Future<({String plaintext, CachedSyncKey cachedKey})?> decryptAndDeriveKey(
     String blob,
     String password,
   ) async {
@@ -146,6 +145,18 @@ class SyncCrypto {
   ) async {
     final decrypted = await decryptAndDeriveKey(blob, password);
     return decrypted?.plaintext;
+  }
+
+  /// Check the encoded salt, nonce and tag before asking for a password.
+  static bool hasValidBlobFormat(String blob) {
+    final dot = blob.indexOf('.');
+    if (dot <= 0) return false;
+    try {
+      return base64.decode(blob.substring(0, dot)).length == _saltLength &&
+          base64.decode(blob.substring(dot + 1)).length >= _nonceLength + 16;
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Extract just the salt from a self-contained blob (without the password),

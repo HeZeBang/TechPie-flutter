@@ -31,7 +31,8 @@ void main() {
 
   test('manual refresh joins an automatic generation already in flight', () {
     fakeAsync((async) {
-      final repository = _RefreshAndPollRepository();
+      final repository = _RefreshAndPollRepository()
+        ..poll.complete(const PaymentPending());
       final controller = PaymentCodeController(repository: repository);
       unawaited(controller.start());
       async.flushMicrotasks();
@@ -181,7 +182,7 @@ void main() {
     });
   });
 
-  test('ignores a late result for a code replaced at the refresh boundary', () {
+  test('preserves a confirmed payment while its code is being rotated', () {
     fakeAsync((async) {
       final late = Completer<PaymentCodePollResult>();
       final repository = _PaymentRepository(pollFuture: late.future);
@@ -195,8 +196,8 @@ void main() {
 
       async.elapse(PaymentCodeController.defaultRefreshInterval - pollInterval);
       async.flushMicrotasks();
-      expect(repository.generateCalls, 2);
-      expect(controller.state.generation, 2);
+      expect(repository.generateCalls, 1);
+      expect(controller.state.phase, PaymentCodePhase.refreshing);
 
       late.complete(
         PaymentCompleted(
@@ -208,10 +209,60 @@ void main() {
       );
       async.flushMicrotasks();
 
-      expect(controller.state.generation, 2);
-      expect(controller.state.phase, PaymentCodePhase.displaying);
-      expect(controller.state.result, isNull);
+      expect(controller.state.phase, PaymentCodePhase.succeeded);
+      expect(controller.state.result?.amount, const MoneyFen(9999));
       controller.stop();
+      unawaited(controller.dispose());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('manual refresh checks the displayed code before replacing it', () {
+    fakeAsync((async) {
+      final repository = _PaymentRepository(
+        nextPoll: PaymentCompleted(
+          TransactionResult(
+            amount: const MoneyFen(100),
+            confirmedLocallyAt: DateTime.utc(2026, 8, 31),
+          ),
+        ),
+      );
+      final controller = PaymentCodeController(repository: repository);
+      unawaited(controller.start());
+      async.flushMicrotasks();
+
+      unawaited(controller.refresh());
+      async.flushMicrotasks();
+
+      expect(controller.state.phase, PaymentCodePhase.succeeded);
+      expect(repository.generateCalls, 1);
+      expect(repository.pollCalls, 1);
+      unawaited(controller.dispose());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('checks the expiring code for success before rotating it', () {
+    fakeAsync((async) {
+      final repository = _PaymentRepository();
+      final controller = PaymentCodeController(repository: repository);
+      unawaited(controller.start());
+      async.flushMicrotasks();
+      async.elapse(PaymentCodeController.defaultRefreshInterval - pollInterval);
+      expect(repository.pollCalls, 5);
+
+      repository.nextPoll = PaymentCompleted(
+        TransactionResult(
+          amount: const MoneyFen(100),
+          confirmedLocallyAt: DateTime.utc(2026, 8, 31),
+        ),
+      );
+      async.elapse(pollInterval);
+      async.flushMicrotasks();
+
+      expect(controller.state.phase, PaymentCodePhase.succeeded);
+      expect(repository.generateCalls, 1);
+      expect(repository.pollCalls, 6);
       unawaited(controller.dispose());
       async.flushMicrotasks();
     });
@@ -374,6 +425,27 @@ void main() {
     });
   });
 
+  test('an in-flight refresh cannot mark the code online after disconnect', () {
+    fakeAsync((async) {
+      final repository = _RefreshAndPollRepository()
+        ..poll.complete(const PaymentPending());
+      final controller = PaymentCodeController(repository: repository);
+      unawaited(controller.start());
+      async.flushMicrotasks();
+      async.elapse(PaymentCodeController.defaultRefreshInterval);
+      expect(repository.generations, 2);
+
+      controller.markDisconnected();
+      repository.refresh.complete(_frame('late'));
+      async.flushMicrotasks();
+
+      expect(controller.state.phase, PaymentCodePhase.switchingOffline);
+      expect(controller.state.connectionState, PaymentConnectionState.disconnected);
+      unawaited(controller.dispose());
+      async.flushMicrotasks();
+    });
+  });
+
   test('refreshes the online code as soon as polling reports expiry', () {
     fakeAsync((async) {
       final repository = _PaymentRepository(
@@ -425,7 +497,7 @@ void main() {
     });
   });
 
-  test('a late refresh cannot replace a silently renewed payment code', () {
+  test('a declined payment during rotation generates one replacement', () {
     fakeAsync((async) {
       final repository = _RefreshAndPollRepository();
       final controller = PaymentCodeController(repository: repository);
@@ -433,17 +505,18 @@ void main() {
       async.flushMicrotasks();
       async.elapse(const Duration(seconds: 30));
       async.flushMicrotasks();
-      expect(repository.generations, 2);
+      expect(repository.generations, 1);
 
       repository.poll.complete(const PaymentNotCompleted(reason: '密码错误'));
       async.flushMicrotasks();
-      repository.refresh.complete(_frame('superseded-refresh'));
+      repository.refresh.complete(_frame('replacement'));
       async.flushMicrotasks();
 
       expect(controller.state.phase, PaymentCodePhase.displaying);
       expect(controller.state.message, isNull);
       expect(controller.state.connectionState, PaymentConnectionState.online);
-      expect(controller.state.frame!.payCode, 'code-3');
+      expect(controller.state.frame!.payCode, 'replacement');
+      expect(repository.generations, 2);
       unawaited(controller.dispose());
       async.flushMicrotasks();
     });

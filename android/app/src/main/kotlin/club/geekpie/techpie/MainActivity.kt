@@ -334,7 +334,7 @@ class MainActivity : FlutterActivity() {
     private fun importCalendarEvents(request: PendingCalendarImport) {
         try {
             val calendarId = resolveCalendar(request.calendarName)
-            val importedCount = insertEvents(request.events, calendarId)
+            val importedCount = importEvents(request.events, calendarId)
             request.result.success(importedCount)
         } catch (error: Exception) {
             request.result.error("import_failed", error.localizedMessage, null)
@@ -399,36 +399,97 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
-    private fun insertEvents(
+    private data class CalendarEventDetails(
+        val title: String,
+        val start: Long,
+        val end: Long,
+        val location: String,
+        val notes: String,
+    )
+
+    private fun importEvents(
         events: List<Map<String, Any?>>,
         calendarId: Long,
     ): Int {
-        var importedCount = 0
+        val incoming = linkedMapOf<String, CalendarEventDetails>()
+        for (event in events) {
+            val uid = event["id"] as? String ?: continue
+            val title = event["title"] as? String ?: continue
+            val start = (event["startMillis"] as? Number)?.toLong() ?: continue
+            val end = (event["endMillis"] as? Number)?.toLong() ?: continue
+            if (!uid.endsWith("@techpie") || title.isBlank() || end <= start) continue
+            incoming[uid] = CalendarEventDetails(
+                title, start, end,
+                (event["location"] as? String).orEmpty(),
+                (event["notes"] as? String).orEmpty(),
+            )
+        }
+        if (incoming.isEmpty()) return 0
 
-        for (rawEvent in events) {
-            val title = rawEvent["title"] as? String ?: continue
-            val startMillis = (rawEvent["startMillis"] as? Number)?.toLong() ?: continue
-            val endMillis = (rawEvent["endMillis"] as? Number)?.toLong() ?: continue
-
-            val values = ContentValues().apply {
-                put(Events.CALENDAR_ID, calendarId)
-                put(Events.TITLE, title)
-                put(Events.DTSTART, startMillis)
-                put(Events.DTEND, endMillis)
-                put(Events.EVENT_TIMEZONE, TIME_ZONE)
-                put(Events.EVENT_LOCATION, rawEvent["location"] as? String)
-
-                val notes = (rawEvent["notes"] as? String)?.trim()
-                if (!notes.isNullOrEmpty()) {
-                    put(Events.DESCRIPTION, notes)
+        val saved = mutableMapOf<String, Pair<Long, CalendarEventDetails>>()
+        val legacy = mutableMapOf<CalendarEventDetails, Int>()
+        val projection = arrayOf(
+            Events._ID, Events.UID_2445, Events.TITLE, Events.DTSTART, Events.DTEND,
+            Events.EVENT_LOCATION, Events.DESCRIPTION, Events.ALL_DAY, Events.RRULE, Events.RDATE,
+        )
+        val selection = "${Events.CALENDAR_ID}=? AND ${Events.DELETED}=0 AND " +
+            "(${Events.UID_2445} LIKE ? OR ${Events.DTSTART} BETWEEN ? AND ?)"
+        val selectionArgs = arrayOf(
+            calendarId.toString(),
+            "%@techpie",
+            incoming.values.minOf { it.start }.toString(),
+            incoming.values.maxOf { it.start }.toString(),
+        )
+        val cursor = contentResolver.query(Events.CONTENT_URI, projection, selection, selectionArgs, null)
+            ?: throw IllegalStateException("无法读取目标日历。")
+        cursor.use {
+            while (it.moveToNext()) {
+                val uid = it.getString(1)
+                val fields = CalendarEventDetails(
+                    it.getString(2).orEmpty(), it.getLong(3), it.getLong(4),
+                    it.getString(5).orEmpty(), it.getString(6).orEmpty(),
+                )
+                if (uid != null && incoming.containsKey(uid)) {
+                    saved[uid] = it.getLong(0) to fields
+                } else if (it.getInt(7) == 0 && it.getString(8).isNullOrEmpty() && it.getString(9).isNullOrEmpty()) {
+                    legacy[fields] = (legacy[fields] ?: 0) + 1
                 }
-            }
-
-            if (contentResolver.insert(Events.CONTENT_URI, values) != null) {
-                importedCount += 1
             }
         }
 
+        var importedCount = 0
+        for ((uid, fields) in incoming) {
+            val existing = saved[uid]
+            val legacyCount = legacy[fields] ?: 0
+            if (existing == null && legacyCount > 0) {
+                // Older imports have no stable ID. Count exact matches without editing them.
+                legacy[fields] = legacyCount - 1
+                importedCount++
+                continue
+            }
+            if (existing?.second == fields) {
+                importedCount++
+                continue
+            }
+            val values = ContentValues().apply {
+                put(Events.UID_2445, uid)
+                put(Events.TITLE, fields.title)
+                put(Events.DTSTART, fields.start)
+                put(Events.DTEND, fields.end)
+                put(Events.EVENT_TIMEZONE, TIME_ZONE)
+                put(Events.EVENT_LOCATION, fields.location)
+                put(Events.DESCRIPTION, fields.notes)
+            }
+            val savedEvent = if (existing == null) {
+                values.put(Events.CALENDAR_ID, calendarId)
+                contentResolver.insert(Events.CONTENT_URI, values) != null
+            } else {
+                val uri = ContentUris.withAppendedId(Events.CONTENT_URI, existing.first)
+                contentResolver.update(uri, values, null, null) == 1
+            }
+            if (!savedEvent) throw IllegalStateException("无法保存日程。")
+            importedCount++
+        }
         return importedCount
     }
 

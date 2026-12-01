@@ -432,9 +432,11 @@ class EamsScheduleParser {
           ? directTimes
           : RegExp(r'\d{1,2}:\d{2}').allMatches(dateRaw).toList();
       if (date == null || times.length < 2) continue; // Undated exams have no deadline to display.
-      DateTime? at(RegExpMatch m) => DateTime.tryParse('$date ${m[0]!.padLeft(5, "0")}');
-      final start = at(times.first), end = at(times.last);
-      if (start == null || end == null) continue;
+      DateTime? at(RegExpMatch m) => DateTime.tryParse('$date ${m[0]!.padLeft(5, "0")}Z');
+      final startWall = at(times.first), endWall = at(times.last);
+      if (startWall == null || endWall == null) continue;
+      DateTime localClock(DateTime wall) =>
+          DateTime(wall.year, wall.month, wall.day, wall.hour, wall.minute);
       final roomCell = cell(['考试地点', '地点', '考场'], headers.isEmpty ? 5 : -1);
       final room = roomCell?.text.trim() ?? '';
       final status = value(['考试情况', '考试状态']);
@@ -460,8 +462,9 @@ class EamsScheduleParser {
           course: [name, room, label, if (seatNo.isNotEmpty) '座位 $seatNo']
               .where((v) => v.isNotEmpty)
               .join(' · '),
-          due: start,
-          lateDue: end,
+          due: localClock(startWall),
+          lateDue: localClock(endWall),
+          shanghaiWallTimes: (start: startWall, end: endWall),
           status: status.isEmpty ? null : status,
           url: safe?.toString(),
           semesterId: semester,

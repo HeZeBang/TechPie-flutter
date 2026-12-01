@@ -70,9 +70,13 @@ class DeadlineWidgetService with WidgetsBindingObserver {
     bool Function(Assignment) completed,
     DateTime now,
   ) {
-    final items = assignments.where((a) => !completed(a) && a.due.isAfter(now)).toList()
+    DateTime displayedDue(Assignment assignment) =>
+        assignment.due.isAfter(now) ? assignment.due : assignment.effectiveDue;
+    final items = assignments
+        .where((a) => !completed(a) && a.effectiveDue.isAfter(now))
+        .toList()
       ..sort((a, b) {
-        final order = a.due.compareTo(b.due);
+        final order = displayedDue(a).compareTo(displayedDue(b));
         return order != 0
             ? order
             : AssignmentOverrides.keyFor(a).compareTo(AssignmentOverrides.keyFor(b));
@@ -93,6 +97,8 @@ class DeadlineWidgetService with WidgetsBindingObserver {
             _ => a.course,
           },
           'dueAt': a.due.toUtc().millisecondsSinceEpoch / 1000,
+          if (a.effectiveLateDue case final late? when late.isAfter(a.due))
+            'lateDueAt': late.toUtc().millisecondsSinceEpoch / 1000,
         },
     ];
   }
@@ -103,7 +109,8 @@ class DeadlineWidgetService with WidgetsBindingObserver {
     var bytes = 1024; // Reserve the envelope and list separators.
     for (final item in items) {
       final id = item['id']! as String;
-      final due = item['dueAt']! as num;
+      // Keep the installed Linux extensions' strict five-field format.
+      final due = (item['lateDueAt'] ?? item['dueAt'])! as num;
       if (utf8.encode(id).length > 4096 || !ids.add(id) || due < 0 || due > 253402300799) continue;
       final row = <String, Object>{
         'id': id,

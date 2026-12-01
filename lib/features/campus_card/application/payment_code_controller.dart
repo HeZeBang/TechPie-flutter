@@ -36,7 +36,8 @@ final class PaymentCodeController {
   Timer? _successTimer;
   int? _refreshEpochInFlight;
   Future<bool>? _activeRefresh;
-  bool _pollInFlight = false;
+  int? _pollEpochInFlight;
+  Future<void>? _activePoll;
   int _epoch = 0;
   bool _retriedSession = false;
   bool _disposed = false;
@@ -58,8 +59,14 @@ final class PaymentCodeController {
       ),
     );
     final ready = await _refresh(epoch, initial: true);
-    if (!ready || !_isCurrent(epoch)) return;
-    _refreshTimer = Timer.periodic(refreshInterval, (_) => _refresh(epoch));
+    if (ready && _isCurrent(epoch)) _startTimers(epoch);
+  }
+
+  void _startTimers(int epoch) {
+    _refreshTimer = Timer.periodic(
+      refreshInterval,
+      (_) => _refresh(epoch, checkBeforeRotation: true),
+    );
     _pollTimer = Timer.periodic(pollInterval, (_) => _poll(epoch));
   }
 
@@ -86,24 +93,45 @@ final class PaymentCodeController {
   Future<void> refresh() async {
     _ensureActive();
     final active = _activeRefresh;
-    if (active != null && _refreshEpochInFlight == _epoch) {
+    final epoch = _epoch;
+    if (active != null && _refreshEpochInFlight == epoch) {
       await active;
-    } else {
-      await start();
+      return;
     }
+    if (_state.phase != PaymentCodePhase.displaying &&
+        _state.phase != PaymentCodePhase.polling) {
+      await start();
+      return;
+    }
+
+    _cancelTimers();
+    final ready = await _refresh(epoch, checkBeforeRotation: true);
+    if (ready && _isCurrent(epoch)) _startTimers(epoch);
   }
 
-  Future<bool> _refresh(int epoch, {bool initial = false}) {
+  Future<bool> _refresh(
+    int epoch, {
+    bool initial = false,
+    bool checkBeforeRotation = false,
+  }) {
     if (_refreshEpochInFlight == epoch && _activeRefresh != null) return _activeRefresh!;
     late final Future<bool> operation;
-    operation = _performRefresh(epoch, initial: initial).whenComplete(() {
+    operation = _performRefresh(
+      epoch,
+      initial: initial,
+      checkBeforeRotation: checkBeforeRotation,
+    ).whenComplete(() {
       if (identical(_activeRefresh, operation)) _activeRefresh = null;
     });
     _activeRefresh = operation;
     return operation;
   }
 
-  Future<bool> _performRefresh(int epoch, {bool initial = false}) async {
+  Future<bool> _performRefresh(
+    int epoch, {
+    required bool initial,
+    required bool checkBeforeRotation,
+  }) async {
     if (!_isCurrent(epoch) || _refreshEpochInFlight == epoch) return false;
     _refreshEpochInFlight = epoch;
     if (!initial) {
@@ -111,8 +139,21 @@ final class PaymentCodeController {
         _state.copyWith(phase: PaymentCodePhase.refreshing, clearMessage: true),
       );
     }
-    final stopwatch = Stopwatch()..start();
+    final stopwatch = Stopwatch();
     try {
+      if (checkBeforeRotation) {
+        // Generating a replacement retires the old code's request context.
+        // Finish any in-flight poll, then check the old code once at rotation.
+        if (_pollEpochInFlight == epoch) await _activePoll;
+        if (!_isCurrent(epoch) || _state.phase != PaymentCodePhase.refreshing) {
+          return false;
+        }
+        await _poll(epoch, duringRotation: true);
+        if (!_isCurrent(epoch) || _state.phase != PaymentCodePhase.refreshing) {
+          return false;
+        }
+      }
+      stopwatch.start();
       final frame = await _repository.generateOnlineCode();
       stopwatch.stop();
       if (!_isCurrent(epoch)) return false;
@@ -149,12 +190,34 @@ final class PaymentCodeController {
     }
   }
 
-  Future<void> _poll(int epoch) async {
+  Future<void> _poll(int epoch, {bool duringRotation = false}) {
     final frame = _state.frame;
-    final generation = _state.generation;
-    if (!_isCurrent(epoch) || _pollInFlight || frame == null) return;
-    _pollInFlight = true;
-    _emit(_state.copyWith(phase: PaymentCodePhase.polling));
+    if (!_isCurrent(epoch) ||
+        frame == null ||
+        (!duringRotation && _state.phase == PaymentCodePhase.refreshing)) {
+      return Future.value();
+    }
+    if (_pollEpochInFlight == epoch && _activePoll != null) return _activePoll!;
+
+    _pollEpochInFlight = epoch;
+    late final Future<void> operation;
+    operation = _performPoll(epoch, frame, _state.generation).whenComplete(() {
+      if (identical(_activePoll, operation)) {
+        _activePoll = null;
+        _pollEpochInFlight = null;
+      }
+    });
+    return _activePoll = operation;
+  }
+
+  Future<void> _performPoll(
+    int epoch,
+    PaymentCodeFrame frame,
+    int generation,
+  ) async {
+    if (_state.phase != PaymentCodePhase.refreshing) {
+      _emit(_state.copyWith(phase: PaymentCodePhase.polling));
+    }
     try {
       final result = await _repository.pollTransaction(frame.payCode,
           context: frame.requestContext,);
@@ -162,9 +225,11 @@ final class PaymentCodeController {
       _retriedSession = false;
       switch (result) {
         case PaymentPending():
-          _emit(_state.copyWith(phase: PaymentCodePhase.displaying));
+          if (_state.phase == PaymentCodePhase.polling) {
+            _emit(_state.copyWith(phase: PaymentCodePhase.displaying));
+          }
         case PaymentCodeExpired():
-          await _refresh(epoch);
+          if (_refreshEpochInFlight != epoch) await _refresh(epoch);
         case PaymentCompleted(:final result):
           _completePayment(result);
         case PaymentNotCompleted():
@@ -196,8 +261,6 @@ final class PaymentCodeController {
           ),
         );
       }
-    } finally {
-      _pollInFlight = false;
     }
   }
 
@@ -266,6 +329,7 @@ final class PaymentCodeController {
 
   void markDisconnected() {
     if (_disposed) return;
+    ++_epoch;
     _cancelTimers();
     _emit(
       _state.copyWith(

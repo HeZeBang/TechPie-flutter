@@ -370,6 +370,7 @@ class _LibraryReservationRecordsPageState
       listenable: reminders,
       builder: (context, _) {
         final colors = context.tpColors;
+        final needsNotifications = reminders.needsNotificationPermission;
         final hasExactAlarmRow = reminders.needsExactAlarmPermission;
         final hasPreviewRow = kDebugMode && reminders.enabled;
         return TpCard(
@@ -379,7 +380,7 @@ class _LibraryReservationRecordsPageState
               TpListRow(
                 title: '系统签到提醒',
                 subtitle: '签到截止前 15 分钟通知',
-                showDivider: hasExactAlarmRow || hasPreviewRow,
+                showDivider: needsNotifications || hasExactAlarmRow || hasPreviewRow,
                 onTap: () => unawaited(reminders.setEnabled(!reminders.enabled)),
                 trailing: AdaptiveSwitch(
                   value: reminders.enabled,
@@ -387,6 +388,16 @@ class _LibraryReservationRecordsPageState
                   onChanged: (value) => unawaited(reminders.setEnabled(value)),
                 ),
               ),
+              if (needsNotifications)
+                TpListRow(
+                  icon: TpIcons.bell,
+                  iconColor: colors.textSecondary,
+                  title: '在系统设置中允许通知',
+                  subtitle: 'TechPie 需要通知权限才能发送签到提醒。',
+                  showChevron: true,
+                  showDivider: hasExactAlarmRow || hasPreviewRow,
+                  onTap: () => unawaited(reminders.openNotificationSettings()),
+                ),
               if (hasExactAlarmRow)
                 TpListRow(
                   icon: TpIcons.clock,

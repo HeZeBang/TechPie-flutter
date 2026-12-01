@@ -36,7 +36,7 @@ class ScheduledClassReminder {
         'id': id,
         'kind': kind.name,
         'fireAt': fireAt.millisecondsSinceEpoch,
-        'startAt': startAt.millisecondsSinceEpoch,
+        'expiresAt': startAt.millisecondsSinceEpoch,
         'title': title,
         'body': body,
       };
@@ -56,15 +56,20 @@ List<ScheduledClassReminder> buildUpcomingClassReminders({
   final localNow = now.toLocal();
   final today = DateTime(localNow.year, localNow.month, localNow.day);
   final byId = <String, ScheduledClassReminder>{};
+  final term = schedule.dailyScheduleTerm(current: true);
 
   for (var offset = 0; offset < 7; offset++) {
-    final day = today.add(Duration(days: offset));
+    final day = DateTime(today.year, today.month, today.day + offset);
     final dayKey = '${day.year.toString().padLeft(4, '0')}-'
         '${day.month.toString().padLeft(2, '0')}-'
         '${day.day.toString().padLeft(2, '0')}';
-    final courses = coursesOnDay(schedule, assignments, day);
+    final courses = coursesOnDay(schedule, assignments, day, term: term);
     for (final course in courses) {
-      if (course.isGhost || course.source is ExamCourseSource) continue;
+      if (course.isGhost ||
+          course.source is ExamCourseSource ||
+          (!term.graduate && term.calendar == null && course.source is EamsCourseSource)) {
+        continue;
+      }
       final clockMin = parseClockMinutes(course.startTime);
       if (clockMin == null) continue;
       final startAt = DateTime(
@@ -158,6 +163,7 @@ final class ClassReminderService extends ChangeNotifier {
   bool _disposed = false;
   bool _requestingPermission = false;
   int _revision = 0;
+  Future<void> _nativeOperations = Future.value();
 
   bool get supported =>
       isAndroid() || isIos() || (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS);
@@ -208,6 +214,7 @@ final class ClassReminderService extends ChangeNotifier {
     if (_disposed) return;
     notifyListeners();
     if (value) {
+      _schedule.requestFetch(force: true);
       await _synchronize(checkPermission: false);
     } else {
       await clearOnLogout();
@@ -247,7 +254,7 @@ final class ClassReminderService extends ChangeNotifier {
     }
     if (_disposed || rev != _revision) return;
     if (!enabled || !_storage.privacyAccepted || !_auth.isLoggedIn) {
-      await _invokeQuiet('cancelAll');
+      await _queueNative(rev, 'cancelAll');
       return;
     }
     final items = buildUpcomingClassReminders(
@@ -256,33 +263,34 @@ final class ClassReminderService extends ChangeNotifier {
       now: _now(),
       leadMinutes: leadMinutes,
     );
-    try {
-      await _channel.invokeMethod<bool>('schedule', {
-        'items': [for (final item in items) item.toJson()],
-      });
-    } on PlatformException {
-      // Best effort: notification scheduling must never disrupt schedule loads.
-    } on MissingPluginException {
-      // Test hosts without native bridge.
-    }
+    await _queueNative(rev, 'schedule', {
+      'items': [for (final item in items) item.toJson()],
+    });
   }
 
   Future<void> clearOnLogout() async {
     _debounce?.cancel();
     _debounce = null;
-    _revision++;
+    final rev = ++_revision;
     if (!supported) return;
-    await _invokeQuiet('cancelAll');
+    await _queueNative(rev, 'cancelAll');
   }
 
-  Future<void> _invokeQuiet(String method) async {
-    try {
-      await _channel.invokeMethod<Object?>(method);
-    } on PlatformException {
-      // Best effort.
-    } on MissingPluginException {
-      // Non-native test hosts.
-    }
+  Future<void> _queueNative(
+    int revision,
+    String method, [
+    Map<String, Object>? arguments,
+  ]) {
+    return _nativeOperations = _nativeOperations.then((_) async {
+      if (_disposed || revision != _revision) return;
+      try {
+        await _channel.invokeMethod<Object?>(method, arguments);
+      } on PlatformException {
+        // Best effort.
+      } on MissingPluginException {
+        // Non-native test hosts.
+      }
+    });
   }
 
   @override

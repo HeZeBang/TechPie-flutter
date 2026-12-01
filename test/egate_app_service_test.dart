@@ -103,7 +103,7 @@ void main() {
     expect(storage.readEmapCache('student_activities'), isNull);
     restored.dispose();
   });
-  test('posts enrollment and shows both positive and negative business replies verbatim', () async {
+  test('returns confirmed enrollment and preserves the school rejection message', () async {
     var msg = '报名成功';
     final fixture = CampusFixture(origin, (r) {
       if (r.uri.path.contains('getAppConfig')) return respond({});
@@ -126,7 +126,14 @@ void main() {
     );
     expect(fixture.requests, hasLength(sent));
     msg = '名额已满';
-    expect(await s.registerActivity(activity), '名额已满');
+    await expectLater(
+      s.registerActivity(activity),
+      throwsA(
+        isA<CampusRequestException>()
+            .having((e) => e.kind, 'kind', CampusErrorKind.rejected)
+            .having((e) => e.message, 'message', '名额已满'),
+      ),
+    );
     msg = '';
     await expectLater(s.registerActivity(activity), fails(CampusErrorKind.parseFailed));
     s.dispose();
@@ -304,7 +311,14 @@ void main() {
         return respond('签到码已过期');
       });
       final s = service(fixture);
-      expect(await s.submitCheckin(' fixture-code '), '签到码已过期');
+      await expectLater(
+        s.submitCheckin(' fixture-code '),
+        throwsA(
+          isA<CampusRequestException>()
+              .having((e) => e.kind, 'kind', CampusErrorKind.rejected)
+              .having((e) => e.message, 'message', '签到码已过期'),
+        ),
+      );
       expect(writes, 1);
       expect(fixture.renewals, 1);
       s.dispose();
