@@ -13,6 +13,7 @@ import '../app/navigation.dart';
 import '../icons/platform_icons.dart';
 import '../theme/colors.dart';
 import '../widgets/apple_wallet_components.dart';
+import '../widgets/campus_card_pin_field.dart';
 import '../widgets/gp_state.dart';
 
 final class BindCardScreen extends ConsumerStatefulWidget {
@@ -125,10 +126,7 @@ class _BindCardScreenState extends ConsumerState<BindCardScreen> {
                   _Field(
                     label: '查询密码（6 位数字）',
                     controller: _password,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    maxLength: 6,
-                    obscureText: true,
+                    isPin: true,
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(
@@ -214,7 +212,7 @@ final class _Field extends StatelessWidget {
     this.keyboardType = TextInputType.text,
     this.inputFormatters,
     this.maxLength,
-    this.obscureText = false,
+    this.isPin = false,
   });
 
   final String label;
@@ -222,27 +220,29 @@ final class _Field extends StatelessWidget {
   final TextInputType keyboardType;
   final List<TextInputFormatter>? inputFormatters;
   final int? maxLength;
-  final bool obscureText;
+  final bool isPin;
 
   @override
   Widget build(BuildContext context) {
+    final decoration = InputDecoration(
+      labelText: label,
+      counterText: '',
+      filled: false,
+      border: InputBorder.none,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
-      child: TextField(
-        controller: controller,
-        keyboardType: keyboardType,
-        inputFormatters: inputFormatters,
-        maxLength: maxLength,
-        obscureText: obscureText,
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: InputDecoration(
-          labelText: label,
-          counterText: '',
-          filled: false,
-          border: InputBorder.none,
-        ),
-      ),
+      child: isPin
+          ? CampusCardPinField(controller: controller, decoration: decoration)
+          : TextField(
+              controller: controller,
+              keyboardType: keyboardType,
+              inputFormatters: inputFormatters,
+              maxLength: maxLength,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: decoration,
+            ),
     );
   }
 }
