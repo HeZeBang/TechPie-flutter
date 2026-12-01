@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../utils/platform.dart';
 import '../utils/product_version.dart';
+import 'android_apk_update.dart';
 
 const _appStoreId = 6771316576;
 
@@ -39,6 +41,7 @@ class ReleaseInfo {
     required this.name,
     required this.notes,
     this.source = UpdateSource.github,
+    this.androidApks = const [],
   });
 
   /// The version the release carries, comparable with the running one.
@@ -51,6 +54,7 @@ class ReleaseInfo {
   final String notes;
 
   final UpdateSource source;
+  final List<AndroidApk> androidApks;
 
   @override
   String toString() => 'ReleaseInfo($name)';
@@ -184,6 +188,27 @@ class UpdateService {
       // understand: a wrong prompt is worse than none.
       throw UpdateCheckException('无法识别 GitHub 上的版本号（$tag）。');
     }
+    // Flutter adds 1000/2000 to split APK versionCodes; release tags carry the base build.
+    if (isAndroid() &&
+        current.toString() == published.toString() &&
+        (current.build ?? 0) >= 1000) {
+      try {
+        final build = await androidUpdateChannel.invokeMethod<int>('productBuild');
+        if (build != null && build > 0) {
+          current = ProductVersion(
+            current.major,
+            current.minor,
+            current.patch,
+            current.candidate,
+            build,
+          );
+        }
+      } on MissingPluginException {
+        // Non-native test harness without the Android update channel.
+      } on PlatformException {
+        // Keep the platform-reported build number when the bridge fails.
+      }
+    }
     if (!published.isNewerThan(current)) {
       return null;
     }
@@ -197,6 +222,7 @@ class UpdateService {
       version: published,
       name: title.isNotEmpty && !sameVersion ? title : tag,
       notes: _changelog(payload['body'] as String? ?? ''),
+      androidApks: isAndroid() ? AndroidApk.fromRelease(payload['assets'], tag, published.toString(), repository) : const [],
     );
   }
 
