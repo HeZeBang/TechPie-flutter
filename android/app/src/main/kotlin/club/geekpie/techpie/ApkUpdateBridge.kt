@@ -23,16 +23,22 @@ internal class ApkUpdateBridge(private val activity: Activity) {
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "productBuild" -> result.success(BuildConfig.PRODUCT_BUILD)
-            "flavors" -> result.success(
-                selectPreferredFlavors(
-                    installedCode = installed.code(),
-                    productBuild = BuildConfig.PRODUCT_BUILD,
-                    supportedAbis = Build.SUPPORTED_ABIS,
-                ),
-            )
+            "flavors" -> {
+                try {
+                    result.success(
+                        selectPreferredFlavors(
+                            installedCode = installed.code(),
+                            productBuild = BuildConfig.PRODUCT_BUILD,
+                            supportedAbis = Build.SUPPORTED_ABIS,
+                        ),
+                    )
+                } catch (_: Exception) {
+                    result.error("flavors", "无法读取设备架构信息。", null)
+                }
+            }
             "install" -> {
                 val hash = call.argument<String>("hash")
-                if (!isValidSha256Hex(hash) || pendingHash != null) {
+                if (!isValidSha256Hex(hash) || pendingResult != null) {
                     result.error("install", "无法开始安装，请稍后重试。", null)
                     return
                 }
@@ -53,8 +59,17 @@ internal class ApkUpdateBridge(private val activity: Activity) {
                         finish("请在系统设置中允许 TechPie 安装应用，然后重试。")
                     } catch (_: SecurityException) {
                         finish("设备策略禁止安装应用。")
+                    } catch (_: Exception) {
+                        finish("无法打开安装权限设置，请在系统设置中允许 TechPie 安装应用后重试。")
                     }
                 }
+            }
+            "cancelInstall" -> {
+                val previous = pendingResult
+                pendingHash = null
+                pendingResult = null
+                previous?.error("cancelled", "已取消安装。", null)
+                result.success(null)
             }
             else -> result.notImplemented()
         }
@@ -74,17 +89,17 @@ internal class ApkUpdateBridge(private val activity: Activity) {
 
     private fun launchInstaller() {
         val hash = pendingHash ?: return
-        val file = File(activity.cacheDir, "app_updates/$hash.apk")
-        if (!file.isFile) {
-            finish("安装包已失效，请重新下载。")
-            return
-        }
-        val info = activity.packageManager.getPackageArchiveInfo(file.path, 0)
-        if (!isValidUpdateArchive(info?.packageName, info?.code(), activity.packageName, installed.code())) {
-            finish("安装包与当前应用不匹配，或系统版本号未提高。")
-            return
-        }
         try {
+            val file = File(activity.cacheDir, "app_updates/$hash.apk")
+            if (!file.isFile) {
+                finish("安装包已失效，请重新下载。")
+                return
+            }
+            val info = activity.packageManager.getPackageArchiveInfo(file.path, 0)
+            if (!isValidUpdateArchive(info?.packageName, info?.code(), activity.packageName, installed.code())) {
+                finish("安装包与当前应用不匹配，或系统版本号未提高。")
+                return
+            }
             val uri = FileProvider.getUriForFile(
                 activity,
                 "${activity.packageName}.fileProvider.com.crazecoder.openfile",
@@ -100,6 +115,10 @@ internal class ApkUpdateBridge(private val activity: Activity) {
             finish("未找到系统安装器。")
         } catch (_: SecurityException) {
             finish("设备策略禁止安装此更新。")
+        } catch (_: IllegalArgumentException) {
+            finish("无法访问安装包文件，请重试。")
+        } catch (_: Exception) {
+            finish("无法打开系统安装器，请重试。")
         }
     }
 

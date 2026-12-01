@@ -191,12 +191,12 @@ void main() {
       await tester.tap(find.text('前往更新'));
       await tester.pumpAndSettle();
 
-      // No matching APK in the test release -> error state with GitHub fallback and retry.
+      // No matching APK in the test release -> error state with GitHub fallback and no dead Retry button.
       expect(launchedUrls, isEmpty);
       expect(find.text('更新未完成'), findsOneWidget);
       expect(find.textContaining('暂未提供适合本机'), findsOneWidget);
-      expect(find.text('重试'), findsOneWidget);
-      expect(find.text('前往 GitHub'), findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(find.widgetWithText(FilledButton, '前往 GitHub'), findsOneWidget);
 
       await tester.tap(find.text('前往 GitHub'));
       await tester.pumpAndSettle();
@@ -345,6 +345,124 @@ void main() {
 
       expect(seenCancel?.isCancelled, isTrue);
       expect(find.text('正在下载更新'), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'AndroidUpdateDialog surfaces unexpected Exception instead of hanging',
+    (tester) async {
+      const hash = '889ec5b5aabf3639c972514d3af071fe66561e8e38f9ec281947a3731bb63b77';
+      final apk = AndroidApk(
+        'universal',
+        Uri.https('github.com', '/HeZeBang/TechPie-flutter/releases/download/v1.0.8+31/TechPie-1.0.8-android-universal.apk'),
+        hash,
+        4 * 1024 * 1024,
+      );
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(androidUpdateChannel, (call) async {
+        if (call.method == 'flavors') return <String>['universal'];
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(androidUpdateChannel, null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (_) => AndroidUpdateDialog(
+                    assets: [apk],
+                    downloadApk: (_, __, ___) async => throw Exception('cache unavailable'),
+                  ),
+                ),
+                child: const Text('start'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('start'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('更新未完成'), findsOneWidget);
+      expect(find.text('重试'), findsOneWidget);
+      expect(find.text('关闭'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'AndroidUpdateDialog lets user cancel while installer handoff is pending',
+    (tester) async {
+      const hash = '889ec5b5aabf3639c972514d3af071fe66561e8e38f9ec281947a3731bb63b77';
+      final apk = AndroidApk(
+        'universal',
+        Uri.https('github.com', '/HeZeBang/TechPie-flutter/releases/download/v1.0.8+31/TechPie-1.0.8-android-universal.apk'),
+        hash,
+        4 * 1024 * 1024,
+      );
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final installGate = Completer<void>();
+      var cancelInstallCalls = 0;
+      messenger.setMockMethodCallHandler(androidUpdateChannel, (call) async {
+        if (call.method == 'flavors') return <String>['universal'];
+        if (call.method == 'install') {
+          await installGate.future;
+          return null;
+        }
+        if (call.method == 'cancelInstall') {
+          cancelInstallCalls += 1;
+          if (!installGate.isCompleted) {
+            installGate.completeError(
+              PlatformException(code: 'cancelled', message: '已取消安装。'),
+            );
+          }
+          return null;
+        }
+        return null;
+      });
+      addTearDown(() {
+        if (!installGate.isCompleted) installGate.complete();
+        messenger.setMockMethodCallHandler(androidUpdateChannel, null);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (_) => AndroidUpdateDialog(
+                    assets: [apk],
+                    downloadApk: (_, __, ___) async {},
+                  ),
+                ),
+                child: const Text('start'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('start'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('安装更新'), findsOneWidget);
+      expect(find.text('取消'), findsOneWidget);
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      expect(cancelInstallCalls, 1);
+      expect(find.text('安装更新'), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );

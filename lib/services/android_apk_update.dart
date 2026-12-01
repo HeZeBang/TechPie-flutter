@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -42,7 +44,7 @@ class AndroidApk {
             uri.authority != expected.authority ||
             uri.hasQuery ||
             uri.hasFragment ||
-            uri.pathSegments.join('/') != expected.pathSegments.join('/') ||
+            !listEquals(uri.pathSegments, expected.pathSegments) ||
             !_sha256Digest.hasMatch(digest) ||
             size <= 0) {
           continue;
@@ -91,13 +93,45 @@ class AndroidApk {
             receiveTimeout: const Duration(seconds: 30),
           ),
         );
-    try {
-      await dio.downloadUri(
-        url,
-        partial.path,
-        cancelToken: cancel,
-        onReceiveProgress: progress,
+    final downloadCancel = CancelToken();
+    var sizeExceeded = false;
+    if (cancel.isCancelled) {
+      downloadCancel.cancel(cancel.cancelError?.error);
+    } else {
+      unawaited(
+        cancel.whenCancel.then(
+          (error) {
+            if (!downloadCancel.isCancelled) {
+              downloadCancel.cancel(error.error);
+            }
+          },
+          onError: (Object _) {},
+        ),
       );
+    }
+    try {
+      try {
+        await dio.downloadUri(
+          url,
+          partial.path,
+          cancelToken: downloadCancel,
+          onReceiveProgress: (received, total) {
+            if (received > size) {
+              sizeExceeded = true;
+              if (!downloadCancel.isCancelled) {
+                downloadCancel.cancel('size exceeded');
+              }
+              return;
+            }
+            progress(received, total);
+          },
+        );
+      } on DioException {
+        if (sizeExceeded && !cancel.isCancelled) {
+          throw const FormatException('安装包校验失败，请重新下载。');
+        }
+        rethrow;
+      }
       if (cancel.isCancelled) return;
       if (!await matches(partial)) {
         throw const FormatException('安装包校验失败，请重新下载。');

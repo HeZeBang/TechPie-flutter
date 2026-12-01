@@ -84,6 +84,13 @@ void main() {
                 'https://github.com/$repo/releases/download/v1.0.8%2B31/TechPie-1.0.7-android-arm64v8.apk',
             'size': 100,
           },
+          {
+            'name': 'TechPie-1.0.8-android-arm64v8.apk',
+            'digest': 'sha256:$arm64Hash',
+            'browser_download_url':
+                'https://github.com/$repo/releases/download/v1.0.8%2B31%2FTechPie-1.0.8-android-arm64v8.apk',
+            'size': 100,
+          },
         ],
         tag,
         version,
@@ -131,6 +138,7 @@ void main() {
     late String payloadHash;
     var requests = 0;
     var serveTampered = false;
+    var serveOversized = false;
     Completer<void>? hangGate;
 
     setUp(() async {
@@ -139,6 +147,7 @@ void main() {
       payloadHash = sha256.convert(payload).toString();
       requests = 0;
       serveTampered = false;
+      serveOversized = false;
       hangGate = null;
 
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -155,7 +164,11 @@ void main() {
           } catch (_) {}
           return;
         }
-        final bytes = serveTampered ? List<int>.filled(payload.length, 0) : payload;
+        final bytes = serveOversized
+            ? [for (var i = 0; i < 4; i++) ...payload]
+            : serveTampered
+                ? List<int>.filled(payload.length, 0)
+                : payload;
         request.response.contentLength = bytes.length;
         request.response.add(bytes);
         await request.response.close();
@@ -234,6 +247,23 @@ void main() {
 
       await expectLater(future, throwsA(isA<DioException>()));
       if (!hangGate!.isCompleted) hangGate!.complete();
+
+      final updatesDir = Directory('${tempRoot.path}/app_updates');
+      expect(await updatesDir.list().toList(), isEmpty);
+    });
+
+    test('aborts oversized response stream before buffering past expected size', () async {
+      serveOversized = true;
+      final apk = AndroidApk('arm64v8', serverUri('/oversized.apk'), payloadHash, payload.length);
+
+      await expectLater(
+        apk.download(
+          CancelToken(),
+          (_, __) {},
+          cacheDirectory: () async => tempRoot,
+        ),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('校验失败'))),
+      );
 
       final updatesDir = Directory('${tempRoot.path}/app_updates');
       expect(await updatesDir.list().toList(), isEmpty);

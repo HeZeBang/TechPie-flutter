@@ -35,6 +35,8 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
   int? _receivedBytes;
   int? _totalBytes;
   bool _installing = false;
+  bool _nativeInstallPending = false;
+  bool _canRetry = true;
   String? _error;
 
   @override
@@ -45,8 +47,27 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
 
   @override
   void dispose() {
+    unawaited(_cancelNativeInstall());
     _cancel?.cancel();
     super.dispose();
+  }
+
+  Future<void> _cancelNativeInstall() async {
+    if (!_nativeInstallPending) return;
+    _nativeInstallPending = false;
+    try {
+      await androidUpdateChannel.invokeMethod<void>('cancelInstall');
+    } on MissingPluginException {
+      // Non-native test harness without the Android update channel.
+    } on PlatformException {
+      // Ignore best-effort cancellation cleanup failures.
+    }
+  }
+
+  void _dismiss() {
+    _cancel?.cancel();
+    unawaited(_cancelNativeInstall());
+    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _run() async {
@@ -58,10 +79,17 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
       _receivedBytes = null;
       _totalBytes = null;
       _installing = false;
+      _canRetry = true;
     });
     try {
       final flavors = await androidUpdateChannel.invokeListMethod<String>('flavors');
-      final asset = AndroidApk.select(widget.assets, flavors ?? const []);
+      final AndroidApk asset;
+      try {
+        asset = AndroidApk.select(widget.assets, flavors ?? const []);
+      } on FormatException catch (e) {
+        _failed(cancel, e.message, canRetry: false);
+        return;
+      }
       if (!mounted || cancel.isCancelled) return;
       setState(() => _totalBytes = asset.size);
 
@@ -82,7 +110,12 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
       if (!mounted || cancel.isCancelled) return;
 
       setState(() => _installing = true);
-      await androidUpdateChannel.invokeMethod<void>('install', {'hash': asset.hash});
+      _nativeInstallPending = true;
+      try {
+        await androidUpdateChannel.invokeMethod<void>('install', {'hash': asset.hash});
+      } finally {
+        _nativeInstallPending = false;
+      }
       if (mounted && !cancel.isCancelled) {
         Navigator.of(context).pop();
       }
@@ -97,13 +130,16 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
       _failed(cancel, '下载失败，请检查网络和可用空间后重试。');
     } on FileSystemException {
       _failed(cancel, '无法保存安装包，请检查可用空间后重试。');
+    } on Exception {
+      _failed(cancel, '更新过程出现异常，请重试或前往 GitHub 下载。');
     }
   }
 
-  void _failed(CancelToken cancel, String message) {
+  void _failed(CancelToken cancel, String message, {bool canRetry = true}) {
     if (mounted && !cancel.isCancelled) {
       setState(() {
         _installing = false;
+        _canRetry = canRetry;
         _error = message;
       });
     }
@@ -114,7 +150,6 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final canDismiss = !_installing || _error != null;
     final received = _receivedBytes;
     final total = _totalBytes;
     final double? progress = (received != null && total != null && total > 0)
@@ -132,9 +167,12 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
     }
 
     return PopScope(
-      canPop: canDismiss,
+      canPop: true,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _cancel?.cancel();
+        if (didPop) {
+          _cancel?.cancel();
+          unawaited(_cancelNativeInstall());
+        }
       },
       child: AlertDialog(
         title: Text(
@@ -171,25 +209,30 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
                     ],
                   ),
         actions: [
-          if (canDismiss)
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
-              onPressed: () {
-                _cancel?.cancel();
-                Navigator.of(context).pop();
-              },
-              child: Text(_error == null ? '取消' : '关闭'),
-            ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
+            onPressed: _dismiss,
+            child: Text(_error == null ? '取消' : '关闭'),
+          ),
           if (_error != null && widget.onOpenReleasePage != null)
-            TextButton(
-              onPressed: () {
-                final open = widget.onOpenReleasePage!;
-                Navigator.of(context).pop();
-                open();
-              },
-              child: const Text('前往 GitHub'),
-            ),
-          if (_error != null)
+            _canRetry
+                ? TextButton(
+                    onPressed: () {
+                      final open = widget.onOpenReleasePage!;
+                      Navigator.of(context).pop();
+                      open();
+                    },
+                    child: const Text('前往 GitHub'),
+                  )
+                : FilledButton(
+                    onPressed: () {
+                      final open = widget.onOpenReleasePage!;
+                      Navigator.of(context).pop();
+                      open();
+                    },
+                    child: const Text('前往 GitHub'),
+                  ),
+          if (_error != null && _canRetry)
             FilledButton(
               onPressed: _run,
               child: const Text('重试'),
