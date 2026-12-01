@@ -62,6 +62,11 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   bool _showAssignments = true;
   bool _showExams = true;
   bool _filterPrefsLoaded = false;
+  bool _showSearch = false;
+  final _searchController = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _searchListController = ScrollController();
+  ScrollController? _activeSearchListController;
   final Set<String> _selected = {};
   final Set<String> _initialReminderKeys = {};
   Timer? _countdownTimer;
@@ -72,6 +77,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   bool get _loadingReminders =>
       _selectingReminders && _reminderSelectionEpoch == null;
   bool get _remindersBusy => _loadingReminders || _savingReminders;
+  bool get _hasSearchQuery => _searchController.text.trim().isNotEmpty;
 
   @override
   void initState() {
@@ -130,6 +136,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         _startCountdownTimer();
       }
     } else {
+      _searchFocus.unfocus();
       _countdownTimer?.cancel();
       _countdownTimer = null;
     }
@@ -140,7 +147,24 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _assignmentService?.removeListener(_onAssignmentServiceChanged);
     _countdownTimer?.cancel();
+    _searchController.dispose();
+    _searchFocus.dispose();
+    _searchListController.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    if (_showSearch && _hasSearchQuery) _scrollSearchListToTop();
+    setState(() {
+      _showSearch = !_showSearch;
+      if (!_showSearch) _searchController.clear();
+    });
+    if (_showSearch) _searchFocus.requestFocus();
+  }
+
+  void _scrollSearchListToTop() {
+    final controller = _activeSearchListController;
+    if (controller != null && controller.hasClients) controller.jumpTo(0);
   }
 
   void _onAssignmentServiceChanged() {
@@ -386,6 +410,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   assignmentService,
                   reminders,
                   visible,
+                  hasItems: allVisible.isNotEmpty,
                 ),
           body: PopScope(
             canPop: !_selectionMode,
@@ -409,12 +434,26 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     BuildContext context,
     AssignmentService service,
     DeadlineReminderService? reminders,
-    List<Assignment> visible,
-  ) {
+    List<Assignment> visible, {
+    required bool hasItems,
+  }) {
+    final canSearch = hasItems || _showSearch;
+    final searchLabel = _showSearch ? '关闭搜索' : '搜索截止事项';
+    final nativeSearch = IosNativeNavigationBarItem(
+      id: 'search',
+      sfSymbol: _showSearch ? 'xmark' : 'magnifyingglass',
+      accessibilityLabel: searchLabel,
+    );
+    Widget searchButton() => IconButton(
+      tooltip: searchLabel,
+      onPressed: _toggleSearch,
+      icon: Icon(_showSearch ? TpIcons.close : TpIcons.search),
+    );
+
     final platformFilter = widget.platformFilter;
     if (platformFilter != null) {
       final ecourse = platformFilter == 'ecourse';
-      final showEcourseWebsite = ecourse && visible.isNotEmpty;
+      final showEcourseWebsite = ecourse && hasItems;
       final title = ecourse
           ? 'E 云课堂作业'
           : '${_formatPlatformLabel(platformFilter)}作业';
@@ -431,6 +470,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             ),
           ],
           trailingItems: [
+            if (canSearch) nativeSearch,
             if (showEcourseWebsite)
               const IosNativeNavigationBarItem(
                 id: 'ecourse-web',
@@ -439,7 +479,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               ),
           ],
           onItemPressed: (id) {
-            if (id == 'ecourse-web') {
+            if (id == 'search') {
+              _toggleSearch();
+            } else if (id == 'ecourse-web') {
               _openEcourseWebsite(context);
             } else if (id == 'back') {
               unawaited(maybePopAdaptivePage<void>(context));
@@ -449,6 +491,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         material: () => BlurredAppBar(
           title: Text(title),
           actions: [
+            if (canSearch) searchButton(),
             if (showEcourseWebsite)
               IconButton(
                 tooltip: _ecourseWebLabel,
@@ -497,6 +540,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         title: 'Deadlines',
         largeTitleMode: true,
         trailingItems: [
+          if (canSearch) nativeSearch,
           IosNativeNavigationBarItem(
             id: 'more',
             sfSymbol: 'ellipsis',
@@ -545,11 +589,15 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             ],
           ),
         ],
+        onItemPressed: (id) {
+          if (id == 'search') _toggleSearch();
+        },
         onMenuSelected: (_, value) => handleMenuSelection(value),
       ),
       material: () => BlurredAppBar(
         title: const Text('Deadlines'),
         actions: [
+          if (canSearch) searchButton(),
           if (isDesktop())
             PageRefreshButton(
               onRefresh: () => _refresh(service),
@@ -726,12 +774,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   List<Assignment> _filterAssignments(List<Assignment> items) {
+    final query = _searchController.text.trim().toLowerCase();
+    final terms = query.isEmpty
+        ? const <String>[]
+        : query.split(RegExp(r'\s+'));
     return items.where((item) {
-      return switch (item.kind) {
+      final showKind = switch (item.kind) {
         DeadlineKind.assignment => _showAssignments,
         DeadlineKind.exam => _showExams,
         DeadlineKind.custom => true,
       };
+      if (!showKind || terms.isEmpty) return showKind;
+      final searchable = '${item.course} ${item.title}'.toLowerCase();
+      return terms.every(searchable.contains);
     }).toList();
   }
 
@@ -912,7 +967,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       platformFilter: widget.platformFilter,
     );
 
-    if (allVisible.isEmpty) {
+    if (allVisible.isEmpty && !_showSearch) {
       return Column(
         children: [
           SizedBox(height: topInset),
@@ -951,6 +1006,41 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       children: [
         SizedBox(height: topInset),
         banner,
+        if (_showSearch && !_selectionMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space3,
+              TpTokens.pageHorizontalPadding,
+              0,
+            ),
+            child: TpPageBody(
+              child: TextField(
+                controller: _searchController,
+                focusNode: _searchFocus,
+                onChanged: (_) {
+                  _scrollSearchListToTop();
+                  setState(() {});
+                },
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  labelText: '课程名或标题',
+                  prefixIcon: const Icon(TpIcons.search),
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清除搜索',
+                          onPressed: () {
+                            _scrollSearchListToTop();
+                            setState(_searchController.clear);
+                            _searchFocus.requestFocus();
+                          },
+                          icon: const Icon(TpIcons.close),
+                        ),
+                ),
+              ),
+            ),
+          ),
         Expanded(child: _buildList(context, service, filtered)),
       ],
     );
@@ -1108,9 +1198,23 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             : (!_showAssignments && _showExams)
                 ? '即将截止 · 仅考试'
                 : '即将截止';
+    final searchChildren = _hasSearchQuery
+        ? [
+            _buildSearchResults(context, service, [
+              ...upcoming,
+              ...overdue,
+              ...completed,
+            ]),
+          ]
+        : null;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final coordinatesScroll =
+            AdaptiveNavigationScaffold.coordinatesPrimaryScroll();
+        _activeSearchListController = coordinatesScroll
+            ? PrimaryScrollController.maybeOf(context)
+            : _searchListController;
         final horizontalPadding = math.max(
           TpTokens.pageHorizontalPadding,
           (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
@@ -1119,13 +1223,17 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         return PageRefreshIndicator(
           onRefresh: () async => _refresh(service),
           child: ListView(
+            controller: _showSearch && !coordinatesScroll
+                ? _searchListController
+                : null,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: EdgeInsets.fromLTRB(
               horizontalPadding,
               TpTokens.space3,
               horizontalPadding,
               AppShellMetrics.bottomContentPaddingOf(context),
             ),
-            children: [
+            children: searchChildren ?? [
               // Hero grouped card mirroring TechPie website Deadlines view.
               TpCard(
                 child: Column(
@@ -1335,6 +1443,34 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSearchResults(
+    BuildContext context,
+    AssignmentService service,
+    List<Assignment> matches,
+  ) {
+    if (matches.isEmpty) {
+      return const TpStateCard.empty(
+        icon: TpIcons.search,
+        title: '没有匹配的截止事项',
+        compact: true,
+      );
+    }
+    return TpCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < matches.length; i++)
+            _buildItem(
+              context,
+              service,
+              matches[i],
+              isLast: i == matches.length - 1,
+            ),
+        ],
+      ),
     );
   }
 
