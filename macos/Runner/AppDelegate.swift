@@ -4,17 +4,52 @@ import FlutterMacOS
 import UserNotifications
 import WidgetKit
 
+final class LocalReminderNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = LocalReminderNotificationDelegate()
+
+  static func installIfUnset() {
+    let center = UNUserNotificationCenter.current()
+    if center.delegate == nil {
+      center.delegate = shared
+    }
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let id = notification.request.identifier
+    guard id.hasPrefix("techpie.class_reminder.") || id.hasPrefix("techpie.library_reminder.") else {
+      completionHandler([])
+      return
+    }
+    if #available(macOS 11.0, *) {
+      completionHandler([.banner, .sound, .list])
+    } else {
+      completionHandler([.alert, .sound])
+    }
+  }
+}
+
 final class ClassReminderBridge {
   private let prefix: String
   private let channelName: String
+  private let maxItems: Int
   private var channel: FlutterMethodChannel?
 
-  init(channelName: String = "techpie/class_reminders", prefix: String = "techpie.class_reminder.") {
+  init(
+    channelName: String = "techpie/class_reminders",
+    prefix: String = "techpie.class_reminder.",
+    maxItems: Int = 48
+  ) {
     self.channelName = channelName
     self.prefix = prefix
+    self.maxItems = maxItems
   }
 
   func configure(messenger: FlutterBinaryMessenger) {
+    LocalReminderNotificationDelegate.installIfUnset()
     let ch = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
     ch.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
@@ -39,7 +74,7 @@ final class ClassReminderBridge {
         DispatchQueue.main.async { result(true) }
       }
     case "cancel":
-      guard let id = (call.arguments as? [String: Any])?["id"] as? String else {
+      guard let id = (call.arguments as? [String: Any])?["id"] as? String, !id.isEmpty else {
         result(false)
         return
       }
@@ -70,7 +105,8 @@ final class ClassReminderBridge {
       let raw = (call.arguments as? [String: Any])?["items"] as? [[String: Any]] ?? []
       clearAll(center: center) {
         let now = Date()
-        for item in raw.prefix(48) {
+        let group = DispatchGroup()
+        for item in raw.prefix(self.maxItems) {
           guard let id = item["id"] as? String, !id.isEmpty,
             let fireAtMs = item["fireAt"] as? NSNumber,
             let title = item["title"] as? String, !title.isEmpty
@@ -92,9 +128,12 @@ final class ClassReminderBridge {
             content: content,
             trigger: trigger
           )
-          center.add(request, withCompletionHandler: nil)
+          group.enter()
+          center.add(request) { _ in
+            group.leave()
+          }
         }
-        DispatchQueue.main.async { result(true) }
+        group.notify(queue: .main) { result(true) }
       }
     default:
       result(FlutterMethodNotImplemented)
@@ -134,7 +173,9 @@ class AppDelegate: FlutterAppDelegate {
   let spotlightBridge = SpotlightBridge()
   let classReminderBridge = ClassReminderBridge()
   let libraryReminderBridge = ClassReminderBridge(
-    channelName: "techpie/library_reminders", prefix: "techpie.library_reminder."
+    channelName: "techpie/library_reminders",
+    prefix: "techpie.library_reminder.",
+    maxItems: 16
   )
   private var ecardDeepLinkChannel: FlutterMethodChannel?
   private var pendingEcardRoute: String?

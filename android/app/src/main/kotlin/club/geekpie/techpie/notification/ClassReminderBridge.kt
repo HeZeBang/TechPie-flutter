@@ -6,6 +6,7 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -139,7 +140,7 @@ internal class LocalReminderScheduler private constructor(
         val manager = context.getSystemService(NotificationManager::class.java)
         manager?.activeNotifications
             ?.filter {
-                it.tag == tag && (it.id == id.hashCode() ||
+                it.tag == tag && (it.id == "$tag:$id".hashCode() ||
                     matches(it.notification.extras.getString(EXTRA_ID).orEmpty()))
             }
             ?.forEach { manager.cancel(tag, it.id) }
@@ -192,15 +193,24 @@ internal class LocalReminderScheduler private constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             manager?.getNotificationChannel(channelId)?.importance == NotificationManager.IMPORTANCE_NONE
         ) return false
-        val notifId = id.hashCode()
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            if (destination != null) {
+        val notifId = "$tag:$id".hashCode()
+        val openIntent = if (destination != null) {
+            Intent(context, MainActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
                 data = Uri.parse(destination)
-            } else {
-                action = Intent.ACTION_MAIN
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        } else {
+            context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: Intent(context, MainActivity::class.java).apply {
+                    action = Intent.ACTION_MAIN
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
         }
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -318,11 +328,15 @@ class ClassReminderBridge(
     private val pendingPermissionResults = mutableListOf<MethodChannel.Result>()
 
     init {
-        configure(classChannel, LocalReminderScheduler.classes)
-        configure(libraryChannel, LocalReminderScheduler.library)
+        configure(classChannel, LocalReminderScheduler.classes, "CLASS_REMINDER_FAILED")
+        configure(libraryChannel, LocalReminderScheduler.library, "LIBRARY_REMINDER_FAILED")
     }
 
-    private fun configure(channel: MethodChannel, scheduler: LocalReminderScheduler) {
+    private fun configure(
+        channel: MethodChannel,
+        scheduler: LocalReminderScheduler,
+        errorCode: String,
+    ) {
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -332,7 +346,11 @@ class ClassReminderBridge(
                     "openAlarmSettings" -> result.success(openAlarmSettings())
                     "schedule" -> result.success(handleSchedule(call, scheduler))
                     "cancelAll" -> result.success(scheduler.cancelAll(appContext))
-                    "cancel" -> result.success(call.argument<String>("id")?.let { scheduler.cancel(appContext, it) } ?: false)
+                    "cancel" -> result.success(
+                        call.argument<String>("id")?.takeIf { it.isNotEmpty() }?.let {
+                            scheduler.cancel(appContext, it)
+                        } ?: false,
+                    )
                     "preview" -> result.success(scheduler.post(
                         appContext, "test", call.argument<String>("title").orEmpty(),
                         call.argument<String>("body").orEmpty(),
@@ -340,7 +358,7 @@ class ClassReminderBridge(
                     else -> result.notImplemented()
                 }
             } catch (_: Exception) {
-                result.error("CLASS_REMINDER_FAILED", "提醒调度暂不可用", null)
+                result.error(errorCode, "提醒调度暂不可用", null)
             }
         }
     }
@@ -387,12 +405,23 @@ class ClassReminderBridge(
     }
 
     private fun openAlarmSettings(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || activity == null) return false
-        activity.startActivity(Intent(
-            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-            Uri.parse("package:${appContext.packageName}"),
-        ))
-        return true
+        val currentActivity = activity ?: return false
+        val packageUri = Uri.parse("package:${appContext.packageName}")
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri))
+                add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+            }
+            add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+        }
+        for (intent in candidates) {
+            try {
+                currentActivity.startActivity(intent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        return false
     }
 
     fun onRequestPermissionsResult(requestCode: Int) {

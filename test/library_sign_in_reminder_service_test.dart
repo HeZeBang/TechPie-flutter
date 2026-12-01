@@ -81,4 +81,20 @@ void main() {
       DateTime.utc(2026, 12, 2, 2, 15).millisecondsSinceEpoch,
     ]);
   });
+
+  test('continuous study reservations deduplicate identical campus deadline dates', () {
+    final reminders = buildLibrarySignInNotifications(
+      [
+        record(
+          dates: ['2026-11-30', '2026-12-01'],
+          signInEnd: '2026-12-01 09:00',
+        ),
+      ],
+      DateTime.utc(2026, 11, 30, 1),
+    );
+    expect(reminders.map((item) => item['id']), ['42:2026-12-01']);
+    expect(reminders.map((item) => item['fireAt']), [
+      DateTime.utc(2026, 12, 1, 0, 45).millisecondsSinceEpoch,
+    ]);
+  });
 }

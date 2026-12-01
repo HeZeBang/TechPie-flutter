@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -24,17 +25,25 @@ List<Map<String, Object>> buildLibrarySignInNotifications(
       if (deadline == null) continue;
       final fireAt = deadline.subtract(const Duration(minutes: 15));
       if (!fireAt.isAfter(now)) continue;
-      final id = '${record.id}:$date';
-      items[id] = {
-        'id': id,
-        'fireAt': fireAt.millisecondsSinceEpoch,
-        'expiresAt': deadline.millisecondsSinceEpoch,
-        'title': '图书馆签到提醒',
-        'body': [
-          '${record.name}，请在 $end 前签到。',
-          if (record.signInLocation case final location?) location,
-        ].join('\n'),
-      };
+      final campusDeadline = deadline.toUtc().add(const Duration(hours: 8));
+      final deadlineDate =
+          '${campusDeadline.year.toString().padLeft(4, '0')}-'
+          '${campusDeadline.month.toString().padLeft(2, '0')}-'
+          '${campusDeadline.day.toString().padLeft(2, '0')}';
+      final id = '${record.id}:$deadlineDate';
+      items.putIfAbsent(
+        id,
+        () => {
+          'id': id,
+          'fireAt': fireAt.millisecondsSinceEpoch,
+          'expiresAt': deadline.millisecondsSinceEpoch,
+          'title': '图书馆签到提醒',
+          'body': [
+            '${record.name}，请在 $end 前签到。',
+            if (record.signInLocation case final location?) location,
+          ].join('\n'),
+        },
+      );
     }
   }
   final sorted = items.values.toList()
@@ -63,15 +72,20 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
     this._auth,
     this._bindings, {
     LibraryReservationService? reservationService,
-  }) : _providedReservations = reservationService;
+    MethodChannel? channel,
+  })  : _providedReservations = reservationService,
+        _channel = channel ?? _defaultChannel;
 
-  static const _channel = MethodChannel('techpie/library_reminders');
+  static const _defaultChannel = MethodChannel('techpie/library_reminders');
   final StorageService _storage;
   final AuthService _auth;
   final ThirdPartyAuthService _bindings;
   final LibraryReservationService? _providedReservations;
-  late final reservations =
-      _providedReservations ?? LibraryReservationService(_bindings, auth: _auth);
+  final MethodChannel _channel;
+  LibraryReservationService? _ownedReservations;
+  LibraryReservationService get reservations =>
+      _providedReservations ??
+      (_ownedReservations ??= LibraryReservationService(_bindings, auth: _auth));
   final _cancelled = <String>{};
   Future<void> _nativeOperations = Future.value();
   Future<void>? _activeSync;
@@ -80,14 +94,27 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
   int _revision = 0;
   bool _started = false;
   bool _disposed = false;
+  bool _requestingPermission = false;
   bool? _preciseDelivery;
 
   bool get supported => isAndroid() || isIos() || isMacOs();
   bool get enabled => supported && _storage.librarySignInRemindersEnabled;
   bool get needsExactAlarmPermission => enabled && _preciseDelivery == false;
-  String? get _owner => _storage.privacyAccepted && _auth.isLoggedIn && _bindings.hasIdsBinding
-      ? _bindings.campusWebSession.owner
-      : null;
+  String? get _owner {
+    if (!_storage.privacyAccepted || !_auth.isLoggedIn || !_bindings.hasIdsBinding) {
+      return null;
+    }
+    final ids = _bindings.idsAccount;
+    if (ids == null) return null;
+    final userId = _auth.session?.userId ?? '';
+    final credentialId = ids.raw['idsCredentialId']?.toString() ?? '';
+    return jsonEncode([
+      userId,
+      ids.account,
+      ids.boundAt.toIso8601String(),
+      credentialId,
+    ]);
+  }
 
   void start() {
     if (!supported || _started || _disposed) return;
@@ -96,6 +123,7 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
     WidgetsBinding.instance.addObserver(this);
     _auth.addListener(_onIdentityChanged);
     _bindings.addListener(_onIdentityChanged);
+    _bindings.idsNode.addListener(_onIdentityChanged);
     unawaited(synchronize());
   }
 
@@ -114,22 +142,53 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
   }
 
   Future<void> setEnabled(bool value) async {
-    if (!supported || _disposed) return;
+    if (!supported || _disposed || _requestingPermission) return;
+    if (value) {
+      _requestingPermission = true;
+      try {
+        final granted = await _notificationPermission('requestPermission');
+        if (_disposed) return;
+        if (granted != true) {
+          notifyListeners();
+          return;
+        }
+      } finally {
+        _requestingPermission = false;
+      }
+    }
     await _storage.setLibrarySignInRemindersEnabled(value);
     if (_disposed) return;
     notifyListeners();
-    if (value) await _invoke('requestPermission');
-    await synchronize(force: true);
+    await _synchronizeQueue(
+      force: true,
+      firstPage: null,
+      checkPermission: false,
+    );
   }
 
   Future<void> synchronize({
     bool force = false,
     LibraryReservationPageData? firstPage,
+  }) =>
+      _synchronizeQueue(
+        force: force,
+        firstPage: firstPage,
+        checkPermission: true,
+      );
+
+  Future<void> _synchronizeQueue({
+    required bool force,
+    required LibraryReservationPageData? firstPage,
+    required bool checkPermission,
   }) {
     if (!supported || _disposed) return Future.value();
     final active = _activeSync;
     if (active != null && !force && firstPage == null) return active;
-    final operation = _synchronize(force: force, firstPage: firstPage);
+    final operation = _synchronize(
+      force: force,
+      firstPage: firstPage,
+      checkPermission: checkPermission,
+    );
     _activeSync = operation;
     return operation.whenComplete(() {
       if (identical(_activeSync, operation)) _activeSync = null;
@@ -139,10 +198,20 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
   Future<void> _synchronize({
     required bool force,
     required LibraryReservationPageData? firstPage,
+    required bool checkPermission,
   }) async {
     final revision = ++_revision;
     bool isCurrent() => !_disposed && _revision == revision;
     await _bindings.deferredHydration;
+    if (!isCurrent()) return;
+    if (enabled &&
+        checkPermission &&
+        await _notificationPermission('permissionGranted') == false) {
+      if (!isCurrent()) return;
+      await _storage.setLibrarySignInRemindersEnabled(false);
+      if (!isCurrent()) return;
+      notifyListeners();
+    }
     if (!isCurrent()) return;
     final owner = enabled ? _owner : null;
     await _native(() async {
@@ -227,6 +296,16 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
     return pending;
   }
 
+  Future<bool?> _notificationPermission(String method) async {
+    try {
+      return await _channel.invokeMethod<bool>(method);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   Future<bool> _invoke(String method, [Map<String, Object>? arguments]) async {
     try {
       return await _channel.invokeMethod<bool>(method, arguments) ?? false;
@@ -241,11 +320,12 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
   void dispose() {
     _disposed = true;
     _revision++;
-    reservations.close();
+    _ownedReservations?.close();
     if (_started) {
       WidgetsBinding.instance.removeObserver(this);
       _auth.removeListener(_onIdentityChanged);
       _bindings.removeListener(_onIdentityChanged);
+      _bindings.idsNode.removeListener(_onIdentityChanged);
     }
     super.dispose();
   }

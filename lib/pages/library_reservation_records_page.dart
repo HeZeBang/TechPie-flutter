@@ -368,40 +368,41 @@ class _LibraryReservationRecordsPageState
   Widget _reminderSettings(LibrarySignInReminderService reminders) {
     return ListenableBuilder(
       listenable: reminders,
-      builder: (context, _) => TpCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TpListRow(
-              title: '系统签到提醒',
-              subtitle: '签到截止前 15 分钟通知',
-              onTap: () => unawaited(reminders.setEnabled(!reminders.enabled)),
-              trailing: AdaptiveSwitch(
-                value: reminders.enabled,
-                semanticLabel: '系统签到提醒',
-                onChanged: (value) => unawaited(reminders.setEnabled(value)),
-              ),
-            ),
-            if (reminders.needsExactAlarmPermission)
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: AdaptiveButton(
-                  label: '允许准时提醒',
-                  icon: TpIcons.clock,
-                  sfSymbol: 'clock',
-                  role: AdaptiveButtonRole.plain,
-                  onPressed: () => unawaited(reminders.openExactAlarmSettings()),
+      builder: (context, _) {
+        final colors = context.tpColors;
+        final hasExactAlarmRow = reminders.needsExactAlarmPermission;
+        final hasPreviewRow = kDebugMode && reminders.enabled;
+        return TpCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TpListRow(
+                title: '系统签到提醒',
+                subtitle: '签到截止前 15 分钟通知',
+                showDivider: hasExactAlarmRow || hasPreviewRow,
+                onTap: () => unawaited(reminders.setEnabled(!reminders.enabled)),
+                trailing: AdaptiveSwitch(
+                  value: reminders.enabled,
+                  semanticLabel: '系统签到提醒',
+                  onChanged: (value) => unawaited(reminders.setEnabled(value)),
                 ),
               ),
-            if (kDebugMode && reminders.enabled)
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: AdaptiveButton(
-                  label: '发送测试通知',
+              if (hasExactAlarmRow)
+                TpListRow(
+                  icon: TpIcons.clock,
+                  iconColor: colors.textSecondary,
+                  title: '允许准时提醒',
+                  showChevron: true,
+                  showDivider: hasPreviewRow,
+                  onTap: () => unawaited(reminders.openExactAlarmSettings()),
+                ),
+              if (hasPreviewRow)
+                TpListRow(
                   icon: TpIcons.bell,
-                  sfSymbol: 'bell',
-                  role: AdaptiveButtonRole.plain,
-                  onPressed: () async {
+                  iconColor: colors.textSecondary,
+                  title: '发送测试通知',
+                  showChevron: true,
+                  onTap: () async {
                     if (await reminders.preview() || !context.mounted) return;
                     showAdaptiveFeedback(
                       context: context,
@@ -410,10 +411,10 @@ class _LibraryReservationRecordsPageState
                     );
                   },
                 ),
-              ),
-          ],
-        ),
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -324,9 +324,16 @@ class LibraryReservationService {
     LibrarySpaceType type,
     DateTime date, {
     DateTime? through,
-    String? roomId,
+  }) =>
+      _load(type, date, through: through, expectedGeneration: _beginOperation());
+
+  Future<LibraryAvailability> _load(
+    LibrarySpaceType type,
+    DateTime date, {
+    DateTime? through,
+    required int expectedGeneration,
   }) async {
-    final opGen = _beginOperation();
+    final opGen = expectedGeneration;
     final config = _mapData(
       await _safeGet(
         '/spaces/space-config',
@@ -355,12 +362,12 @@ class LibraryReservationService {
       throw const LibraryReservationException('结束日期超出可预约范围');
     }
     final dates = await Future.wait([
-      _roomsFor(type, date, roomId: roomId, expectedGeneration: opGen),
+      _roomsFor(type, date, expectedGeneration: opGen),
       if (through != null)
         for (var day = date.add(const Duration(days: 1));
             !day.isAfter(through);
             day = day.add(const Duration(days: 1)))
-          _roomsFor(type, day, roomId: roomId, expectedGeneration: opGen),
+          _roomsFor(type, day, expectedGeneration: opGen),
     ]);
     _checkGeneration(opGen);
     final later = [
@@ -416,7 +423,6 @@ class LibraryReservationService {
   Future<List<LibraryRoom>> _roomsFor(
     LibrarySpaceType type,
     DateTime date, {
-    String? roomId,
     required int expectedGeneration,
   }) async {
     final dateText = _date(date);
@@ -430,7 +436,6 @@ class LibraryReservationService {
           {
             'date': dateText,
             'type': type.apiValue,
-            if (roomId != null) 'spaceId': roomId,
             'pageNo': '$page',
             'pageSize': '100',
           },
@@ -559,6 +564,7 @@ class LibraryReservationService {
       } on Exception {
         // An incomplete refresh cannot confirm that an attempted booking is absent.
       }
+      _checkGeneration(generation);
     }
     return result;
   }
@@ -706,6 +712,9 @@ class LibraryReservationService {
         unknownMessage: '取消结果未知，请到“我的预约”核对记录',
         expiredMessage: '登录已过期，请刷新预约记录后重试',
       );
+      if (opGen == _generation) {
+        _confirmedBookings.removeWhere((_, attempt) => _matchesBooking(record, attempt));
+      }
     });
   }
 
@@ -800,11 +809,11 @@ class LibraryReservationService {
             days.indexed.any((entry) => entry.$2.difference(days.first).inDays != entry.$1)) {
           throw const LibraryReservationException('预约日期或时段已失效，请重新选择');
         }
-        final availability = await load(
+        final availability = await _load(
           type,
           days.first,
           through: continuous ? days.last : null,
-          roomId: room.id,
+          expectedGeneration: opGen,
         );
         _checkGeneration(opGen);
         final currentRoom = availability.rooms.where((value) => value.id == room.id).firstOrNull;
@@ -856,16 +865,27 @@ class LibraryReservationService {
     );
   }
 
+  static bool _attemptsOverlap(_BookingAttempt a, _BookingAttempt b) =>
+      a.type == b.type &&
+      a.roomId == b.roomId &&
+      a.dates.any(b.dates.contains) &&
+      a.start < b.end &&
+      a.end > b.start;
+
   Future<void> _guardWrite(
     String key,
     int expectedGeneration,
     Future<void> Function() write, {
     _BookingAttempt? booking,
   }) async {
-    if (_confirmedBookings.containsKey(key)) {
+    if (_confirmedBookings.containsKey(key) ||
+        (booking != null &&
+            _confirmedBookings.values.any((attempt) => _attemptsOverlap(attempt, booking)))) {
       throw const LibraryReservationException('同一时段已有预约，请到“我的预约”查看');
     }
-    if (_unconfirmedWrites.containsKey(key)) {
+    if (_unconfirmedWrites.containsKey(key) ||
+        (booking != null &&
+            _unconfirmedBookings.values.any((attempt) => _attemptsOverlap(attempt, booking)))) {
       throw const LibraryReservationException('上次提交结果待确认，请先到“我的预约”核对');
     }
     if (!_writesInFlight.add(key)) {
@@ -1205,7 +1225,7 @@ class LibraryReservationService {
       final start = DateTime.parse('${first}T00:00:00Z');
       final end = DateTime.parse('${last}T00:00:00Z');
       final days = end.difference(start).inDays;
-      if (days >= 0 && days < 7) {
+      if (days >= 0 && days <= 30) {
         return List.unmodifiable([
           for (var offset = 0; offset <= days; offset++) _date(start.add(Duration(days: offset))),
         ]);

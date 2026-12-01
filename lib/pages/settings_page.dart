@@ -374,29 +374,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         classReminders.setEnabled(!classReminders.enabled),
                       ),
                     ),
-              if (libraryReminders != null && libraryReminders.supported)
-                (showDivider) => TpListRow(
-                      key: const ValueKey('settings.library-sign-in-reminders'),
-                      icon: TpIcons.library,
-                      iconColor: colors.textSecondary,
-                      title: '图书馆签到提醒',
-                      subtitle: '签到截止前 15 分钟通知',
-                      showDivider: showDivider,
-                      trailing: AdaptiveSwitch(
-                        value: libraryReminders.enabled,
-                        onChanged: (value) => unawaited(libraryReminders.setEnabled(value)),
-                      ),
-                      onTap: () =>
-                          unawaited(libraryReminders.setEnabled(!libraryReminders.enabled)),
-                    ),
-              if (libraryReminders != null && libraryReminders.needsExactAlarmPermission)
-                (showDivider) => TpListRow(
-                      title: '允许图书馆准时提醒',
-                      icon: TpIcons.clock,
-                      showChevron: true,
-                      showDivider: showDivider,
-                      onTap: () => unawaited(libraryReminders.openExactAlarmSettings()),
-                    ),
               if (hasClassReminders && classReminders.enabled)
                 (showDivider) => TpListRow(
                       key: const ValueKey('settings.class-reminder-lead'),
@@ -424,6 +401,30 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           ),
                         ),
                       ),
+                    ),
+              if (libraryReminders != null && libraryReminders.supported)
+                (showDivider) => TpListRow(
+                      key: const ValueKey('settings.library-sign-in-reminders'),
+                      icon: TpIcons.library,
+                      iconColor: colors.textSecondary,
+                      title: '图书馆签到提醒',
+                      subtitle: '签到截止前 15 分钟通知',
+                      showDivider: showDivider,
+                      trailing: AdaptiveSwitch(
+                        value: libraryReminders.enabled,
+                        onChanged: (value) => unawaited(libraryReminders.setEnabled(value)),
+                      ),
+                      onTap: () =>
+                          unawaited(libraryReminders.setEnabled(!libraryReminders.enabled)),
+                    ),
+              if (libraryReminders != null && libraryReminders.needsExactAlarmPermission)
+                (showDivider) => TpListRow(
+                      title: '允许图书馆准时提醒',
+                      icon: TpIcons.clock,
+                      iconColor: colors.textSecondary,
+                      showChevron: true,
+                      showDivider: showDivider,
+                      onTap: () => unawaited(libraryReminders.openExactAlarmSettings()),
                     ),
             ];
 
