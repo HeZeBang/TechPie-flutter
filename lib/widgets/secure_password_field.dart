@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../utils/platform.dart';
+import 'linked_account_input.dart';
 
 /// A secure text input that never briefly paints the last typed character.
 class SecurePasswordField extends StatefulWidget {
@@ -9,6 +10,7 @@ class SecurePasswordField extends StatefulWidget {
     super.key,
     required this.controller,
     required this.placeholder,
+    this.linkedAccount,
     this.decoration,
     this.enabled = true,
     this.textInputAction = TextInputAction.done,
@@ -18,6 +20,7 @@ class SecurePasswordField extends StatefulWidget {
 
   final TextEditingController controller;
   final String placeholder;
+  final LinkedAccountInput? linkedAccount;
   final InputDecoration? decoration;
   final bool enabled;
   final TextInputAction textInputAction;
@@ -61,6 +64,7 @@ class _SecurePasswordFieldState extends State<SecurePasswordField>
         builder: (context, _) {
           final theme = Theme.of(context);
           final cupertino = isIos() && widget.decoration == null;
+          final account = widget.linkedAccount;
           final style = theme.textTheme.titleMedium!.copyWith(
             fontSize: cupertino ? 17 : 16,
             color: theme.colorScheme.onSurface,
@@ -79,6 +83,8 @@ class _SecurePasswordFieldState extends State<SecurePasswordField>
             selectionColor: TextSelectionTheme.of(context).selectionColor ??
                 theme.colorScheme.primary.withValues(alpha: 0.3),
             textInputAction: widget.textInputAction,
+            autofillHints: account?.loginField?.autofillHints,
+            keyboardType: account == null ? TextInputType.visiblePassword : TextInputType.text,
             selectionControls: isIos()
                 ? cupertinoTextSelectionHandleControls
                 : materialTextSelectionHandleControls,
@@ -87,35 +93,48 @@ class _SecurePasswordFieldState extends State<SecurePasswordField>
             onChanged: widget.onChanged,
             onSubmitted: widget.onSubmitted,
           );
-          final innerCupertino = Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              children: [
-                if (widget.controller.text.isEmpty)
-                  Text(
-                    widget.placeholder,
-                    style: style.copyWith(
-                      color: CupertinoColors.placeholderText.resolveFrom(context),
+          final name = account?.label ?? widget.placeholder;
+          final Widget field;
+          final String? semanticsLabel;
+          if (cupertino) {
+            final input = Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  if (widget.controller.text.isEmpty)
+                    Text(
+                      widget.placeholder,
+                      semanticsLabel: account == null ? null : '',
+                      style: style.copyWith(
+                        color: CupertinoColors.placeholderText.resolveFrom(context),
+                      ),
                     ),
-                  ),
-                editable,
-              ],
-            ),
-          );
-          final field = cupertino
-              ? (widget.enabled
-                  ? innerCupertino
-                  : Opacity(opacity: 0.45, child: innerCupertino))
-              : InputDecorator(
-                  decoration: (widget.decoration ?? InputDecoration(hintText: widget.placeholder))
-                      .copyWith(enabled: widget.enabled),
-                  isFocused: _focus.hasFocus,
-                  isEmpty: widget.controller.text.isEmpty,
-                  child: editable,
+                  editable,
+                ],
+              ),
+            );
+            field = widget.enabled ? input : Opacity(opacity: 0.45, child: input);
+            semanticsLabel = name;
+          } else {
+            final decoration = widget.decoration ??
+                InputDecoration(
+                  hintText: widget.placeholder,
+                  hintFadeDuration: account?.hintFadeDuration(widget.placeholder),
                 );
-          return Semantics(
-            label: cupertino ? widget.placeholder : null,
+            final hasLabel = decoration.label != null ||
+                decoration.labelText != null ||
+                (widget.controller.text.isEmpty && decoration.hintText == name);
+            semanticsLabel = account == null || hasLabel ? null : name;
+            field = InputDecorator(
+              decoration: decoration.copyWith(enabled: widget.enabled),
+              isFocused: _focus.hasFocus,
+              isEmpty: widget.controller.text.isEmpty,
+              child: editable,
+            );
+          }
+          final fieldSemantics = Semantics(
+            label: semanticsLabel,
             enabled: widget.enabled,
             onTap: widget.enabled ? () => _editableKey.currentState?.requestKeyboard() : null,
             onFocus: widget.enabled ? () => _editableKey.currentState?.requestKeyboard() : null,
@@ -124,6 +143,8 @@ class _SecurePasswordFieldState extends State<SecurePasswordField>
               child: field,
             ),
           );
+          if (account == null) return fieldSemantics;
+          return ExcludeFocus(excluding: !widget.enabled, child: fieldSemantics);
         },
       );
 }
@@ -142,6 +163,8 @@ class _MaskedEditableText extends EditableText {
     required super.onSelectionChanged,
     required super.selectionColor,
     required super.textInputAction,
+    required super.autofillHints,
+    required super.keyboardType,
     required super.selectionControls,
     required super.contextMenuBuilder,
     required super.onChanged,
@@ -151,10 +174,8 @@ class _MaskedEditableText extends EditableText {
           autocorrect: false,
           enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
-          autofillHints: null,
           smartDashesType: SmartDashesType.disabled,
           smartQuotesType: SmartQuotesType.disabled,
-          keyboardType: TextInputType.visiblePassword,
           rendererIgnoresPointer: true,
         );
 
