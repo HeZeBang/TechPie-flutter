@@ -139,6 +139,7 @@ class LibraryReservationRecord {
 
   Iterable<String> get reservationDates => dates.isEmpty ? [date] : dates;
   bool get awaitsSignIn => _status == 'WAIT_SIGN' || _status == 'INIT';
+  bool get canExportCalendar => awaitsSignIn || _status == 'IN_USE';
   bool get canCancel => awaitsSignIn && cancellationAllowed;
   bool get canRemindOnLaterDays =>
       spaceType == LibrarySpaceType.study && (awaitsSignIn || _status == 'IN_USE');
