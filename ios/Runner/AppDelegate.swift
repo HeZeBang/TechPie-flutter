@@ -29,6 +29,11 @@ final class ClassReminderBridge {
       center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
         DispatchQueue.main.async { result(granted) }
       }
+    case "permissionGranted":
+      center.getNotificationSettings { settings in
+        let status = settings.authorizationStatus
+        DispatchQueue.main.async { result(status == .authorized || status == .provisional) }
+      }
     case "cancelAll":
       clearAll(center: center) {
         DispatchQueue.main.async { result(true) }

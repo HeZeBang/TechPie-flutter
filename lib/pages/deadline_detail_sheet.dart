@@ -93,6 +93,8 @@ Future<void> openDeadlineDetails(
                   title: '状态',
                   subtitle: service.isCompleted(current) ? '已完成' : '待完成',
                 ),
+              if (current.graded && current.score != null)
+                TpListRow(title: '成绩', subtitle: current.score, subtitleMaxLines: null),
               if (blackboardContent != null) ...[
                 const SizedBox(height: TpTokens.space3),
                 BlackboardAssignmentContent(

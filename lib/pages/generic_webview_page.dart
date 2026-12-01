@@ -32,7 +32,6 @@ class GenericWebViewPage extends StatefulWidget {
     required this.title,
     required this.url,
     this.cookieType,
-    this.closeDesktopWindowOnAccountChange = false,
     this.initialUserScripts = const <WebViewUserScript>[],
   });
 
@@ -43,8 +42,6 @@ class GenericWebViewPage extends StatefulWidget {
   /// no campus session (a plain URL).
   final CookieType? cookieType;
 
-  /// Closes the independent desktop window when the opening account changes.
-  final bool closeDesktopWindowOnAccountChange;
   final List<WebViewUserScript> initialUserScripts;
 
   @override
@@ -143,13 +140,14 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
     final bindings = _tpAuth!;
     final user = _primaryUserId;
     final owner = _owner;
-    final account = widget.closeDesktopWindowOnAccountChange
-        ? DesktopWebviewAccount(
-            Listenable.merge([auth, bindings]),
-            () => auth.isLoggedIn && auth.session?.userId == user &&
-                bindings.hasIdsBinding && bindings.campusWebSession.owner == owner,
-          )
-        : null;
+    final needsCampusBinding = widget.cookieType != null;
+    final account = DesktopWebviewAccount(
+      Listenable.merge([auth, bindings]),
+      () => auth.isLoggedIn &&
+          auth.session?.userId == user &&
+          (!needsCampusBinding ||
+              (bindings.hasIdsBinding && bindings.campusWebSession.owner == owner)),
+    );
     await prepareHostSession();
     if (!mounted) return;
     final webview = await openDesktopWebview(

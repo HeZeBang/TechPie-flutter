@@ -31,7 +31,6 @@ import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
 import 'package:techpie/services/usage_telemetry.dart';
 import 'package:techpie/theme/tp_icons.dart';
-import 'package:techpie/widgets/adaptive_checkbox.dart';
 import 'package:techpie/widgets/app_shell/app_shell.dart';
 import 'package:techpie/widgets/app_shell/tg_bottom_nav_bar.dart';
 
@@ -95,7 +94,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({if (optIn) 'privacy_accepted_v1': true});
       final prefs = await SharedPreferences.getInstance();
       final opened = <String>[];
       final metrics = UsageTelemetry(
@@ -103,7 +102,7 @@ void main() {
         endpoint: Uri.parse('http://localhost/api/telemetry'),
         version: '1.1.0',
         platform: 'linux',
-        existingInstall: false,
+        existingInstall: optIn,
         clientFactory: () => MockClient((request) async {
           final events = jsonDecode(request.body)['events'] as List<dynamic>;
           opened.addAll(events.where((e) => e['kind'] == 'feature_open').map((e) => e['feature'] as String));
@@ -144,17 +143,17 @@ void main() {
         ),
       );
 
-      final choice = find.text('发送匿名使用统计（可选）');
-      expect(
-        tester.widget<AdaptiveCheckboxRow>(find.byType(AdaptiveCheckboxRow)).value,
-        isFalse,
-      );
-      if (optIn) {
-        await tester.tap(choice);
-        await tester.pump();
+      if (!optIn) {
+        await tester.tap(find.text('同意并继续'));
+        await tester.pumpAndSettle();
       }
       expect(metrics.enabled, isFalse);
-      await tester.tap(find.text('同意并继续'));
+      expect(find.text('用户体验计划'), findsOneWidget);
+      expect(find.byType(AppShell), findsNothing);
+      await tester.tapAt(const Offset(3, 3));
+      await tester.pump();
+      expect(metrics.hasDecision, isFalse);
+      await tester.tap(find.text(optIn ? '加入计划' : '暂不参与'));
       await tester.pumpAndSettle();
       expect(metrics.enabled, optIn);
       expect(storage.privacyAccepted, isTrue);
@@ -166,6 +165,30 @@ void main() {
         find.byKey(const ValueKey('desktop.sidebar-account')),
         findsOneWidget,
       );
+      if (optIn) {
+        await tester.tap(find.byKey(const ValueKey('desktop.sidebar-account')));
+        await tester.pumpAndSettle();
+        final plan = find.byKey(const ValueKey('settings.usage-statistics'));
+        await tester.scrollUntilVisible(plan, 240, scrollable: find.byType(Scrollable).last);
+        final review = find.text('查看用户体验计划说明');
+        await tester.ensureVisible(review);
+        await tester.tap(review);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+        expect(metrics.enabled, isTrue);
+        await tester.ensureVisible(plan);
+        await tester.tap(plan);
+        await tester.pumpAndSettle();
+        expect(metrics.enabled, isFalse);
+        await tester.tap(plan);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('加入计划'));
+        await tester.pumpAndSettle();
+        expect(metrics.enabled, isTrue);
+        await tester.tap(find.text('首页').first);
+        await tester.pumpAndSettle();
+      }
       final feature = featureEntries.firstWhere((entry) => entry.id == 'student_allowance');
       unawaited(
         openCampusFeature(tester.element(find.byType(AppShell)), feature),

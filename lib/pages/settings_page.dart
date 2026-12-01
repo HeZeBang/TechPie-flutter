@@ -37,6 +37,7 @@ import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/desktop_popup.dart';
+import '../widgets/experience_plan_notice.dart';
 import '../widgets/ids_rebind_banner.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/uni_auth_login.dart';
@@ -556,20 +557,34 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                             ),
                           ),
-                          if (sp.telemetry case final metrics?)
+                          if (sp.telemetry case final metrics?) ...[
                             TpListRow(
                               key: const ValueKey('settings.usage-statistics'),
                               icon: TpIcons.privacy,
                               iconColor: colors.textSecondary,
-                              title: '发送匿名使用统计',
-                              subtitle: '统计活跃安装、登录、功能使用、反馈送达和录播加载耗时。仅使用随机安装标识，不含账号及校园内容。',
+                              title: '用户体验计划',
+                              subtitle: metrics.enabled
+                                  ? '已参与，感谢帮助我们改进 TechPie（可随时关闭）'
+                                  : '未参与，开启后仅发送匿名统计以帮助改进体验',
                               showDivider: true,
                               trailing: AdaptiveSwitch(
                                 value: metrics.enabled,
-                                onChanged: (value) => unawaited(metrics.setEnabled(value)),
+                                onChanged: (value) => changeExperiencePlan(context, metrics, value),
                               ),
-                              onTap: () => unawaited(metrics.setEnabled(!metrics.enabled)),
+                              onTap: () => changeExperiencePlan(context, metrics, !metrics.enabled),
                             ),
+                            TpListRow(
+                              icon: TpIcons.info,
+                              iconColor: colors.textSecondary,
+                              title: '查看用户体验计划说明',
+                              showChevron: true,
+                              showDivider: true,
+                              onTap: () => showDialog<void>(
+                                context: context,
+                                builder: (_) => const ExperiencePlanNotice(),
+                              ),
+                            ),
+                          ],
                           TpListRow(
                             icon: TpIcons.privacy,
                             iconColor: colors.textSecondary,

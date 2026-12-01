@@ -1775,9 +1775,14 @@ class _AssignmentRowState extends State<_AssignmentRow> {
     final countdownColor = isCalm ? colors.textMuted : urgencyColor;
     final progress = completed || needsAttention ? 1.0 : deadlineUrgencyProgress(remaining);
 
-    final completedStatusLabel = (completed && assignment is! CustomDeadline)
-        ? (assignment.status == 'Graded' ? 'Graded' : 'Submitted')
-        : null;
+    final score = assignment.score;
+    final completionLabel = switch (assignment) {
+      CustomDeadline() => '已完成',
+      Assignment(graded: true) =>
+        score == null ? 'Graded' : 'Graded ${score.replaceAll(' / ', '/')}',
+      Assignment(submitted: true) => 'Submitted',
+      _ => '已完成',
+    };
 
     final platformLabel = _formatPlatformLabel(assignment.platform);
     final metaLeft = switch (assignment) {
@@ -1789,6 +1794,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
             assignment.course.trim(),
         ].join(' · '),
       _ => [
+          if (!completed && assignment.submitted) completionLabel,
           if (subtitle.isNotEmpty) subtitle,
           if (platformLabel.isNotEmpty) platformLabel,
           if (lateDue != null && !isLateWindow && !completed) '支持迟交',
@@ -1834,7 +1840,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
-                  '已完成',
+                  completionLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TpTypography.badge(colors.successGreen),
@@ -1995,7 +2001,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                             flex: 0,
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
-                                maxWidth: desktop ? 180 : 112,
+                                maxWidth: completed ? 192 : (desktop ? 180 : 112),
                               ),
                               child: AnimatedSwitcher(
                                 duration: appAnimationDuration(
@@ -2106,58 +2112,25 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                                   ),
                                 ),
                                 const SizedBox(width: TpTokens.space2),
-                                Flexible(
-                                  flex: 0,
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: desktop ? 240 : 156,
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: desktop ? 240 : 156,
+                                  ),
+                                  child: Text(
+                                    dueText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: TpTypography.itemMeta(colors).copyWith(
+                                      fontSize: 11.5,
+                                      color: !completed && (isPast || isLateWindow)
+                                          ? colors.dangerRed
+                                          : colors.textMuted,
+                                      fontWeight:
+                                          !completed && (isPast || isLateWindow)
+                                              ? FontWeight.w500
+                                              : FontWeight.w400,
                                     ),
-                                    child: completedStatusLabel != null
-                                        ? Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                completedStatusLabel,
-                                                maxLines: 1,
-                                                style: TpTypography.itemMeta(
-                                                  colors,
-                                                ).copyWith(
-                                                  fontSize: 11.5,
-                                                  color: colors.successGreen,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                              Flexible(
-                                                child: Text(
-                                                  ' · $dueShort',
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TpTypography.itemMeta(
-                                                    colors,
-                                                  ).copyWith(fontSize: 11.5),
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : Text(
-                                            dueText,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            textAlign: TextAlign.end,
-                                            style: TpTypography.itemMeta(colors)
-                                                .copyWith(
-                                              fontSize: 11.5,
-                                              color: !completed &&
-                                                      (isPast || isLateWindow)
-                                                  ? colors.dangerRed
-                                                  : colors.textMuted,
-                                              fontWeight: !completed &&
-                                                      (isPast || isLateWindow)
-                                                  ? FontWeight.w500
-                                                  : FontWeight.w400,
-                                            ),
-                                          ),
                                   ),
                                 ),
                               ],

@@ -16,6 +16,7 @@ import 'api_base_url.dart';
 import 'auth_service.dart';
 import 'campus/eams_schedule_parser.dart';
 import 'ecourse_client.dart';
+import 'gradescope_scores.dart';
 import 'http_client.dart';
 import 'schedule_service.dart';
 import 'session/session_tree.dart';
@@ -55,6 +56,7 @@ class AssignmentService extends ChangeNotifier {
   bool _refreshingAll = false;
   int? _refreshEpoch;
   int _identityEpoch = 0;
+  int _gradescopeRefresh = 0;
   bool _hasCachedData = false;
   bool _cacheHydrated = false;
   bool _refetchPending = false;
@@ -993,7 +995,7 @@ class AssignmentService extends ChangeNotifier {
       switch (acc.platform) {
         case ThirdPartyPlatform.gradescope:
           futures.add(
-            _fetchGradescope(acc).then((items) {
+            _fetchGradescope(completion.future).then((items) {
               if (items != null) successfulResults[acc.platform.id] = items;
             }),
           );
@@ -1095,7 +1097,7 @@ class AssignmentService extends ChangeNotifier {
       for (final acc in _tpAuth.accounts) {
         if (acc.platform.id == platformId) {
           if (acc.platform == ThirdPartyPlatform.gradescope) {
-            future = _fetchGradescope(acc).then((items) {
+            future = _fetchGradescope(completion.future).then((items) {
               if (items != null) successfulResults[platformId] = items;
             });
           } else if (acc.platform == ThirdPartyPlatform.hydro) {
@@ -1189,7 +1191,10 @@ class AssignmentService extends ChangeNotifier {
         final platform = previous?.platform == 'Blackboard' ? 'Blackboard' : item.platform;
         // Dates and links can be refreshed even if My Grades is unavailable.
         final status = item.status ?? (previous?.submitted == true ? previous!.status : null);
-        if (platform == item.platform && status == item.status) return item;
+        final score = status == 'Graded' && (item.status == null || item.scoreLookupFailed)
+            ? item.score ?? previous?.score
+            : item.score;
+        if (platform == item.platform && status == item.status && score == item.score) return item;
         return Assignment(
           id: item.id,
           platform: platform,
@@ -1200,6 +1205,7 @@ class AssignmentService extends ChangeNotifier {
           due: item.due,
           lateDue: item.lateDue,
           status: status,
+          score: score,
           url: item.url,
           blackboardContent: item.blackboardContent,
         );
@@ -1298,12 +1304,13 @@ class AssignmentService extends ChangeNotifier {
     }
   }
 
-  Future<List<Assignment>?> _fetchGradescope(ThirdPartyAccount acc) async {
+  Future<List<Assignment>?> _fetchGradescope(Future<void> mainRefreshDone) async {
     final epoch = _identityEpoch;
+    final refresh = ++_gradescopeRefresh;
     final node = _tpAuth.gradescopeNode;
     if (!node.isAvailable) return null;
     try {
-      final resp = await _tpAuth.sessionTree.withCookie<http.Response?>(
+      final result = await _tpAuth.sessionTree.withCookie<({http.Response response, String token})?>(
         node,
         (cp) async {
           if (!_hasRefreshIdentity(epoch)) return const CookieAction(null, expired: false);
@@ -1314,20 +1321,90 @@ class AssignmentService extends ChangeNotifier {
             body: jsonEncode({'token': cp.cookies}),
             tag: 'deadlines:gradescope',
           );
-          return CookieAction(r, expired: _hasRefreshIdentity(epoch) && r.statusCode == 401);
+          return CookieAction(
+            (response: r, token: cp.cookies),
+            expired: _hasRefreshIdentity(epoch) && r.statusCode == 401,
+          );
         },
       );
-      if (resp == null || !_hasRefreshIdentity(epoch)) return null;
+      if (result == null || !_hasRefreshIdentity(epoch)) return null;
+      final resp = result.response;
       if (resp.statusCode == 401) {
         _platformErrors['gradescope'] = 'token 已失效，请重新绑定';
         return null;
       }
-      return _parseDeadlinesResponse(resp, 'gradescope');
+      final items = _parseDeadlinesResponse(resp, 'gradescope');
+      if (items == null || kIsWeb) return items;
+      final candidates = {
+        for (final item in items)
+          if (item.submitted && item.score == null && canFetchGradescopeScore(item))
+            item.id: item,
+      };
+      if (candidates.isEmpty) return items;
+
+      unawaited(
+        _refreshGradescopeScores(
+          candidates: candidates,
+          token: result.token,
+          mainRefreshDone: mainRefreshDone,
+          epoch: epoch,
+          refresh: refresh,
+        ),
+      );
+      final previousScores = {
+        for (final item in _remoteAssignments)
+          if (item.platform.toLowerCase() == 'gradescope' && item.graded)
+            if (item.score case final score?) item.id: score,
+      };
+      return [
+        for (final item in items)
+          if (previousScores[item.id] case final score? when candidates.containsKey(item.id))
+            item.withGrade(score)
+          else
+            item,
+      ];
     } catch (e) {
       if (!_hasRefreshIdentity(epoch)) return null;
       _platformErrors['gradescope'] = '同步失败，请检查网络或稍后重试';
       return null;
     }
+  }
+
+  Future<void> _refreshGradescopeScores({
+    required Map<String, Assignment> candidates,
+    required String token,
+    required Future<void> mainRefreshDone,
+    required int epoch,
+    required int refresh,
+  }) async {
+    bool isCurrent() => _hasRefreshIdentity(epoch) && refresh == _gradescopeRefresh;
+
+    // The optional grade lookup can update the list after deadlines are visible.
+    await mainRefreshDone;
+    if (!isCurrent()) return;
+    final scores = await fetchGradescopeScores(_http, token, candidates.values);
+    if (!isCurrent() || scores.isEmpty) return;
+
+    final updated = _remoteAssignments.map((item) {
+      if (item.platform.toLowerCase() != 'gradescope' || !scores.containsKey(item.id)) return item;
+      final source = candidates[item.id]!;
+      final score = scores[item.id];
+      final status = score == null ? source.status : 'Graded';
+      if (item.status == status && item.score == score) return item;
+      return score == null ? source : source.withGrade(score);
+    }).toList();
+    if (listEquals(updated, _remoteAssignments)) return;
+
+    _remoteAssignments = updated;
+    _rebuildAssignments();
+    try {
+      await _storage.saveCachedAssignments(
+        updated.map((a) => a.toJson()).toList(),
+      );
+    } on Exception {
+      // Keep fresh grades visible if the local cache could not be updated.
+    }
+    if (isCurrent()) notifyListeners();
   }
 
   Future<List<Assignment>?> _fetchHydro(ThirdPartyAccount acc) async {
@@ -1415,6 +1492,7 @@ class AssignmentService extends ChangeNotifier {
               due: item.due,
               lateDue: item.lateDue,
               status: item.status,
+              score: item.score,
               url: item.url,
               blackboardContent: item.blackboardContent,
             ),

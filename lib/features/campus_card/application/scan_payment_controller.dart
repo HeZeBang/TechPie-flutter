@@ -105,8 +105,8 @@ final class ScanPaymentController {
     if (_disposed || _submitting) return;
     _submitting = true;
     final epoch = ++_epoch;
-    final previousServerQrCode = _state.pendingServerQrCode;
-    final context = password == null ? null : _state.pendingContext;
+    var passwordQrCode = _state.pendingServerQrCode;
+    var passwordContext = password == null ? null : _state.pendingContext;
     _emit(const ScanFlowState(phase: ScanFlowPhase.submitting));
     try {
       ScanPaymentResult result;
@@ -115,7 +115,7 @@ final class ScanPaymentController {
           qrCode: qrCode,
           payTime: _clock.now(),
           password: password,
-          context: context,
+          context: passwordContext,
         );
       } on AppFailure catch (failure) {
         if (_disposed || epoch != _epoch) return;
@@ -125,11 +125,21 @@ final class ScanPaymentController {
             _originalQrCode == null) {
           rethrow;
         }
-        // The password request never left this device. Rebuild the challenge
-        // from the original scan once; never reuse the stale server challenge
-        // or replay a payment whose result is unknown.
         result = await _repository.submit(
-            qrCode: _originalQrCode!, payTime: _clock.now(),);
+          qrCode: _originalQrCode!,
+          payTime: _clock.now(),
+        );
+        if (_disposed || epoch != _epoch) return;
+        if (result case ScanPasswordRequired(:final serverQrCode, :final context)) {
+          passwordQrCode = serverQrCode;
+          passwordContext = context;
+          result = await _repository.submit(
+            qrCode: serverQrCode,
+            payTime: _clock.now(),
+            password: password,
+            context: context,
+          );
+        }
       }
       if (_disposed || epoch != _epoch) return;
       switch (result) {
@@ -145,13 +155,13 @@ final class ScanPaymentController {
           _emit(ScanFlowState(phase: ScanFlowPhase.succeeded, success: result));
         case ScanFailed(:final message, :final code):
           if (password != null &&
-              previousServerQrCode != null &&
+              passwordQrCode != null &&
               _canRetryPassword(message, code)) {
             _emit(
               ScanFlowState(
                 phase: ScanFlowPhase.passwordRequired,
-                pendingServerQrCode: previousServerQrCode,
-                pendingContext: context,
+                pendingServerQrCode: passwordQrCode,
+                pendingContext: passwordContext,
                 message: message,
               ),
             );

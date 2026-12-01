@@ -48,7 +48,10 @@ void main() {
     expect(await service.readOpenId(), isNull);
     expect(service.configured, isFalse);
 
-    await service.connect(openId);
+    service.onBindingChanged = () async {
+      await service.applySyncBinding(await service.readSyncBinding());
+    };
+    await service.connect(openId).timeout(const Duration(seconds: 2));
 
     expect(auth.signInCalls, 1);
     expect(await service.readOpenId(), openId);
@@ -57,6 +60,8 @@ void main() {
     expect(await sessionStore.readOpenIdChannel(), EcardOpenIdChannel.alipay);
     expect(service.openIdChannel, EcardOpenIdChannel.alipay);
     expect((await service.readSyncBinding())!.channel, EcardOpenIdChannel.alipay);
+    await service.disconnect().timeout(const Duration(seconds: 2));
+    expect(await service.readOpenId(), isNull);
   });
 
   test('watchSync builds the runtime on first read before warm-up', () async {

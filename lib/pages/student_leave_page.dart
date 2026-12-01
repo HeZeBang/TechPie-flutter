@@ -84,7 +84,6 @@ class _LeaveCardState extends State<_LeaveCard> {
               title: '官方请假单',
               url: url.toString(),
               cookieType: CookieType.egateApp,
-              closeDesktopWindowOnAccountChange: true,
             ),
           );
           return;

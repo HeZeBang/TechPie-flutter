@@ -315,6 +315,7 @@ class ClassReminderBridge(
     private val appContext = context.applicationContext
     private val classChannel = MethodChannel(messenger, "techpie/class_reminders")
     private val libraryChannel = MethodChannel(messenger, "techpie/library_reminders")
+    private val pendingPermissionResults = mutableListOf<MethodChannel.Result>()
 
     init {
         configure(classChannel, LocalReminderScheduler.classes)
@@ -325,7 +326,8 @@ class ClassReminderBridge(
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "requestPermission" -> result.success(requestPermission())
+                    "requestPermission" -> requestPermission(result)
+                    "permissionGranted" -> result.success(permissionGranted())
                     "canSchedulePrecisely" -> result.success(LocalReminderScheduler.canSchedulePrecisely(appContext))
                     "openAlarmSettings" -> result.success(openAlarmSettings())
                     "schedule" -> result.success(handleSchedule(call, scheduler))
@@ -357,20 +359,31 @@ class ClassReminderBridge(
         return scheduler.schedule(appContext, items)
     }
 
-    private fun requestPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        val granted = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted && activity != null) {
+    private fun permissionGranted(): Boolean =
+        NotificationManagerCompat.from(appContext).areNotificationsEnabled()
+
+    private fun requestPermission(result: MethodChannel.Result) {
+        if (permissionGranted() ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            activity == null ||
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(permissionGranted())
+            return
+        }
+        pendingPermissionResults.add(result)
+        if (pendingPermissionResults.size > 1) return
+        try {
             ActivityCompat.requestPermissions(
                 activity,
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                48294,
+                REQUEST_CLASS_REMINDER_PERMISSION,
             )
+        } catch (error: Exception) {
+            pendingPermissionResults.remove(result)
+            throw error
         }
-        return granted
     }
 
     private fun openAlarmSettings(): Boolean {
@@ -382,8 +395,24 @@ class ClassReminderBridge(
         return true
     }
 
+    fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode != REQUEST_CLASS_REMINDER_PERMISSION) return
+        completePermissionRequests(permissionGranted())
+    }
+
+    private fun completePermissionRequests(granted: Boolean) {
+        val results = pendingPermissionResults.toList()
+        pendingPermissionResults.clear()
+        results.forEach { it.success(granted) }
+    }
+
     fun dispose() {
+        completePermissionRequests(false)
         classChannel.setMethodCallHandler(null)
         libraryChannel.setMethodCallHandler(null)
+    }
+
+    private companion object {
+        const val REQUEST_CLASS_REMINDER_PERMISSION = 48294
     }
 }

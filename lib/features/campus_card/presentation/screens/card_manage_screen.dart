@@ -797,7 +797,7 @@ final class _RechargeStepRow extends StatelessWidget {
   }
 }
 
-final class _ActivitySliver extends ConsumerWidget {
+final class _ActivitySliver extends ConsumerStatefulWidget {
   const _ActivitySliver({
     super.key,
     required this.range,
@@ -815,13 +815,23 @@ final class _ActivitySliver extends ConsumerWidget {
   final TransactionFilterKind filterKind;
   final ValueChanged<TransactionFilterKind> onFilterChanged;
 
+  @override
+  ConsumerState<_ActivitySliver> createState() => _ActivitySliverState();
+}
+
+final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
+  bool _exporting = false;
+
   Future<void> _exportCsv(
-    BuildContext context,
-    List<TransactionRecord> filtered,
+    TransactionFeedController feed,
+    List<TransactionRecord> Function(List<TransactionRecord>) matching,
   ) async {
-    if (filtered.isEmpty) return;
+    setState(() => _exporting = true);
     try {
-      final csv = formatTransactionsCsv(filtered);
+      final page = await feed.loadAll();
+      if (!mounted) return;
+      final records = matching(page.items);
+      final csv = formatTransactionsCsv(records);
       final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
       final result = await CampusFileShare.openOrShare(
         scope: 'ecard_bills',
@@ -830,12 +840,12 @@ final class _ActivitySliver extends ConsumerWidget {
         mimeType: 'text/csv',
         preferShare: isIos() || isAndroid(),
       );
-      if (!context.mounted) return;
+      if (!mounted) return;
       final message = switch (result.status) {
-        CampusFileOpenStatus.shared => '已打开账单分享面板（${filtered.length} 笔）',
+        CampusFileOpenStatus.shared => '已打开账单分享面板（${records.length} 笔）',
         CampusFileOpenStatus.opened ||
         CampusFileOpenStatus.downloaded =>
-          '已导出 ${filtered.length} 笔账单 CSV',
+          '已导出 ${records.length} 笔账单 CSV',
         CampusFileOpenStatus.savedOnly =>
           '账单已保存至 ${result.path ?? '本地目录'}',
       };
@@ -845,40 +855,59 @@ final class _ActivitySliver extends ConsumerWidget {
         style: AdaptiveFeedbackStyle.success,
       );
     } catch (_) {
-      if (!context.mounted) return;
+      if (!mounted) return;
       showAdaptiveFeedback(
         context: context,
         message: '导出账单失败，请稍后重试',
         style: AdaptiveFeedbackStyle.error,
       );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final c = context.gpColors;
+    final range = widget.range;
     final query = (
       begin: range == null
           ? null
-          : DateTime(range!.start.year, range!.start.month, range!.start.day),
+          : DateTime(range.start.year, range.start.month, range.start.day),
       end: range == null
           ? null
           : DateTime(
-              range!.end.year,
-              range!.end.month,
-              range!.end.day,
+              range.end.year,
+              range.end.month,
+              range.end.day,
               23,
               59,
               59,
             ),
     );
-    final transactions = ref.watch(transactionFeedProvider(query));
+    final provider = transactionFeedProvider(query);
+    final transactions = ref.watch(provider);
     final showAllRecords =
         ref.watch(showAllTransactionRecordsProvider).valueOrNull ?? false;
     final aliases = ref.watch(effectiveMerchantAliasConfigProvider);
-    final searchText = searchController.text;
+    final searchText = widget.searchController.text;
+    final filterKind = widget.filterKind;
     final hasActiveFilter =
         searchText.trim().isNotEmpty || filterKind != TransactionFilterKind.all;
+    final searching = hasActiveFilter && transactions.asData?.value.hasMore == true;
+    if (searching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(ref.read(provider.notifier).loadMore());
+      });
+    }
+    List<TransactionRecord> matching(List<TransactionRecord> items) =>
+        filterTransactions(
+          items,
+          aliases: aliases,
+          showAllRecords: showAllRecords,
+          query: searchText,
+          filter: filterKind,
+        );
 
     return SliverMainAxisGroup(
       slivers: [
@@ -889,18 +918,18 @@ final class _ActivitySliver extends ConsumerWidget {
                 label: '日期范围',
                 value: range == null
                     ? '不指定日期'
-                    : '${range!.start.month}月${range!.start.day}日'
+                    : '${range.start.month}月${range.start.day}日'
                         ' 至 '
-                        '${range!.end.month}月${range!.end.day}日',
+                        '${range.end.month}月${range.end.day}日',
                 icon: GpPlatformIcons.calendar(context),
-                onTap: onPickRange,
+                onTap: widget.onPickRange,
               ),
               if (range == null)
                 AppleListRow(
                   key: const Key('ecard-select-current-month'),
                   label: '快捷筛选本月账单',
                   value: '${DateTime.now().month}月1日 至今',
-                  onTap: onSelectCurrentMonth,
+                  onTap: widget.onSelectCurrentMonth,
                 ),
             ],
           ),
@@ -917,7 +946,7 @@ final class _ActivitySliver extends ConsumerWidget {
                 ),
                 child: TextField(
                   key: const Key('ecard-tx-search'),
-                  controller: searchController,
+                  controller: widget.searchController,
                   textInputAction: TextInputAction.search,
                   style: TextStyle(color: c.textPrimary, fontSize: 15),
                   decoration: InputDecoration(
@@ -937,7 +966,7 @@ final class _ActivitySliver extends ConsumerWidget {
                               size: 18,
                               color: c.textSecondary,
                             ),
-                            onPressed: searchController.clear,
+                            onPressed: widget.searchController.clear,
                           ),
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(
@@ -958,19 +987,14 @@ final class _ActivitySliver extends ConsumerWidget {
                       key: ValueKey('ecard-filter-${kind.name}'),
                       label: Text(kind.label),
                       selected: filterKind == kind,
-                      onSelected: (_) => onFilterChanged(kind),
+                      onSelected: (_) => widget.onFilterChanged(kind),
                     ),
                   if (transactions case AsyncData(:final value))
                     Builder(
                       builder: (context) {
-                        final filtered = filterTransactions(
-                          value.items,
-                          aliases: aliases,
-                          showAllRecords: showAllRecords,
-                          query: searchText,
-                          filter: filterKind,
-                        );
-                        if (filtered.isEmpty) return const SizedBox.shrink();
+                        if (!value.hasMore && matching(value.items).isEmpty) {
+                          return const SizedBox.shrink();
+                        }
                         return ActionChip(
                           key: const Key('ecard-tx-export-csv'),
                           avatar: Icon(
@@ -978,9 +1002,12 @@ final class _ActivitySliver extends ConsumerWidget {
                             size: 15,
                             color: c.action,
                           ),
-                          label: const Text('导出 CSV'),
-                          onPressed: () =>
-                              unawaited(_exportCsv(context, filtered)),
+                          label: Text(_exporting ? '正在导出' : '导出 CSV'),
+                          onPressed: _exporting
+                              ? null
+                              : () => unawaited(
+                                    _exportCsv(ref.read(provider.notifier), matching),
+                                  ),
                         );
                       },
                     ),
@@ -993,13 +1020,7 @@ final class _ActivitySliver extends ConsumerWidget {
         switch (transactions) {
           AsyncData(:final value) => BuilderSliver(
               builder: (context) {
-                final filtered = filterTransactions(
-                  value.items,
-                  aliases: aliases,
-                  showAllRecords: showAllRecords,
-                  query: searchText,
-                  filter: filterKind,
-                );
+                final filtered = matching(value.items);
                 final summary = summarizeTransactions(filtered);
                 return SliverMainAxisGroup(
                   slivers: [
@@ -1013,21 +1034,31 @@ final class _ActivitySliver extends ConsumerWidget {
                       ),
                       const SliverToBoxAdapter(child: SizedBox(height: 12)),
                     ],
-                    TransactionList(
-                      showAllRecords: true,
-                      items: filtered,
-                      emptyLabel: hasActiveFilter
-                          ? '没有匹配的交易记录'
-                          : '这个时间范围内没有交易',
-                      onTap: (record) => unawaited(
-                        pushCampusCardPage<void>(
-                          context,
-                          builder: (_) =>
-                              BillTransactionScreen(transactionId: record.id),
+                    if (filtered.isNotEmpty || !searching)
+                      TransactionList(
+                        showAllRecords: true,
+                        items: filtered,
+                        emptyLabel: hasActiveFilter
+                            ? '没有匹配的交易记录'
+                            : '这个时间范围内没有交易',
+                        onTap: (record) => unawaited(
+                          pushCampusCardPage<void>(
+                            context,
+                            builder: (_) =>
+                                BillTransactionScreen(transactionId: record.id),
+                          ),
                         ),
                       ),
-                    ),
-                    if (value.hasMore)
+                    if (searching)
+                      const SliverToBoxAdapter(
+                        child: Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(16),
+                            child: CupertinoActivityIndicator(radius: 13),
+                          ),
+                        ),
+                      )
+                    else if (value.hasMore)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.only(top: 12),

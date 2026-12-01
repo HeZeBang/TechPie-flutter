@@ -11,10 +11,15 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from contextlib import closing
 
+from dashboard import render
 from reports import DAY, make_report
-from storage import FEATURES, LAST_MS, MAX_BODY, connect, import_installs, ingest, initialize
+from storage import (
+    FEATURES, LAST_MS, MAX_BODY, connect, delete_installation,
+    import_installs, ingest, initialize, prune_events,
+)
 from telemetry import Collector, CollectorServer, as_of
 
 MONDAY = as_of('2026-11-02T00:00:00Z')
@@ -155,6 +160,22 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(store, [dict(day='2026-11-02', distributor='campus', platform='android', installs=4)])
         self.assertEqual(make_report(self.db, MONDAY)['adoption']['store_installs'], [])
 
+    def test_dashboard_renders_repeatable_utc_snapshot_and_retention_helpers(self):
+        self.emit(1, 'first_launch', MONDAY)
+        self.emit(1, 'feature_open', MONDAY + 1_000, feature='library_reservation')
+        self.emit(2, 'app_open', MONDAY + DAY)
+        tz_plus8 = timezone(timedelta(hours=8))
+        stamp = datetime(2026, 11, 3, 20, 0, tzinfo=tz_plus8)
+        first_html = render(self.db, stamp)
+        second_html = render(self.db, stamp)
+        self.assertEqual(first_html, second_html)
+        self.assertIn('2026-11-03 12:00 UTC', first_html)
+        self.assertIn('图书馆预约', first_html)
+        self.assertNotIn(token(1), first_html)
+        self.assertEqual(delete_installation(self.db, token(2)), 1)
+        self.assertEqual(prune_events(self.db, MONDAY + 500), 1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM event').fetchone()[0], 1)
+
 
 class HttpTest(unittest.TestCase):
     def test_collector_persists_retries_and_reports_via_cli(self):
@@ -207,6 +228,10 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(report['adoption']['active_installations_30d'], 1)
             self.assertEqual(report['adoption']['store_installs'][0]['installs'], 6)
             self.assertNotIn(token(2).encode(), output)
+            pruned = json.loads(subprocess.check_output([
+                sys.executable, CLI, '--db', path, 'prune', '--before', '2026-11-03T00:00:00Z',
+            ]))
+            self.assertEqual(pruned['deleted_events'], 1)
 
 
 if __name__ == '__main__':
