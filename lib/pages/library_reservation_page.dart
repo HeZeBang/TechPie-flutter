@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
 import '../services/library_reservation_service.dart';
+import '../services/library_sign_in_reminder_service.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../theme/theme.dart';
@@ -42,6 +43,7 @@ class LibraryReservationPage extends StatefulWidget {
 
 class _LibraryReservationPageState extends State<LibraryReservationPage> {
   LibraryReservationService? _service;
+  LibrarySignInReminderService? _reminders;
   bool _ownsService = false;
   AuthService? _auth;
   ThirdPartyAuthService? _thirdPartyAuth;
@@ -99,6 +101,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         context.dependOnInheritedWidgetOfExactType<ServiceProvider>();
     _auth = services?.authService;
     _thirdPartyAuth = services?.thirdPartyAuthService;
+    _reminders = services?.librarySignInReminderService;
     _auth?.addListener(_onIdentityChanged);
     _thirdPartyAuth?.addListener(_onIdentityChanged);
     _thirdPartyAuth?.idsNode.addListener(_onIdentityChanged);
@@ -107,8 +110,9 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
       _service = widget.service;
       _ownsService = false;
     } else if (_thirdPartyAuth != null) {
-      _service = LibraryReservationService(_thirdPartyAuth!, auth: _auth);
-      _ownsService = true;
+      _service =
+          _reminders?.reservations ?? LibraryReservationService(_thirdPartyAuth!, auth: _auth);
+      _ownsService = _reminders == null;
     }
     _date = _day(
       _service?.currentCampusTime ?? LibraryReservationService.campusNow,
@@ -308,6 +312,8 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
     final dates = continuous ? _days(_date, _endDate ?? _date) : [_date];
     setState(() => _submitting = true);
     try {
+      final policy = await _service!.bookingPolicy(type);
+      if (!mounted || !_isReady || _identityKey != expectedKey) return;
       final details = type == LibrarySpaceType.discussion
           ? await _discussionDetails(expectedKey)
           : const _DiscussionDetails();
@@ -317,13 +323,21 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
           _identityKey != expectedKey) {
         return;
       }
+      final remainingViolations = policy.remainingViolations;
       final confirmed = await showAdaptiveAlertDialog<bool>(
         context: context,
         title: '确认预约',
-        message: '${type.label} · ${room.name}\n'
-            '${_dateLabel(dates.first)}'
-            '${dates.length > 1 ? ' 至 ${_dateLabel(dates.last)}' : ''}\n'
-            '${_time(start)}–${_time(end)}',
+        message: [
+          '${type.label} · ${room.name}',
+          '${_dateLabel(dates.first)}'
+              '${dates.length > 1 ? ' 至 ${_dateLabel(dates.last)}' : ''}',
+          '${_time(start)}–${_time(end)}',
+          if (policy.violations > 0) '该类空间已有 ${policy.violations} 次违约记录。',
+          if (policy.violations > 0 &&
+              remainingViolations != null &&
+              remainingViolations > 0)
+            '再发生 $remainingViolations 次违约可能影响预约。',
+        ].join('\n'),
         actions: const [
           AdaptiveAlertAction(label: '取消', value: false),
           AdaptiveAlertAction(label: '提交预约', value: true, isDefault: true),
@@ -342,10 +356,14 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         start: start,
         end: end,
         continuous: continuous,
+        acknowledgedViolations: policy.violations,
         meetingType: details.meetingType,
         topic: details.topic,
         participants: details.participants,
       );
+      if (_reminders?.enabled ?? false) {
+        unawaited(_reminders?.synchronize(force: true));
+      }
       if (!mounted || !_isReady || _identityKey != expectedKey) return;
       showAdaptiveFeedback(
         context: context,
