@@ -12,12 +12,15 @@ import 'package:webview_flutter/webview_flutter.dart'
         NavigationDecision,
         WebViewWidget,
         WebViewCookieManager;
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart'
+    show WebKitWebViewControllerCreationParams;
 
 import '../models/feature.dart';
 import '../services/auth_service.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/webview_bridge.dart';
+import '../utils/platform.dart';
 import 'webview_host.dart';
 
 /// A page that hosts a webview.
@@ -99,7 +102,14 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
     if (isDesktopWebView) {
       unawaited(_openDesktop());
     } else {
-      _controller = WebViewController();
+      // Keep the E云课堂 scanner preview inside the page on iPhone.
+      _controller = isIos() && widget.cookieType == CookieType.ecourse
+          ? WebViewController.fromPlatformCreationParams(
+              WebKitWebViewControllerCreationParams(
+                allowsInlineMediaPlayback: true,
+              ),
+            )
+          : WebViewController();
       unawaited(_initController());
     }
   }

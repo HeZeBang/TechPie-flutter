@@ -100,11 +100,17 @@ dependencies:
   web: ^1.1.1
   webview_flutter:
     # HeZeBang/br_webview_flutter_ohos: the OHOS fork, plus document-start
-    # user-script injection on every platform.
+    # user-script injection on every platform. Keep the WebKit package at
+    # the same revision as the fork's relative dependency.
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
       path: webview_flutter
-      ref: main
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
+  webview_flutter_wkwebview:
+    git:
+      url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
+      path: webview_flutter_wkwebview
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
 
 dependency_overrides:
   # iOS tab bar: upstream 1.8.3 plus a fix for the native bar resending every
@@ -146,7 +152,7 @@ dependency_overrides:
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
       path: webview_flutter_platform_interface
-      ref: main
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
   # flutter_secure_storage:
   #   git:
   #     url: https://gitcode.com/openharmony-sig/fluttertpc_flutter_secure_storage.git
