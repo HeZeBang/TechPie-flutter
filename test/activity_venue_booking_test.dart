@@ -533,6 +533,190 @@ void main() {
     await tester.pumpAndSettle();
     expect(picked, first);
   });
+
+  test('overlapping submitted slots and cancelled or rejected bookings do not lock out retries',
+      () async {
+    final school = await _School.create();
+    school.multiNumber = true;
+    final first = await school.service.submit(_venue, _input(['a', 'b']));
+    expect(first, (number: _number, existing: false));
+
+    // Different overlapping slots {b, c} must not falsely resolve via {a, b}.
+    final second = await school.newService().submit(
+          _venue,
+          ActivityVenueBookingInput(
+            date: DateTime.utc(2027, 1, 1, 23, 59),
+            slots: const ['b', 'c'],
+            department: '99',
+            otherDepartment: '活动小组',
+            people: 3,
+            reason: '小组活动',
+          ),
+        );
+    expect(second, (number: 'application-2', existing: false));
+
+    // When a confirmed record disappears on school side, checkApplication queries
+    // Egate instead of short-circuiting, clears local cache, and unblocks retry.
+    school.submitted = false;
+    final reopened = school.newService();
+    expect(
+      await reopened.checkApplication(_number),
+      ActivityVenueApplicationStatus.notFound,
+    );
+    final retried = await reopened.submit(_venue, _input(['a', 'b']));
+    expect(retried, (number: 'application-3', existing: false));
+
+    // Withdrawn/rejected rows in wdyyjl must also allow rebooking same slots.
+    school.submitted = true;
+    school.submittedStatus = '已撤销';
+    final afterWithdraw = await school.newService().submit(_venue, _input(['a', 'b']));
+    expect(afterWithdraw, (number: 'application-4', existing: false));
+  });
+
+  test('editing fields after rejection or failed detail save replaces the unsubmitted draft',
+      () async {
+    final rejectedSchool = await _School.create();
+    rejectedSchool.multiNumber = true;
+    rejectedSchool.finalReject = true;
+    await expectLater(
+      rejectedSchool.service.submit(_venue, _input()),
+      fails(CampusErrorKind.rejected),
+    );
+    rejectedSchool.finalReject = false;
+    final edited = ActivityVenueBookingInput(
+      date: DateTime(2026, 12, 4),
+      slots: const ['a', 'b'],
+      department: '99',
+      otherDepartment: '活动小组',
+      people: 5,
+      reason: '修改人数后的申请',
+    );
+    expect(
+      await rejectedSchool.newService().submit(_venue, edited),
+      (number: 'application-2', existing: false),
+    );
+
+    final failedSaveSchool = await _School.create();
+    failedSaveSchool.multiNumber = true;
+    failedSaveSchool.detailSaveCode = '1';
+    await expectLater(
+      failedSaveSchool.service.submit(_venue, _input()),
+      fails(CampusErrorKind.rejected),
+    );
+    expect(failedSaveSchool.service.recentApplications(), isEmpty);
+    failedSaveSchool.detailSaveCode = null;
+    expect(
+      await failedSaveSchool.newService().submit(_venue, _input()),
+      (number: 'application-2', existing: false),
+    );
+  });
+
+  test('departments renew on login HTML, _wasSubmitted handles malformed rows, and logout wipes attempts',
+      () async {
+    final school = await _School.create();
+    school.departmentsLoginHtmlOnce = true;
+    school.wdyyjlMalformedRow = true;
+    school.finalTimeout = true;
+    await expectLater(school.service.submit(_venue, _input()), fails(CampusErrorKind.rejected));
+    expect(school.fixture.renewals, greaterThanOrEqualTo(1));
+
+    school.submitted = true;
+    expect(
+      await school.newService().checkApplication(_number),
+      ActivityVenueApplicationStatus.submitted,
+    );
+
+    final storage = StorageService(school.preferences);
+    await storage.clearActivityVenueAttempts();
+    expect(
+      school.preferences.getKeys().where((k) => k.contains('activity_venue_attempts')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('booking dialog auto-pops on account change', (tester) async {
+    final school = await _School.create();
+    final accountChanges = ChangeNotifier();
+    addTearDown(accountChanges.dispose);
+
+    var openedWeb = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showActivityVenueBookingDialog(
+                context,
+                venue: _venue,
+                date: _input().date,
+                slots: const [ActivityVenueSlot('a', '08:00 ~ 09:00', true)],
+                initialSlot: 'a',
+                service: school.service,
+                accountChanges: accountChanges,
+                onOpenWeb: () => openedWeb = true,
+              ),
+              child: const Text('打开表单'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开表单'));
+    await tester.pumpAndSettle();
+    expect(find.text('预约${_venue.name}'), findsOneWidget);
+    school.fixture.identity = (user: 'other-user', ids: 'other-ids');
+    accountChanges.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('预约${_venue.name}'), findsNothing);
+    expect(openedWeb, isFalse);
+  });
+
+  testWidgets('check dialog ignores stale results and disables Egate on account change',
+      (tester) async {
+    final school = await _School.create();
+    final checkGate = Completer<void>();
+    await tester.runAsync(() async {
+      school.finalTimeout = true;
+      await expectLater(school.service.submit(_venue, _input()), fails(CampusErrorKind.rejected));
+    });
+    final accountChanges = ChangeNotifier();
+    addTearDown(accountChanges.dispose);
+
+    school.submitted = true;
+    school.wdyyjlGate = checkGate;
+    final staleService = school.newService();
+    var submittedCallbacks = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showActivityVenueApplicationsDialog(
+                context,
+                staleService,
+                accountChanges,
+                onSubmitted: (_) => submittedCallbacks++,
+              ),
+              child: const Text('打开核对'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开核对'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查询学校记录'));
+    await tester.pump();
+    school.fixture.identity = (user: 'switched', ids: 'switched');
+    accountChanges.notifyListeners();
+    checkGate.complete();
+    await tester.pumpAndSettle();
+    expect(submittedCallbacks, 0);
+    final openEgate = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '打开 Egate'),
+    );
+    expect(openEgate.onPressed, isNull);
+  });
 }
 
 class _School {
@@ -544,10 +728,13 @@ class _School {
   final writes = <String>[];
   Map<String, dynamic>? details, lastDetail, header;
   int bootstraps = 0;
+  int issuedNumbers = 0;
   int bookingDelay = 1;
   DateTime now = DateTime.utc(2026, 12, 1);
   int? failBootstrapNumber;
   String? extraDepartmentName;
+  String? detailSaveCode;
+  String submittedStatus = '已通过';
   bool available = true,
       detailTimeout = false,
       finalTimeout = false,
@@ -556,8 +743,11 @@ class _School {
       submitted = false,
       extraFields = false,
       conflictingFinal = false,
-      finalReject = false;
-  Completer<void>? saveStarted, resumeSave;
+      finalReject = false,
+      multiNumber = false,
+      departmentsLoginHtmlOnce = false,
+      wdyyjlMalformedRow = false;
+  Completer<void>? saveStarted, resumeSave, wdyyjlGate;
 
   static Future<_School> create() async {
     SharedPreferences.setMockInitialValues({});
@@ -604,6 +794,10 @@ class _School {
       case 'SQBM':
         expect(request.method, 'GET');
         expect(request.headers['Referer'], contains('/hdcgapp_shanghaitech/'));
+        if (departmentsLoginHtmlOnce) {
+          departmentsLoginHtmlOnce = false;
+          return respond('<html><body>统一身份认证</body></html>');
+        }
         return _model('code', [
           {'id': '99', 'name': '其他'},
           if (extraDepartmentName case final name?) {'id': '99', 'name': name},
@@ -616,28 +810,37 @@ class _School {
         return _query([
           {'SDDM': 'a', 'SDDM_DISPLAY': '08:00 ~ 09:00', 'SFKYY': available ? '1' : '0'},
           {'SDDM': 'b', 'SDDM_DISPLAY': '09:00 ~ 10:00', 'SFKYY': '1'},
+          {'SDDM': 'c', 'SDDM_DISPLAY': '10:00 ~ 11:00', 'SFKYY': '1'},
         ]);
       case 'zdscwid-MINE-QUERY':
+        final wid = multiNumber
+            ? 'application-${++issuedNumbers}'
+            : _number;
         return _query([
-          {'WID': _number},
+          {'WID': wid},
         ]);
       case _saveDetail:
         writes.add('detail');
         lastDetail = (jsonDecode(form![_saveDetail]!) as Map).cast<String, dynamic>();
-        expect(lastDetail?['SQBH'], _number);
+        if (!multiNumber) expect(lastDetail?['SQBH'], _number);
         saveStarted?.complete();
         await resumeSave?.future;
         if (detailTimeout) return respond('backend timeout', status: 502);
+        if (detailSaveCode case final code?) {
+          return respond({'code': code});
+        }
         details = lastDetail;
         return respond({'code': '0'});
       case 'yysdmx':
-        expect(form?['SQBH'], _number);
-        if (details != null) writes.add('verified');
-        return _model(action, [if (details != null) details!]);
+        final target = form?['SQBH'];
+        if (!multiNumber) expect(target, _number);
+        final matched = details != null && details!['SQBH'] == target;
+        if (matched) writes.add('verified');
+        return _model(action, [if (matched) details!]);
       case 'saveStudentApplyInfo':
         writes.add('final');
         header = (jsonDecode(form!['requestParamStr']!) as Map).cast<String, dynamic>();
-        expect(header?['SQBH'], _number);
+        if (!multiNumber) expect(header?['SQBH'], _number);
         if (finalTimeout) return respond('backend timeout', status: 502);
         if (finalAuthExpired) return respond({}, status: 401);
         if (conflictingFinal) return respond({'code': '1', 'returnCode': '#E000000000000'});
@@ -645,10 +848,13 @@ class _School {
         submitted = true;
         return respond({'returnCode': '#E000000000000'});
       case 'wdyyjl':
-        expect(form?['SQBH'], _number);
+        final number = form?['SQBH'];
+        if (!multiNumber) expect(number, _number);
+        await wdyyjlGate?.future;
         if (historyUnavailable) return respond('backend timeout', status: 502);
         return _model(action, [
-          if (submitted) {'SQBH': _number},
+          if (wdyyjlMalformedRow) null,
+          if (submitted && number != null) {'SQBH': number, 'SHZT_DISPLAY': submittedStatus},
         ]);
       default:
         throw StateError('Unexpected school action $action');
@@ -659,7 +865,7 @@ class _School {
 ResponseBody _query(List<Map<String, dynamic>> rows) =>
     respond({'resultCode': '00000', 'data': rows});
 
-ResponseBody _model(String model, List<Map<String, dynamic>> rows) => respond({
+ResponseBody _model(String model, List<Object?> rows) => respond({
       'code': '0',
       'datas': {
         model: {'rows': rows, 'totalSize': rows.length},

@@ -35,7 +35,7 @@ class ActivityVenuesPage extends StatelessWidget {
   if (window !== window.top ||
       location.origin !== 'https://egate.shanghaitech.edu.cn' ||
       !location.pathname.startsWith('/xsfw/sys/hdcgapp_shanghaitech/') ||
-      window.screen.width >= 760) return;
+      window.innerWidth >= 1100) return;
 
   const fit = () => {
     let viewport = document.querySelector('meta[name="viewport"]');
@@ -325,12 +325,17 @@ class _VenueSlotsState extends State<_VenueSlots> {
   }
 
   Future<void> _book(DateTime date, List<ActivityVenueSlot> slots) async {
+    final services = ServiceProvider.of(context);
     final receipt = await showActivityVenueBookingDialog(
       context,
       venue: widget.venue,
       date: date,
       slots: slots,
       service: widget.booking,
+      accountChanges: Listenable.merge([
+        services.authService,
+        services.thirdPartyAuthService,
+      ]),
       onOpenWeb: () {
         if (mounted) unawaited(ActivityVenuesPage._openWeb(context));
       },
@@ -369,6 +374,7 @@ class _VenueSlotsState extends State<_VenueSlots> {
             ),
           ],
         ),
+        const SizedBox(height: TpTokens.space2),
         EgateQueryResult<List<ActivityVenueSlot>>(
           key: ValueKey((date, _refresh)),
           load: () => widget.service.loadSlots(widget.venue.id, date),

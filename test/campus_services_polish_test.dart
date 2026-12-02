@@ -404,6 +404,7 @@ void main() {
     await tester.tap(find.text('我的预约'));
     await tester.pumpAndSettle();
     expect(pages, [1]);
+    expect(find.widgetWithText(OutlinedButton, '待核对申请'), findsNothing);
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(find.text('三楼琴房'), findsOneWidget);
@@ -482,10 +483,28 @@ void main() {
     await tester.pumpWidget(page);
     await tester.pumpAndSettle();
     expect(urls, isEmpty);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.text('系统浏览器可能需要重新登录校园账号。'), findsOneWidget);
     await tester.tap(find.text('用系统浏览器打开'));
     await tester.pumpAndSettle();
     expect(urls, [url]);
+
+    expect(
+      GenericWebViewPage.shouldIgnoreMainFrameError(errorCode: -999, isApple: true),
+      isTrue,
+    );
+    expect(
+      GenericWebViewPage.shouldIgnoreMainFrameError(errorCode: 102, isApple: true),
+      isTrue,
+    );
+    expect(
+      GenericWebViewPage.shouldIgnoreMainFrameError(errorCode: -999, isApple: false),
+      isFalse,
+    );
+    expect(
+      GenericWebViewPage.shouldIgnoreMainFrameError(errorCode: -1009, isApple: true),
+      isFalse,
+    );
   });
 
   test('1. featureEntries use unique Lucide icons per category and 5 default pins', () {

@@ -63,11 +63,15 @@ class ActivityVenueService {
   static const _app = 'hdcgapp_shanghaitech';
   static const _appId = '4908513335153842';
   static const _reservationPageSize = 20;
+  static const _maxPages = 50;
   final EmapClient client;
   final CampusIdentity _owner;
   final DateTime Function() _now;
 
   void _checkOwner() {
+    if (_owner.user == null || _owner.ids == null) {
+      throw CampusRequestException.expired;
+    }
     if (client.session.identity() != _owner) {
       throw CampusRequestException.expired;
     }
@@ -133,7 +137,7 @@ class ActivityVenueService {
   Future<List<ActivityVenue>> loadVenues() async {
     final venues = <String, ActivityVenue>{};
     var received = 0;
-    for (var page = 1;; page++) {
+    for (var page = 1; page <= _maxPages; page++) {
       _checkOwner();
       final result = await client.queryModel(
         app: _app,
@@ -160,6 +164,7 @@ class ActivityVenueService {
       }
       if (result.rows.isEmpty) throw CampusRequestException.invalid;
     }
+    throw CampusRequestException.invalid;
   }
 
   Future<ActivityVenueDateWindow> loadDateWindow() async {

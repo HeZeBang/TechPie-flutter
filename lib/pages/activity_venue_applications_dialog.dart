@@ -48,6 +48,7 @@ class _ActivityVenueApplicationsDialogState extends State<_ActivityVenueApplicat
   final _results = <String, String>{};
   final _visibleNumbers = <String>{};
   String? _checking;
+  int _accountGeneration = 0;
 
   @override
   void initState() {
@@ -62,7 +63,11 @@ class _ActivityVenueApplicationsDialogState extends State<_ActivityVenueApplicat
     super.dispose();
   }
 
-  void _accountChanged() => setState(_readLocal);
+  void _accountChanged() => setState(() {
+        _accountGeneration++;
+        _checking = null;
+        _readLocal();
+      });
 
   void _readLocal() {
     try {
@@ -85,12 +90,13 @@ class _ActivityVenueApplicationsDialogState extends State<_ActivityVenueApplicat
   }
 
   Future<void> _check(String number) async {
-    if (_checking != null) return;
+    if (_checking != null || _readError != null) return;
+    final generation = _accountGeneration;
     setState(() => _checking = number);
     String result;
     try {
       final status = await widget.service.checkApplication(number);
-      if (!mounted) return;
+      if (!mounted || generation != _accountGeneration) return;
       if (status == ActivityVenueApplicationStatus.submitted) widget.onSubmitted?.call(number);
       result = switch (status) {
         ActivityVenueApplicationStatus.submitted => '已找到提交记录，返回「我的预约」即可查看审核状态。',
@@ -99,11 +105,11 @@ class _ActivityVenueApplicationsDialogState extends State<_ActivityVenueApplicat
         ActivityVenueApplicationStatus.notFound => '暂未找到申请记录。请稍后核对，避免重复提交。',
       };
     } on CampusRequestException catch (error) {
-      result = '暂时无法核对。 ${error.message}';
+      result = '暂时无法核对。${error.message}';
     } catch (_) {
       result = '暂时无法核对，请稍后重试。';
     }
-    if (!mounted) return;
+    if (!mounted || generation != _accountGeneration) return;
     setState(() {
       _results[number] = result;
       _checking = null;
@@ -175,7 +181,7 @@ class _ActivityVenueApplicationsDialogState extends State<_ActivityVenueApplicat
             child: const Text('关闭'),
           ),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
+            onPressed: _readError != null ? null : () => Navigator.of(context).pop(true),
             child: const Text('打开 Egate'),
           ),
         ],

@@ -16,6 +16,7 @@ Future<ActivityVenueReceipt?> showActivityVenueBookingDialog(
   required List<ActivityVenueSlot> slots,
   required ActivityVenueBookingService service,
   required VoidCallback onOpenWeb,
+  Listenable? accountChanges,
   String? initialSlot,
 }) =>
     showDialog<ActivityVenueReceipt>(
@@ -26,6 +27,7 @@ Future<ActivityVenueReceipt?> showActivityVenueBookingDialog(
         date: date,
         slots: slots,
         service: service,
+        accountChanges: accountChanges,
         initialSlot: initialSlot,
         onOpenWeb: onOpenWeb,
       ),
@@ -37,6 +39,7 @@ class _ActivityVenueBookingDialog extends StatefulWidget {
     required this.date,
     required this.slots,
     required this.service,
+    required this.accountChanges,
     required this.initialSlot,
     required this.onOpenWeb,
   });
@@ -45,6 +48,7 @@ class _ActivityVenueBookingDialog extends StatefulWidget {
   final DateTime date;
   final List<ActivityVenueSlot> slots;
   final ActivityVenueBookingService service;
+  final Listenable? accountChanges;
   final String? initialSlot;
   final VoidCallback onOpenWeb;
 
@@ -62,14 +66,40 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
   final _reason = TextEditingController();
   final _otherDepartment = TextEditingController();
   late final _selected = <String>{
-    if (widget.initialSlot case final id?) id,
+    if (widget.initialSlot case final id?
+        when widget.slots.any((slot) => slot.id == id && slot.available))
+      id,
   };
   ActivityVenueDepartment? _department;
   bool _busy = false;
+  bool _staleAccount = false;
   String? _error;
   String? _pendingNumber;
 
   String get _dateLabel => '${widget.date.year}年${widget.date.month}月${widget.date.day}日';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.accountChanges?.addListener(_accountChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ActivityVenueBookingDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.accountChanges != widget.accountChanges) {
+      oldWidget.accountChanges?.removeListener(_accountChanged);
+      widget.accountChanges?.addListener(_accountChanged);
+    }
+  }
+
+  void _accountChanged() {
+    if (!mounted || widget.service.isCurrentOwner) return;
+    setState(() => _staleAccount = true);
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop();
+    }
+  }
 
   int? _parsePeople(String? input) {
     final value = input?.trim() ?? '';
@@ -83,6 +113,7 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
 
   @override
   void dispose() {
+    widget.accountChanges?.removeListener(_accountChanged);
     _people.dispose();
     _reason.dispose();
     _otherDepartment.dispose();
@@ -102,7 +133,12 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
   }
 
   Future<void> _submit() async {
-    if (_busy || _form.currentState == null) return;
+    if (_busy || _staleAccount || _form.currentState == null) return;
+    if (!widget.service.isCurrentOwner) {
+      _accountChanged();
+      return;
+    }
+    if (_error != null) setState(() => _error = null);
     if (_selected.isEmpty) {
       _showError('请至少选择一个时段。');
       return;
@@ -150,7 +186,12 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
           AdaptiveAlertAction(label: '确认提交', value: true, isDefault: true),
         ],
       );
-      if (!mounted || confirmed != true) return;
+      if (!mounted) return;
+      if (_staleAccount || !widget.service.isCurrentOwner) {
+        Navigator.of(context).pop();
+        return;
+      }
+      if (confirmed != true) return;
       receipt = await widget.service.submit(widget.venue, input);
     } on ActivityVenuePendingApplication catch (error) {
       if (mounted) _showError(error.message, pendingNumber: error.number);
@@ -166,7 +207,11 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
 
   Future<void> _checkPendingApplication() async {
     final number = _pendingNumber;
-    if (_busy || number == null) return;
+    if (_busy || _staleAccount || number == null) return;
+    if (!widget.service.isCurrentOwner) {
+      _accountChanged();
+      return;
+    }
     setState(() => _busy = true);
     var submitted = false;
     try {
@@ -196,6 +241,7 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
     final awaitingConfirmation = _pendingNumber != null;
     final action = awaitingConfirmation ? _checkPendingApplication : _submit;
     final actionLabel = awaitingConfirmation ? '查询学校记录' : '核对申请';
+    final blocked = _busy || _staleAccount;
     return PopScope(
       canPop: !_busy,
       child: AlertDialog(
@@ -214,7 +260,7 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
             child: const Text('关闭'),
           ),
           TextButton(
-            onPressed: _busy
+            onPressed: blocked
                 ? null
                 : () {
                     Navigator.of(context).pop();
@@ -223,7 +269,7 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
             child: const Text('在 Egate 办理或核对'),
           ),
           FilledButton(
-            onPressed: _busy || _department == null ? null : action,
+            onPressed: blocked || (_department == null && !awaitingConfirmation) ? null : action,
             child: Text(_busy ? '请稍候…' : actionLabel),
           ),
         ],
@@ -231,86 +277,89 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
     );
   }
 
-  Widget _fields(List<ActivityVenueDepartment> departments) => Form(
-        key: _form,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_dateLabel),
+  Widget _fields(List<ActivityVenueDepartment> departments) {
+    final fieldsEnabled = !_busy && !_staleAccount && _pendingNumber == null;
+    return Form(
+      key: _form,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(_dateLabel),
+          const SizedBox(height: TpTokens.space2),
+          Wrap(
+            spacing: TpTokens.space2,
+            runSpacing: TpTokens.space1,
+            children: [
+              for (final slot in widget.slots)
+                FilterChip(
+                  label: Text(slot.time),
+                  selected: _selected.contains(slot.id),
+                  onSelected: _busy || _staleAccount
+                      ? null
+                      : (value) => setState(() {
+                            if (value) {
+                              _selected.add(slot.id);
+                            } else {
+                              _selected.remove(slot.id);
+                            }
+                            _pendingNumber = null;
+                            _error = null;
+                          }),
+                ),
+            ],
+          ),
+          const SizedBox(height: TpTokens.space3),
+          AdaptiveSelect(
+            label: '申请部门',
+            placeholder: '请选择申请部门',
+            width: double.infinity,
+            enabled: fieldsEnabled,
+            value: _department?.id,
+            options: [
+              for (final item in departments)
+                AdaptiveSelectOption(value: item.id, label: item.name),
+            ],
+            onChanged: (id) =>
+                setState(() => _department = departments.firstWhere((item) => item.id == id)),
+          ),
+          if (_department?.id == '99')
+            TextFormField(
+              controller: _otherDepartment,
+              autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+              enabled: fieldsEnabled,
+              maxLength: 200,
+              decoration: const InputDecoration(labelText: '其他部门名称'),
+              validator: (value) => (value ?? '').trim().isEmpty ? '请填写部门名称' : null,
+            ),
+          TextFormField(
+            controller: _people,
+            autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+            enabled: fieldsEnabled,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: '活动人数'),
+            validator: (value) => (_parsePeople(value) ?? 0) < 1 ? '请输入有效人数' : null,
+          ),
+          TextFormField(
+            controller: _reason,
+            autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+            enabled: fieldsEnabled,
+            minLines: 2,
+            maxLines: 4,
+            maxLength: 3000,
+            decoration: const InputDecoration(labelText: '申请理由'),
+            validator: (value) => (value ?? '').trim().isEmpty ? '请填写申请理由' : null,
+          ),
+          if (_error case final message?) ...[
             const SizedBox(height: TpTokens.space2),
-            Wrap(
-              spacing: TpTokens.space2,
-              runSpacing: TpTokens.space1,
-              children: [
-                for (final slot in widget.slots)
-                  FilterChip(
-                    label: Text(slot.time),
-                    selected: _selected.contains(slot.id),
-                    onSelected: _busy
-                        ? null
-                        : (value) => setState(() {
-                              if (value) {
-                                _selected.add(slot.id);
-                              } else {
-                                _selected.remove(slot.id);
-                              }
-                              if (_pendingNumber != null) {
-                                _pendingNumber = null;
-                                _error = null;
-                              }
-                            }),
-                  ),
-              ],
+            Semantics(
+              key: _errorMessage,
+              liveRegion: true,
+              child: Text(message, style: TextStyle(color: context.tpColors.dangerRed)),
             ),
-            const SizedBox(height: TpTokens.space3),
-            AdaptiveSelect(
-              label: '申请部门',
-              placeholder: '请选择申请部门',
-              width: double.infinity,
-              enabled: !_busy,
-              value: _department?.id,
-              options: [
-                for (final item in departments)
-                  AdaptiveSelectOption(value: item.id, label: item.name),
-              ],
-              onChanged: (id) =>
-                  setState(() => _department = departments.firstWhere((item) => item.id == id)),
-            ),
-            if (_department?.id == '99')
-              TextFormField(
-                controller: _otherDepartment,
-                autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-                enabled: !_busy,
-                maxLength: 200,
-                decoration: const InputDecoration(labelText: '其他部门名称'),
-                validator: (value) => (value ?? '').trim().isEmpty ? '请填写部门名称' : null,
-              ),
-            TextFormField(
-              controller: _people,
-              autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-              enabled: !_busy,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: '活动人数'),
-              validator: (value) => (_parsePeople(value) ?? 0) < 1 ? '请输入有效人数' : null,
-            ),
-            TextFormField(
-              controller: _reason,
-              autovalidateMode: AutovalidateMode.onUserInteractionIfError,
-              enabled: !_busy,
-              minLines: 2,
-              maxLines: 4,
-              maxLength: 3000,
-              decoration: const InputDecoration(labelText: '申请理由'),
-              validator: (value) => (value ?? '').trim().isEmpty ? '请填写申请理由' : null,
-            ),
-            if (_error case final message?)
-              Semantics(
-                key: _errorMessage,
-                liveRegion: true,
-                child: Text(message, style: TextStyle(color: context.tpColors.dangerRed)),
-              ),
           ],
-        ),
-      );
+        ],
+      ),
+    );
+  }
 }

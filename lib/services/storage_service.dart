@@ -144,6 +144,19 @@ class StorageService {
   Future<bool> writeActivityVenueAttempts(String owner, String value) =>
       _prefs.setString('$_activityVenueAttemptPrefix$owner', value);
 
+  Future<bool> removeActivityVenueAttempts(String owner) =>
+      _prefs.remove('$_activityVenueAttemptPrefix$owner');
+
+  Future<void> clearActivityVenueAttempts() async {
+    final keys = _prefs
+        .getKeys()
+        .where((k) => k.startsWith(_activityVenueAttemptPrefix))
+        .toList();
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
+  }
+
   bool _isScheduleCacheKey(String key) =>
       key == _semestersKey ||
       key == _selectedSemesterKey ||

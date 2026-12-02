@@ -83,12 +83,12 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
       try {
         final result = await _service.loadMyReservations(page, previouslyReceived: offset);
         _confirmedNumbers.addAll(result.reservations.map((record) => record.number));
-        return result;
-      } finally {
-        unawaited(_inFlight.remove(query));
         if (mounted && (!_checkedSchoolHistory || _confirmedNumbers.length != previousCount)) {
           setState(() => _checkedSchoolHistory = true);
         }
+        return result;
+      } finally {
+        unawaited(_inFlight.remove(query));
       }
     });
   }

@@ -45,6 +45,7 @@ class EmapClient {
     Map<String, String>? query,
     Object? form,
     bool fileComponent = false,
+    bool rootPath = false,
     bool singleSubmission = false,
     Future<void> Function()? beforeSubmission,
   }) {
@@ -59,7 +60,11 @@ class EmapClient {
       'X-Requested-With': 'XMLHttpRequest',
       'Referer': '${session.origin.origin}$base*default/index.do',
     };
-    final target = fileComponent ? '/xsfw/sys/emapcomponent/file/$route' : '$base$route';
+    final target = fileComponent
+        ? '/xsfw/sys/emapcomponent/file/$route'
+        : rootPath
+            ? '/$route'
+            : '$base$route';
     final requestHeaders = form is Map<String, String> ? {...headers, ...formHeaders} : headers;
     var dispatched = false;
     return session.run(
@@ -184,6 +189,25 @@ class EmapClient {
   }) async =>
       jsonObject(
         await _request(app, appId, path, method: 'GET', query: query),
+      );
+
+  /// Queries a root-relative `/xsfw/...` JSON endpoint (such as code tables)
+  /// within [app]'s bootstrapped EMAP session and login-page retry guard.
+  Future<Map<String, dynamic>> getRootAction({
+    required String app,
+    required String appId,
+    required String path,
+    Map<String, String>? query,
+  }) async =>
+      jsonObject(
+        await _request(
+          app,
+          appId,
+          path,
+          method: 'GET',
+          query: query,
+          rootPath: true,
+        ),
       );
 
   /// [beforeSubmission] records local state after session preparation and before

@@ -56,7 +56,14 @@ class ActivityVenueBookingService {
   final StorageService _storage;
   static const _success = '#E000000000000';
   static const _historyDays = Duration(days: 7);
+  static const _maxPages = 50;
+  static final _inactiveStatus = RegExp(r'不通过|驳回|拒绝|退回|取消|撤销|撤回|作废');
   static final _inFlight = <String>{};
+
+  bool get isCurrentOwner =>
+      _venues._owner.user != null &&
+      _venues._owner.ids != null &&
+      _venues.client.session.identity() == _venues._owner;
 
   String get _scope =>
       sha256.convert(utf8.encode(jsonEncode([_venues._owner.user, _venues._owner.ids]))).toString();
@@ -149,18 +156,12 @@ class ActivityVenueBookingService {
 
   Future<List<ActivityVenueDepartment>> _departments() async {
     _venues._checkOwner();
-    final response = await _venues.client.session.run(
-      (wire) => wire.request(
-        '/xsfw/code/0699c422-3c76-4092-8448-93e2fc8240af/SQBM.do',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-          'Referer':
-              '${wire.origin.origin}/xsfw/sys/${ActivityVenueService._app}/*default/index.do',
-        },
-      ),
+    final reply = await _venues.client.getRootAction(
+      app: ActivityVenueService._app,
+      appId: ActivityVenueService._appId,
+      path: 'xsfw/code/0699c422-3c76-4092-8448-93e2fc8240af/SQBM.do',
     );
     _venues._checkOwner();
-    final reply = jsonObject(response);
     final datas = reply['datas'];
     final code = datas is Map ? datas['code'] : null;
     final rows = code is Map ? code['rows'] : null;
@@ -202,28 +203,40 @@ class ActivityVenueBookingService {
     }
   }
 
+  Map<String, Object?> _encodeAttempt(_VenueAttempt row) => {
+        'number': row.number,
+        'venue': row.venue,
+        if (row.venueName != null) 'venueName': row.venueName,
+        'day': row.day,
+        'slots': row.slots.toList(),
+        'phase': row.phase.name,
+      };
+
+  Future<void> _writeAttempts(List<_VenueAttempt> entries, {required String failureMessage}) async {
+    _venues._checkOwner();
+    final saved = entries.isEmpty
+        ? await _storage.removeActivityVenueAttempts(_scope)
+        : await _storage.writeActivityVenueAttempts(
+            _scope,
+            jsonEncode([for (final row in entries) _encodeAttempt(row)]),
+          );
+    _venues._checkOwner();
+    if (!saved) _reject(failureMessage);
+  }
+
   Future<void> _recordAttempt(_VenueAttempt attempt) async {
     _venues._checkOwner();
     final entries = [
       ..._recentAttempts().where((row) => row.number != attempt.number),
       attempt,
     ];
-    final saved = await _storage.writeActivityVenueAttempts(
-      _scope,
-      jsonEncode([
-        for (final row in entries)
-          {
-            'number': row.number,
-            'venue': row.venue,
-            if (row.venueName != null) 'venueName': row.venueName,
-            'day': row.day,
-            'slots': row.slots.toList(),
-            'phase': row.phase.name,
-          },
-      ]),
-    );
+    await _writeAttempts(entries, failureMessage: '无法记录申请状态，请在校园网页中办理。');
+  }
+
+  Future<void> _removeAttempt(String number) async {
     _venues._checkOwner();
-    if (!saved) _reject('无法记录申请状态，请在校园网页中办理。');
+    final remaining = _recentAttempts().where((row) => row.number != number).toList();
+    await _writeAttempts(remaining, failureMessage: '无法更新申请记录，请在校园网页中办理。');
   }
 
   Future<void> _markSubmitted(_VenueAttempt attempt) async {
@@ -249,19 +262,40 @@ class ActivityVenueBookingService {
     String model,
     String number, {
     int page = 1,
+    bool skipMalformedRows = false,
   }) =>
-      _venues._reservationRows(model, number: number, page: page);
+      _venues._reservationRows(
+        model,
+        number: number,
+        page: page,
+        skipMalformedRows: skipMalformedRows,
+      );
 
-  Future<bool> _wasSubmitted(String number) async {
+  Future<bool> _wasSubmitted(
+    String number, {
+    bool ignoreInactive = false,
+  }) async {
     var scanned = 0;
-    for (var page = 1;; page++) {
-      final result = await _records('wdyyjl', number, page: page);
-      if (result.rows.any((row) => _text(row['SQBH']) == number)) return true;
-      scanned += result.rows.length;
+    for (var page = 1; page <= _maxPages; page++) {
+      final result = await _records(
+        'wdyyjl',
+        number,
+        page: page,
+        skipMalformedRows: true,
+      );
+      final matched = result.rows.any((row) {
+        if (_text(row['SQBH']) != number) return false;
+        if (!ignoreInactive) return true;
+        final status = ActivityVenueService._plainText(row['SHZT_DISPLAY']);
+        return !_inactiveStatus.hasMatch(status);
+      });
+      if (matched) return true;
+      scanned += result.receivedRows;
       if (result.totalSize < 0) throw CampusRequestException.invalid;
       if (scanned >= result.totalSize) return false;
-      if (result.rows.isEmpty) throw CampusRequestException.invalid;
+      if (result.receivedRows == 0) throw CampusRequestException.invalid;
     }
+    throw CampusRequestException.invalid;
   }
 
   List<_VenueAttempt> _previous(ActivityVenue venue, DateTime date) =>
@@ -291,12 +325,21 @@ class ActivityVenueBookingService {
     _venues._checkOwner();
     final attempt = _recentAttempts().where((row) => row.number == number).firstOrNull;
     if (attempt == null) _reject('本机没有这条申请记录，请在 Egate「我的借用」核对。');
-    if (attempt.phase == _ApplicationPhase.submitted) {
+    if (await _wasSubmitted(number)) {
+      if (attempt.phase != _ApplicationPhase.submitted && !_inFlight.contains(_scope)) {
+        await _markSubmitted(attempt);
+      }
       return ActivityVenueApplicationStatus.submitted;
     }
-    if (await _wasSubmitted(number)) {
-      if (!_inFlight.contains(_scope)) await _markSubmitted(attempt);
-      return ActivityVenueApplicationStatus.submitted;
+    if (attempt.phase == _ApplicationPhase.submitted) {
+      if (!_inFlight.contains(_scope)) {
+        try {
+          await _removeAttempt(attempt.number);
+        } catch (_) {
+          _venues._checkOwner();
+        }
+      }
+      return ActivityVenueApplicationStatus.notFound;
     }
     if (attempt.phase == _ApplicationPhase.finalSubmission) {
       return ActivityVenueApplicationStatus.awaitingConfirmation;
@@ -316,7 +359,8 @@ class ActivityVenueBookingService {
   Future<bool> _matchesDraft(_VenueAttempt attempt, ActivityVenueBookingInput input) async {
     final details = await _records('yysdmx', attempt.number);
     final slots = <String>{};
-    if (details.rows.isEmpty || details.totalSize != details.rows.length) return false;
+    if (details.rows.isEmpty) return false;
+    if (details.totalSize >= 0 && details.totalSize != details.rows.length) return false;
     for (final row in details.rows) {
       if (_text(row['SQBH']) != attempt.number ||
           _text(row['CGDM']) != attempt.venue ||
@@ -331,6 +375,9 @@ class ActivityVenueBookingService {
     }
     return slots.length == input.slots.length && slots.containsAll(input.slots);
   }
+
+  static bool _sameSlots(Set<String> left, Set<String> right) =>
+      left.length == right.length && left.containsAll(right);
 
   Future<ActivityVenueReceipt> submit(
     ActivityVenue venue,
@@ -356,20 +403,38 @@ class ActivityVenueBookingService {
       final day = _day(input.date);
       final overlapping =
           _previous(venue, input.date).where((row) => row.slots.any(input.slots.contains)).toList();
-      if (overlapping.length > 1) _pending(overlapping.first.number);
-      var attempt = overlapping.firstOrNull;
+      final unresolved =
+          overlapping.where((row) => row.phase != _ApplicationPhase.submitted).toList();
+      final submittedOverlaps =
+          overlapping.where((row) => row.phase == _ApplicationPhase.submitted).toList();
+      if (unresolved.length > 1) {
+        final prioritized = unresolved
+                .where((row) => row.phase == _ApplicationPhase.finalSubmission)
+                .firstOrNull ??
+            unresolved.first;
+        _pending(prioritized.number);
+      }
+      var attempt = unresolved.firstOrNull;
       if (attempt != null) {
         final previous = attempt;
-        final sameSlots =
-            previous.slots.length == input.slots.length && previous.slots.containsAll(input.slots);
-        if (!sameSlots) _pending(previous.number);
+        final sameSlots = _sameSlots(previous.slots, input.slots);
         try {
-          if (await _wasSubmitted(previous.number)) {
-            await _markSubmitted(previous);
-            return (number: previous.number, existing: true);
-          }
-          if (previous.phase != _ApplicationPhase.detail || !await _matchesDraft(previous, input)) {
+          if (previous.phase == _ApplicationPhase.finalSubmission) {
+            if (!sameSlots) _pending(previous.number);
+            if (await _wasSubmitted(previous.number)) {
+              await _markSubmitted(previous);
+              return (number: previous.number, existing: true);
+            }
             _pending(previous.number);
+          } else {
+            if (await _wasSubmitted(previous.number)) {
+              await _markSubmitted(previous);
+              if (sameSlots) return (number: previous.number, existing: true);
+              attempt = null;
+            } else if (!sameSlots || !await _matchesDraft(previous, input)) {
+              await _removeAttempt(previous.number);
+              attempt = null;
+            }
           }
         } on CampusRequestException {
           _venues._checkOwner();
@@ -377,8 +442,23 @@ class ActivityVenueBookingService {
         }
       }
 
+      if (attempt == null) {
+        for (final previous in submittedOverlaps) {
+          if (!_sameSlots(previous.slots, input.slots)) continue;
+          try {
+            if (await _wasSubmitted(previous.number, ignoreInactive: true)) {
+              return (number: previous.number, existing: true);
+            }
+            await _removeAttempt(previous.number);
+          } on CampusRequestException {
+            _venues._checkOwner();
+            _pending(previous.number);
+          }
+        }
+      }
+
       final window = await _venues.loadDateWindow();
-      if (input.date.isBefore(window.first) || input.date.isAfter(window.last)) {
+      if (day.compareTo(_day(window.first)) < 0 || day.compareTo(_day(window.last)) > 0) {
         _reject('该日期已超出学校允许的预约范围，请重新选择。');
       }
       final header = await _formHeader(venue);
@@ -414,8 +494,9 @@ class ActivityVenueBookingService {
         attempt = draftAttempt;
         const save = 'T_XG_HDCG_XSSQ_MX_SAVE';
         var detailRecorded = false;
+        Map<String, dynamic>? saveReply;
         try {
-          await _action(
+          saveReply = await _action(
             'modules/hdcgsq/$save.do',
             {
               save: jsonEncode({
@@ -440,9 +521,37 @@ class ActivityVenueBookingService {
               detailRecorded = true;
             },
           );
-        } on CampusRequestException {
+        } on CampusRequestException catch (error) {
           _venues._checkOwner();
           if (!detailRecorded) rethrow;
+          if (error.kind == CampusErrorKind.rejected) {
+            try {
+              if (!await _wasSubmitted(attempt.number) && !await _matchesDraft(attempt, input)) {
+                await _removeAttempt(attempt.number);
+                rethrow;
+              }
+            } on CampusRequestException {
+              _venues._checkOwner();
+            }
+          }
+        }
+        if (saveReply != null) {
+          final saveCode = _text(saveReply['code']);
+          if (saveCode.isNotEmpty && saveCode != '0') {
+            try {
+              if (await _wasSubmitted(attempt.number)) {
+                await _markSubmitted(attempt);
+                return (number: attempt.number, existing: true);
+              }
+              if (!await _matchesDraft(attempt, input)) {
+                await _removeAttempt(attempt.number);
+                _reject('学校未保存预约明细，请重试。');
+              }
+            } on CampusRequestException {
+              _venues._checkOwner();
+              _pending(attempt.number);
+            }
+          }
         }
         try {
           if (!await _matchesDraft(attempt, input)) _pending(attempt.number);
