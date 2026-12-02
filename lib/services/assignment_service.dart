@@ -49,6 +49,7 @@ class AssignmentService extends ChangeNotifier {
   Map<String, CustomDeadline>? _customDeadlines;
   Map<String, DeadlineReminderChange> _customReminderChanges = {};
   late final _writes = AsyncMutex();
+  int _pendingHides = 0;
   AssignmentOverrides _overrides = AssignmentOverrides();
   int _reminderChangesRevision = 0;
   bool _loading = false;
@@ -491,6 +492,10 @@ class AssignmentService extends ChangeNotifier {
   void _queueHiddenMigration({Map<String, String>? guestSources}) {
     final primary = _primaryIdentity;
     final sources = _hiddenSourceIdentities;
+    final hasLegacy = _overrides.hidden.any((key) => _canScopeHidden(key, sources));
+    final mayHaveGuestHides = guestSources != null && _overrides.scopedHidden.isNotEmpty;
+    if (!hasLegacy && !mayHaveGuestHides && _pendingHides == 0) return;
+
     unawaited(
       _writes.protect(() async {
         if (_disposed) return;
@@ -1016,8 +1021,10 @@ class AssignmentService extends ChangeNotifier {
         return removed.isNotEmpty;
       });
 
-  Future<void> hide(Assignment a, {Duration? reminderUndoWindow}) =>
-      _mutateOverrides((overrides) {
+  Future<void> hide(Assignment a, {Duration? reminderUndoWindow}) async {
+    _pendingHides++;
+    try {
+      await _mutateOverrides((overrides) {
         final key = AssignmentOverrides.keyFor(a);
         final added = _canScopeHidden(key, _hiddenSourceIdentities)
             ? overrides.scopedHidden.add(_scopedHiddenKey(_hiddenAssignmentKey(a)))
@@ -1031,6 +1038,10 @@ class AssignmentService extends ChangeNotifier {
         }
         return true;
       });
+    } finally {
+      _pendingHides--;
+    }
+  }
 
   Future<void> unhide(String key, {int? epoch}) => _mutateOverrides(
         (overrides) {
