@@ -494,6 +494,7 @@ class AssignmentService extends ChangeNotifier {
     final sources = _hiddenSourceIdentities;
     final hasLegacy = _overrides.hidden.any((key) => _canScopeHidden(key, sources));
     final mayHaveGuestHides = guestSources != null && _overrides.scopedHidden.isNotEmpty;
+    // A hide already saving can add an entry before this migration runs.
     if (!hasLegacy && !mayHaveGuestHides && _pendingHides == 0) return;
 
     unawaited(
@@ -798,7 +799,9 @@ class AssignmentService extends ChangeNotifier {
           ? updated
           : AssignmentOverrides(
               completed: _overrides.completed,
-              hidden: primary == _primaryIdentity ? updated.hidden : _overrides.hidden,
+              hidden: primary == null || primary == _primaryIdentity
+                  ? updated.hidden
+                  : _overrides.hidden,
               scopedHidden: updated.scopedHidden,
               scopedCompleted: updated.scopedCompleted,
               reminderCompletions: updated.reminderCompletions,

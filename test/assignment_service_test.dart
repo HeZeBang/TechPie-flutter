@@ -193,38 +193,44 @@ void main() {
     expect(service.visibleAssignments.single.hydroDomain, 'alpha');
   });
 
-  test('moves guest hidden deadlines to the account even when a hide is still saving', () async {
-    final items = [
-      for (final id in ['already-hidden', 'saving'])
-        _assignmentJson(id: id, platform: 'gradescope', due: DateTime.utc(2027)),
-    ];
-    final fixture = await _identityFixture(
-      (_, __) => _deadlineResponse(items),
-      cached: items,
-      signedIn: false,
-      storageBuilder: _PausedOverrideStorage.new,
-    );
-    final service = fixture.service;
-    final storage = fixture.storage as _PausedOverrideStorage;
-    await service.hide(service.assignments.singleWhere((item) => item.id == 'already-hidden'));
+  for (final bound in [true, false]) {
+    test('moves guest hidden deadlines while a hide is saving (already bound: $bound)', () async {
+      final items = [
+        for (final id in ['already-hidden', 'saving'])
+          _assignmentJson(id: id, platform: 'gradescope', due: DateTime.utc(2027)),
+      ];
+      final fixture = await _identityFixture(
+        (_, __) => _deadlineResponse(items),
+        cached: items,
+        signedIn: false,
+        bound: bound,
+        storageBuilder: _PausedOverrideStorage.new,
+      );
+      final service = fixture.service;
+      final storage = fixture.storage as _PausedOverrideStorage;
+      await service.hide(service.assignments.singleWhere((item) => item.id == 'already-hidden'));
 
-    storage.pauseNextWrite = true;
-    final saving = service.hide(service.assignments.singleWhere((item) => item.id == 'saving'));
-    await storage.entered.future;
-    try {
-      await storage.saveSession(_fixtureSession);
-      await fixture.auth.loadSession();
-    } finally {
-      storage.release.complete();
-    }
-    await saving;
-    await service.fetchPlatform('gradescope');
+      storage.pauseNextWrite = true;
+      final saving = service.hide(service.assignments.singleWhere((item) => item.id == 'saving'));
+      await storage.entered.future;
+      try {
+        await storage.saveSession(_fixtureSession);
+        await fixture.auth.loadSession();
+        if (!bound) {
+          await fixture.thirdParty.replaceAll([_gradescopeAccount('restored', 'token')]);
+        }
+      } finally {
+        storage.release.complete();
+      }
+      await saving;
+      await service.fetchPlatform('gradescope');
 
-    expect(service.hiddenKeys, {'gradescope:already-hidden', 'gradescope:saving'});
-    expect(service.visibleAssignments, isEmpty);
-    service.loadCached();
-    expect(service.visibleAssignments, isEmpty);
-  });
+      expect(service.hiddenKeys, {'gradescope:already-hidden', 'gradescope:saving'});
+      expect(service.visibleAssignments, isEmpty);
+      service.loadCached();
+      expect(service.visibleAssignments, isEmpty);
+    });
+  }
 
   test('a second full refresh shares the pending result', () async {
     final response = Completer<http.Response>();
