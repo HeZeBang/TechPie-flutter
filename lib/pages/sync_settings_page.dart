@@ -41,7 +41,9 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
     final sync = sp.syncService;
     if (!_versionFetchStarted && sync.enabled) {
       _versionFetchStarted = true;
-      unawaited(_loadCloudVersion(sync));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (sync.enabled) unawaited(_loadCloudVersion(sync));
+      });
     }
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
       context,
@@ -250,11 +252,15 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   }
 
   Future<void> _loadCloudVersion(SyncService sync) async {
-    if (!mounted) return;
+    if (!mounted || _loadingCloudVersion) return;
+    _versionFetchStarted = true;
+    final generation = sync.sessionGeneration;
     setState(() => _loadingCloudVersion = true);
     try {
       final at = await sync.cloudLastModified();
-      if (mounted) setState(() => _cloudLastModified = at);
+      if (mounted && sync.enabled && generation == sync.sessionGeneration) {
+        setState(() => _cloudLastModified = at);
+      }
     } finally {
       if (mounted) setState(() => _loadingCloudVersion = false);
     }

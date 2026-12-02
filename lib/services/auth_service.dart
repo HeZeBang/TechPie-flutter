@@ -22,7 +22,7 @@ enum SessionRenewalResult {
   /// request was sent.
   skipped,
 
-  /// The refresh token grant succeeded and updated tokens were persisted.
+  /// The refresh token grant succeeded and the updated tokens are usable.
   renewed,
 
   /// No logged-in session or no stored refresh token (legacy session).
@@ -42,6 +42,13 @@ enum SessionRenewalResult {
 
   /// True only when the server explicitly rejected the refresh grant.
   bool get isExpired => this == expired;
+}
+
+class AuthSessionChangedException implements Exception {
+  const AuthSessionChangedException();
+
+  @override
+  String toString() => '登录状态已变化，请重新登录';
 }
 
 /// AuthService owns ONLY the primary account: the GeekPie Uni-Auth (Casdoor)
@@ -203,8 +210,17 @@ class AuthService extends ChangeNotifier {
           geekpieExpiresAt: tokens.expiresAt ?? current.geekpieExpiresAt,
           geekpieRefreshToken: rotated != null && rotated.isNotEmpty ? rotated : refreshToken,
         );
+        try {
+          await _storage.saveSession(updated);
+        } catch (error) {
+          if (updated.geekpieRefreshToken == refreshToken) {
+            _logRenewalOutcome(SessionRenewalResult.transientError, error);
+            return SessionRenewalResult.transientError;
+          }
+          // The old credential may no longer be accepted after rotation.
+          _logRenewalOutcome(SessionRenewalResult.renewed, error);
+        }
         _session = updated;
-        await _storage.saveSession(updated);
         notifyListeners();
         return SessionRenewalResult.renewed;
       });
@@ -301,7 +317,7 @@ class AuthService extends ChangeNotifier {
 
       await _sessionCommits.protect(() async {
         if (_sessionGeneration != generation) {
-          throw StateError('登录状态已变化，请重新登录');
+          throw const AuthSessionChangedException();
         }
         if (_session != null && _session?.userId != next.userId) {
           await _logout();
@@ -345,10 +361,15 @@ class AuthService extends ChangeNotifier {
     }
     await _uniAuth.deleteAccount(token, expectedUserId);
     await commitForSession(generation, () async {
-      await _storage.setSyncEnabled(false);
-      await _storage.clearSyncMasterKey();
-      await _storage.setSyncLastAt('');
-      await _logout();
+      try {
+        await _storage.setSyncEnabled(false);
+        await _storage.clearSyncMasterKey();
+        await _storage.saveThirdPartyTombstones([]);
+        await _storage.setSyncLastAt('');
+        await _storage.clearSyncOwner();
+      } finally {
+        await _logout();
+      }
     });
   }
 

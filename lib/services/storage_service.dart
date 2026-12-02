@@ -481,6 +481,7 @@ class StorageService {
 
   String? get syncOwner => _prefs.getString(_syncOwnerKey);
   Future<void> setSyncOwner(String owner) => _prefs.setString(_syncOwnerKey, owner);
+  Future<void> clearSyncOwner() => _prefs.remove(_syncOwnerKey);
 
   String? get syncLastAt => _prefs.getString(_syncLastAtKey);
   Future<void> setSyncLastAt(String iso) => _prefs.setString(_syncLastAtKey, iso);

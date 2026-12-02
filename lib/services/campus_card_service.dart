@@ -154,8 +154,15 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
     } catch (_) {}
   }
 
+  Future<void> applySyncBinding(EcardSyncBinding? binding) =>
+      withSyncBindingLock((apply) => apply(binding));
+
   @override
-  Future<void> applySyncBinding(EcardSyncBinding? binding) => _bindingMutex.protect(() async {
+  Future<T> withSyncBindingLock<T>(
+    Future<T> Function(Future<void> Function(EcardSyncBinding?) apply) action,
+  ) => _bindingMutex.protect(() => action(_applySyncBinding));
+
+  Future<void> _applySyncBinding(EcardSyncBinding? binding) async {
     if (binding == null) return;
     final local = await readSyncBinding();
     final winner = binding.merge(local);
@@ -172,7 +179,7 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
     }
     await _secureStore.write(_bindingKey, jsonEncode(winner.toJson()));
     await refreshAccount();
-  });
+  }
 
   final SecureSessionCredentialStore _sessionStore;
   WatchSyncService? _watchSync;

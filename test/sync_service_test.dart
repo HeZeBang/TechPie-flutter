@@ -131,7 +131,102 @@ void main() {
     expect(fixture.sync.enabled, isFalse);
     expect(fixture.sync.hasLocalKey, isFalse);
     expect(fixture.sync.lastSyncAt, isNull);
+    expect(await fixture.storage.loadSyncMasterKey(), isNull);
+    expect(fixture.storage.syncOwner, isNull);
     expect((await fixture.sync.push()).ok, isFalse);
+  });
+
+  test('pull before key hydration preserves the persisted key', () async {
+    final fixture = await _Fixture.withSession();
+    expect((await fixture.sync.setupWithMasterPassword('fixture-password')).ok, isTrue);
+    final storedKey = await fixture.storage.loadSyncMasterKey();
+    final coldSync = SyncService(
+      fixture.auth,
+      fixture.tpAuth,
+      fixture.storage,
+      client: fixture.server.toHttpClient(),
+    );
+    addTearDown(coldSync.dispose);
+    expect(storedKey, isNotNull);
+    expect(coldSync.hasLocalKey, isFalse);
+
+    await coldSync.pull();
+
+    expect(await fixture.storage.loadSyncMasterKey(), storedKey);
+    await coldSync.loadCachedKey();
+    expect(coldSync.hasLocalKey, isTrue);
+    expect((await coldSync.pull()).ok, isTrue);
+  });
+
+  test('a deletion made after switching accounts survives restoration', () async {
+    final fixture = await _Fixture.withSession();
+    fixture.auth.onLogout = fixture.sync.clearLocalStateOnLogout;
+    expect((await fixture.sync.setupWithMasterPassword('first-password')).ok, isTrue);
+    await fixture.auth.logout();
+    expect(fixture.storage.syncOwner, isNull);
+
+    await fixture.storage.saveSession(
+      UserSession(
+        userId: 'second-account',
+        userName: 'Second Account',
+        schoolName: '上海科技大学',
+        createdAt: DateTime.utc(2026),
+        geekpieToken: 'different-fixture-token',
+      ),
+    );
+    await fixture.auth.loadSession();
+    final account = ThirdPartyAccount(
+      platform: ThirdPartyPlatform.gradescope,
+      account: 'second-gradescope',
+      token: 'fixture-token',
+      boundAt: DateTime.utc(2026),
+    );
+    fixture.server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+      SyncEnvelope.fromLocal(accounts: [account], tombstones: []).encode(),
+      'second-password',
+    );
+    await fixture.tpAuth.replaceAll([account]);
+    await fixture.tpAuth.unbind(account.platform);
+
+    expect((await fixture.sync.restoreWithMasterPassword('second-password')).ok, isTrue);
+    expect(fixture.tpAuth.account(account.platform), isNull);
+    expect(fixture.storage.loadThirdPartyTombstones().single.platform, account.platform);
+  });
+
+  test('logout can finish while a restore is waiting for the campus card lock', () async {
+    final ecard = _EcardStore(null);
+    final fixture = await _Fixture.withSession(ecard: ecard);
+    fixture.auth.onLogout = fixture.sync.clearLocalStateOnLogout;
+    fixture.server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+      SyncEnvelope.fromLocal(
+        accounts: [],
+        tombstones: [],
+        ecard: EcardSyncBinding(
+          openId: 'a' * 28,
+          updatedAt: DateTime.utc(2026),
+          deviceId: 'cloud-device',
+        ),
+      ).encode(),
+      'fixture-password',
+    );
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    ecard.beforeLock = () async {
+      entered.complete();
+      await release.future;
+    };
+
+    final restoring = fixture.sync.restoreWithMasterPassword('fixture-password');
+    await entered.future;
+    try {
+      await fixture.auth.logout().timeout(const Duration(seconds: 2));
+    } finally {
+      release.complete();
+    }
+
+    expect((await restoring).ok, isFalse);
+    expect(ecard.value, isNull);
+    expect(await fixture.storage.loadSyncMasterKey(), isNull);
   });
 
   test('simultaneous backups merge after a version conflict', () async {
@@ -1166,8 +1261,18 @@ class _Fixture {
 class _EcardStore implements EcardSyncStore {
   _EcardStore(this.value);
   EcardSyncBinding? value;
-  @override Future<EcardSyncBinding?> readSyncBinding() async => value;
-  @override Future<void> applySyncBinding(EcardSyncBinding? binding) async {
-    value = value?.merge(binding) ?? binding;
+  Future<void> Function()? beforeLock;
+
+  @override
+  Future<EcardSyncBinding?> readSyncBinding() async => value;
+
+  @override
+  Future<T> withSyncBindingLock<T>(
+    Future<T> Function(Future<void> Function(EcardSyncBinding?) apply) action,
+  ) async {
+    await beforeLock?.call();
+    return action((binding) async {
+      value = value?.merge(binding) ?? binding;
+    });
   }
 }

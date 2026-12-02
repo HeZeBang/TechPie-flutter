@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../features/campus_card/core/async_mutex.dart';
 import '../models/ecard_sync_binding.dart';
 import '../models/third_party_account.dart';
 import 'api_base_url.dart';
@@ -24,8 +25,8 @@ class SyncBackupPreview {
   bool get exists => _blob != null;
 }
 
-class _BackupReadFailure implements Exception {
-  const _BackupReadFailure(this.message);
+class SyncBackupReadFailure implements Exception {
+  const SyncBackupReadFailure(this.message);
   final String message;
 
   @override
@@ -90,6 +91,7 @@ class SyncService extends ChangeNotifier {
   // Latest per-platform deletion versions survive restart and successful
   // uploads, so a late old cloud copy cannot resurrect an unbound account.
   final List<SyncTombstone> _tombstones = [];
+  final _syncStateWrites = AsyncMutex();
 
   SyncService(
     this._auth,
@@ -130,7 +132,7 @@ class SyncService extends ChangeNotifier {
   DateTime? get localLastModified {
     final times = [
       ..._tpAuth.accountsForSync.map((a) => a.updatedAt),
-      ..._tombstones.map((t) => t.deletedAt),
+      if (_ownsSyncState) ..._tombstones.map((t) => t.deletedAt),
     ];
     if (times.isEmpty) return null;
     return times.reduce(
@@ -150,18 +152,19 @@ class SyncService extends ChangeNotifier {
     final String? blob;
     try {
       blob = await _readBlob(generation);
-    } on _BackupReadFailure {
+    } on SyncBackupReadFailure {
       return null;
     }
     if (blob == null) return null;
-    final dot = blob.indexOf('.');
-    if (dot <= 0) return null;
-    final plain = await SyncCrypto.decrypt(blob.substring(dot + 1), key.key);
-    if (plain == null || !_isCurrentSession(generation) || !identical(_cachedKey, key)) {
+    final SyncEnvelope? remote;
+    try {
+      remote = await _decryptEnvelope(blob, key);
+    } on SyncBackupReadFailure {
       return null;
     }
-    final remote = SyncEnvelope.decode(plain);
-    if (remote == null) return null;
+    if (remote == null || !_isCurrentSession(generation) || !identical(_cachedKey, key)) {
+      return null;
+    }
     final times = [
       ...remote.accounts.map((a) => a.updatedAt),
       ...remote.tombstones.map((t) => t.deletedAt),
@@ -180,16 +183,11 @@ class SyncService extends ChangeNotifier {
     final generation = sessionGeneration;
     _deviceId = await _storage.ensureDeviceId();
     await _auth.commitForSession(generation, () async {
-      if (!_ownsSyncState) {
-        _cachedKey = null;
-        _lastSyncAt = null;
-        _tombstones.clear();
-        notifyListeners();
-        return;
-      }
+      await _syncStateWrites.protect(_discardForeignSyncState);
       _cachedKey = await CachedSyncKey.fromStorageString(await _storage.loadSyncMasterKey());
+      if (_cachedKey != null) _needsRestore = false;
       final owner = _sessionOwner;
-      if (owner != null && _storage.syncOwner == null && _storage.syncEnabled) {
+      if (owner != null && _storage.syncOwner == null && (_storage.syncEnabled || _tombstones.isNotEmpty)) {
         await _storage.setSyncOwner(owner);
       }
       final iso = _storage.syncLastAt;
@@ -201,8 +199,8 @@ class SyncService extends ChangeNotifier {
   /// Persist [key] to secure storage + memory.
   Future<void> _cacheKey(CachedSyncKey key) async {
     final owner = _sessionOwner!;
-    await _storage.saveSyncMasterKey(await key.toStorageString());
     await _storage.setSyncOwner(owner);
+    await _storage.saveSyncMasterKey(await key.toStorageString());
     _cachedKey = key;
   }
 
@@ -235,8 +233,8 @@ class SyncService extends ChangeNotifier {
         'Content-Type': 'application/json; charset=UTF-8',
       };
 
-  static const _sessionChanged = _BackupReadFailure('登录状态已变化，请重新操作');
-  static const _unreadableBackup = _BackupReadFailure('无法检查云端备份，请检查网络或重新登录');
+  static const _sessionChanged = SyncBackupReadFailure('登录状态已变化，请重新操作');
+  static const _unreadableBackup = SyncBackupReadFailure('无法检查云端备份，请检查网络或重新登录');
 
   /// Null denotes a verified, absent backup. HTTP and decoding failures must
   /// never be treated as permission to create or overwrite a cloud backup.
@@ -263,10 +261,15 @@ class SyncService extends ChangeNotifier {
       final renewedToken = _token();
       if (!renewal.isUsable || renewedToken == null || renewedToken.isEmpty) {
         _debugLog('get-account HTTP 401 (renewal: ${renewal.name})', uri: uri);
-        throw _unreadableBackup;
+        throw renewal == SessionRenewalResult.transientError
+            ? const SyncBackupReadFailure('网络异常，续期失败，请稍后重试')
+            : const SyncBackupReadFailure('登录已过期，请重新登录');
       }
       response = await fetch(renewedToken);
       if (!_isCurrentSession(generation)) throw _sessionChanged;
+    }
+    if (response.statusCode == 401) {
+      throw const SyncBackupReadFailure('登录已过期，请重新登录');
     }
     if (response.statusCode != 200) {
       _debugLog('get-account HTTP ${response.statusCode}', uri: uri);
@@ -277,9 +280,11 @@ class SyncService extends ChangeNotifier {
     try {
       decoded = jsonDecode(response.body);
     } on FormatException {
+      _debugLog('get-account returned invalid JSON', uri: uri);
       throw _unreadableBackup;
     }
     if (decoded is! Map || decoded['status'] != 'ok' || decoded['data'] is! Map) {
+      _debugLog('get-account returned an unexpected status or account shape', uri: uri);
       throw _unreadableBackup;
     }
     final properties = (decoded['data'] as Map)['properties'];
@@ -372,11 +377,11 @@ class SyncService extends ChangeNotifier {
     final String? blob;
     try {
       blob = await _readBlob(generation);
-    } on _BackupReadFailure {
+    } on SyncBackupReadFailure {
       return false;
     }
     if (!_isCurrentSession(generation)) return false;
-    final needsRestore = blob != null && !hasLocalKey;
+    final needsRestore = blob != null && SyncCrypto.hasValidBlobFormat(blob) && !hasLocalKey;
     if (_needsRestore != needsRestore) {
       _needsRestore = needsRestore;
       notifyListeners();
@@ -408,13 +413,23 @@ class SyncService extends ChangeNotifier {
   /// tombstone is carried in the next push and participates in LWW merge so a
   /// remote account older than this deletion is not resurrected on pull.
   Future<SyncTombstone> recordTombstone(ThirdPartyPlatform platform) async {
+    final generation = sessionGeneration;
     final deviceId = await _storage.ensureDeviceId();
-    final now = DateTime.now().toUtc();
-    final tombstone = SyncTombstone(platform: platform, deletedAt: now, deviceId: deviceId);
-    // Replace any existing tombstone for the same platform (keep newest).
-    _tombstones.removeWhere((t) => t.platform == platform);
-    _tombstones.add(tombstone);
-    await _storage.saveThirdPartyTombstones(_tombstones);
+    final tombstone = SyncTombstone(
+      platform: platform,
+      deletedAt: DateTime.now().toUtc(),
+      deviceId: deviceId,
+    );
+    await _syncStateWrites.protect(() async {
+      if (generation != sessionGeneration) return;
+      final owner = _sessionOwner;
+      if (owner == null && _storage.syncOwner != null) return;
+      await _discardForeignSyncState();
+      if (owner != null && _storage.syncOwner == null) {
+        await _storage.setSyncOwner(owner);
+      }
+      await _mergeTombstones([tombstone]);
+    });
     return tombstone;
   }
 
@@ -495,7 +510,7 @@ class SyncService extends ChangeNotifier {
           expected: remoteBlob,
           generation: generation,
         );
-      } on _BackupReadFailure catch (error) {
+      } on SyncBackupReadFailure catch (error) {
         result = SyncCasdoorResult(false, msg: error.message);
       }
       if (!stillActive()) return stopped;
@@ -507,10 +522,10 @@ class SyncService extends ChangeNotifier {
       notifyListeners();
       return result;
     }
-    final applied = await _auth.commitForSession(generation, () async {
+    final applied = await _commitEnvelope(generation, (applyEcard) async {
       if (!stillActive()) return false;
       final settled = (await _localEnvelope()).mergeWith(uploaded);
-      await _applyEnvelope(settled, cloudCopy: uploaded);
+      await _applyEnvelope(settled, cloudCopy: uploaded, applyEcard: applyEcard);
       await _markSynced();
       notifyListeners();
       return true;
@@ -527,19 +542,19 @@ class SyncService extends ChangeNotifier {
     final String? blob;
     try {
       blob = await _readBlob(generation);
-    } on _BackupReadFailure catch (error) {
+    } on SyncBackupReadFailure catch (error) {
       return SyncOutcome(ok: false, message: error.message);
     }
     if (blob == null) {
       return const SyncOutcome(ok: false, message: '云端没有可恢复的备份');
     }
-    if (!SyncCrypto.hasValidBlobFormat(blob)) {
+    if (key == null && !SyncCrypto.hasValidBlobFormat(blob)) {
       return const SyncOutcome(ok: false, message: '云端备份格式损坏');
     }
     final SyncEnvelope? remote;
     try {
       remote = key == null ? null : await _decryptEnvelope(blob, key);
-    } on _BackupReadFailure catch (error) {
+    } on SyncBackupReadFailure catch (error) {
       return SyncOutcome(ok: false, message: error.message);
     }
     final cloud = remote;
@@ -547,7 +562,7 @@ class SyncService extends ChangeNotifier {
       final canRestore = await _auth.commitForSession(generation, () async {
         if (!enabled || !identical(_cachedKey, key)) return false;
         _needsRestore = true;
-        await _clearCachedKey();
+        if (key != null) await _clearCachedKey();
         notifyListeners();
         return true;
       });
@@ -559,10 +574,10 @@ class SyncService extends ChangeNotifier {
       );
     }
 
-    final needsUpload = await _auth.commitForSession(generation, () async {
+    final needsUpload = await _commitEnvelope(generation, (applyEcard) async {
       if (!enabled || !identical(_cachedKey, key)) return null;
       final merged = (await _localEnvelope()).mergeWith(cloud);
-      await _applyEnvelope(merged, cloudCopy: cloud);
+      await _applyEnvelope(merged, cloudCopy: cloud, applyEcard: applyEcard);
       await _markSynced();
       notifyListeners();
       return !_envelopeEquals(cloud, merged);
@@ -582,17 +597,34 @@ class SyncService extends ChangeNotifier {
   /// Decode only after authenticated decryption has succeeded. A readable
   /// backup with invalid JSON is a format failure, not a credential prompt.
   Future<SyncEnvelope?> _decryptEnvelope(String blob, CachedSyncKey key) async {
+    if (!SyncCrypto.hasValidBlobFormat(blob)) {
+      throw const SyncBackupReadFailure('云端备份格式损坏');
+    }
     final dot = blob.indexOf('.');
-    if (dot <= 0) throw const _BackupReadFailure('云端备份格式损坏');
     final plain = await SyncCrypto.decrypt(blob.substring(dot + 1), key.key);
     if (plain == null) return null;
     final envelope = SyncEnvelope.decode(plain);
-    if (envelope == null) throw const _BackupReadFailure('云端备份格式损坏');
+    if (envelope == null) throw const SyncBackupReadFailure('云端备份格式损坏');
     return envelope;
   }
 
-  Future<void> _applyEnvelope(SyncEnvelope envelope, {required SyncEnvelope cloudCopy}) async {
-    await _mergeTombstones(envelope.tombstones);
+  Future<T?> _commitEnvelope<T>(
+    int generation,
+    Future<T> Function(Future<void> Function(EcardSyncBinding?) applyEcard) action,
+  ) {
+    Future<T?> commit(Future<void> Function(EcardSyncBinding?) applyEcard) =>
+        _auth.commitForSession(generation, () => action(applyEcard));
+    // Acquiring the eCard lock can wait for an interactive network sign-in.
+    // Leave account transitions free to finish while waiting for that lock.
+    return _ecard?.withSyncBindingLock(commit) ?? commit((_) async {});
+  }
+
+  Future<void> _applyEnvelope(
+    SyncEnvelope envelope, {
+    required SyncEnvelope cloudCopy,
+    required Future<void> Function(EcardSyncBinding?) applyEcard,
+  }) async {
+    await _syncStateWrites.protect(() => _mergeTombstones(envelope.tombstones));
     final removed = ThirdPartyPlatform.values
         .where((platform) => !envelope.accounts.any((account) => account.platform == platform))
         .toSet();
@@ -601,7 +633,7 @@ class SyncService extends ChangeNotifier {
       await _tpAuth.applySyncMerge(envelope.accounts, removed);
       await _tpAuth.markIdsBackedUp(cloudCopy.ids);
       await _applyCampusSync(envelope);
-      await _ecard?.applySyncBinding(envelope.ecard);
+      await applyEcard(envelope.ecard);
     } finally {
       _applyingRemoteMerge = false;
     }
@@ -690,7 +722,7 @@ class SyncService extends ChangeNotifier {
     } else {
       try {
         previous = await _readBlob(generation);
-      } on _BackupReadFailure catch (error) {
+      } on SyncBackupReadFailure catch (error) {
         return SyncOutcome(ok: false, message: error.message);
       }
       if (previous != null) {
@@ -708,7 +740,7 @@ class SyncService extends ChangeNotifier {
     if (!result.ok) return SyncOutcome(ok: false, message: result.describe('写入云端失败'));
 
     final applied = await _auth.commitForSession(generation, () async {
-      if (!_ownsSyncState) await _clearSyncTombstones();
+      await _syncStateWrites.protect(_discardForeignSyncState);
       await _cacheKey(encrypted.cachedKey);
       await _tpAuth.markIdsBackedUp(payload.ids);
       await _markSynced();
@@ -738,7 +770,7 @@ class SyncService extends ChangeNotifier {
     final String? blob;
     try {
       blob = await _readBlob(generation);
-    } on _BackupReadFailure catch (error) {
+    } on SyncBackupReadFailure catch (error) {
       return SyncOutcome(ok: false, message: error.message);
     }
     if (blob == null) {
@@ -756,10 +788,10 @@ class SyncService extends ChangeNotifier {
     if (remote == null) {
       return const SyncOutcome(ok: false, message: '云端备份格式损坏');
     }
-    final applied = await _auth.commitForSession(generation, () async {
-      if (!_ownsSyncState) await _clearSyncTombstones();
+    final applied = await _commitEnvelope(generation, (applyEcard) async {
+      await _syncStateWrites.protect(_discardForeignSyncState);
       final merged = (await _localEnvelope()).mergeWith(remote);
-      await _applyEnvelope(merged, cloudCopy: remote);
+      await _applyEnvelope(merged, cloudCopy: remote, applyEcard: applyEcard);
       await _cacheKey(decrypted.cachedKey);
       await _markSynced();
       await _storage.setSyncEnabled(true);
@@ -789,11 +821,14 @@ class SyncService extends ChangeNotifier {
     final String? blob;
     try {
       blob = await _readBlob(generation);
-    } on _BackupReadFailure catch (error) {
+    } on SyncBackupReadFailure catch (error) {
       return SyncOutcome(ok: false, message: error.message);
     }
     if (blob == null) {
       return const SyncOutcome(ok: false, message: '云端没有备份，无法验证旧密码');
+    }
+    if (!SyncCrypto.hasValidBlobFormat(blob)) {
+      return const SyncOutcome(ok: false, message: '云端备份格式损坏');
     }
     final plain = await SyncCrypto.decryptWithSalt(blob, oldPassword);
     if (!_isCurrentSession(generation)) return _changedOutcome;
@@ -805,6 +840,7 @@ class SyncService extends ChangeNotifier {
     if (!result.ok) return SyncOutcome(ok: false, message: result.describe('写入云端失败'));
 
     final applied = await _auth.commitForSession(generation, () async {
+      await _syncStateWrites.protect(_discardForeignSyncState);
       await _cacheKey(encrypted.cachedKey);
       await _markSynced();
       notifyListeners();
@@ -820,13 +856,11 @@ class SyncService extends ChangeNotifier {
     final String? previous;
     try {
       previous = await _readBlob(generation);
-    } on _BackupReadFailure catch (error) {
+    } on SyncBackupReadFailure catch (error) {
       return SyncOutcome(ok: false, message: error.message);
     }
-    if (previous != null) {
-      final result = await _writeBlob(null, expected: previous, generation: generation);
-      if (!result.ok) return SyncOutcome(ok: false, message: result.describe('清除云端备份失败'));
-    }
+    final result = await _writeBlob(null, expected: previous, generation: generation);
+    if (!result.ok) return SyncOutcome(ok: false, message: result.describe('清除云端备份失败'));
 
     final applied = await _auth.commitForSession(generation, () async {
       await clearLocalStateOnLogout();
@@ -845,11 +879,26 @@ class SyncService extends ChangeNotifier {
     _lastSyncAt = null;
     _lastError = null;
     _lastPushAt = null;
+    await _syncStateWrites.protect(_clearStoredSyncState);
+    notifyListeners();
+  }
+
+  Future<void> _discardForeignSyncState() async {
+    if (_ownsSyncState || _storage.syncOwner == null) return;
+    await _clearStoredSyncState();
+    _needsRestore = false;
+    _lastSyncAt = null;
+    _lastError = null;
+    _lastPushAt = null;
+  }
+
+  Future<void> _clearStoredSyncState() async {
+    await _storage.setSyncEnabled(false);
     await _clearCachedKey();
     await _clearSyncTombstones();
-    await _storage.setSyncEnabled(false);
     await _storage.setSyncLastAt('');
-    notifyListeners();
+    // Keep ownership recorded until the key and deletions are gone.
+    await _storage.clearSyncOwner();
   }
 
   Future<void> _clearSyncTombstones() async {
