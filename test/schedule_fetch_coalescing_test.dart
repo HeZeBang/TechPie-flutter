@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -224,6 +225,74 @@ void main() {
     expect(schedule.selectedSemesterId, 'archived');
   });
 
+  test('enabling reminders mid-fetch prefetches the current semester after it finishes', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    await storage.saveThirdPartyAccount(FakeIdsClient.account('20240001'));
+    await storage.setSelectedSemester('archived');
+    await storage.saveSemesters(
+      const SemesterInfo(
+        semesters: {
+          '2025-2026': {'秋': 'sem-1'},
+          '2024-2025': {'秋': 'archived'},
+        },
+        defaultSemester: 'sem-1',
+        tableId: '123',
+      ),
+    );
+    final tableRequested = Completer<void>();
+    final releaseTable = Completer<void>();
+    final server = _AnsweringClient(
+      [],
+      includeArchived: true,
+      beforeResponse: (request) async {
+        if (request.url.path == '/eams/courseTableForStd!courseTable.action' &&
+            !tableRequested.isCompleted) {
+          tableRequested.complete();
+          await releaseTable.future;
+        }
+      },
+    );
+    final client = LoggingHttpClient(DebugLogger(), inner: server);
+    final auth = AuthService(storage, client, UniAuthService());
+    final accounts = ThirdPartyAuthService(storage, client, idsClient: FakeIdsClient());
+    await accounts.initialize();
+    final schedule = ScheduleService(
+      storage,
+      client,
+      auth,
+      accounts,
+      eamsTransport: eamsTransport(server),
+      eamsInterval: Duration.zero,
+    );
+    addTearDown(schedule.dispose);
+    await schedule.loadCachedData();
+    final prefetched = Completer<void>();
+    schedule.addListener(() {
+      if (!schedule.loading &&
+          schedule.courseTableFor('sem-1') != null &&
+          schedule.termCalendarFor('sem-1') != null &&
+          !prefetched.isCompleted) {
+        prefetched.complete();
+      }
+    });
+
+    final initialFetch = schedule.fetchAll();
+    await tableRequested.future;
+    try {
+      expect(schedule.courseTableFor('sem-1'), isNull);
+      await storage.setClassRemindersEnabled(true);
+      schedule.requestFetch(force: true);
+    } finally {
+      releaseTable.complete();
+    }
+    await initialFetch;
+    await prefetched.future;
+    expect(schedule.selectedSemesterId, 'archived');
+    expect(schedule.error, isNull);
+  });
+
   test('fetchTermBegin authenticates directly against eGate via IDS and isolates CASTGC', () async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
@@ -369,14 +438,16 @@ class _CalendarCasClient extends http.BaseClient {
 /// Answers the three timetable endpoints successfully, so a round can finish and
 /// the service can record which account it fetched for.
 class _AnsweringClient extends http.BaseClient {
-  _AnsweringClient(this.requests, {this.includeArchived = false});
+  _AnsweringClient(this.requests, {this.includeArchived = false, this.beforeResponse});
 
   final List<Uri> requests;
   final bool includeArchived;
+  final Future<void> Function(http.BaseRequest)? beforeResponse;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request.url);
+    await beforeResponse?.call(request);
     final body = switch (request.url.path) {
       '/personalInfo/personCenter/index.html' => '<html>IDS</html>',
       '/personalInfo/common/getUserConf' => jsonEncode({

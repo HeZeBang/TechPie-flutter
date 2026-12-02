@@ -112,6 +112,120 @@ void main() {
     expect(service.hiddenKeys, isEmpty);
   });
 
+  test('retains legacy hidden deadlines until cloud sync restores their binding', () async {
+    final item = _assignmentJson(
+      id: 'cache-only',
+      platform: 'gradescope',
+      due: DateTime.utc(2027),
+    );
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse([item]),
+      cached: [item],
+      bound: false,
+    );
+    final service = fixture.service;
+    const hiddenKey = 'gradescope:cache-only';
+    await fixture.storage.saveAssignmentOverrides(
+      AssignmentOverrides(hidden: {hiddenKey}),
+    );
+    service.loadCached();
+    expect(service.hiddenKeys, {hiddenKey});
+    expect(fixture.storage.loadAssignmentOverrides().hidden, {hiddenKey});
+
+    await fixture.thirdParty.replaceAll([_gradescopeAccount('restored', 'token')]);
+    await service.fetchPlatform('gradescope');
+    expect(service.assignments.single.id, 'cache-only');
+    expect(service.visibleAssignments, isEmpty);
+    expect(fixture.storage.loadAssignmentOverrides().hidden, isEmpty);
+
+    service.loadCached();
+    expect(service.hiddenKeys, {hiddenKey});
+  });
+
+  test('Hydro hidden deadlines survive domain changes for the same provider account', () async {
+    final account = ThirdPartyAccount(
+      platform: ThirdPartyPlatform.hydro,
+      account: 'synthetic',
+      token: 'synthetic-token',
+      hydroDomains: ['alpha'],
+      boundAt: DateTime.utc(2026),
+    );
+    final fixture = await _identityFixture(
+      (url, body) {
+        expect(url.path, endsWith('/deadlines/hydro'));
+        final domain = (body['args']['url'] as String).split('/').last;
+        expect(domain, anyOf('alpha', 'beta'));
+        return _deadlineResponse([
+          _assignmentJson(id: 'shared-id', platform: 'hydro', due: DateTime.utc(2027)),
+        ]);
+      },
+      account: account,
+      cached: [],
+    );
+    final service = fixture.service;
+    await service.fetchPlatform('hydro');
+    await service.hide(service.assignments.single);
+
+    await fixture.thirdParty.replaceAll([
+      account.copyWith(hydroDomains: ['alpha', 'beta']),
+    ]);
+    await service.fetchPlatform('hydro');
+    expect(service.assignments.map((item) => item.hydroDomain), unorderedEquals(['alpha', 'beta']));
+    expect(service.visibleAssignments.single.hydroDomain, 'beta');
+
+    await fixture.thirdParty.replaceAll([account.copyWith(hydroDomains: ['beta'])]);
+    await service.fetchPlatform('hydro');
+    expect(service.visibleAssignments.single.hydroDomain, 'beta');
+
+    await fixture.thirdParty.replaceAll([account.copyWith(hydroDomains: ['alpha', 'beta'])]);
+    await service.fetchPlatform('hydro');
+    expect(service.visibleAssignments.single.hydroDomain, 'beta');
+    final alpha = service.assignments.singleWhere((item) => item.hydroDomain == 'alpha');
+    expect(service.hiddenKeys, {AssignmentOverrides.keyFor(alpha)});
+    await service.unhide(AssignmentOverrides.keyFor(alpha));
+    expect(service.visibleAssignments, hasLength(2));
+    await service.hide(alpha);
+
+    await fixture.thirdParty.replaceAll([
+      account.copyWith(hydroOrigin: 'https://another.example.com'),
+    ]);
+    await service.fetchPlatform('hydro');
+    expect(service.visibleAssignments.single.hydroDomain, 'alpha');
+  });
+
+  test('moves guest hidden deadlines to the account even when a hide is still saving', () async {
+    final items = [
+      for (final id in ['already-hidden', 'saving'])
+        _assignmentJson(id: id, platform: 'gradescope', due: DateTime.utc(2027)),
+    ];
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse(items),
+      cached: items,
+      signedIn: false,
+      storageBuilder: _PausedOverrideStorage.new,
+    );
+    final service = fixture.service;
+    final storage = fixture.storage as _PausedOverrideStorage;
+    await service.hide(service.assignments.singleWhere((item) => item.id == 'already-hidden'));
+
+    storage.pauseNextWrite = true;
+    final saving = service.hide(service.assignments.singleWhere((item) => item.id == 'saving'));
+    await storage.entered.future;
+    try {
+      await storage.saveSession(_fixtureSession);
+      await fixture.auth.loadSession();
+    } finally {
+      storage.release.complete();
+    }
+    await saving;
+    await service.fetchPlatform('gradescope');
+
+    expect(service.hiddenKeys, {'gradescope:already-hidden', 'gradescope:saving'});
+    expect(service.visibleAssignments, isEmpty);
+    service.loadCached();
+    expect(service.visibleAssignments, isEmpty);
+  });
+
   test('a second full refresh shares the pending result', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();
@@ -1299,6 +1413,31 @@ ThirdPartyAccount _gradescopeAccount(String account, String token) =>
       boundAt: DateTime.utc(2026),
     );
 
+final _fixtureSession = UserSession(
+  userId: 'synthetic-user',
+  userName: 'Synthetic',
+  schoolName: 'School',
+  createdAt: DateTime.utc(2026),
+);
+
+class _PausedOverrideStorage extends StorageService {
+  _PausedOverrideStorage(super.prefs);
+
+  bool pauseNextWrite = false;
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> saveAssignmentOverrides(AssignmentOverrides overrides) async {
+    if (pauseNextWrite) {
+      pauseNextWrite = false;
+      entered.complete();
+      await release.future;
+    }
+    await super.saveAssignmentOverrides(overrides);
+  }
+}
+
 Future<
     ({
       AssignmentService service,
@@ -1314,26 +1453,25 @@ Future<
   FakeIdsClient? idsClient,
   DateTime Function()? now,
   Future<List<Assignment>> Function()? blackboardDeadlines,
+  bool signedIn = true,
+  bool bound = true,
+  StorageService Function(SharedPreferences)? storageBuilder,
 }) async {
   SharedPreferences.setMockInitialValues({});
   FlutterSecureStorage.setMockInitialValues({});
-  final storage = StorageService(await SharedPreferences.getInstance());
+  final prefs = await SharedPreferences.getInstance();
+  final storage = (storageBuilder ?? StorageService.new)(prefs);
   if (account?.platform == ThirdPartyPlatform.ids) {
     await storage.setScheduleSource(
       '${account!.sid}|${account.account}', CampusScheduleSource.undergraduate,
     );
   }
-  await storage.saveSession(
-    UserSession(
-      userId: 'synthetic-user',
-      userName: 'Synthetic',
-      schoolName: 'School',
-      createdAt: DateTime.utc(2026),
-    ),
-  );
-  await storage.saveThirdPartyAccount(
-    account ?? _gradescopeAccount('old-account', 'old-token'),
-  );
+  if (signedIn) await storage.saveSession(_fixtureSession);
+  if (bound) {
+    await storage.saveThirdPartyAccount(
+      account ?? _gradescopeAccount('old-account', 'old-token'),
+    );
+  }
   for (final additional in additionalAccounts) {
     await storage.saveThirdPartyAccount(additional);
   }

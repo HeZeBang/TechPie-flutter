@@ -67,7 +67,7 @@ List<ScheduledClassReminder> buildUpcomingClassReminders({
     for (final course in courses) {
       if (course.isGhost ||
           course.source is ExamCourseSource ||
-          (!term.graduate && term.calendar == null && course.source is EamsCourseSource)) {
+          (term.calendar == null && course.date == null)) {
         continue;
       }
       final clockMin = parseClockMinutes(course.startTime);

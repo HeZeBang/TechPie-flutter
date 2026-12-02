@@ -12,6 +12,7 @@ import 'third_party_auth_service.dart';
 const _libraryHost = 'libspace.shanghaitech.edu.cn';
 const _idsHost = 'ids.shanghaitech.edu.cn';
 const _basePath = '/spaceReservationApp/api';
+const _bookingVisibilityGrace = Duration(seconds: 60);
 
 enum LibrarySpaceType {
   discussion('讨论室', 'DISCUSSION_ROOM'),
@@ -185,7 +186,8 @@ typedef LibraryReservationPageData = ({
   List<LibraryReservationRecord> records,
   bool hasMore,
 });
-typedef _ConfirmedBooking = ({_BookingAttempt attempt, bool seenInRecords});
+// An unobserved confirmation protects against a delayed records update.
+typedef _ConfirmedBooking = ({_BookingAttempt attempt, DateTime? visibilityDeadline});
 typedef _BookingAttempt = ({
   LibrarySpaceType type,
   String roomId,
@@ -558,16 +560,17 @@ class LibraryReservationService {
         for (final entry in _confirmedBookings.entries.toList()) {
           final booking = entry.value;
           final visible = current.any((record) => _matchesBooking(record, booking.attempt));
-          if (visible && !booking.seenInRecords) {
-            _confirmedBookings[entry.key] = (attempt: booking.attempt, seenInRecords: true);
-          } else if (!visible && booking.seenInRecords) {
+          final deadline = booking.visibilityDeadline;
+          if (visible && deadline != null) {
+            _confirmedBookings[entry.key] = (attempt: booking.attempt, visibilityDeadline: null);
+          } else if (!visible && (deadline == null || !_now().isBefore(deadline))) {
             _confirmedBookings.remove(entry.key);
           }
         }
         for (final entry in _unconfirmedBookings.entries.toList()) {
           if (_clearUnconfirmed(entry.key, writeRevision) &&
               current.any((record) => _matchesBooking(record, entry.value))) {
-            _confirmedBookings[entry.key] = (attempt: entry.value, seenInRecords: true);
+            _confirmedBookings[entry.key] = (attempt: entry.value, visibilityDeadline: null);
           }
         }
       } on Exception {
@@ -900,6 +903,16 @@ class LibraryReservationService {
         return finalDate.compareTo(today) < 0 ||
             (finalDate == today && attempt.end <= minute);
       });
+      final needsConfirmation = _confirmedBookings.values.any((confirmed) {
+        final deadline = confirmed.visibilityDeadline;
+        return deadline != null &&
+            !now.isBefore(deadline) &&
+            _attemptsOverlap(confirmed.attempt, booking);
+      });
+      if (needsConfirmation) {
+        await listReservations(history: false, page: 1);
+        _checkGeneration(expectedGeneration);
+      }
     }
     if (_confirmedBookings.containsKey(key) ||
         (booking != null &&
@@ -922,7 +935,10 @@ class LibraryReservationService {
       if (booking != null && expectedGeneration == _generation) {
         _writeRevision++;
         // Availability and the records list can lag behind a successful write.
-        _confirmedBookings[key] = (attempt: booking, seenInRecords: false);
+        _confirmedBookings[key] = (
+          attempt: booking,
+          visibilityDeadline: _now().add(_bookingVisibilityGrace),
+        );
       }
     } on _UnconfirmedLibraryWrite {
       if (expectedGeneration == _generation) {

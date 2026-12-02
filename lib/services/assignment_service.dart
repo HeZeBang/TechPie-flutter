@@ -64,6 +64,7 @@ class AssignmentService extends ChangeNotifier {
   bool _disposed = false;
   String? _primaryIdentity;
   Map<String, String> _sourceIdentities = {};
+  Map<String, String> _hiddenSourceIdentities = {};
   String? _error;
   // Per-platform error messages (keyed by lowercase platform id).
   final Map<String, String> _platformErrors = {};
@@ -97,22 +98,60 @@ class AssignmentService extends ChangeNotifier {
       _overrides.hasCompletionOverride(a, reminderKey: reminderKeyFor(a));
   bool isHidden(Assignment a) {
     final key = AssignmentOverrides.keyFor(a);
+    final scoped = _overrides.scopedHidden;
     return _overrides.hidden.contains(key) ||
-        _overrides.scopedHidden.contains(_scopedHiddenKey(key));
+        (scoped.isNotEmpty &&
+            (scoped.contains(_scopedHiddenKey(key)) ||
+                (a.hydroDomain != null &&
+                    scoped.contains(_scopedHiddenKey(_hiddenAssignmentKey(a))))));
   }
 
-  Set<String> get hiddenKeys => {
-        ..._overrides.hidden,
-        for (final stored in _overrides.scopedHidden)
-          if (stored.indexOf(':') case final separator when separator >= 0)
-            if (stored.substring(separator + 1) case final key
-                when stored == _scopedHiddenKey(key))
-              key,
-      };
+  Set<String> get hiddenKeys {
+    final currentHydroKeys = {
+      for (final item in _assignments)
+        if (item.hydroDomain != null)
+          _hiddenAssignmentKey(item): AssignmentOverrides.keyFor(item),
+    };
+    return {
+      ..._overrides.hidden,
+      for (final key in _activeScopedHiddenKeys()) currentHydroKeys[key] ?? key,
+    };
+  }
 
-  String _scopedHiddenKey(String key) {
-    final platform = key.split(':').first.toLowerCase();
-    return '${_reminderSourceScope(_sourcePlatform(platform))}:$key';
+  Iterable<String> _activeScopedHiddenKeys() sync* {
+    for (final stored in _overrides.scopedHidden) {
+      final separator = stored.indexOf(':');
+      if (separator < 0) continue;
+      final key = stored.substring(separator + 1);
+      if (stored == _scopedHiddenKey(key)) yield key;
+    }
+  }
+
+  String _hiddenAssignmentKey(Assignment item) {
+    final domain = item.hydroDomain;
+    if (domain == null) return AssignmentOverrides.keyFor(item);
+    // A Hydro row can acquire a domain prefix when another domain uses the
+    // same ID. The hide should follow the course domain and original ID.
+    final prefix = '$domain:';
+    final rawId =
+        item.id.startsWith(prefix) ? item.id.substring(prefix.length) : item.id;
+    return '${item.platform}:$domain:$rawId';
+  }
+
+  String _hiddenSource(String key) => _sourcePlatform(key.split(':').first.toLowerCase());
+
+  String _hiddenKeyFor(String key, String? primary, Map<String, String> sources) {
+    final source = _hiddenSource(key);
+    final scope = _hash(jsonEncode([primary, source, sources[source]]));
+    return '$scope:$key';
+  }
+
+  String _scopedHiddenKey(String key) =>
+      _hiddenKeyFor(key, _primaryIdentity, _hiddenSourceIdentities);
+
+  bool _canScopeHidden(String key, Map<String, String> sources) {
+    final source = _hiddenSource(key);
+    return source == 'custom' || sources.containsKey(source);
   }
 
   CustomDeadline? findCustomDeadline(String id) => _customDeadlines?[id];
@@ -266,6 +305,7 @@ class AssignmentService extends ChangeNotifier {
         _now = now {
     _primaryIdentity = _auth.session?.userId;
     _sourceIdentities = _currentSources();
+    _hiddenSourceIdentities = _currentHiddenSources();
     // Refetch when bindings or auth change *after* initial app boot.
     // The initial fetch is kicked off explicitly from main.dart so we
     // don't double-fire during service initialization.
@@ -295,19 +335,33 @@ class AssignmentService extends ChangeNotifier {
     };
     if (primaryChanged || changed.isNotEmpty) {
       final wasSignedIn = _primaryIdentity != null;
+      final previousHiddenSources = _hiddenSourceIdentities;
       _primaryIdentity = primary;
       _sourceIdentities = sources;
+      _hiddenSourceIdentities = _currentHiddenSources();
       if (_cacheHydrated) {
+        _queueHiddenMigration(
+          guestSources: !wasSignedIn && primary != null ? previousHiddenSources : null,
+        );
         _identityEpoch++;
         if (primaryChanged) {
           _signedOut = wasSignedIn && primary == null;
         }
         if (primary != null) _signedOut = false;
-        _remoteAssignments = primaryChanged
-            ? const []
-            : _remoteAssignments
-                .where((a) => !changed.contains(_sourcePlatform(a.platform.toLowerCase())))
-                .toList();
+        if (primaryChanged) {
+          _remoteAssignments = const [];
+        } else {
+          final hydro = _tpAuth.account(ThirdPartyPlatform.hydro);
+          final retainedHydroDomains = hydro != null &&
+                  previousHiddenSources['hydro'] == _hiddenSourceIdentities['hydro']
+              ? hydro.hydroDomains ?? const <String>[]
+              : const <String>[];
+          _remoteAssignments = _remoteAssignments.where((assignment) {
+            final source = _sourcePlatform(assignment.platform.toLowerCase());
+            return !changed.contains(source) ||
+                (source == 'hydro' && retainedHydroDomains.contains(assignment.hydroDomain));
+          }).toList();
+        }
         if (primaryChanged) {
           _loadCustomDeadlines();
           _hasCachedData = false;
@@ -342,6 +396,18 @@ class AssignmentService extends ChangeNotifier {
             account.account,
             account.hydroOrigin,
             account.hydroDomains,
+          ]),
+      };
+
+  // A Hydro account can subscribe to different course domains over time.
+  // The account and its server identify the owner of its hidden deadlines.
+  Map<String, String> _currentHiddenSources() => {
+        for (final account in _tpAuth.accounts)
+          account.platform.id: jsonEncode([
+            account.account,
+            if (account.platform == ThirdPartyPlatform.hydro)
+              (account.hydroOrigin ?? 'https://acm.shanghaitech.edu.cn')
+                  .replaceAll(RegExp(r'/+$'), ''),
           ]),
       };
 
@@ -387,7 +453,7 @@ class AssignmentService extends ChangeNotifier {
     _cacheHydrated = true;
     _hasCachedData = _storage.hasCachedAssignments;
     _overrides = _storage.loadAssignmentOverrides();
-    _migrateLegacyHidden();
+    _queueHiddenMigration();
     _migrateLegacyReminderCompletions();
     _remoteAssignments = _storage
         .loadCachedAssignments()
@@ -398,18 +464,50 @@ class AssignmentService extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _migrateLegacyHidden() {
-    if (_overrides.hidden.isEmpty) return;
-    _overrides.scopedHidden.addAll(_overrides.hidden.map(_scopedHiddenKey));
-    _overrides.hidden.clear();
+  bool _moveGuestHidden(
+    Map<String, String> previous,
+    Map<String, String> current,
+    String primary,
+  ) {
+    var changed = false;
+    final hidden = _overrides.scopedHidden;
+    for (final stored in hidden.toList()) {
+      final separator = stored.indexOf(':');
+      if (separator < 0) continue;
+      final key = stored.substring(separator + 1);
+      final source = _hiddenSource(key);
+      if (previous[source] == null ||
+          previous[source] != current[source] ||
+          stored != _hiddenKeyFor(key, null, previous)) {
+        continue;
+      }
+      hidden.remove(stored);
+      hidden.add(_hiddenKeyFor(key, primary, current));
+      changed = true;
+    }
+    return changed;
+  }
+
+  void _queueHiddenMigration({Map<String, String>? guestSources}) {
+    final primary = _primaryIdentity;
+    final sources = _hiddenSourceIdentities;
     unawaited(
       _writes.protect(() async {
         if (_disposed) return;
+        final guestMoved = guestSources != null &&
+            primary != null &&
+            _moveGuestHidden(guestSources, sources, primary);
+        // Bindings may be restored by cloud sync after the cache is hydrated.
+        final known = _overrides.hidden.where((key) => _canScopeHidden(key, sources)).toList();
+        if (known.isEmpty && !guestMoved) return;
+        _overrides.scopedHidden.addAll(known.map((key) => _hiddenKeyFor(key, primary, sources)));
+        _overrides.hidden.removeAll(known);
         try {
           await _storage.saveAssignmentOverrides(_overrides);
         } catch (error) {
           debugPrint('Could not migrate legacy hidden deadlines: ${error.runtimeType}');
         }
+        if (!_disposed) notifyListeners();
       }),
     );
   }
@@ -674,6 +772,7 @@ class AssignmentService extends ChangeNotifier {
     int? expectedEpoch,
   }) {
     final epoch = _identityEpoch;
+    final primary = _primaryIdentity;
     return _writes.protect(() async {
       if (_disposed ||
           epoch != _identityEpoch ||
@@ -694,7 +793,7 @@ class AssignmentService extends ChangeNotifier {
           ? updated
           : AssignmentOverrides(
               completed: _overrides.completed,
-              hidden: _overrides.hidden,
+              hidden: primary == _primaryIdentity ? updated.hidden : _overrides.hidden,
               scopedHidden: updated.scopedHidden,
               scopedCompleted: updated.scopedCompleted,
               reminderCompletions: updated.reminderCompletions,
@@ -920,7 +1019,10 @@ class AssignmentService extends ChangeNotifier {
   Future<void> hide(Assignment a, {Duration? reminderUndoWindow}) =>
       _mutateOverrides((overrides) {
         final key = AssignmentOverrides.keyFor(a);
-        if (!overrides.scopedHidden.add(_scopedHiddenKey(key))) return false;
+        final added = _canScopeHidden(key, _hiddenSourceIdentities)
+            ? overrides.scopedHidden.add(_scopedHiddenKey(_hiddenAssignmentKey(a)))
+            : overrides.hidden.add(key);
+        if (!added) return false;
         if (_syncReminders && reminderUndoWindow != null) {
           overrides.reminderRemovals[_overrideReminderKey(a, reminderKeyFor(a))] = (
             assignmentKey: key,
@@ -933,8 +1035,15 @@ class AssignmentService extends ChangeNotifier {
   Future<void> unhide(String key, {int? epoch}) => _mutateOverrides(
         (overrides) {
           final legacy = overrides.hidden.remove(key);
-          final scoped = overrides.scopedHidden.remove(_scopedHiddenKey(key));
-          if (!legacy && !scoped) return false;
+          final scoped = overrides.scopedHidden;
+          final previousCount = scoped.length;
+          scoped.removeAll({
+            _scopedHiddenKey(key),
+            for (final item in _assignments)
+              if (item.hydroDomain != null && AssignmentOverrides.keyFor(item) == key)
+                _scopedHiddenKey(_hiddenAssignmentKey(item)),
+          });
+          if (!legacy && scoped.length == previousCount) return false;
           _cancelReminderRemovals(overrides, {key});
           return true;
         },
@@ -946,7 +1055,7 @@ class AssignmentService extends ChangeNotifier {
         if (keys.isEmpty) return false;
         _cancelReminderRemovals(overrides, keys);
         overrides.hidden.clear();
-        overrides.scopedHidden.removeAll(keys.map(_scopedHiddenKey));
+        overrides.scopedHidden.removeAll(_activeScopedHiddenKeys().map(_scopedHiddenKey));
         return true;
       });
 

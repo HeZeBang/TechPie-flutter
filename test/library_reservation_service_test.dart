@@ -787,10 +787,18 @@ void main() {
     expect(posts, 2);
   });
 
-  for (final initialStatus in [200, 502]) {
-    test('blocks an overlapping reservation after an initial HTTP $initialStatus', () async {
+  for (final (initialStatus, recordAppears) in [
+    (200, false),
+    (200, true),
+    (502, false),
+  ]) {
+    test('reconciles an overlapping booking (status $initialStatus, record appears $recordAppears)', () async {
       final auth = await _auth();
+      var now = DateTime.utc(2026, 11, 20, 8);
       var posts = 0;
+      var lists = 0;
+      var canReadRecords = true;
+      var recordIsVisible = false;
       final client = _FakeClient((request) async {
         if (request.url.path.endsWith('/login') &&
             request.url.host == 'libspace.shanghaitech.edu.cn') {
@@ -812,7 +820,27 @@ void main() {
           });
         }
         if (request.url.path.endsWith('/my/reservations/list')) {
-          return _json({'code': 0, 'data': {'total': 0, 'list': <Object?>[]}});
+          lists++;
+          if (!canReadRecords) return _json({'code': 503}, status: 503);
+          return _json({
+            'code': 0,
+            'data': {
+              'total': recordIsVisible ? 1 : 0,
+              'list': [
+                if (recordIsVisible)
+                  {
+                    'reservationId': 42,
+                    'spaceId': 'booth',
+                    'spaceName': '静音舱',
+                    'reserveDate': '2026-11-20',
+                    'startTime': '10:00',
+                    'endTime': '10:30',
+                    'reservationStatus': 'WAIT_SIGN',
+                    'reservationStatusStr': '待签到',
+                  },
+              ],
+            },
+          });
         }
         final preflight = _bookingPreflightResponse(request);
         if (preflight != null) return preflight;
@@ -824,7 +852,7 @@ void main() {
       final service = LibraryReservationService(
         auth,
         client: client,
-        now: () => DateTime.utc(2026, 11, 20, 8),
+        now: () => now,
       );
       addTearDown(service.close);
 
@@ -839,37 +867,48 @@ void main() {
         },
       );
 
-      final first = service.book(
-        type: LibrarySpaceType.silent,
-        room: room,
-        dates: [DateTime(2026, 11, 20)],
-        start: 600,
-        end: 630,
-        continuous: false,
-        acknowledgedViolations: 0,
-      );
+      Future<void> book(int end) => service.book(
+            type: LibrarySpaceType.silent,
+            room: room,
+            dates: [DateTime(2026, 11, 20)],
+            start: 600,
+            end: end,
+            continuous: false,
+            acknowledgedViolations: 0,
+          );
+      final blocked = throwsA(isA<LibraryReservationException>());
+      final first = book(630);
       if (initialStatus == 200) {
         await first;
         final lagged = await service.listReservations(history: false, page: 1);
         expect(lagged.records, isEmpty);
       } else {
-        await expectLater(first, throwsA(isA<LibraryReservationException>()));
+        await expectLater(first, blocked);
       }
       expect(posts, 1);
 
-      await expectLater(
-        service.book(
-          type: LibrarySpaceType.silent,
-          room: room,
-          dates: [DateTime(2026, 11, 20)],
-          start: 600,
-          end: 660,
-          continuous: false,
-          acknowledgedViolations: 0,
-        ),
-        throwsA(isA<LibraryReservationException>()),
-      );
+      now = now.add(const Duration(seconds: 59));
+      await expectLater(book(660), blocked);
       expect(posts, 1);
+      if (initialStatus != 200) return;
+      expect(lists, 1);
+
+      now = now.add(const Duration(seconds: 1));
+      canReadRecords = false;
+      await expectLater(book(660), blocked);
+      expect(posts, 1);
+      expect(lists, 2);
+
+      canReadRecords = true;
+      recordIsVisible = recordAppears;
+      if (recordAppears) {
+        await expectLater(book(660), blocked);
+        expect(posts, 1);
+      } else {
+        await book(660);
+        expect(posts, 2);
+      }
+      expect(lists, 3);
     });
   }
 

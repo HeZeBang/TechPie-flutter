@@ -284,13 +284,13 @@ class ScheduleService extends ChangeNotifier {
     return '${account.sid}|${account.account}';
   }
 
-  bool _needsFetch({required bool retry}) {
+  bool _needsFetch({required bool retry, bool reminderPrefetch = false}) {
     if (!_hasIdsBinding) return false;
     final previous = _lastFetch;
     if (previous == null || previous.accountRevision != _accountRevision) return true;
     if (retry && _error != null) return true;
     if (!isGraduate && _semesterInfo != null && _termCalendar == null) return true;
-    final reminderTerm = retry ? _otherReminderTerm : null;
+    final reminderTerm = reminderPrefetch ? _otherReminderTerm : null;
     if (reminderTerm != null &&
         (courseTableFor(reminderTerm) == null || termCalendarFor(reminderTerm) == null)) {
       return true;
@@ -303,7 +303,8 @@ class ScheduleService extends ChangeNotifier {
   }
 
   String? get _otherReminderTerm {
-    final current = _semesterInfo?.defaultSemester;
+    final info = _semesterInfo;
+    final current = info == null ? null : _validSemester(info.defaultSemester);
     if (!_storage.classRemindersEnabled ||
         isGraduate ||
         current == null ||
@@ -318,7 +319,13 @@ class ScheduleService extends ChangeNotifier {
   /// session. A failed renewal still notifies listeners, with the same session.
   void requestFetch({bool force = false}) {
     final retry = force && !_loading;
-    if (!_needsFetch(retry: retry)) return;
+    // A round already in progress may have passed reminder prefetch, or may
+    // not have discovered the current semester yet. Re-evaluate after it.
+    final reminderPrefetch = force && _storage.classRemindersEnabled;
+    if (!_needsFetch(retry: retry, reminderPrefetch: reminderPrefetch) &&
+        !(_loading && reminderPrefetch)) {
+      return;
+    }
 
     _pendingFetch?.cancel();
     _pendingFetch = Timer(const Duration(milliseconds: 600), () async {
@@ -329,7 +336,9 @@ class ScheduleService extends ChangeNotifier {
       if (active != null) await active.future;
       if (_pendingFetch != timer) return;
       _pendingFetch = null;
-      if (_needsFetch(retry: retry)) await fetchAll();
+      if (_needsFetch(retry: retry, reminderPrefetch: reminderPrefetch)) {
+        await fetchAll();
+      }
     });
   }
 

@@ -155,8 +155,11 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       try {
         final granted = await _notificationPermission('requestPermission');
         if (_disposed) return;
-        if (granted != null) _setNotificationPermissionDenied(!granted);
-        if (granted != true) return;
+        if (granted != null) _notificationPermissionDenied = !granted;
+        if (granted != true) {
+          notifyListeners();
+          return;
+        }
       } finally {
         _requestingPermission = false;
       }
@@ -215,7 +218,8 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       if (!isCurrent()) return;
       await _storage.setLibrarySignInRemindersEnabled(false);
       if (!isCurrent()) return;
-      _setNotificationPermissionDenied(true);
+      _notificationPermissionDenied = true;
+      notifyListeners();
     }
     if (!isCurrent()) return;
     final owner = enabled ? _owner : null;
