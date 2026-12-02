@@ -597,6 +597,7 @@ void main() {
     await tester.longPress(find.text('Lab 3: Virtual Memory'));
     await tester.pumpAndSettle();
     expect(field, findsNothing);
+    expect(find.text('搜索筛选：「cs110  MEMORY」'), findsOneWidget);
     await tester.tap(find.byTooltip('全不选'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('全选'));
@@ -610,6 +611,8 @@ void main() {
     await tester.enterText(field, '期末考试');
     await tester.pumpAndSettle();
     expect(find.text('没有匹配的截止事项'), findsOneWidget);
+    expect(find.text('当前仅显示作业，已隐藏考试。'), findsOneWidget);
+    expect(find.text('恢复显示全部'), findsOneWidget);
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
     await tester.tap(
@@ -630,6 +633,162 @@ void main() {
     expect(field, findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'iOS Deadlines search preserves expanded large title when typing from top',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final due = DateTime.now().add(const Duration(days: 1));
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([
+            for (var i = 0; i < 20; i++)
+              Assignment(
+                id: 'hw-$i',
+                platform: 'gradescope',
+                title: 'Lab $i',
+                course: i.isEven ? 'CS110' : 'CS120',
+                due: due.add(Duration(minutes: i)),
+              ).toJson(),
+          ]),
+        },
+        child: const AssignmentsPage(),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+
+      final nested = tester.state<NestedScrollViewState>(
+        find.byType(NestedScrollView),
+      );
+      final outer = nested.outerController;
+      expect(outer.offset, 0);
+
+      await tester.tap(find.bySemanticsLabel('搜索截止事项'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'CS110');
+      await tester.pumpAndSettle();
+      expect(outer.offset, 0);
+
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pumpAndSettle();
+      expect(outer.offset, 0);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'Deadlines empty search lets user restore hidden assignment or exam kinds',
+    (tester) async {
+      final exam = ExamAssignment(
+        id: 'term:exam',
+        title: '体系结构期末考试',
+        course: 'CS110',
+        due: DateTime.now().add(const Duration(days: 1)),
+        semesterId: 'term',
+        location: '',
+        batchName: '',
+      );
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([exam.toJson()]),
+          'deadlines_show_exams': false,
+        },
+        child: const AssignmentsPage(),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '期末考试');
+      await tester.pumpAndSettle();
+      expect(find.text('当前仅显示作业，已隐藏考试。'), findsOneWidget);
+
+      await tester.tap(find.text('恢复显示全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('体系结构期末考试'), findsOneWidget);
+      expect(host.storage.deadlinesShowAssignments, isTrue);
+      expect(host.storage.deadlinesShowExams, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Escape closes Deadlines search only when active and Android back closes search before popping',
+    (tester) async {
+      final active = ValueNotifier(false);
+      addTearDown(active.dispose);
+      final assignment = Assignment(
+        id: 'hw-1',
+        platform: 'ecourse',
+        title: 'Lab 1',
+        course: 'CS100',
+        due: DateTime.now().add(const Duration(days: 1)),
+      );
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([assignment.toJson()]),
+        },
+        child: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ValueListenableBuilder<bool>(
+                      valueListenable: active,
+                      child: const AssignmentsPage(platformFilter: 'ecourse'),
+                      builder: (_, visible, child) => TickerMode(
+                        enabled: visible,
+                        child: child!,
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('打开作业'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('打开作业'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+
+      active.value = true;
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(AssignmentsPage), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('打开作业'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'Deadlines starts a changed search at the top of a long list',
