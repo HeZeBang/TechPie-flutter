@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/elrc_client.dart';
 import '../utils/platform.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
+import 'elrc_webview.dart';
 
 class ElrcPlayerPage extends StatefulWidget {
   final VoidCallback? onPlaybackError;
@@ -47,7 +48,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController();
+    _controller = createElrcWebViewController();
     unawaited(_prepare());
   }
 
@@ -58,7 +59,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
       onMessageReceived: _playerMessage,
     );
     await _controller.setNavigationDelegate(
-      NavigationDelegate(
+      elrcNavigationDelegate(
+        _controller,
         onNavigationRequest: (request) {
           final uri = Uri.tryParse(request.url);
           if (request.url == 'about:blank' ||
@@ -305,7 +307,9 @@ document.querySelectorAll('video, audio').forEach(media => {
 
   @override
   void dispose() {
-    unawaited(_stopPlayback());
+    unawaited(
+      _stopPlayback().whenComplete(() => disposeElrcWebView(_controller)),
+    );
     super.dispose();
   }
 
@@ -361,7 +365,13 @@ document.querySelectorAll('video, audio').forEach(media => {
                   children: [
                     ColoredBox(
                       color: Colors.black,
-                      child: WebViewWidget(controller: _controller),
+                      child: Offstage(
+                        offstage: isDesktopElrcWebView(_controller) &&
+                            (_loading || _error != null),
+                        child: isDesktopElrcWebView(_controller) && _loadGeneration == 0
+                            ? const SizedBox.expand()
+                            : buildElrcWebView(_controller),
+                      ),
                     ),
                     if (_loading)
                       ColoredBox(

@@ -1,7 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' as windows;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/models/third_party_account.dart';
+import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/elrc_player_page.dart';
 import 'package:techpie/pages/elrc_recordings_page.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -22,13 +28,192 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
-import 'package:techpie/widgets/design_system/design_system.dart';
+import 'package:webview_core/webview_core.dart' as desktop;
 import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
+  testWidgets(
+    'Linux loads the native course list through the embedded WebView',
+    (tester) async {
+      const channel = MethodChannel('com.infradise.webview_core');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      late Map<Object?, Object?> creation;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'create') {
+          creation = call.arguments as Map<Object?, Object?>;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await _pumpRecordingsPage(tester);
+      await tester.pump();
+      expect(creation['initialUrl'], _portal);
+      expect(find.byType(desktop.WebViewWidget), findsNothing);
+
+      Future<void> notify(String method, [Map<String, Object?> arguments = const {}]) =>
+          messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(
+              MethodCall(method, {
+                'controllerId': creation['controllerId'],
+                ...arguments,
+              }),
+            ),
+            null,
+          );
+
+      await notify('onViewCreated');
+      await notify('onPageStarted', {'url': _portal});
+      await notify('onPageFinished', {'url': _portal});
+      expect(calls, contains('runJavaScript'));
+      await notify('onJavaScriptMessage', {
+        'channel': 'TechPieElrc',
+        'message': jsonEncode({
+          'id': 1,
+          'status': 200,
+          'body': jsonEncode({
+            'data': {
+              'page': 1,
+              'total': 1,
+              'size': 50,
+              'results': [
+                {'courseName': 'Computer Networks', 'courseId': 'course-1'},
+              ],
+            },
+          }),
+        }),
+      });
+      await tester.pump();
+
+      expect(find.text('Computer Networks'), findsOneWidget);
+      expect(find.byType(desktop.WebViewWidget), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+
+  testWidgets(
+    'Windows installs the current IDS session before loading ELRC',
+    (tester) async {
+      final browser = _WindowsBrowser();
+      final previousPlatform = windows.InAppWebViewPlatform.instance;
+      windows.InAppWebViewPlatform.instance = browser;
+      if (previousPlatform != null) {
+        addTearDown(() => windows.InAppWebViewPlatform.instance = previousPlatform);
+      }
+
+      final auth = await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'test-ids',
+          token: '',
+          raw: const {'authMethod': 'passkey', 'tgc': 'test-ticket'},
+          boundAt: DateTime(2026),
+        ),
+      );
+      await tester.pump();
+      final view = browser.view;
+      final controller = _WindowsMediaController();
+      final write = Completer<void>();
+      controller.onDevToolsCall = (method, _) =>
+          method == 'Network.setCookies' ? write.future : Future.value();
+      view.params.onWebViewCreated!(
+        view.controllerFromPlatform<windows.InAppWebViewController>(controller),
+      );
+      await tester.pump();
+
+      expect(controller.hasRequest, isFalse);
+      expect(controller.devToolsCalls.map((call) => call.$1), [
+        'Storage.clearDataForOrigin',
+        'Storage.clearDataForOrigin',
+        'Network.setCookies',
+      ]);
+      expect(controller.devToolsCalls.last.$2, {
+        'cookies': [
+          {
+            'name': 'CASTGC',
+            'value': 'test-ticket',
+            'url': 'https://ids.shanghaitech.edu.cn',
+            'path': '/',
+            'secure': true,
+            'httpOnly': true,
+          },
+        ],
+      });
+
+      write.complete();
+      await tester.pump();
+      expect(controller.request.url.toString(), _portal);
+
+      auth.idsNode.setAccount(null);
+      await tester.pump();
+      final unboundView = browser.view;
+      final unboundController = _WindowsMediaController();
+      unboundView.params.onWebViewCreated!(
+        unboundView.controllerFromPlatform<windows.InAppWebViewController>(
+          unboundController,
+        ),
+      );
+      await tester.pump();
+      expect(unboundController.devToolsCalls.map((call) => call.$1), [
+        'Storage.clearDataForOrigin',
+        'Storage.clearDataForOrigin',
+      ]);
+      expect(unboundController.request.url.toString(), _portal);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Windows loads the recording with its course-page Referer',
+    (tester) async {
+      final browser = _WindowsBrowser();
+      final previousPlatform = windows.InAppWebViewPlatform.instance;
+      windows.InAppWebViewPlatform.instance = browser;
+      if (previousPlatform != null) {
+        addTearDown(() => windows.InAppWebViewPlatform.instance = previousPlatform);
+      }
+
+      const mediaUrl = 'https://elrc.shanghaitech.edu.cn/recording.mp4';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ElrcPlayerPage(
+            courseName: 'Computer Networks',
+            lessonTitle: 'Week 1',
+            referer: Uri.parse(_portal),
+            sources: [ElrcSource('讲台', Uri.parse(mediaUrl))],
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('正在加载视频'), findsOneWidget);
+
+      final nativeView = browser.view;
+      final controller = _WindowsMediaController();
+      final dartController = nativeView.controllerFromPlatform<windows.InAppWebViewController>(controller);
+      expect(nativeView.params.initialUserScripts!.single.source, contains('TechPiePlayer'));
+      nativeView.params.onWebViewCreated!(dartController);
+      await tester.pump();
+      expect(controller.request.url.toString(), mediaUrl);
+      expect(controller.request.headers!['Referer'], _portal);
+      expect(controller.handlerName, 'TechPiePlayer');
+
+      nativeView.params.onLoadStop!(dartController, windows.WebUri(mediaUrl));
+      await tester.pump();
+      expect(find.text('正在加载视频'), findsNothing);
+      expect(find.byType(windows.InAppWebView), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   testWidgets(
     'macOS opens the recordings portal in an attached WebView',
     (tester) async {
@@ -39,7 +224,7 @@ void main() {
 
       expect(find.text('正在连接课程录播…'), findsOneWidget);
       expect(browser.controller.loads.single.uri.toString(), _portal);
-      expect(find.byType(WebViewWidget), findsOneWidget);
+      expect(find.byType(WebViewWidget, skipOffstage: false), findsOneWidget);
 
       browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
       await tester.pump();
@@ -87,42 +272,12 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
-
-  testWidgets(
-    'Windows and Linux launch the official recordings site externally',
-    (tester) async {
-      const channel = MethodChannel('plugins.flutter.io/url_launcher');
-      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final launches = <MethodCall>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        launches.add(call);
-        return true;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      await _pumpRecordingsPage(tester);
-      await tester.pumpAndSettle();
-
-      expect(find.byType(TpCard), findsOneWidget);
-      expect(find.byType(TpPageBody), findsOneWidget);
-      final button = find.text('前往课程录播网站');
-      expect(button, findsOneWidget);
-      expect(launches, isEmpty);
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-
-      final launch = launches.single;
-      expect(launch.method, 'launch');
-      expect(launch.arguments['url'], _portal);
-      expect(launch.arguments['useWebView'], isFalse);
-    },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.windows,
-      TargetPlatform.linux,
-    }),
-  );
 }
 
-Future<void> _pumpRecordingsPage(WidgetTester tester) async {
+Future<ThirdPartyAuthService> _pumpRecordingsPage(
+  WidgetTester tester, {
+  ThirdPartyAccount? idsAccount,
+}) async {
   SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
   final prefs = await SharedPreferences.getInstance();
   final storage = StorageService(prefs);
@@ -131,6 +286,16 @@ Future<void> _pumpRecordingsPage(WidgetTester tester) async {
   final uniAuth = UniAuthService();
   final auth = _SignedInAuth(storage, http, uniAuth);
   final tpAuth = ThirdPartyAuthService(storage, http);
+  if (idsAccount != null) {
+    auth.testSession = UserSession(
+      userId: 'test-techpie',
+      userName: 'Test',
+      schoolName: 'ShanghaiTech',
+      createdAt: DateTime(2026),
+    );
+    tpAuth.campusWebSession.attachAuth(auth);
+    tpAuth.idsNode.setAccount(idsAccount);
+  }
   final themeService = ThemeService(storage);
   final schedule = ScheduleService(storage, http, auth, tpAuth);
   final assignments = AssignmentService(storage, http, auth, tpAuth, schedule);
@@ -163,13 +328,87 @@ Future<void> _pumpRecordingsPage(WidgetTester tester) async {
       ),
     ),
   );
+  return tpAuth;
 }
 
 class _SignedInAuth extends AuthService {
   _SignedInAuth(super.storage, super.http, super.uniAuth);
 
+  UserSession? testSession;
+
+  @override
+  UserSession? get session => testSession;
+
   @override
   bool get isLoggedIn => true;
+}
+
+class _WindowsBrowser extends windows.InAppWebViewPlatform {
+  late _WindowsMediaWidget view;
+
+  @override
+  windows.PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
+    windows.PlatformInAppWebViewWidgetCreationParams params,
+  ) => view = _WindowsMediaWidget(params);
+}
+
+class _WindowsMediaWidget extends windows.PlatformInAppWebViewWidget {
+  _WindowsMediaWidget(super.params) : super.implementation();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
+
+  @override
+  T controllerFromPlatform<T>(windows.PlatformInAppWebViewController controller) =>
+      params.controllerFromPlatform!(controller) as T;
+
+  @override
+  void dispose() {}
+}
+
+class _WindowsMediaController extends windows.PlatformInAppWebViewController {
+  _WindowsMediaController()
+    : super.implementation(const windows.PlatformInAppWebViewControllerCreationParams(id: 1));
+
+  late windows.URLRequest request;
+  late String handlerName;
+  bool hasRequest = false;
+  final devToolsCalls = <(String, Map<String, dynamic>?)>[];
+  Future<void> Function(String, Map<String, dynamic>?)? onDevToolsCall;
+
+  @override
+  Future<void> loadUrl({
+    required windows.URLRequest urlRequest,
+    Uri? iosAllowingReadAccessTo,
+    windows.WebUri? allowingReadAccessTo,
+  }) async {
+    request = urlRequest;
+    hasRequest = true;
+  }
+
+  @override
+  Future<Object?> callDevToolsProtocolMethod({
+    required String methodName,
+    Map<String, dynamic>? parameters,
+  }) async {
+    devToolsCalls.add((methodName, parameters));
+    await onDevToolsCall?.call(methodName, parameters);
+    return null;
+  }
+
+  @override
+  void addJavaScriptHandler({
+    required String handlerName,
+    required windows.JavaScriptHandlerCallback callback,
+  }) {
+    this.handlerName = handlerName;
+  }
+
+  @override
+  Future<Object?> evaluateJavascript({
+    required String source,
+    windows.ContentWorld? contentWorld,
+  }) async => null;
 }
 
 class _Browser extends WebViewPlatform {

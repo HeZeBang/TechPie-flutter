@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/auth_service.dart';
@@ -13,7 +12,6 @@ import '../services/usage_telemetry.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_button.dart';
-import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
@@ -23,6 +21,7 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
 import 'elrc_player_page.dart';
+import 'elrc_webview.dart';
 
 class ElrcRecordingsPage extends StatefulWidget {
   const ElrcRecordingsPage({super.key, this.visit});
@@ -77,7 +76,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _campusAttempted = false;
 
   bool get _supportsEmbeddedPlayback =>
-      isApplePlatform() || isAndroid() || isOhos();
+      isDesktop() || isIos() || isAndroid() || isOhos();
 
   @override
   void didChangeDependencies() {
@@ -108,9 +107,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   void _primaryAccountChanged() {
     if (_authorized || !mounted) return;
     _request++;
-    _client?.dispose();
-    _client = null;
-    _controller = null;
+    _releaseWebView();
     setState(() {
       _courses = null;
       _lessons = null;
@@ -129,9 +126,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _request++;
     _campusAttempted = false;
     _loginPresented = false;
-    _client?.dispose();
-    _client = null;
-    _controller = null;
+    _releaseWebView();
     setState(() {
       _courses = null;
       _lessons = null;
@@ -143,26 +138,32 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (_supportsEmbeddedPlayback) unawaited(_prepare());
   }
 
-  Future<void> _openInBrowser() async {
-    try {
-      if (await launchUrl(_reviewUri, mode: LaunchMode.externalApplication)) {
-        return;
-      }
-    } on Exception catch (error) {
-      _trace('could not launch the browser: ${error.runtimeType}');
-    }
-    if (!mounted) return;
-    showAdaptiveFeedback(
-      context: context,
-      message: '无法启动浏览器，请重试',
-      style: AdaptiveFeedbackStyle.error,
-    );
+  void _releaseWebView() {
+    _client?.dispose();
+    _client = null;
+    unawaited(disposeElrcWebView(_controller));
+    _controller = null;
   }
 
   Future<void> _writeCampusSession(WebViewController controller) async {
+    if (isLinux()) return;
+    final owner = _tpAuth!.campusWebSession.owner;
     try {
       final session = CampusSessionHandle(_tpAuth!, _tpAuth!.idsNode);
       await session.prepare();
+      if (isDesktopElrcWebView(controller)) {
+        prepareWindowsElrcSession(
+          controller,
+          owner: owner,
+          cookies: session.cookies,
+          isCurrent: () =>
+              mounted &&
+              _authorized &&
+              _tpAuth!.campusWebSession.owner == owner &&
+              identical(_controller, controller),
+        );
+        return;
+      }
       await _tpAuth!.campusWebSession.clearLocalStorageIfDue(controller);
       final cookieManager = WebViewCookieManager();
       for (final cookie in session.cookies) {
@@ -175,19 +176,21 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
 
   Future<void> _prepare() async {
     final generation = _bindingOwner;
-    final controller = WebViewController();
+    final controller = createElrcWebViewController();
     final client = ElrcClient(controller);
     try {
       await _writeCampusSession(controller);
       _campusAttempted = true;
       if (!mounted || !_authorized || generation != _bindingOwner) {
         client.dispose();
+        await disposeElrcWebView(controller);
         return;
       }
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await client.initialize();
       await controller.setNavigationDelegate(
-        NavigationDelegate(
+        elrcNavigationDelegate(
+          controller,
           onNavigationRequest: (request) {
             if (!_authorized || !identical(_controller, controller)) {
               return NavigationDecision.prevent;
@@ -236,6 +239,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
       if (!mounted || !_authorized || generation != _bindingOwner) {
         client.dispose();
+        await disposeElrcWebView(controller);
         return;
       }
       _controller = controller;
@@ -244,6 +248,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       await controller.loadRequest(_reviewUri);
     } catch (_) {
       client.dispose();
+      await disposeElrcWebView(controller);
       if (!mounted || generation != _bindingOwner) return;
       if (identical(_client, client)) {
         _client = null;
@@ -706,22 +711,6 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
 
   Widget _content(TpColors colors) {
-    if (isDesktop() && !isMacOs()) {
-      return _stateCard(
-        colors,
-        icon: TpIcons.recordings,
-        title: '在浏览器中观看录播',
-        subtitle: '通过学校的课程录播网站登录并播放课程。',
-        action: AdaptiveButton(
-          onPressed: _openInBrowser,
-          icon: TpIcons.externalLink,
-          sfSymbol: 'arrow.up.right.square',
-          label: '前往课程录播网站',
-          role: AdaptiveButtonRole.prominent,
-          height: 44,
-        ),
-      );
-    }
     if (!_supportsEmbeddedPlayback) {
       return _stateCard(
         colors,
@@ -1068,9 +1057,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _auth?.removeListener(_primaryAccountChanged);
     _request++;
     _tpAuth?.removeListener(_bindingChanged);
-    _client?.dispose();
-    _client = null;
-    _controller = null;
+    _releaseWebView();
     super.dispose();
   }
 
@@ -1170,7 +1157,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                         ignoring: !_webVisible,
                         child: ExcludeSemantics(
                           excluding: !_webVisible,
-                          child: WebViewWidget(controller: controller),
+                          child: buildElrcWebView(controller),
                         ),
                       ),
                     ),

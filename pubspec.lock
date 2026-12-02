@@ -281,7 +281,7 @@ packages:
     source: sdk
     version: "0.0.0"
   flutter_inappwebview:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: flutter_inappwebview
       sha256: "80092d13d3e29b6227e25b67973c67c7210bd5e35c4b747ca908e31eb71a46d5"
@@ -1143,6 +1143,14 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "1.1.1"
+  webview_core:
+    dependency: "direct main"
+    description:
+      name: webview_core
+      sha256: "fd08e38644efef31932d73bf0b2e2ec0e5f76d37cedd26adc2de3df24f03f84e"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "1.1.0"
   webview_flutter:
     dependency: "direct main"
     description:
@@ -1171,7 +1179,7 @@ packages:
     source: git
     version: "4.7.0"
   webview_flutter_platform_interface:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       path: webview_flutter_platform_interface
       ref: "5be2544d8502cecf63ebb86b8f79407f79b27833"

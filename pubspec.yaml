@@ -45,6 +45,7 @@ dependencies:
   dynamic_color: ">=1.7.0 <1.8.0"
   flutter:
     sdk: flutter
+  flutter_inappwebview: 6.1.5
   flutter_lucide: ^1.77.0
   flutter_riverpod: 2.6.1
   flutter_secure_storage: ^9.2.4
@@ -98,6 +99,7 @@ dependencies:
       path: packages/url_launcher/url_launcher_ohos
       ref: 35fb467533e174411a117b2a030c15d2a3a9687c
   web: ^1.1.1
+  webview_core: 1.1.0
   webview_flutter:
     # HeZeBang/br_webview_flutter_ohos: the OHOS fork, plus document-start
     # user-script injection on every platform. Keep the WebKit package at
@@ -106,6 +108,7 @@ dependencies:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
       path: webview_flutter
       ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
+  webview_flutter_platform_interface: ^2.13.1
   webview_flutter_wkwebview:
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
@@ -177,7 +180,6 @@ dev_dependencies:
   flutter_lints: ^5.0.0
   flutter_test:
     sdk: flutter
-  webview_flutter_platform_interface: ^2.13.1
 
 flutter_launcher_icons:
   image_path: "assets/icon/icon.png"
