@@ -136,4 +136,26 @@ void main() {
     );
     expect(await GitHubContributorsService(client: emptyClient).fetch(), isEmpty);
   });
+
+  test('reuses session cache when useCache is true and bypasses on forceRefresh', () async {
+    var calls = 0;
+    final client = MockClient((_) async {
+      calls++;
+      return http.Response(
+        '[{"type":"User","login":"cached-$calls"}]',
+        200,
+      );
+    });
+    final service = GitHubContributorsService(client: client, useCache: true);
+
+    final first = await service.fetch();
+    final second = await service.fetch();
+    expect(calls, 1);
+    expect(first.single.login, 'cached-1');
+    expect(second.single.login, 'cached-1');
+
+    final refreshed = await service.fetch(forceRefresh: true);
+    expect(calls, 2);
+    expect(refreshed.single.login, 'cached-2');
+  });
 }

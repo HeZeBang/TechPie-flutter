@@ -28,9 +28,12 @@ final class GitHubContributorsException extends http.ClientException {
 }
 
 final class GitHubContributorsService {
-  const GitHubContributorsService({http.Client? client}) : _client = client;
+  const GitHubContributorsService({http.Client? client, bool? useCache})
+      : _client = client,
+        _useCache = useCache ?? (client == null);
 
   final http.Client? _client;
+  final bool _useCache;
 
   static final webPage = Uri.https(
     'github.com',
@@ -66,7 +69,7 @@ final class GitHubContributorsService {
 
   Future<List<GitHubContributor>> fetch({bool forceRefresh = false}) async {
     final now = DateTime.now();
-    if (_client == null && !forceRefresh) {
+    if (_useCache && !forceRefresh) {
       final cached = _cachedContributors;
       final cachedAt = _cachedAt;
       if (cached != null &&
@@ -138,7 +141,7 @@ final class GitHubContributorsService {
       }
 
       final result = List<GitHubContributor>.unmodifiable(contributors);
-      if (_client == null) {
+      if (_useCache) {
         _cachedContributors = result;
         _cachedAt = DateTime.now();
       }

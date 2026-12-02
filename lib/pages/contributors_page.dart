@@ -42,7 +42,7 @@ class _ContributorsPageState extends State<ContributorsPage> {
       _service = external;
     } else {
       _ownedClient = http.Client();
-      _service = GitHubContributorsService(client: _ownedClient);
+      _service = GitHubContributorsService(client: _ownedClient, useCache: true);
     }
   }
 
