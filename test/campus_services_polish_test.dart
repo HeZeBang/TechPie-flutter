@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,11 +16,13 @@ import 'package:techpie/models/study_plan.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/academic_certificates_page.dart';
+import 'package:techpie/pages/activity_venues_page.dart';
 import 'package:techpie/pages/campus_feature_navigation.dart';
 import 'package:techpie/pages/campus_jobs_page.dart';
 import 'package:techpie/pages/course_catalog_search_page.dart';
 import 'package:techpie/pages/egate_app_page.dart';
 import 'package:techpie/pages/elearning_course_detail_page.dart';
+import 'package:techpie/pages/generic_webview_page.dart';
 import 'package:techpie/pages/grades_page.dart';
 import 'package:techpie/pages/holiday_travel_page.dart';
 import 'package:techpie/pages/student_allowance_page.dart';
@@ -133,8 +137,7 @@ class _FakeAllowanceService extends StudentAllowanceService {
   StudentAllowanceAccess get access => StudentAllowanceAccess.ready;
 
   @override
-  Future<StudentAllowanceReport> query(StudentAllowancePeriod period) async =>
-      reportToReturn;
+  Future<StudentAllowanceReport> query(StudentAllowancePeriod period) async => reportToReturn;
 }
 
 class _FakeEgateAppService extends EgateAppService {
@@ -231,6 +234,15 @@ class _CustomCampusClients extends CampusClients {
   ElearningService get blackboard => customBlackboard;
 }
 
+class _ActivityVenueCampusClients extends CampusClients {
+  _ActivityVenueCampusClients(super.auth, super.bindings, this._emap);
+
+  final EmapClient _emap;
+
+  @override
+  EmapClient get emap => _emap;
+}
+
 Future<Widget> _wrapWithProviders({
   required Widget home,
   required StorageService storage,
@@ -293,9 +305,191 @@ Future<Widget> _wrapWithProviders({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('1. featureEntries use unique Lucide icons per category and 5 default pins',
-      () {
-    expect(featureEntries, hasLength(17));
+  testWidgets(
+      'activity venue history supports retry, independent details, short pages and coalesced refresh',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 740);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    SharedPreferences.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    final http = LoggingHttpClient(DebugLogger());
+    final auth = _MutableAuth(storage, http, UniAuthService());
+    final bindings = _MutableThirdPartyAuth(storage, http);
+    addTearDown(http.close);
+    addTearDown(auth.dispose);
+    addTearDown(bindings.dispose);
+    final pages = <int>[];
+    final refreshGate = Completer<void>();
+    const fullStatus = '已通过，可按申请时段到场，遇特殊情况请与场馆负责人联系';
+    final fixture = CampusFixture('https://egate.shanghaitech.edu.cn', (request) async {
+      final path = request.uri.path;
+      if (path.contains('/getAppConfig/')) return respond({});
+      if (path.endsWith('/cxcgxx.do')) {
+        return respond({
+          'code': '0',
+          'datas': {
+            'cxcgxx': {'totalSize': 0, 'rows': <Map<String, Object>>[]},
+          },
+        });
+      }
+      expect(path, endsWith('/modules/hdcgsq/wdyyjl.do'));
+      final form = request.data as Map<String, String>;
+      expect(form.containsKey('SQBH'), isFalse);
+      final page = int.parse(form['pageNumber']!);
+      pages.add(page);
+      if (pages.length == 1) return respond('server error', status: 500);
+      if (pages.length >= 5) await refreshGate.future;
+      return respond({
+        'code': '0',
+        'datas': {
+          'wdyyjl': {
+            'totalSize': 3,
+            'rows': [
+              for (var index = 0; index < (page == 1 ? 2 : 1); index++)
+                {
+                  'SQBH': 'application-$page-0',
+                  'CGDM_DISPLAY': index == 0 ? (page == 1 ? '三楼琴房' : '体育馆') : '活动室 $index',
+                  'YYRQ': '2026-12-30T00:00:00+08:00',
+                  'SDDM_DISPLAY': '08:00 ~ 09:00',
+                  'SHZT_DISPLAY': fullStatus,
+                },
+            ],
+          },
+        },
+      });
+    });
+    final clients = _ActivityVenueCampusClients(auth, bindings, EmapClient(fixture.session));
+    addTearDown(clients.dispose);
+    final bookingOwner = sha256
+        .convert(utf8.encode(jsonEncode([fixture.identity.user, fixture.identity.ids])))
+        .toString();
+    final day =
+        DateTime.now().toUtc().add(const Duration(days: 1)).toIso8601String().split('T').first;
+    await storage.writeActivityVenueAttempts(
+      bookingOwner,
+      jsonEncode([
+        {
+          'number': 'application-1-0',
+          'venue': 'known',
+          'venueName': '已登记的本机记录',
+          'day': day,
+          'slots': ['a'],
+          'phase': 'finalSubmission',
+        },
+        {
+          'number': 'pending-2',
+          'venue': 'pending',
+          'venueName': '待确认的本机记录',
+          'day': day,
+          'slots': ['b'],
+          'phase': 'finalSubmission',
+        },
+      ]),
+    );
+    final app = await _wrapWithProviders(
+      home: const ActivityVenuesPage(),
+      storage: storage,
+      auth: auth,
+      tpAuth: bindings,
+      campusClients: clients,
+    );
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    expect(find.text('近期申请核对'), findsNothing);
+    expect(find.text('待核对申请'), findsNothing);
+    await tester.tap(find.text('我的预约'));
+    await tester.pumpAndSettle();
+    expect(pages, [1]);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('三楼琴房'), findsOneWidget);
+    final pending = find.widgetWithText(OutlinedButton, '待核对申请');
+    expect(pending, findsOneWidget);
+    await tester.tap(pending);
+    await tester.pumpAndSettle();
+    expect(find.text('待确认的本机记录'), findsOneWidget);
+    expect(find.text('已登记的本机记录'), findsNothing);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026年12月30日 · 08:00 ~ 09:00 · $fullStatus'), findsWidgets);
+    expect(find.textContaining('application-1-0'), findsNothing);
+    await tester.tap(find.text('三楼琴房'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('application-1-0'), findsOneWidget);
+    expect(find.textContaining('2026年12月30日\n08:00 ~ 09:00\n$fullStatus'), findsOneWidget);
+    await tester.ensureVisible(find.text('下一页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下一页'));
+    await tester.pumpAndSettle();
+    expect(find.text('体育馆'), findsOneWidget);
+    expect(find.text('下一页'), findsNothing);
+    await tester.tap(find.text('上一页'));
+    await tester.pumpAndSettle();
+    expect(find.text('三楼琴房'), findsOneWidget);
+    expect(find.textContaining('application-1-0'), findsNothing);
+    final refresh = find.byTooltip('刷新预约记录');
+    await tester.tap(refresh);
+    for (var frame = 0; frame < 10 && pages.length < 5; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(pages, [1, 1, 2, 1, 1]);
+    await tester.tap(refresh);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(pages, [1, 1, 2, 1, 1]);
+    fixture.identity = (user: 'user', ids: null);
+    bindings.setBound(false);
+    await tester.pumpAndSettle();
+    refreshGate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('需要绑定 IDS 账号'), findsOneWidget);
+    expect(find.text('三楼琴房'), findsNothing);
+    expect(pages, [1, 1, 2, 1, 1]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a missing in-app browser can open the plain campus URL externally', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    const url = 'https://egate.shanghaitech.edu.cn/xsfw/sys/hdcgapp_shanghaitech/*default/index.do';
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    const desktopWebview = MethodChannel('webview_window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final urls = <String>[];
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      expect(call.method, 'launch');
+      expect(call.arguments['useWebView'], isFalse);
+      urls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+    messenger.setMockMethodCallHandler(desktopWebview, (call) async {
+      expect(call.method, 'create');
+      throw PlatformException(code: 'runtime-unavailable');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(desktopWebview, null));
+    final page = await _wrapWithProviders(
+      storage: storage,
+      home: const GenericWebViewPage(
+        title: '活动场馆',
+        url: url,
+        allowExternalBrowser: true,
+      ),
+    );
+    await tester.pumpWidget(page);
+    await tester.pumpAndSettle();
+    expect(urls, isEmpty);
+    expect(find.text('系统浏览器可能需要重新登录校园账号。'), findsOneWidget);
+    await tester.tap(find.text('用系统浏览器打开'));
+    await tester.pumpAndSettle();
+    expect(urls, [url]);
+  });
+
+  test('1. featureEntries use unique Lucide icons per category and 5 default pins', () {
+    expect(featureEntries, hasLength(18));
     expect(
       featureEntries.where((f) => f.pinnedByDefault),
       hasLength(maxPinnedQuickFeatures),
@@ -318,8 +512,7 @@ void main() {
     }
   });
 
-  testWidgets('2. openCampusFeature exempts campus_card from TechPie login gate',
-      (tester) async {
+  testWidgets('2. openCampusFeature exempts campus_card from TechPie login gate', (tester) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
     final storage = StorageService(await SharedPreferences.getInstance());
     final logger = DebugLogger();
@@ -452,8 +645,7 @@ void main() {
     expect(find.text('假设课程'), findsNothing);
   });
 
-  testWidgets(
-      '4. StudyPlanPage handles null service, merges status by rank and clears search',
+  testWidgets('4. StudyPlanPage handles null service, merges status by rank and clears search',
       (tester) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
     final storage = StorageService(await SharedPreferences.getInstance());
@@ -567,8 +759,7 @@ void main() {
     expect(find.text('完整方案模块'), findsOneWidget);
   });
 
-  testWidgets(
-      '5. CourseCatalogSearchPage badge, non-querying reset, and detail copy code',
+  testWidgets('5. CourseCatalogSearchPage badge, non-querying reset, and detail copy code',
       (tester) async {
     tester.view.physicalSize = const Size(600, 1600);
     tester.view.devicePixelRatio = 1.0;
@@ -647,8 +838,7 @@ void main() {
     expect(copied, 'CS101');
   });
 
-  testWidgets(
-      '6. AcademicCertificatesPage disables readOnly dropdowns and syncs summary',
+  testWidgets('6. AcademicCertificatesPage disables readOnly dropdowns and syncs summary',
       (tester) async {
     const listHtml = '''
       <script>var action=bar.addEntityAction('stdPrinterApply',page_grid1);
@@ -695,8 +885,7 @@ void main() {
     expect(find.textContaining('申请理由 · 留学需要'), findsOneWidget);
   });
 
-  testWidgets(
-      '7. ElearningCourseDetailPage retries failed folder attachments cleanly',
+  testWidgets('7. ElearningCourseDetailPage retries failed folder attachments cleanly',
       (tester) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
     final storage = StorageService(await SharedPreferences.getInstance());
@@ -826,8 +1015,7 @@ void main() {
     expect(find.textContaining('1837.42'), findsOneWidget);
   });
 
-  testWidgets('9. HolidayTravelPage exits compose cleanly via 取消编辑',
-      (tester) async {
+  testWidgets('9. HolidayTravelPage exits compose cleanly via 取消编辑', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final storage = StorageService(await SharedPreferences.getInstance());
     final account = ValueNotifier(0);
@@ -858,8 +1046,7 @@ void main() {
     expect(find.text('新建离校登记'), findsOneWidget);
   });
 
-  testWidgets(
-      '10. StudentAllowancePage presets, privacy mask toggle, and null month safety',
+  testWidgets('10. StudentAllowancePage presets, privacy mask toggle, and null month safety',
       (tester) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
     final storage = StorageService(await SharedPreferences.getInstance());
@@ -932,8 +1119,7 @@ void main() {
     expect(find.text('实发 ¥500.00'), findsNWidgets(2));
   });
 
-  testWidgets('11. EgateAppPage resets stale announcement & history on sign-out',
-      (tester) async {
+  testWidgets('11. EgateAppPage resets stale announcement & history on sign-out', (tester) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
     final storage = StorageService(await SharedPreferences.getInstance());
     final http = LoggingHttpClient(DebugLogger());
@@ -967,8 +1153,7 @@ void main() {
     expect(find.text('需要先登录 TechPie'), findsOneWidget);
   });
 
-  testWidgets(
-      '12. GymBookingTab confirms before booking and GymProfileTab handles save error',
+  testWidgets('12. GymBookingTab confirms before booking and GymProfileTab handles save error',
       (tester) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
     final storage = StorageService(await SharedPreferences.getInstance());

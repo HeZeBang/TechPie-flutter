@@ -8,9 +8,13 @@ import 'campus_session.dart';
 import 'eams_html_parser.dart';
 
 class EmapPageResult {
-  const EmapPageResult(this.rows, this.totalSize);
+  const EmapPageResult(this.rows, this.totalSize, {int? sourceRowCount})
+      : _sourceRowCount = sourceRowCount;
+
   final List<Map<String, dynamic>> rows;
   final int totalSize;
+  final int? _sourceRowCount;
+  int get receivedRows => _sourceRowCount ?? rows.length;
 }
 
 class EmapClient {
@@ -42,6 +46,7 @@ class EmapClient {
     Object? form,
     bool fileComponent = false,
     bool singleSubmission = false,
+    Future<void> Function()? beforeSubmission,
   }) {
     final base = '/xsfw/sys/${segment(app)}/';
     final route = Uri.parse(path.replaceFirst(RegExp(r'^/'), ''));
@@ -80,6 +85,7 @@ class EmapClient {
             if (identical(cache[key], fresh)) cache.remove(key)?.ignore();
             rethrow;
           }
+          if (beforeSubmission != null) await beforeSubmission();
           dispatched = true;
           final r = await wire.request(
             target,
@@ -130,6 +136,7 @@ class EmapClient {
     List<Map<String, dynamic>>? querySetting,
     Map<String, String>? extraForm,
     bool allowMissingTotalSize = false,
+    bool skipMalformedRows = false,
   }) async {
     final body = jsonObject(
       await _request(
@@ -155,9 +162,17 @@ class EmapClient {
     final total = rawTotal == null && allowMissingTotalSize
         ? (rows is List ? rows.length : null)
         : int.tryParse('$rawTotal');
-    if (rows is! List || total == null || !rows.every((v) => v is Map<String, dynamic>)) {
+    if (rows is! List || total == null) {
       throw CampusRequestException.invalid;
     }
+    if (skipMalformedRows) {
+      return EmapPageResult(
+        rows.whereType<Map<String, dynamic>>().toList(),
+        total,
+        sourceRowCount: rows.length,
+      );
+    }
+    if (!rows.every((row) => row is Map<String, dynamic>)) throw CampusRequestException.invalid;
     return EmapPageResult(rows.cast<Map<String, dynamic>>(), total);
   }
 
@@ -171,12 +186,15 @@ class EmapClient {
         await _request(app, appId, path, method: 'GET', query: query),
       );
 
+  /// [beforeSubmission] records local state after session preparation and before
+  /// dispatching an action that cannot be replayed.
   Future<Map<String, dynamic>> postAction({
     required String app,
     required String appId,
     required String path,
     Map<String, String> form = const {},
     bool singleSubmission = false,
+    Future<void> Function()? beforeSubmission,
   }) async =>
       jsonObject(
         await _request(
@@ -184,7 +202,8 @@ class EmapClient {
           appId,
           path,
           form: form,
-          singleSubmission: singleSubmission,
+          singleSubmission: singleSubmission || beforeSubmission != null,
+          beforeSubmission: beforeSubmission,
         ),
       );
 

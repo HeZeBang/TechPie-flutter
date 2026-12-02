@@ -360,6 +360,11 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "5.0.0"
+  flutter_localizations:
+    dependency: "direct main"
+    description: flutter
+    source: sdk
+    version: "0.0.0"
   flutter_lucide:
     dependency: "direct main"
     description:
@@ -1153,7 +1158,7 @@ packages:
     source: git
     version: "4.13.0"
   webview_flutter_android:
-    dependency: transitive
+    dependency: "direct main"
     description:
       path: webview_flutter_android
       ref: "5be2544d8502cecf63ebb86b8f79407f79b27833"

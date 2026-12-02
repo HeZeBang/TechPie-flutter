@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../features/campus_card/app/app_providers.dart';
 import '../pages/academic_certificates_page.dart';
+import '../pages/activity_venues_page.dart';
 import '../pages/assignments_page.dart';
 import '../pages/campus_card_page.dart';
 import '../pages/campus_jobs_page.dart';
@@ -160,6 +161,27 @@ final featureEntries = <Feature>[
       builder: (_) => const EgateAppPage(),
     ),
     icon: const Icon(TpIcons.scan),
+  ),
+  Feature(
+    id: 'egate_activity_venues',
+    category: CampusServiceCategory.activities,
+    description: '活动场馆',
+    subtitle: '搜索场馆并按日期查看可选时段',
+    keywords: const [
+      '场馆预约',
+      '场馆借用',
+      '琴房',
+      '电影舒缓室',
+      '活动中心',
+      '我的借用',
+      'venue',
+    ],
+    mode: FeatureMode.native,
+    nativeEntry: (context) => pushAdaptivePage<void>(
+      context,
+      builder: (_) => const ActivityVenuesPage(),
+    ),
+    icon: const Icon(TpIcons.building),
   ),
   Feature(
     id: 'blackboard',

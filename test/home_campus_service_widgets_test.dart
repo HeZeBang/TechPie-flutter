@@ -82,6 +82,7 @@ const _campusServiceWidgetIds = [
   HomeWidgetId.campusCounseling,
   HomeWidgetId.campusLibrary,
   HomeWidgetId.campusActivities,
+  HomeWidgetId.campusActivityVenues,
   HomeWidgetId.campusJobs,
   HomeWidgetId.campusStudentAllowance,
   HomeWidgetId.campusPnpMinor,
