@@ -12,6 +12,12 @@ class EmapPageResult {
   final List<Map<String, dynamic>> rows;
   final int totalSize;
   final bool hasExplicitTotal;
+
+  bool isLastPage({required int pageSize, required int received}) =>
+      rows.isEmpty ||
+      (hasExplicitTotal && totalSize >= 0
+          ? received >= totalSize
+          : rows.length < pageSize);
 }
 
 class EmapClient {

@@ -464,6 +464,29 @@ void main() {
     });
   });
 
+  test('starts a full rotation interval after polling replaces an expired code', () {
+    fakeAsync((async) {
+      final repository = _PaymentRepository(nextPoll: const PaymentCodeExpired());
+      final controller = PaymentCodeController(
+        repository: repository,
+        refreshInterval: const Duration(seconds: 30),
+        pollInterval: const Duration(seconds: 23),
+      );
+      unawaited(controller.start());
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 23));
+      expect(repository.generateCalls, 2);
+      repository.nextPoll = const PaymentPending();
+
+      async.elapse(const Duration(seconds: 29));
+      expect(repository.generateCalls, 2);
+      async.elapse(const Duration(seconds: 1));
+      expect(repository.generateCalls, 3);
+      unawaited(controller.dispose());
+      async.flushMicrotasks();
+    });
+  });
+
   test('declined payment silently replaces the code and stays online', () {
     fakeAsync((async) {
       final repository = _PaymentRepository(

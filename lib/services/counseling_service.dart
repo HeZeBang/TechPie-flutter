@@ -43,9 +43,7 @@ class CounselingService {
       );
       _check();
       rows.addAll(result.rows);
-      final knownTotal = result.hasExplicitTotal && result.totalSize >= 0;
-      if (result.rows.isEmpty ||
-          (knownTotal ? rows.length >= result.totalSize : result.rows.length < 100)) {
+      if (result.isLastPage(pageSize: 100, received: rows.length)) {
         return rows;
       }
     }

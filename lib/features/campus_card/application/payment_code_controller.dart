@@ -59,14 +59,10 @@ final class PaymentCodeController {
       ),
     );
     final ready = await _refresh(epoch, initial: true);
-    if (ready && _isCurrent(epoch)) _startTimers(epoch);
+    if (ready && _isCurrent(epoch)) _startPolling(epoch);
   }
 
-  void _startTimers(int epoch) {
-    _refreshTimer = Timer.periodic(
-      refreshInterval,
-      (_) => _refresh(epoch, checkBeforeRotation: true),
-    );
+  void _startPolling(int epoch) {
     _pollTimer = Timer.periodic(pollInterval, (_) => _poll(epoch));
   }
 
@@ -106,7 +102,7 @@ final class PaymentCodeController {
 
     _cancelTimers();
     final ready = await _refresh(epoch, checkBeforeRotation: true);
-    if (ready && _isCurrent(epoch)) _startTimers(epoch);
+    if (ready && _isCurrent(epoch)) _startPolling(epoch);
   }
 
   Future<bool> _refresh(
@@ -166,6 +162,13 @@ final class PaymentCodeController {
           requestLatency: stopwatch.elapsed,
         ),
       );
+      if (_isCurrent(epoch)) {
+        _refreshTimer?.cancel();
+        _refreshTimer = Timer(
+          refreshInterval,
+          () => _refresh(epoch, checkBeforeRotation: true),
+        );
+      }
       return true;
     } on AppFailure catch (failure) {
       stopwatch.stop();

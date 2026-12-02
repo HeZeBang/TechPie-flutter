@@ -63,8 +63,7 @@ class CampusJobService {
             .where((row) => !personal || row['XSBH'] == null || '${row['XSBH']}' == studentId),
       );
       received += batch.rows.length;
-      if (batch.rows.isEmpty ||
-          (batch.totalSize < 0 ? batch.rows.length < size : received >= batch.totalSize)) {
+      if (batch.isLastPage(pageSize: size, received: received)) {
         return rows;
       }
     }

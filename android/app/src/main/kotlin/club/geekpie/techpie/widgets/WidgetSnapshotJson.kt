@@ -24,7 +24,7 @@ object WidgetSnapshotJson {
             if (!seen.add(id)) return null
             val dueMillis = (dueSec * 1000.0).toLong()
             if (dueMillis > MAX_YEAR_2500_MILLIS) return null
-            val lateDueMillis = if (row.has("lateDueAt")) {
+            val lateDueMillis = if (!row.isNull("lateDueAt")) {
                 val late = row.optDouble("lateDueAt", Double.NaN)
                 if (!late.isFinite() || late <= dueSec) return null
                 (late * 1000.0).toLong().also {
