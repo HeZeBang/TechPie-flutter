@@ -605,7 +605,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             ),
                           ),
                           TpListRow(
-                            icon: TpIcons.code,
+                            key: const ValueKey('settings.contributors'),
+                            icon: TpIcons.gitBranch,
                             iconColor: colors.textSecondary,
                             title: '贡献者',
                             showChevron: true,

@@ -1,43 +1,85 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/github_contributors_service.dart';
 import '../theme/theme.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
+import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class ContributorsPage extends StatefulWidget {
-  const ContributorsPage({
-    super.key,
-    this.service = const GitHubContributorsService(),
-  });
+  const ContributorsPage({super.key, this.service});
 
-  final GitHubContributorsService service;
+  final GitHubContributorsService? service;
 
   @override
   State<ContributorsPage> createState() => _ContributorsPageState();
 }
 
 class _ContributorsPageState extends State<ContributorsPage> {
+  http.Client? _ownedClient;
+  late GitHubContributorsService _service;
   late Future<List<GitHubContributor>> _contributors;
 
   @override
   void initState() {
     super.initState();
-    _contributors = widget.service.fetch();
+    _initService();
+    _contributors = _service.fetch();
+  }
+
+  void _initService() {
+    final external = widget.service;
+    if (external != null) {
+      _service = external;
+    } else {
+      _ownedClient = http.Client();
+      _service = GitHubContributorsService(client: _ownedClient);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ContributorsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service) {
+      _ownedClient?.close();
+      _ownedClient = null;
+      _initService();
+      _contributors = _service.fetch();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedClient?.close();
+    super.dispose();
   }
 
   void _retry() {
-    final request = widget.service.fetch();
+    final request = _service.fetch(forceRefresh: true);
     setState(() {
       _contributors = request;
     });
+  }
+
+  String _errorMessage(Object? error) {
+    if (error is GitHubContributorsException) {
+      if (error.statusCode == 403 || error.statusCode == 429) {
+        return 'GitHub 请求过于频繁，请稍后重试或点击上方链接查看。';
+      }
+      if (error.isTimeout) {
+        return '连接 GitHub 超时，请检查网络或代理设置后重试。';
+      }
+    }
+    return '请检查网络连接后重试，或直接点击上方「在 GitHub 查看」。';
   }
 
   Future<void> _openGitHub(Uri url) async {
@@ -61,9 +103,20 @@ class _ContributorsPageState extends State<ContributorsPage> {
     return AdaptiveNavigationScaffold(
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
-        ios: () => const IosNativeNavigationBar(
+        ios: () => IosNativeNavigationBar(
           title: '贡献者',
-          largeTitleMode: true,
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              title: '我的',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回我的',
+              placementGroup: 'leading-main',
+            ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'back') unawaited(maybePopAdaptivePage<void>(context));
+          },
         ),
         material: () => const BlurredAppBar(title: Text('贡献者')),
       ),
@@ -72,23 +125,26 @@ class _ContributorsPageState extends State<ContributorsPage> {
         child: SafeArea(
           top: false,
           bottom: false,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: SizedBox(
-              width: TpTokens.singleColumnMaxWidth,
-              child: FutureBuilder<List<GitHubContributor>>(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final horizontalPadding = math.max(
+                density.pageHorizontalPadding,
+                (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
+              );
+              return FutureBuilder<List<GitHubContributor>>(
                 future: _contributors,
                 builder: (context, snapshot) {
                   final contributors = snapshot.data ?? const [];
                   final Widget? status;
                   if (snapshot.connectionState != ConnectionState.done) {
                     status = const TpSkeletonList(
-                      lineCount: 1,
+                      lineCount: 0,
                       showLeadingAvatar: true,
                     );
                   } else if (snapshot.hasError) {
                     status = TpStateCard.error(
                       title: '暂时无法加载贡献者',
+                      message: _errorMessage(snapshot.error),
                       onPrimaryAction: _retry,
                     );
                   } else if (contributors.isEmpty) {
@@ -99,12 +155,12 @@ class _ContributorsPageState extends State<ContributorsPage> {
                   return ListView.separated(
                     primary: AdaptiveNavigationScaffold.coordinatesPrimaryScroll() ? true : null,
                     padding: EdgeInsets.fromLTRB(
-                      density.pageHorizontalPadding,
+                      horizontalPadding,
                       AdaptiveNavigationScaffold.contentTopInsetOf(
                         context,
                         extra: TpTokens.space4,
                       ),
-                      density.pageHorizontalPadding,
+                      horizontalPadding,
                       AppShellMetrics.bottomContentPaddingOf(context),
                     ),
                     separatorBuilder: (_, index) => SizedBox(height: density.sectionGap),
@@ -114,7 +170,12 @@ class _ContributorsPageState extends State<ContributorsPage> {
                         return TpCard(
                           child: TpListRow(
                             title: '在 GitHub 查看',
-                            icon: TpIcons.externalLink,
+                            icon: TpIcons.gitBranch,
+                            trailing: Icon(
+                              TpIcons.externalLink,
+                              size: TpTokens.iconS,
+                              color: colors.textMuted,
+                            ),
                             onTap: () => unawaited(
                               _openGitHub(GitHubContributorsService.webPage),
                             ),
@@ -132,8 +193,8 @@ class _ContributorsPageState extends State<ContributorsPage> {
                     },
                   );
                 },
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
@@ -152,6 +213,9 @@ class _ContributorRow extends StatelessWidget {
     final colors = context.tpColors;
     final density = context.tpDensity;
     const avatarSize = TpTokens.space6 + TpTokens.space1;
+    final decodePx = (avatarSize * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(48, 256);
     final placeholder = ColoredBox(
       color: colors.surfaceSubtle,
       child: Icon(
@@ -177,9 +241,13 @@ class _ContributorRow extends StatelessWidget {
                   : Image.network(
                       avatarUrl.toString(),
                       fit: BoxFit.cover,
+                      cacheWidth: decodePx,
+                      cacheHeight: decodePx,
                       excludeFromSemantics: true,
                       frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
-                          frame == null ? placeholder : child,
+                          wasSynchronouslyLoaded || frame != null
+                              ? child
+                              : placeholder,
                       errorBuilder: (_, error, stackTrace) => placeholder,
                     ),
             ),

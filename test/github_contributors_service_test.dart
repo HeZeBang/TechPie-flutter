@@ -6,11 +6,16 @@ import 'package:http/testing.dart';
 import 'package:techpie/services/github_contributors_service.dart';
 
 void main() {
+  setUp(GitHubContributorsService.clearCache);
+
   test('loads the public contributor pages in GitHub order', () async {
     final requestedPages = <String>[];
     final client = MockClient((request) async {
       expect(request.url.host, 'api.github.com');
       expect(request.url.path, '/repos/HeZeBang/TechPie-flutter/contributors');
+      expect(request.headers['Accept'], 'application/vnd.github+json');
+      expect(request.headers['X-GitHub-Api-Version'], '2022-11-28');
+      expect(request.headers['User-Agent'], 'TechPie-flutter');
       final page = request.url.queryParameters['page']!;
       requestedPages.add(page);
       return page == '1'
@@ -34,8 +39,19 @@ void main() {
               jsonEncode([
                 {
                   'type': 'User',
+                  'login': 'DEVELOPER-ONE',
+                  'avatar_url': 'https://avatars.githubusercontent.com/u/1?v=4',
+                },
+                {
+                  'type': 'User',
                   'login': 'developer-two',
                   'avatar_url': 'https://example.com/avatar.png',
+                },
+                {
+                  'type': 'User',
+                  'login': 'developer-three',
+                  'avatar_url':
+                      'https://user@avatars.githubusercontent.com:8443/u/3',
                 },
               ]),
               200,
@@ -48,16 +64,60 @@ void main() {
     expect(contributors.map((item) => item.login), [
       'developer-one',
       'developer-two',
+      'developer-three',
     ]);
     expect(
       contributors.first.avatarUrl,
-      Uri.parse('https://avatars.githubusercontent.com/u/1?v=4'),
+      Uri.parse('https://avatars.githubusercontent.com/u/1?v=4&s=96'),
     );
     expect(
       contributors.first.profileUrl,
       Uri.parse('https://github.com/developer-one'),
     );
-    expect(contributors.last.avatarUrl, isNull);
+    expect(contributors[1].avatarUrl, isNull);
+    expect(contributors[2].avatarUrl, isNull);
+  });
+
+  test('caps pagination and stops on empty pages', () async {
+    final requestedPages = <String>[];
+    final cappedClient = MockClient((request) async {
+      final page = request.url.queryParameters['page']!;
+      requestedPages.add(page);
+      return http.Response(
+        jsonEncode([
+          {'type': 'User', 'login': 'user-$page'},
+        ]),
+        200,
+        headers: const {
+          'link':
+              '<https://api.github.com/repos/HeZeBang/TechPie-flutter/contributors?page=99>; rel="next"',
+        },
+      );
+    });
+
+    final capped = await GitHubContributorsService(client: cappedClient).fetch();
+    expect(requestedPages, ['1', '2', '3', '4', '5']);
+    expect(capped, hasLength(5));
+
+    final emptyPageRequests = <String>[];
+    final emptyFollowupClient = MockClient((request) async {
+      final page = request.url.queryParameters['page']!;
+      emptyPageRequests.add(page);
+      return http.Response(
+        page == '1' ? '[{"type":"User","login":"only-one"}]' : '[]',
+        200,
+        headers: const {
+          'link':
+              '<https://api.github.com/repos/HeZeBang/TechPie-flutter/contributors?page=2>; rel="next"',
+        },
+      );
+    });
+
+    final single = await GitHubContributorsService(
+      client: emptyFollowupClient,
+    ).fetch();
+    expect(emptyPageRequests, ['1', '2']);
+    expect(single.map((item) => item.login), ['only-one']);
   });
 
   test('distinguishes a failed request from an empty list', () async {
@@ -66,7 +126,13 @@ void main() {
 
     await expectLater(
       GitHubContributorsService(client: limitedClient).fetch(),
-      throwsA(isA<http.ClientException>()),
+      throwsA(
+        isA<http.ClientException>().having(
+          (e) => e is GitHubContributorsException && e.statusCode == 403,
+          'statusCode == 403',
+          isTrue,
+        ),
+      ),
     );
     expect(await GitHubContributorsService(client: emptyClient).fetch(), isEmpty);
   });
