@@ -2,39 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/features/glance/application/glance_snapshot_builder.dart';
 import 'package:techpie/features/glance/domain/glance_snapshot.dart';
 import 'package:techpie/models/assignment.dart';
-import 'package:techpie/models/course_table.dart';
-
-CourseTable _table(DateTime now) {
-  const periods = [
-    CoursePeriod(index: 1, timeRange: '08:00-08:45'),
-    CoursePeriod(index: 2, timeRange: '08:55-09:40'),
-    CoursePeriod(index: 3, timeRange: '10:00-10:45'),
-  ];
-  final weeks = '0${'1' * 30}';
-  return CourseTable(
-    periods: periods,
-    courses: [
-      EamsCourse(
-        name: '高等数学',
-        classroom: 'A101',
-        teachers: '张老师',
-        weeks: weeks,
-        times: {
-          now.weekday: [1],
-        },
-      ),
-      EamsCourse(
-        name: '大学物理',
-        classroom: 'B202',
-        teachers: '李老师',
-        weeks: weeks,
-        times: {
-          now.weekday: [3],
-        },
-      ),
-    ],
-  );
-}
+import 'package:techpie/models/course.dart';
 
 Assignment _assignment(String title, DateTime due) => Assignment(
       id: title,
@@ -52,15 +20,12 @@ GlanceSnapshot _build({
   String? scheduleError,
 }) {
   return GlanceSnapshotBuilder.build(
-    courseTable: _table(now),
-    customCourses: const [],
-    termBegin: DateTime(now.year, now.month, now.day).subtract(
-      const Duration(days: 7),
-    ),
+    courses: [
+      _placedCourse('高等数学', '08:00', '08:45', now),
+      _placedCourse('大学物理', '10:00', '10:45', now),
+    ],
     week: 2,
-    rawAssignments: pending,
     pendingAssignments: pending,
-    semesterId: '2026-1',
     now: now,
     loggedIn: loggedIn,
     inTerm: true,
@@ -71,16 +36,20 @@ GlanceSnapshot _build({
   );
 }
 
+Course _placedCourse(String name, String start, String end, DateTime now) => Course(
+      name: name,
+      location: name == '高等数学' ? 'A101' : 'B202',
+      dayOfWeek: now.weekday,
+      placement: ClockCourseTime(startTime: start, endTime: end).resolve(defaultPeriods)!,
+    );
+
 void main() {
   test('merges the day and identifies the current/next course', () {
     final now = DateTime(2026, 10, 26, 8, 10);
     final snapshot = _build(now: now);
 
     expect(snapshot.hasCourses, isTrue);
-    expect(snapshot.courses.map((item) => item.course.name), [
-      '高等数学',
-      '大学物理',
-    ]);
+    expect(snapshot.courses.map((item) => item.course.name), ['高等数学', '大学物理']);
     expect(snapshot.currentCourse?.course.name, '高等数学');
     expect(snapshot.currentCourse?.state, GlanceCourseState.ongoing);
     expect(snapshot.nextCourse?.course.name, '大学物理');
@@ -123,10 +92,11 @@ void main() {
       ],
     );
 
-    expect(
-      snapshot.pendingAssignments.map((item) => item.assignment.title),
-      ['今天', '明天', '后天'],
-    );
+    expect(snapshot.pendingAssignments.map((item) => item.assignment.title), [
+      '今天',
+      '明天',
+      '后天',
+    ]);
     expect(snapshot.pendingAssignments.first.dueLabel, '今天 18:00');
     expect(snapshot.pendingAssignments[1].dueLabel, '明天 09:00');
     expect(snapshot.pendingAssignments.last.dueLabel, '10/28 23:59');

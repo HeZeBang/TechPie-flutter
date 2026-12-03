@@ -11,6 +11,7 @@ import '../theme/tp_tokens.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
+import '../widgets/design_system/design_system.dart';
 import 'glance_preview_page.dart';
 
 /// Controls the rear-screen / cover-screen glance and shows what the native
@@ -26,14 +27,14 @@ class GlanceSettingsPage extends StatelessWidget {
     final formFactor = services.screenFormFactorService;
     if (settings == null || formFactor == null) {
       return const Scaffold(
-        appBar: BlurredAppBar(title: Text('背屏与小屏')),
+        appBar: BlurredAppBar(title: Text('外屏与背屏')),
         body: Center(child: Text('当前版本未启用副屏适配')),
       );
     }
 
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: const BlurredAppBar(title: Text('背屏与小屏')),
+      appBar: const BlurredAppBar(title: Text('外屏与背屏')),
       body: ListenableBuilder(
         listenable: Listenable.merge([settings, formFactor]),
         builder: (context, _) {
@@ -56,76 +57,102 @@ class GlanceSettingsPage extends StatelessWidget {
                 info: info,
                 onRefresh: () => unawaited(formFactor.refresh()),
               ),
-              const SizedBox(height: 4),
-              AdaptiveSwitchRow(
-                icon: TpIcons.sparkles,
-                title: '自动切换到小屏界面',
-                subtitle: '在小米背屏或折叠屏外屏上显示精简界面',
-                value: settings.enabled,
-                onChanged: (value) => unawaited(settings.setEnabled(value)),
+              const SizedBox(height: TpTokens.sectionGap),
+              TpSectionCard(
+                title: '显示设置',
+                children: [
+                  AdaptiveSwitchRow(
+                    icon: TpIcons.sparkles,
+                    title: '自动切换到小屏界面',
+                    subtitle: '在小米背屏或折叠屏外屏上显示精简界面',
+                    value: settings.enabled,
+                    onChanged: (value) => unawaited(settings.setEnabled(value)),
+                  ),
+                ],
               ),
-              const Divider(),
-              _sectionLabel(context, '显示内容'),
-              for (final section in GlanceSection.values)
-                AdaptiveSwitchRow(
-                  icon: _sectionIcon(section),
-                  title: _sectionTitle(section),
-                  subtitle: _sectionSubtitle(section),
-                  value: settings.isEnabled(section),
-                  enabled: !settings.isEnabled(section) || settings.canDisable(section),
-                  onChanged: settings.isEnabled(section) && !settings.canDisable(section)
-                      ? null
-                      : (value) => unawaited(settings.setSection(section, value)),
-                ),
-              const Divider(),
-              _sectionLabel(context, '预览'),
-              if (info?.isFlipDevice == true)
-                ListTile(
-                  leading: const Icon(TpIcons.smartphone),
-                  title: const Text('外屏预览'),
-                  subtitle: const Text('MIX Flip · 1392 × 1208 px（约 506 × 439 dp）'),
-                  trailing: const Icon(TpIcons.chevronRight),
-                  onTap: () => unawaited(
-                    pushAdaptivePage<void>(
-                      context,
-                      builder: (_) => const GlancePreviewPage(
-                        surface: GlanceSurface.cover,
+              const SizedBox(height: TpTokens.sectionGap),
+              TpSectionCard(
+                title: '显示内容',
+                children: [
+                  for (var index = 0; index < GlanceSection.values.length; index++)
+                    Builder(
+                      builder: (context) {
+                        final section = GlanceSection.values[index];
+                        final enabled = settings.isEnabled(section);
+                        final canChange = !enabled || settings.canDisable(section);
+                        return AdaptiveSwitchRow(
+                          icon: _sectionIcon(section),
+                          title: _sectionTitle(section),
+                          subtitle: _sectionSubtitle(section),
+                          value: enabled,
+                          showDivider: index < GlanceSection.values.length - 1,
+                          enabled: canChange,
+                          onChanged: canChange
+                              ? (value) => unawaited(settings.setSection(section, value))
+                              : null,
+                        );
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: TpTokens.sectionGap),
+              TpSectionCard(
+                title: '预览',
+                children: [
+                  if (info?.isFlipDevice == true)
+                    TpListRow(
+                      icon: TpIcons.smartphone,
+                      title: '外屏预览',
+                      subtitle: 'MIX Flip · 1392 × 1208 px（约 506 × 439 dp）',
+                      showChevron: true,
+                      showDivider: info?.isRearDevice == true,
+                      onTap: () => unawaited(
+                        pushAdaptivePage<void>(
+                          context,
+                          builder: (_) => const GlancePreviewPage(
+                            surface: GlanceSurface.cover,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              if (info?.isRearDevice == true)
-                ListTile(
-                  leading: const Icon(TpIcons.smartphone),
-                  title: const Text('背屏预览'),
-                  subtitle: const Text('小米 17 Pro 系列 · 340 × 210 dp'),
-                  trailing: const Icon(TpIcons.chevronRight),
-                  onTap: () => unawaited(
-                    pushAdaptivePage<void>(
-                      context,
-                      builder: (_) => const GlancePreviewPage(
-                        surface: GlanceSurface.rear,
+                  if (info?.isRearDevice == true)
+                    TpListRow(
+                      icon: TpIcons.smartphone,
+                      title: '背屏预览',
+                      subtitle: '小米 17 Pro 系列 · 340 × 210 dp',
+                      showChevron: true,
+                      onTap: () => unawaited(
+                        pushAdaptivePage<void>(
+                          context,
+                          builder: (_) => const GlancePreviewPage(
+                            surface: GlanceSurface.rear,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              const Divider(),
-              _sectionLabel(context, '说明'),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 2, 20, 6),
-                child: Text(
-                  'MIX Flip：需在系统「设置 → 外屏 → 应用管理」中添加 TechPie；'
-                  '折叠与展开会保留当前页面。',
-                  style: TextStyle(fontSize: 12, height: 1.5),
-                ),
+                ],
               ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
-                child: Text(
-                  '小米背屏：TechPie 是否出现在背屏应用列表由系统控制；'
-                  '本页的预览可在任何设备上检查布局。',
-                  style: TextStyle(fontSize: 12, height: 1.5),
-                ),
+              const SizedBox(height: TpTokens.sectionGap),
+              const TpSectionCard(
+                title: '说明',
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(20, 2, 20, 6),
+                    child: Text(
+                      'MIX Flip：需在系统「设置 → 外屏 → 应用管理」中添加 TechPie；'
+                      '折叠与展开会保留当前页面。',
+                      style: TextStyle(fontSize: 12, height: 1.5),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
+                    child: Text(
+                      '小米背屏：TechPie 是否出现在背屏应用列表由系统控制；'
+                      '本页的预览可在任何设备上检查布局。',
+                      style: TextStyle(fontSize: 12, height: 1.5),
+                    ),
+                  ),
+                ],
               ),
             ],
           );
@@ -151,18 +178,6 @@ class GlanceSettingsPage extends StatelessWidget {
         GlanceSection.assignments => '显示最近的待办截止时间',
         GlanceSection.payment => '显示在线付款码（不生成离线码）',
       };
-
-  static Widget _sectionLabel(BuildContext context, String label) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      );
 }
 
 class _StatusCard extends StatelessWidget {
@@ -228,7 +243,9 @@ class _StatusCard extends StatelessWidget {
                   if (surface == GlanceSurface.none && info != null) ...[
                     const SizedBox(height: 3),
                     Text(
-                      '当前设备没有检测到背屏/外屏；可在下方预览。',
+                      info!.isFlipDevice || info!.isRearDevice
+                          ? '当前位于主屏；可在下方预览。'
+                          : '当前设备不支持小米背屏或外屏；可在下方预览。',
                       style: TextStyle(
                         fontSize: 11,
                         color: scheme.onSurfaceVariant,

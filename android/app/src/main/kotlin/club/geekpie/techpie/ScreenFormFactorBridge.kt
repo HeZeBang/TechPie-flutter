@@ -47,16 +47,17 @@ class ScreenFormFactorBridge(
             android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         }
         return mapOf(
-            "isMiuiOrHyperOs" to hasMiuiMultiDisplayApi(),
-            "isFlipDevice" to miuiFlag("isFlipDevice"),
-            "isRearDevice" to miuiFlag("isRearDevice"),
+            "isMiuiOrHyperOs" to MiuiMultiDisplayProbe.isAvailable,
+            "isFlipDevice" to MiuiMultiDisplayProbe.isFlipDevice,
+            "isRearDevice" to MiuiMultiDisplayProbe.isRearDevice,
             "displayId" to displayId,
             "windowWidthPx" to bounds.width(),
             "windowHeightPx" to bounds.height(),
             "density" to metrics.density.toDouble(),
             "densityDpi" to metrics.densityDpi,
             "isDefaultDisplay" to (displayId == Display.DEFAULT_DISPLAY),
-            "isInMultiWindowMode" to activity.isInMultiWindowMode,
+            "isInMultiWindowMode" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                activity.isInMultiWindowMode),
             "model" to Build.MODEL,
             "manufacturer" to Build.MANUFACTURER,
             "sdkInt" to Build.VERSION.SDK_INT,
@@ -71,33 +72,47 @@ class ScreenFormFactorBridge(
             activity.windowManager.defaultDisplay
         }
 
-    /**
-     * The class is absent on most devices and hidden on some HyperOS builds;
-     * a failed probe simply means "not this form factor", never a crash.
-     */
-    private fun miuiFlag(method: String): Boolean = try {
-        val type = Class.forName("miui.util.MiuiMultiDisplayTypeInfo")
-        type.getMethod(method).invoke(null) as? Boolean ?: false
-    } catch (_: ReflectiveOperationException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    } catch (_: LinkageError) {
-        false
-    }
-
-    private fun hasMiuiMultiDisplayApi(): Boolean = try {
-        Class.forName("miui.util.MiuiMultiDisplayTypeInfo")
-        true
-    } catch (_: ReflectiveOperationException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    } catch (_: LinkageError) {
-        false
-    }
-
     private companion object {
         const val CHANNEL = "techpie/screen_form_factor"
+    }
+}
+
+/** Caches the optional MIUI display API lookup; unsupported ROMs fail closed. */
+internal object MiuiMultiDisplayProbe {
+    private val displayType: Class<*>? by lazy {
+        try {
+            Class.forName("miui.util.MiuiMultiDisplayTypeInfo")
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+    }
+
+    private val flipMethod by lazy { method("isFlipDevice") }
+    private val rearMethod by lazy { method("isRearDevice") }
+
+    val isAvailable: Boolean get() = displayType != null
+    val isFlipDevice: Boolean get() = invoke(flipMethod)
+    val isRearDevice: Boolean get() = invoke(rearMethod)
+
+    private fun method(name: String) = try {
+        displayType?.getMethod(name)
+    } catch (_: ReflectiveOperationException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    private fun invoke(method: java.lang.reflect.Method?): Boolean = try {
+        method?.invoke(null) as? Boolean ?: false
+    } catch (_: ReflectiveOperationException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    } catch (_: LinkageError) {
+        false
     }
 }

@@ -165,6 +165,7 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     appShellPendingEcardEntry.addListener(_showPendingEcardEntry);
+    GlanceActiveScope.readiness.addListener(_onGlanceReadinessChanged);
     appShellPendingSchedule.addListener(_showSchedule);
     appShellPendingDeadlines.addListener(_showDeadlines);
     appShellPendingTab.addListener(_showPendingTab);
@@ -195,6 +196,7 @@ class _AppShellState extends State<AppShell> {
   void dispose() {
     _homeRefresh.dispose();
     appShellPendingEcardEntry.removeListener(_showPendingEcardEntry);
+    GlanceActiveScope.readiness.removeListener(_onGlanceReadinessChanged);
     appShellPendingSchedule.removeListener(_showSchedule);
     appShellPendingDeadlines.removeListener(_showDeadlines);
     appShellPendingTab.removeListener(_showPendingTab);
@@ -243,7 +245,12 @@ class _AppShellState extends State<AppShell> {
   /// Pushes the entry onto the visible navigation stack.
   void _showPendingEcardEntry() {
     final entry = appShellPendingEcardEntry.value;
-    if (entry == null || !mounted || GlanceActiveScope.isActive(context)) return;
+    if (entry == null ||
+        !mounted ||
+        !GlanceActiveScope.isReady(context) ||
+        GlanceActiveScope.isActive(context)) {
+      return;
+    }
     appShellPendingEcardEntry.value = null;
     context
         .getInheritedWidgetOfExactType<ServiceProvider>()
@@ -272,6 +279,13 @@ class _AppShellState extends State<AppShell> {
         builder: (_) => CampusCardPage(entry: entry),
       ),
     );
+  }
+
+  void _onGlanceReadinessChanged() {
+    if (appShellPendingEcardEntry.value == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showPendingEcardEntry();
+    });
   }
 
   void _onDestinationSelected(int index, {bool donateSpotlight = true}) {

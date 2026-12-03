@@ -7,6 +7,7 @@ import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/course.dart';
 import 'package:techpie/models/screen_form_factor.dart';
 import 'package:techpie/services/glance_settings_service.dart';
+import 'package:techpie/theme/tp_icons.dart';
 
 final _now = DateTime(2026, 10, 26, 10, 0);
 
@@ -114,9 +115,7 @@ GlanceSnapshot _denseSnapshot() {
           colors[index],
           location: locations[index],
         ),
-        state: index == 0
-            ? GlanceCourseState.ongoing
-            : GlanceCourseState.upcoming,
+        state: index == 0 ? GlanceCourseState.ongoing : GlanceCourseState.upcoming,
       ),
   ];
   final assignments = [
@@ -125,9 +124,7 @@ GlanceSnapshot _denseSnapshot() {
         assignment: Assignment(
           id: 'dense-$index',
           platform: 'test',
-          title: index == 0
-              ? '完成大学物理实验报告并提交完整数据分析与误差讨论'
-              : '第 ${index + 1} 章课后习题与在线测验',
+          title: index == 0 ? '完成大学物理实验报告并提交完整数据分析与误差讨论' : '第 ${index + 1} 章课后习题与在线测验',
           course: index == 0 ? '大学物理实验' : '高等数学',
           due: _now.add(Duration(days: index + 1)),
         ),
@@ -209,7 +206,7 @@ void main() {
       snapshot: _snapshot(),
     );
 
-    final refresh = tester.getRect(find.byIcon(Icons.refresh));
+    final refresh = tester.getRect(find.byIcon(TpIcons.refresh));
     expect(refresh.top, greaterThanOrEqualTo(0));
     expect(refresh.right, lessThanOrEqualTo(506));
 

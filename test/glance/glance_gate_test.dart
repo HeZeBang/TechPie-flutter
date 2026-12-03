@@ -7,6 +7,7 @@ import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
 import 'package:techpie/features/glance/presentation/glance_shell.dart';
+import 'package:techpie/features/glance/presentation/live_glance_shell.dart';
 import 'package:techpie/main.dart';
 import 'package:techpie/models/screen_form_factor.dart';
 import 'package:techpie/pages/campus_card_page.dart';
@@ -184,11 +185,19 @@ void main() {
     tester.view.physicalSize = const Size(506, 439);
     await tester.pumpAndSettle();
     expect(find.byType(GlanceShell), findsOneWidget);
+    expect(
+      find.byType(LiveGlanceShell, skipOffstage: false),
+      findsOneWidget,
+    );
     expect(find.text('登录 TechPie'), findsNothing);
 
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
     expect(find.byType(AppShell), findsOneWidget);
+    expect(
+      find.byType(LiveGlanceShell, skipOffstage: false),
+      findsNothing,
+    );
     expect(find.text('登录 TechPie'), findsOneWidget);
 
     await _close(tester);

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../../../models/screen_form_factor.dart';
 import '../../../services/glance_settings_service.dart';
+import '../../../theme/tp_icons.dart';
+import '../../../theme/tp_tokens.dart';
 import '../domain/glance_snapshot.dart';
 import 'cover_glance_layout.dart';
 import 'glance_formatters.dart';
@@ -50,8 +52,7 @@ class _GlanceShellState extends State<GlanceShell> {
 
   List<GlanceSection> get _sections => [
         for (final section in widget.sections)
-          if (section != GlanceSection.payment || widget.paymentBuilder != null)
-            section,
+          if (section != GlanceSection.payment || widget.paymentBuilder != null) section,
       ];
 
   @override
@@ -71,8 +72,7 @@ class _GlanceShellState extends State<GlanceShell> {
       _index = sections.length - 1;
       _jumpTo(_index);
     }
-    if (widget.requestRevision != oldWidget.requestRevision &&
-        widget.requestedSection != null) {
+    if (widget.requestRevision != oldWidget.requestRevision && widget.requestedSection != null) {
       final index = sections.indexOf(widget.requestedSection!);
       if (index >= 0) {
         _index = index;
@@ -154,8 +154,7 @@ class _GlanceShellState extends State<GlanceShell> {
       statusBarBrightness: dark ? Brightness.dark : Brightness.light,
       systemNavigationBarColor: background,
       systemNavigationBarDividerColor: Colors.transparent,
-      systemNavigationBarIconBrightness:
-          dark ? Brightness.light : Brightness.dark,
+      systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
       systemNavigationBarContrastEnforced: false,
     );
 
@@ -169,9 +168,9 @@ class _GlanceShellState extends State<GlanceShell> {
               final sections = _sections;
               if (sections.isEmpty) {
                 return const GlanceMessage(
-                  icon: Icons.dashboard_customize_outlined,
+                  icon: TpIcons.dashboard,
                   title: '未选择显示内容',
-                  subtitle: '请在完整 App 的“背屏与小屏”中开启至少一项',
+                  subtitle: '请在完整 App 的“外屏与背屏”中开启至少一项',
                 );
               }
               final compact = widget.surface == GlanceSurface.rear &&
@@ -321,8 +320,7 @@ class _GlanceHeader extends StatelessWidget {
                 color: colors.onSurface,
               ),
             ),
-            if (onRefresh != null)
-              _GlanceRefreshButton(onRefresh: onRefresh!),
+            if (onRefresh != null) _GlanceRefreshButton(onRefresh: onRefresh!),
           ],
         ),
       );
@@ -366,8 +364,7 @@ class _GlanceHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (onRefresh != null)
-            _GlanceRefreshButton(onRefresh: onRefresh!),
+          if (onRefresh != null) _GlanceRefreshButton(onRefresh: onRefresh!),
         ],
       ),
     );
@@ -386,7 +383,7 @@ class _GlanceRefreshButton extends StatelessWidget {
       button: true,
       child: IconButton(
         onPressed: onRefresh,
-        icon: const Icon(Icons.refresh, size: 18),
+        icon: const Icon(TpIcons.refresh, size: 18),
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(
           width: 32,
@@ -428,13 +425,11 @@ class _GlanceTabs extends StatelessWidget {
                 selected: index == selectedIndex,
                 button: true,
                 child: Material(
-                  color: index == selectedIndex
-                      ? colors.primary
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
+                  color: index == selectedIndex ? colors.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(TpTokens.radiusPill),
                   child: InkWell(
                     onTap: () => onSelected(index),
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(TpTokens.radiusPill),
                     child: Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: compact ? 8 : 11,
@@ -444,12 +439,9 @@ class _GlanceTabs extends StatelessWidget {
                         labelOf(sections[index]),
                         style: TextStyle(
                           fontSize: compact ? 9 : 11,
-                          fontWeight: index == selectedIndex
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: index == selectedIndex
-                              ? colors.onPrimary
-                              : colors.onSurfaceVariant,
+                          fontWeight: index == selectedIndex ? FontWeight.w600 : FontWeight.w500,
+                          color:
+                              index == selectedIndex ? colors.onPrimary : colors.onSurfaceVariant,
                         ),
                       ),
                     ),

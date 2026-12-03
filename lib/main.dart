@@ -110,8 +110,9 @@ void main(List<String> args) async {
 Future<void> _realMain(SharedPreferences prefs) async {
   StartupTrace.mark('real_main');
   final storageService = StorageService(prefs);
-  final screenFormFactorService = ScreenFormFactorService();
-  final glanceSettings = GlanceSettings(storageService);
+  final ScreenFormFactorService? screenFormFactorService =
+      isAndroid() ? ScreenFormFactorService() : null;
+  final GlanceSettings? glanceSettings = isAndroid() ? GlanceSettings(storageService) : null;
   await storageService.migrateLegacyDefaultColorScheme();
   StartupTrace.mark('color_scheme_migration');
   final package = await PackageInfo.fromPlatform();
@@ -840,6 +841,8 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.ecardWidgetService?.clearOpenPayHandler();
+    widget.screenFormFactorService?.dispose();
+    widget.glanceSettings?.dispose();
     widget.deadlineWidgetService?.dispose();
     widget.homeWidgetsService?.dispose();
     widget.spotlightService?.dispose();

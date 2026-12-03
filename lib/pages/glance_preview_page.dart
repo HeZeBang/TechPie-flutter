@@ -4,6 +4,7 @@ import '../features/glance/presentation/glance_payment_card.dart';
 import '../features/glance/presentation/live_glance_shell.dart';
 import '../models/screen_form_factor.dart';
 import '../services/service_provider.dart';
+import '../theme/tp_tokens.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/blurred_app_bar.dart';
 
@@ -79,7 +80,9 @@ class _GlancePreviewPageState extends State<GlancePreviewPage> {
                         height: height,
                         clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(cover ? 26 : 14),
+                          borderRadius: BorderRadius.circular(
+                            cover ? TpTokens.radiusL : TpTokens.radiusM,
+                          ),
                           border: Border.all(
                             color: Theme.of(
                               context,
@@ -101,6 +104,7 @@ class _GlancePreviewPageState extends State<GlancePreviewPage> {
                             viewInsets: EdgeInsets.zero,
                           ),
                           child: LiveGlanceShell(
+                            active: true,
                             surface: _surface,
                             settings: settings,
                             scheduleService: services.scheduleService,

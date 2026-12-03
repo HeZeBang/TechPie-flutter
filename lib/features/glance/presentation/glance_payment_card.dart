@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../theme/tp_tokens.dart';
+
 import '../../campus_card/presentation/theme/tokens.dart';
 import '../../campus_card/presentation/widgets/payment_code_qr.dart';
 
@@ -35,15 +37,13 @@ class GlancePaymentCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: GpTokens.cardCanvas,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(TpTokens.radiusM),
       ),
       padding: const EdgeInsets.all(12),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final landscape = constraints.maxWidth > constraints.maxHeight;
-          final large = landscape &&
-              constraints.maxWidth >= 380 &&
-              constraints.maxHeight >= 300;
+          final large = landscape && constraints.maxWidth >= 380 && constraints.maxHeight >= 300;
           if (landscape) {
             final qrSize = math
                 .min(constraints.maxWidth * 0.55, constraints.maxHeight - 10)
@@ -140,8 +140,7 @@ class _PaymentDetails extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment:
-          compact ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      crossAxisAlignment: compact ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
         Text(
           statusLabel,

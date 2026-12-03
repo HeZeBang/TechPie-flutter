@@ -27,8 +27,12 @@ class ScreenFormFactorService extends ChangeNotifier {
   bool _inFlight = false;
   bool _refreshQueued = false;
   bool _disposed = false;
+  bool _hasResolved = false;
 
   ScreenFormFactorInfo? get info => _info;
+
+  /// True after the Android probe completes, including unsupported devices.
+  bool get isReady => !_android || _hasResolved;
 
   /// Whether the native probe confirmed MIUI/HyperOS and a supported Xiaomi
   /// cover or rear display. Keep this false until the probe completes so the
@@ -54,7 +58,13 @@ class ScreenFormFactorService extends ChangeNotifier {
     _inFlight = true;
     try {
       final next = await _loadWithRetry();
-      if (_disposed || next == null || next == _info) return;
+      if (_disposed) return;
+      final becameReady = !_hasResolved;
+      _hasResolved = true;
+      if (next == null || next == _info) {
+        if (becameReady) notifyListeners();
+        return;
+      }
       _info = next;
       notifyListeners();
     } finally {
@@ -97,8 +107,8 @@ class ScreenFormFactorService extends ChangeNotifier {
 
 /// Pure classification, kept free of platform checks so it can be unit-tested.
 ///
-/// - The rear screen is a secondary display (`displayId != 0`). The size
-///   fallback covers HyperOS builds where the reflection probe is unavailable.
+/// - The rear screen must be a secondary display on a rear-screen device, and
+///   its window must match the small panel's approximate dimensions.
 /// - The MIX Flip cover shares display 0 with the inner screen, so the window
 ///   size is the signal: the 4.01" panel is 1392x1208 px, a wide near-square
 ///   window of about 506x439 dp. The inner screen is about 1059x445 dp in
@@ -112,6 +122,7 @@ GlanceSurface classifyGlanceSurface({
   if (!enabled || info == null || !info.isMiuiOrHyperOs) {
     return GlanceSurface.none;
   }
+  if (info.isInMultiWindowMode) return GlanceSurface.none;
   final manufacturer = info.manufacturer.toLowerCase();
   if (manufacturer != 'xiaomi' && manufacturer != 'redmi') {
     return GlanceSurface.none;
@@ -121,8 +132,16 @@ GlanceSurface classifyGlanceSurface({
   if (width <= 0 || height <= 0) return GlanceSurface.none;
 
   final secondary = info.displayId != 0;
-  if (info.isRearDevice && secondary) return GlanceSurface.rear;
-  if (secondary && width > height && height <= 320) return GlanceSurface.rear;
+  final shortSide = width < height ? width : height;
+  final longSide = width > height ? width : height;
+  if (info.isRearDevice &&
+      secondary &&
+      shortSide >= 180 &&
+      shortSide <= 240 &&
+      longSide >= 300 &&
+      longSide <= 380) {
+    return GlanceSurface.rear;
+  }
   if (info.isFlipDevice &&
       !secondary &&
       width >= 400 &&

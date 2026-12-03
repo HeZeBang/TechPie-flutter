@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../models/course.dart';
+import '../../../theme/tp_icons.dart';
+import '../../../theme/tp_tokens.dart';
 import '../domain/glance_snapshot.dart';
 import 'glance_formatters.dart';
 import 'glance_widgets.dart';
@@ -28,7 +30,7 @@ class RearCoursesPage extends StatelessWidget {
     final lead = snapshot.leadCourse;
     if (lead == null) {
       return GlanceMessage(
-        icon: Icons.nights_stay_outlined,
+        icon: TpIcons.moon,
         title: '今天的课已结束',
         subtitle: '今天共 ${snapshot.courses.length} 节课',
         compact: true,
@@ -45,7 +47,7 @@ class RearCoursesPage extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: background,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(TpTokens.radiusS),
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(11, 7, 10, 7),
@@ -97,9 +99,7 @@ class RearCoursesPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      lead.course.location.isEmpty
-                          ? '地点待定'
-                          : lead.course.location,
+                      lead.course.location.isEmpty ? '地点待定' : lead.course.location,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -115,7 +115,7 @@ class RearCoursesPage extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
                 decoration: BoxDecoration(
                   color: foreground.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(TpTokens.radiusXs),
                 ),
                 child: Text(
                   rest > 0 ? '之后 $rest 节' : '最后一节',
@@ -165,7 +165,7 @@ class RearAssignmentsPage extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(TpTokens.radiusS),
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(11, 7, 10, 7),

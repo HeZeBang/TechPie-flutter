@@ -7,6 +7,7 @@ ScreenFormFactorInfo _info({
   bool miui = true,
   bool flip = false,
   bool rear = false,
+  bool multiWindow = false,
   int displayId = 0,
   String manufacturer = 'Xiaomi',
 }) {
@@ -20,7 +21,7 @@ ScreenFormFactorInfo _info({
     density: 2.75,
     densityDpi: 440,
     isDefaultDisplay: displayId == 0,
-    isInMultiWindowMode: false,
+    isInMultiWindowMode: multiWindow,
     model: 'test',
     manufacturer: manufacturer,
     sdkInt: 36,
@@ -81,14 +82,52 @@ void main() {
       );
     });
 
-    test('secondary small landscape works without the reflection probe', () {
+    test('secondary small landscape requires the Xiaomi rear-device flag', () {
       expect(
         classifyGlanceSurface(
           logicalSize: const Size(340, 210),
           info: _info(displayId: 1),
           enabled: true,
         ),
+        GlanceSurface.none,
+      );
+      expect(
+        classifyGlanceSurface(
+          logicalSize: const Size(340, 210),
+          info: _info(rear: true, displayId: 1),
+          enabled: true,
+        ),
         GlanceSurface.rear,
+      );
+    });
+
+    test('rear-device flag does not classify a full-size external display', () {
+      expect(
+        classifyGlanceSurface(
+          logicalSize: const Size(1920, 1080),
+          info: _info(rear: true, displayId: 2),
+          enabled: true,
+        ),
+        GlanceSurface.none,
+      );
+    });
+
+    test('split-screen windows never become a glance surface', () {
+      expect(
+        classifyGlanceSurface(
+          logicalSize: const Size(506, 439),
+          info: _info(flip: true, multiWindow: true),
+          enabled: true,
+        ),
+        GlanceSurface.none,
+      );
+      expect(
+        classifyGlanceSurface(
+          logicalSize: const Size(340, 210),
+          info: _info(rear: true, displayId: 2, multiWindow: true),
+          enabled: true,
+        ),
+        GlanceSurface.none,
       );
     });
 
@@ -185,8 +224,10 @@ void main() {
       );
 
       expect(service.supported, isFalse);
+      expect(service.isReady, isFalse);
       await service.refresh();
       expect(service.supported, isFalse);
+      expect(service.isReady, isTrue);
 
       service.dispose();
     });
@@ -204,16 +245,19 @@ void main() {
       }
     });
 
-    test('does not support matching flags from non-Xiaomi Android devices', () async {
-      final service = ScreenFormFactorService(
-        loader: () async => _info(flip: true, manufacturer: 'Google'),
-        androidOverride: true,
-      );
+    test(
+      'does not support matching flags from non-Xiaomi Android devices',
+      () async {
+        final service = ScreenFormFactorService(
+          loader: () async => _info(flip: true, manufacturer: 'Google'),
+          androidOverride: true,
+        );
 
-      await service.refresh();
-      expect(service.supported, isFalse);
-      service.dispose();
-    });
+        await service.refresh();
+        expect(service.supported, isFalse);
+        service.dispose();
+      },
+    );
 
     test('loads and notifies only when the answer changes', () async {
       var loads = 0;

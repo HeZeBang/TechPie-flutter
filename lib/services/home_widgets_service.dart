@@ -209,6 +209,9 @@ final class HomeWidgetsService with WidgetsBindingObserver {
 
   Future<void> publishScheduleNow() => _publishSchedule();
 
+  /// Immediately republishes the current e-card snapshot after a payment.
+  Future<void> publishEcardNow() => _publishEcard();
+
   Future<void> clearSchedule() {
     if (!_enabled || _disposed) return _writes;
     _writes = _writes.then((_) async {

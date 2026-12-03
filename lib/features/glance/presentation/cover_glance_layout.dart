@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../models/course.dart';
+import '../../../theme/tp_icons.dart';
+import '../../../theme/tp_tokens.dart';
 import '../domain/glance_snapshot.dart';
 import 'glance_formatters.dart';
 import 'glance_widgets.dart';
@@ -31,7 +33,7 @@ class CoverCoursesPage extends StatelessWidget {
     final lead = snapshot.leadCourse;
     if (lead == null) {
       return GlanceMessage(
-        icon: Icons.nights_stay_outlined,
+        icon: TpIcons.moon,
         title: '今天的课已结束',
         subtitle: '今天共 ${snapshot.courses.length} 节课',
       );
@@ -84,14 +86,13 @@ class _LeadCourseCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final background = course.course.color.containerColor(scheme);
     final foreground = course.course.color.onContainerColor(scheme);
-    final location =
-        course.course.location.isEmpty ? '地点待定' : course.course.location;
+    final location = course.course.location.isEmpty ? '地点待定' : course.course.location;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(TpTokens.radiusL),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -137,7 +138,7 @@ class _LeadCourseCard extends StatelessWidget {
                   Row(
                     children: [
                       Icon(
-                        Icons.place_outlined,
+                        TpIcons.location,
                         size: 14,
                         color: foreground.withValues(alpha: 0.8),
                       ),
@@ -192,7 +193,7 @@ class _StatePill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(TpTokens.radiusPill),
       ),
       child: Text(
         label,
@@ -259,8 +260,7 @@ class _CourseQueue extends StatelessWidget {
                   padding: EdgeInsets.zero,
                   itemCount: shown.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 7),
-                  itemBuilder: (context, index) =>
-                      _CourseQueueRow(course: shown[index]),
+                  itemBuilder: (context, index) => _CourseQueueRow(course: shown[index]),
                 ),
         ),
         if (hidden > 0) ...[
@@ -291,7 +291,7 @@ class _CourseQueueRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(9, 9, 10, 9),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(TpTokens.radiusS),
       ),
       child: Row(
         children: [
@@ -300,7 +300,7 @@ class _CourseQueueRow extends StatelessWidget {
             height: 36,
             decoration: BoxDecoration(
               color: course.course.color.containerColor(scheme),
-              borderRadius: BorderRadius.circular(3),
+              borderRadius: BorderRadius.circular(TpTokens.radiusBar),
             ),
           ),
           const SizedBox(width: 9),
@@ -441,7 +441,7 @@ class _LeadAssignmentCard extends StatelessWidget {
     final course = item.assignment.course;
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(TpTokens.radiusL),
       child: ColoredBox(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
         child: Row(
@@ -463,7 +463,7 @@ class _LeadAssignmentCard extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: urgency.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(TpTokens.radiusPill),
                           ),
                           child: Text(
                             '最紧急',
@@ -653,7 +653,7 @@ class _AssignmentQueueRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(9, 8, 10, 8),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(TpTokens.radiusS),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -664,7 +664,7 @@ class _AssignmentQueueRow extends StatelessWidget {
             margin: const EdgeInsets.only(top: 1),
             decoration: BoxDecoration(
               color: urgency,
-              borderRadius: BorderRadius.circular(3),
+              borderRadius: BorderRadius.circular(TpTokens.radiusBar),
             ),
           ),
           const SizedBox(width: 9),

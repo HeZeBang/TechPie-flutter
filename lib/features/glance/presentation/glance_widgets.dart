@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../theme/tp_icons.dart';
+
 import '../domain/glance_snapshot.dart';
 
 class GlanceMessage extends StatelessWidget {
@@ -135,7 +137,7 @@ Widget? glanceUnavailableState(
 
   if (!snapshot.loggedIn) {
     return GlanceMessage(
-      icon: Icons.login,
+      icon: TpIcons.login,
       title: '请先在完整 App 登录',
       subtitle: '登录后这里会显示${courses ? '今日课程' : '待办作业'}',
       compact: compact,
@@ -149,7 +151,7 @@ Widget? glanceUnavailableState(
   }
   if (error != null) {
     return GlanceMessage(
-      icon: Icons.cloud_off_outlined,
+      icon: TpIcons.cloudOff,
       title: courses ? '课程加载失败' : '待办加载失败',
       subtitle: error,
       compact: compact,
@@ -157,7 +159,7 @@ Widget? glanceUnavailableState(
     );
   }
   return GlanceMessage(
-    icon: courses ? Icons.free_breakfast_outlined : Icons.task_alt,
+    icon: courses ? TpIcons.activity : TpIcons.checkCircle,
     title: courses ? '今天没有课程' : '没有待办事项',
     compact: compact,
   );

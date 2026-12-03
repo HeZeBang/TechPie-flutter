@@ -3,14 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../features/campus_card/app/app_providers.dart';
 import '../../features/glance/presentation/glance_payment_view.dart';
 import '../../features/glance/presentation/live_glance_shell.dart';
 import '../../models/screen_form_factor.dart';
 import '../../services/glance_settings_service.dart';
 import '../../services/screen_form_factor_service.dart';
 import '../../services/service_provider.dart';
-import '../app_shell/app_entry_notifier.dart';
 import 'glance_active_scope.dart';
 
 /// Chooses between the full app and the compact glance, keeping both alive.
@@ -47,6 +45,7 @@ class _GlanceGateState extends State<GlanceGate> with WidgetsBindingObserver {
     final services = ServiceProvider.of(context);
     _service = services.screenFormFactorService;
     final service = _service;
+    GlanceActiveScope.setReady(service?.isReady ?? true);
     if (service != null && service.info == null) {
       unawaited(service.initialize());
     }
@@ -88,8 +87,10 @@ class _GlanceGateState extends State<GlanceGate> with WidgetsBindingObserver {
         service,
         settings,
         if (services.telemetry != null) services.telemetry!,
+        services.storageService.hideCampusCardBalanceNotifier,
       ]),
       builder: (context, _) {
+        GlanceActiveScope.setReady(service.isReady);
         final size = MediaQuery.sizeOf(context);
         final surface = classifyGlanceSurface(
           logicalSize: size,
@@ -101,7 +102,6 @@ class _GlanceGateState extends State<GlanceGate> with WidgetsBindingObserver {
             surface != GlanceSurface.none &&
             settings.hasSections;
         if (active) _glanceMounted = true;
-
         if (kDebugMode && surface != _lastSurface) {
           _lastSurface = surface;
           debugPrint('[glance] surface=$surface info=${service.info}');
@@ -117,7 +117,11 @@ class _GlanceGateState extends State<GlanceGate> with WidgetsBindingObserver {
 
         final full = ExcludeFocus(
           excluding: active,
-          child: GlanceActiveScope(active: active, child: widget.child),
+          child: GlanceActiveScope(
+            active: active,
+            ready: service.isReady,
+            child: widget.child,
+          ),
         );
         return Stack(
           fit: StackFit.expand,
@@ -131,23 +135,28 @@ class _GlanceGateState extends State<GlanceGate> with WidgetsBindingObserver {
                 offstage: !active,
                 child: TickerMode(
                   enabled: active,
-                  child: ValueListenableBuilder<CampusCardEntry?>(
-                    valueListenable: appShellPendingEcardEntry,
-                    builder: (context, pendingEntry, _) => LiveGlanceShell(
-                      key: ValueKey(pendingEntry),
-                      surface: surface == GlanceSurface.none ? GlanceSurface.cover : surface,
-                      settings: settings,
-                      scheduleService: services.scheduleService,
-                      assignmentService: services.assignmentService,
-                      authService: services.authService,
-                      consumeEntry: active,
-                      paymentBuilder: settings.isEnabled(GlanceSection.payment)
-                          ? (context) => GlancePaymentView(
-                                runtime: services.campusCardService.runtime,
-                              )
-                          : null,
-                    ),
-                  ),
+                  child: active
+                      ? LiveGlanceShell(
+                          active: active,
+                          surface: surface == GlanceSurface.none ? GlanceSurface.cover : surface,
+                          settings: settings,
+                          scheduleService: services.scheduleService,
+                          assignmentService: services.assignmentService,
+                          authService: services.authService,
+                          consumeEntry: active,
+                          paymentBuilder: settings.isEnabled(GlanceSection.payment)
+                              ? (context) => GlancePaymentView(
+                                    runtime: services.campusCardService.runtime,
+                                    hideBalance: services.storageService.hideCampusCardBalance,
+                                    spendingAlertPort: services.spendingAlertService,
+                                    onPaymentCompleted: () async {
+                                      await services.campusCardService.refreshCard();
+                                      await services.homeWidgetsService?.publishEcardNow();
+                                    },
+                                  )
+                              : null,
+                        )
+                      : const SizedBox.shrink(),
                 ),
               ),
           ],

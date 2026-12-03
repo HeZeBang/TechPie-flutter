@@ -6,7 +6,11 @@ import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
 import 'package:techpie/features/glance/presentation/glance_payment_view.dart';
 
-Future<void> _pumpView(WidgetTester tester, AppRuntime runtime) async {
+Future<void> _pumpView(
+  WidgetTester tester,
+  AppRuntime runtime, {
+  bool hideBalance = false,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: ThemeData(useMaterial3: true),
@@ -15,7 +19,10 @@ Future<void> _pumpView(WidgetTester tester, AppRuntime runtime) async {
           child: SizedBox(
             width: 294,
             height: 420,
-            child: GlancePaymentView(runtime: runtime),
+            child: GlancePaymentView(
+              runtime: runtime,
+              hideBalance: hideBalance,
+            ),
           ),
         ),
       ),
@@ -45,6 +52,38 @@ void main() {
     expect(find.byKey(const Key('glance-payment-qr')), findsOneWidget);
     expect(find.text('在线付款码'), findsOneWidget);
 
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('the balance preference hides the amount on the glance', (
+    tester,
+  ) async {
+    await runtime.auth.signIn(const DemoAuthCredential());
+    await _pumpView(tester, runtime, hideBalance: true);
+
+    expect(find.byKey(const Key('glance-payment-qr')), findsOneWidget);
+    expect(find.textContaining('¥'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('backgrounding pauses the glance countdown immediately', (
+    tester,
+  ) async {
+    await runtime.auth.signIn(const DemoAuthCredential());
+    await _pumpView(tester, runtime);
+
+    final countdown = find.textContaining('秒后刷新');
+    expect(countdown, findsOneWidget);
+    final before = tester.widget<Text>(countdown).data;
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+
+    expect(tester.widget<Text>(countdown).data, before);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
