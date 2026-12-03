@@ -50,6 +50,7 @@ class Assignment {
   final bool scoreLookupFailed;
   final String? url;
   final BlackboardContentReference? blackboardContent;
+  final String? hydroDomain;
 
   const Assignment({
     required this.id,
@@ -65,6 +66,7 @@ class Assignment {
     this.scoreLookupFailed = false,
     this.url,
     this.blackboardContent,
+    this.hydroDomain,
   });
 
   bool get graded => status == 'Graded';
@@ -83,6 +85,7 @@ class Assignment {
         score: score,
         url: url,
         blackboardContent: blackboardContent,
+        hydroDomain: hydroDomain,
       );
 
   /// Whether this item can enter the overdue state once past due.
@@ -126,6 +129,8 @@ class Assignment {
       final rawExam = json['exam'];
       final exam = rawExam is Map ? rawExam.cast<String, dynamic>() : const <String, dynamic>{};
       final id = json['id'] as String? ?? '';
+      final wallStart = DateTime.tryParse(exam['wallStart']?.toString() ?? '');
+      final wallEnd = DateTime.tryParse(exam['wallEnd']?.toString() ?? '');
       return ExamAssignment(
         id: id,
         title: json['title'] as String? ?? '',
@@ -137,6 +142,9 @@ class Assignment {
         semesterId: exam['semesterId'] as String? ?? _semesterIdFromExamId(id),
         location: exam['location'] as String? ?? '',
         batchName: exam['batchName'] as String? ?? '',
+        shanghaiWallTimes: wallStart != null && wallEnd != null
+            ? (start: wallStart, end: wallEnd)
+            : null,
       );
     }
 
@@ -156,6 +164,7 @@ class Assignment {
           ? score.trim()
           : null,
       url: json['url'] as String?,
+      hydroDomain: json['hydroDomain'] is String ? json['hydroDomain'] as String : null,
       blackboardContent: switch (json['blackboardContent']) {
         {'courseId': final String course, 'contentId': final String content}
             when course.isNotEmpty && content.isNotEmpty =>
@@ -177,6 +186,7 @@ class Assignment {
         'status': status,
         if (graded && score != null) 'score': score,
         'url': url,
+        if (hydroDomain != null) 'hydroDomain': hydroDomain,
         if (blackboardContent case final reference?)
           'blackboardContent': {
             'courseId': reference.courseId,
@@ -244,6 +254,9 @@ class ExamAssignment extends Assignment {
   final String location;
   final String batchName;
 
+  /// Shanghai wall-clock fields from EAMS, stored in UTC to preserve the fields.
+  final ({DateTime start, DateTime end})? shanghaiWallTimes;
+
   const ExamAssignment({
     required super.id,
     required super.title,
@@ -255,6 +268,7 @@ class ExamAssignment extends Assignment {
     required this.semesterId,
     required this.location,
     required this.batchName,
+    this.shanghaiWallTimes,
   }) : super(platform: 'exam', kind: DeadlineKind.exam);
 
   /// The exam's end time, falling back to [due] when no end time is available.
@@ -278,6 +292,10 @@ class ExamAssignment extends Assignment {
           'semesterId': semesterId,
           'location': location,
           'batchName': batchName,
+          if (shanghaiWallTimes case (:final start, :final end)) ...{
+            'wallStart': start.toIso8601String(),
+            'wallEnd': end.toIso8601String(),
+          },
         },
       };
 }

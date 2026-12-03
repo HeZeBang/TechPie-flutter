@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../services/ics/ics_export_service.dart';
+import '../services/ics/ics_file_saver.dart';
 import '../services/library_reservation_service.dart';
+import '../services/library_sign_in_reminder_service.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../theme/theme.dart';
@@ -15,6 +19,7 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
+import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/design_system/design_system.dart';
@@ -40,6 +45,7 @@ class _LibraryReservationRecordsPageState
     extends State<LibraryReservationRecordsPage> {
   AuthService? _auth;
   ThirdPartyAuthService? _thirdPartyAuth;
+  LibrarySignInReminderService? _reminders;
   String _identityKey = '';
   List<LibraryReservationRecord> _records = const [];
   bool _history = false;
@@ -47,8 +53,10 @@ class _LibraryReservationRecordsPageState
   bool _hasMore = false;
   int _page = 1;
   int _request = 0;
+  int _exportToken = 0;
   String? _error;
   String? _cancellingId;
+  String? _exportingId;
   bool _confirming = false;
 
   bool get _isReady {
@@ -73,6 +81,7 @@ class _LibraryReservationRecordsPageState
     final services = ServiceProvider.of(context);
     _auth = services.authService;
     _thirdPartyAuth = services.thirdPartyAuthService;
+    _reminders = services.librarySignInReminderService;
     _identityKey = _computeIdentityKey();
     _auth!.addListener(_onIdentityChanged);
     _thirdPartyAuth!.addListener(_onIdentityChanged);
@@ -86,6 +95,7 @@ class _LibraryReservationRecordsPageState
 
   @override
   void dispose() {
+    _exportToken++;
     _auth?.removeListener(_onIdentityChanged);
     _thirdPartyAuth?.removeListener(_onIdentityChanged);
     _thirdPartyAuth?.idsNode.removeListener(_onIdentityChanged);
@@ -98,12 +108,14 @@ class _LibraryReservationRecordsPageState
     if (nextKey == _identityKey) return;
     _identityKey = nextKey;
     _request++;
+    _exportToken++;
     setState(() {
       _records = const [];
       _hasMore = false;
       _page = 1;
       _error = null;
       _cancellingId = null;
+      _exportingId = null;
       _loading = nextKey.isNotEmpty;
     });
     if (nextKey.isNotEmpty) {
@@ -112,7 +124,7 @@ class _LibraryReservationRecordsPageState
   }
 
   Future<void> _load({int? page}) async {
-    if (_cancellingId != null || _confirming) return;
+    if (_cancellingId != null || _confirming || _exportingId != null) return;
     if (!_isReady) {
       if (mounted) {
         setState(() {
@@ -145,6 +157,9 @@ class _LibraryReservationRecordsPageState
         _page = requestedPage;
         _loading = false;
       });
+      if (!_history && requestedPage == 1 && (_reminders?.enabled ?? false)) {
+        unawaited(_reminders?.synchronize(firstPage: result));
+      }
     } catch (error) {
       if (!mounted || request != _request || _identityKey != expectedKey) {
         return;
@@ -157,7 +172,12 @@ class _LibraryReservationRecordsPageState
   }
 
   void _selectHistory(bool history) {
-    if (_history == history || _cancellingId != null || _confirming) return;
+    if (_history == history ||
+        _cancellingId != null ||
+        _confirming ||
+        _exportingId != null) {
+      return;
+    }
     setState(() {
       _history = history;
       _page = 1;
@@ -167,11 +187,93 @@ class _LibraryReservationRecordsPageState
     unawaited(_load(page: 1));
   }
 
+  Future<void> _exportCalendar(LibraryReservationRecord record) async {
+    if (_exportingId != null ||
+        _loading ||
+        _confirming ||
+        _cancellingId != null ||
+        !_isReady) {
+      return;
+    }
+    final content = IcsExportService().buildLibraryReservationCalendar(record);
+    if (content == null) {
+      showAdaptiveFeedback(context: context, message: '没有可导出的预约时段');
+      return;
+    }
+
+    final expectedKey = _identityKey;
+    final token = ++_exportToken;
+    setState(() => _exportingId = record.id);
+    try {
+      final file = await exportIcsFile(
+        'library_reservation_${record.id}.ics',
+        content,
+        shareScope: 'library_calendar',
+      );
+      if (file == null ||
+          !mounted ||
+          token != _exportToken ||
+          _identityKey != expectedKey) {
+        return;
+      }
+      final path = file.filePath;
+      final canOpen = file.launchUri != null;
+      showAdaptiveFeedback(
+        context: context,
+        message: !canOpen && path != null
+            ? '已导出日历文件\n$path'
+            : '已导出日历文件',
+        style: AdaptiveFeedbackStyle.success,
+        duration: const Duration(seconds: 10),
+        actionLabel: canOpen ? '打开文件' : null,
+        onAction: canOpen
+            ? () {
+                if (!mounted || token != _exportToken || _identityKey != expectedKey) {
+                  return;
+                }
+                unawaited(_openCalendarFile(file, expectedKey, token));
+              }
+            : null,
+      );
+    } catch (_) {
+      if (!mounted || token != _exportToken || _identityKey != expectedKey) {
+        return;
+      }
+      showAdaptiveFeedback(
+        context: context,
+        message: '日历文件导出失败，请重试',
+        style: AdaptiveFeedbackStyle.error,
+      );
+    } finally {
+      if (mounted && token == _exportToken) {
+        setState(() => _exportingId = null);
+      }
+    }
+  }
+
+  Future<void> _openCalendarFile(
+    SavedIcsFile file,
+    String expectedKey,
+    int token,
+  ) async {
+    if (!mounted || token != _exportToken || _identityKey != expectedKey) return;
+    final opened = await openIcsFile(file);
+    if (opened || !mounted || token != _exportToken || _identityKey != expectedKey) {
+      return;
+    }
+    showAdaptiveFeedback(
+      context: context,
+      message: '无法打开日历文件，文件已保存\n${file.filePath ?? file.fileName}',
+      duration: const Duration(seconds: 10),
+    );
+  }
+
   Future<void> _confirmCancel(LibraryReservationRecord record) async {
     if (_history ||
         _loading ||
         !record.canCancel ||
         _cancellingId != null ||
+        _exportingId != null ||
         _confirming ||
         !_isReady) {
       return;
@@ -208,6 +310,7 @@ class _LibraryReservationRecordsPageState
     setState(() => _cancellingId = record.id);
     try {
       await widget.service.cancelReservation(record);
+      unawaited(_reminders?.reservationCancelled(record.id));
       if (!mounted || request != _request || _identityKey != expectedKey) {
         return;
       }
@@ -260,7 +363,7 @@ class _LibraryReservationRecordsPageState
       extra: TpTokens.space3,
     );
     final canRefresh =
-        _isReady && !_loading && !_confirming && _cancellingId == null;
+        _isReady && !_loading && !_confirming && _cancellingId == null && _exportingId == null;
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -297,7 +400,8 @@ class _LibraryReservationRecordsPageState
           actions: [
             PageRefreshButton(
               onRefresh: () => _load(page: 1),
-              enabled: _isReady && !_confirming && _cancellingId == null,
+              enabled:
+                  _isReady && !_confirming && _cancellingId == null && _exportingId == null,
               refreshing: _loading,
             ),
             if (!isDesktop())
@@ -337,10 +441,14 @@ class _LibraryReservationRecordsPageState
                           AdaptiveSegmentedControl(
                             value: _history ? 1 : 0,
                             segments: const ['当前预约', '历史记录'],
-                            enabled: !_confirming && _cancellingId == null,
+                            enabled: !_confirming && _cancellingId == null && _exportingId == null,
                             onChanged: (index) => _selectHistory(index == 1),
                           ),
                           const SizedBox(height: TpTokens.sectionGap),
+                          if (_reminders case final reminders? when reminders.supported) ...[
+                            _reminderSettings(reminders),
+                            const SizedBox(height: TpTokens.sectionGap),
+                          ],
                           ..._buildRecordsContent(context),
                         ],
                       ),
@@ -349,6 +457,70 @@ class _LibraryReservationRecordsPageState
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _reminderSettings(LibrarySignInReminderService reminders) {
+    return ListenableBuilder(
+      listenable: reminders,
+      builder: (context, _) {
+        final colors = context.tpColors;
+        final needsNotifications = reminders.needsNotificationPermission;
+        final hasExactAlarmRow = reminders.needsExactAlarmPermission;
+        final hasPreviewRow = kDebugMode && reminders.enabled;
+        return TpCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TpListRow(
+                title: '系统签到提醒',
+                subtitle: '签到截止前 15 分钟通知',
+                showDivider: needsNotifications || hasExactAlarmRow || hasPreviewRow,
+                onTap: () => unawaited(reminders.setEnabled(!reminders.enabled)),
+                trailing: AdaptiveSwitch(
+                  value: reminders.enabled,
+                  semanticLabel: '系统签到提醒',
+                  onChanged: (value) => unawaited(reminders.setEnabled(value)),
+                ),
+              ),
+              if (needsNotifications)
+                TpListRow(
+                  icon: TpIcons.bell,
+                  iconColor: colors.textSecondary,
+                  title: '在系统设置中允许通知',
+                  subtitle: 'TechPie 需要通知权限才能发送签到提醒。',
+                  showChevron: true,
+                  showDivider: hasExactAlarmRow || hasPreviewRow,
+                  onTap: () => unawaited(reminders.openNotificationSettings()),
+                ),
+              if (hasExactAlarmRow)
+                TpListRow(
+                  icon: TpIcons.clock,
+                  iconColor: colors.textSecondary,
+                  title: '允许准时提醒',
+                  showChevron: true,
+                  showDivider: hasPreviewRow,
+                  onTap: () => unawaited(reminders.openExactAlarmSettings()),
+                ),
+              if (hasPreviewRow)
+                TpListRow(
+                  icon: TpIcons.bell,
+                  iconColor: colors.textSecondary,
+                  title: '发送测试通知',
+                  showChevron: true,
+                  onTap: () async {
+                    if (await reminders.preview() || !context.mounted) return;
+                    showAdaptiveFeedback(
+                      context: context,
+                      message: '请在系统设置中允许 TechPie 发通知',
+                      style: AdaptiveFeedbackStyle.info,
+                    );
+                  },
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -377,7 +549,8 @@ class _LibraryReservationRecordsPageState
       ];
     }
 
-    final canPage = !_loading && !_confirming && _cancellingId == null;
+    final canPage =
+        !_loading && !_confirming && _cancellingId == null && _exportingId == null;
     return [
       if (_error != null) ...[
         TpCard(
@@ -461,6 +634,13 @@ class _LibraryReservationRecordsPageState
 
   Widget _recordCard(BuildContext context, LibraryReservationRecord record) {
     final cancelling = _cancellingId == record.id;
+    final cancellationUnconfirmed = widget.service.cancellationAwaitingConfirmation(record);
+    final showActions = !_history && !cancellationUnconfirmed;
+    final canExport = showActions && record.canExportCalendar;
+    final canCancel = showActions && record.canCancel;
+    final actionsEnabled =
+        !_loading && !_confirming && _cancellingId == null && _exportingId == null;
+    final signIn = record.signInWindow;
     return TpCard(
       padding: const EdgeInsets.fromLTRB(
         TpTokens.cardPaddingHorizontal,
@@ -498,24 +678,57 @@ class _LibraryReservationRecordsPageState
               ),
             ],
           ),
-          if (!_history && record.canCancel) ...[
+          if (!_history && record.awaitsSignIn) ...[
+            const SizedBox(height: TpTokens.space2),
+            if (signIn.end case final deadline?)
+              Text('请在 $deadline 前签到', style: TpTypography.itemTitle(context.tpColors)),
+            if (signIn.start case final start?)
+              Text('签到开始 $start', style: TpTypography.itemMeta(context.tpColors)),
+            if (record.signInLocation case final location?)
+              Text(location, style: TpTypography.itemMeta(context.tpColors)),
+          ],
+          if (cancellationUnconfirmed) ...[
+            const SizedBox(height: TpTokens.space2),
+            Text('取消结果待确认，请核对预约状态。', style: TpTypography.itemMeta(context.tpColors)),
+          ],
+          if (canExport || canCancel) ...[
             const SizedBox(height: TpTokens.space3),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 132),
-                child: AdaptiveButton(
-                  onPressed: _loading || _confirming || _cancellingId != null
-                      ? null
-                      : () => unawaited(_confirmCancel(record)),
-                  icon: TpIcons.close,
-                  sfSymbol: 'calendar.badge.minus',
-                  label: '取消预约',
-                  role: AdaptiveButtonRole.destructive,
-                  loading: cancelling,
-                  height: 40,
-                ),
-              ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: TpTokens.space2,
+              runSpacing: TpTokens.space1,
+              children: [
+                if (canExport)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 132),
+                    child: AdaptiveButton(
+                      onPressed: actionsEnabled && _exportingId == null
+                          ? () => unawaited(_exportCalendar(record))
+                          : null,
+                      icon: TpIcons.calendarPlus,
+                      sfSymbol: 'calendar.badge.plus',
+                      label: '导出日历',
+                      role: AdaptiveButtonRole.plain,
+                      loading: _exportingId == record.id,
+                      height: 44,
+                    ),
+                  ),
+                if (canCancel)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 132),
+                    child: AdaptiveButton(
+                      onPressed: actionsEnabled
+                          ? () => unawaited(_confirmCancel(record))
+                          : null,
+                      icon: TpIcons.close,
+                      sfSymbol: 'calendar.badge.minus',
+                      label: '取消预约',
+                      role: AdaptiveButtonRole.destructive,
+                      loading: cancelling,
+                      height: 44,
+                    ),
+                  ),
+              ],
             ),
           ],
         ],

@@ -4,4 +4,6 @@
     <string name="spending_channel_desc">アプリが利用明細で確認した学生証の支払いを通知します</string>
     <string name="class_reminder_channel_name">授業・試験リマインダー</string>
     <string name="class_reminder_channel_desc">授業や試験の開始前にローカル通知を送信します</string>
+    <string name="library_reminder_channel_name">図書館のチェックイン通知</string>
+    <string name="library_reminder_channel_desc">図書館の予約チェックイン期限前に通知します</string>
 </resources>

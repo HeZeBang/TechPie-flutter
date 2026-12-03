@@ -10,7 +10,9 @@ import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_field_group.dart';
+import '../widgets/credential_autofill_group.dart';
 import '../widgets/design_system/design_system.dart';
+import '../widgets/linked_account_input.dart';
 import '../widgets/secure_password_field.dart';
 
 final idsAccountSecurityUrl = Uri.parse(
@@ -209,30 +211,32 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
     String label,
     TextEditingController controller,
     String hint, {
-    bool password = false,
-  }) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(label, style: TpTypography.itemMeta(context.tpColors)),
-          const SizedBox(height: TpTokens.space2),
-          AdaptiveTextFieldGroup(
-            items: [
-              AdaptiveTextFieldGroupItem(
-                controller: controller,
-                placeholder: hint,
-                obscureText: password,
-                enabled: !_busy,
-                textInputAction: password ? TextInputAction.done : TextInputAction.next,
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                onSubmitted: password ? (_) => unawaited(_bind()) : null,
-              ),
-            ],
-          ),
-        ],
-      );
+    LoginField loginField = LoginField.username,
+  }) {
+    final isPassword = loginField == LoginField.password;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(label, style: TpTypography.itemMeta(context.tpColors)),
+        const SizedBox(height: TpTokens.space2),
+        AdaptiveTextFieldGroup(
+          items: [
+            AdaptiveTextFieldGroupItem(
+              controller: controller,
+              placeholder: hint,
+              linkedAccount: LinkedAccountInput(label: label, loginField: loginField),
+              enabled: !_busy,
+              textInputAction: isPassword ? TextInputAction.done : TextInputAction.next,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              onSubmitted: isPassword ? (_) => unawaited(_bind()) : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -324,6 +328,10 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
             AdaptiveTextFieldGroupItem(
               controller: _captcha,
               placeholder: text('Enter the characters shown', '输入图中的字符'),
+              linkedAccount: LinkedAccountInput(
+                label: text('Verification code', '验证码'),
+                enableSuggestions: false,
+              ),
               enabled: _answer != null && !_refreshing,
               textInputAction: TextInputAction.done,
               onChanged: (_) {
@@ -336,18 +344,24 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
       );
     } else {
       details.add(
-        _field(
-          text('IDS account', 'IDS 账号'),
-          _account,
-          text('Student ID or phone number', '学号或手机号'),
-        ),
-      );
-      details.add(
-        _field(
-          text('IDS password', 'IDS 密码'),
-          _password,
-          text('Enter your password', '输入密码'),
-          password: true,
+        CredentialAutofillGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _field(
+                text('IDS account', 'IDS 账号'),
+                _account,
+                text('Student ID or phone number', '学号或手机号'),
+              ),
+              const SizedBox(height: TpTokens.space4),
+              _field(
+                text('IDS password', 'IDS 密码'),
+                _password,
+                text('Enter your password', '输入密码'),
+                loginField: LoginField.password,
+              ),
+            ],
+          ),
         ),
       );
       details.add(
@@ -714,12 +728,15 @@ class _IdsVerificationDialogState extends State<_IdsVerificationDialog> {
               const SizedBox(height: TpTokens.space3),
             ],
             if (widget.withPassword) ...[
-              SecurePasswordField(
-                controller: _password,
-                placeholder: 'IDS 密码',
-                enabled: !widget.busy,
-                decoration: const InputDecoration(labelText: 'IDS 密码'),
-                textInputAction: TextInputAction.next,
+              CredentialAutofillGroup(
+                child: SecurePasswordField(
+                  controller: _password,
+                  placeholder: 'IDS 密码',
+                  enabled: !widget.busy,
+                  decoration: const InputDecoration(labelText: 'IDS 密码'),
+                  textInputAction: TextInputAction.next,
+                  linkedAccount: const LinkedAccountInput(loginField: LoginField.password),
+                ),
               ),
               const SizedBox(height: TpTokens.space3),
             ],
@@ -825,6 +842,8 @@ class _IdsCaptchaInput extends StatelessWidget {
               enabled: enabled,
               autocorrect: false,
               enableSuggestions: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
               autofillHints: null,
               textInputAction: TextInputAction.done,
               decoration: const InputDecoration(labelText: '验证码'),

@@ -132,8 +132,12 @@ final class EcardScanPaymentRepository implements ScanPaymentRepository {
     return local.subtract(const Duration(hours: 8));
   }
 
-  MoneyFen? _optionalFen(Object? value, String field) =>
-      value == null || value.toString().isEmpty
-          ? null
-          : MoneyFen.fromApiFen(value, field: field);
+  MoneyFen? _optionalFen(Object? value, String field) {
+    if (value == null || value.toString().trim().isEmpty) return null;
+    try {
+      return MoneyFen.fromApiFen(value, field: field);
+    } on FormatException {
+      return null;
+    }
+  }
 }

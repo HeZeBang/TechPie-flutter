@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,16 +21,20 @@ import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/assignments_page.dart';
 import 'package:techpie/pages/home_page.dart';
 import 'package:techpie/pages/huawei_watch_page.dart';
+import 'package:techpie/pages/library_reservation_records_page.dart';
 import 'package:techpie/pages/schedule_page.dart';
 import 'package:techpie/pages/settings_page.dart';
 import 'package:techpie/pages/wearables_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
+import 'package:techpie/services/campus/campus_file_share_io.dart';
 import 'package:techpie/services/campus_card_service.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/http_client.dart';
+import 'package:techpie/services/ics/ics_file_saver_native_impl.dart';
+import 'package:techpie/services/library_reservation_service.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
 import 'package:techpie/services/service_provider.dart';
@@ -64,6 +70,39 @@ class _BoundThirdParty extends ThirdPartyAuthService {
 
   @override
   bool get hasIdsBinding => true;
+}
+
+class _CalendarReservations extends LibraryReservationService {
+  _CalendarReservations(super.auth);
+
+  static LibraryReservationRecord _record(
+    String id,
+    String status,
+    String statusLabel,
+  ) =>
+      LibraryReservationRecord(
+        id: id,
+        name: '讨论室 $id',
+        typeLabel: '讨论室',
+        date: '2099-10-10',
+        startTime: '14:00',
+        endTime: '15:00',
+        statusLabel: statusLabel,
+        status: status,
+      );
+
+  @override
+  Future<LibraryReservationPageData> listReservations({
+    required bool history,
+    required int page,
+  }) async =>
+      (
+        records: [
+          _record('102', 'WAIT_SIGN', '待签到'),
+          if (!history) _record('103', 'CANCELLED', '已取消'),
+        ],
+        hasMore: false,
+      );
 }
 
 Future<({Widget widget, StorageService storage})> _buildTestHost({
@@ -132,6 +171,118 @@ Future<({Widget widget, StorageService storage})> _buildTestHost({
 }
 
 void main() {
+  testWidgets(
+    'current library reservations export an importable calendar file',
+    (tester) async {
+      final sharesFile = defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+      tester.view.physicalSize = const Size(320, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final directory = Directory.systemTemp.createTempSync('techpie-calendar-test');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      String? openedPath;
+      String? openedMimeType;
+      debugTempDirectoryOverride = () async => directory;
+      debugIcsDirectoryOverride = (_) async => directory;
+      debugOpenFileOverride = (path, {mimeType}) async {
+        openedPath = path;
+        openedMimeType = mimeType;
+        return true;
+      };
+      addTearDown(() {
+        debugTempDirectoryOverride = null;
+        debugIcsDirectoryOverride = null;
+        debugOpenFileOverride = null;
+      });
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const fileShare = MethodChannel('techpie/platform');
+      MethodCall? shareCall;
+      messenger.setMockMethodCallHandler(fileShare, (call) async {
+        shareCall = call;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(fileShare, null),
+      );
+      _CalendarReservations? school;
+      final host = await _buildTestHost(
+        signedIn: true,
+        child: Builder(
+          builder: (context) => LibraryReservationRecordsPage(
+            service: school ??= _CalendarReservations(
+              ServiceProvider.of(context).thirdPartyAuthService,
+            ),
+            onCancelled: () {},
+          ),
+        ),
+      );
+      addTearDown(() => school?.close());
+
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+      final export = find.text('导出日历');
+      expect(find.text('已取消'), findsOneWidget);
+      expect(export, findsOneWidget);
+      final destination = sharesFile
+          ? '${directory.path}/campus_files/library_calendar'
+          : directory.path;
+      final file = File('$destination/library_reservation_102.ics');
+      await tester.runAsync(() async {
+        await tester.tap(export);
+        for (var attempt = 0; attempt < 100; attempt++) {
+          final dispatched = switch (defaultTargetPlatform) {
+            TargetPlatform.iOS => shareCall != null,
+            TargetPlatform.android => openedPath != null,
+            _ => true,
+          };
+          if (file.existsSync() &&
+              file.readAsStringSync().contains('END:VCALENDAR') &&
+              dispatched) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(file.existsSync(), isTrue);
+        expect(
+          file.readAsStringSync(),
+          contains('DTSTART;TZID=Asia/Shanghai:20991010T140000'),
+        );
+      });
+      await tester.pumpAndSettle();
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        expect(shareCall?.method, 'shareFile');
+        expect(shareCall?.arguments, {
+          'scope': 'library_calendar',
+          'filename': 'library_reservation_102.ics',
+          'mimeType': 'text/calendar',
+        });
+        expect(openedPath, isNull);
+      } else if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(openedPath, file.path);
+        expect(openedMimeType, 'text/calendar');
+        expect(shareCall, isNull);
+      } else {
+        expect(find.text('打开文件'), findsOneWidget);
+      }
+      adaptiveFeedbackHostKey.currentState?.dismiss();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('历史记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('讨论室 102'), findsOneWidget);
+      expect(export, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
   for (final width in [360.0, 1280.0]) {
     testWidgets('edit and reset a grid title at width $width', (tester) async {
       tester.view.physicalSize = Size(width, 800);
@@ -512,6 +663,436 @@ void main() {
       expect(host.storage.deadlinesShowAssignments, isFalse);
       expect(host.storage.deadlinesShowExams, isFalse);
     },
+  );
+
+  testWidgets('Deadlines search matches titles and courses across statuses', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final future = DateTime.now().add(const Duration(days: 1));
+    final past = future.subtract(const Duration(days: 2));
+    final host = await _buildTestHost(
+      signedIn: true,
+      prefsValues: {
+        'cached_assignments': jsonEncode([
+          Assignment(
+            id: 'upcoming',
+            platform: 'gradescope',
+            title: 'Lab 3: Virtual Memory',
+            course: 'CS110 计算机体系结构',
+            due: future,
+          ).toJson(),
+          Assignment(
+            id: 'overdue',
+            platform: 'blackboard',
+            title: 'Cache Worksheet',
+            course: 'CS110 计算机体系结构',
+            due: past,
+          ).toJson(),
+          Assignment(
+            id: 'completed',
+            platform: 'gradescope',
+            title: 'Lab 2: Pipeline',
+            course: 'CS110 计算机体系结构',
+            due: past,
+            status: 'Submitted',
+          ).toJson(),
+          ExamAssignment(
+            id: 'term:exam',
+            title: '体系结构期末考试',
+            course: 'CS110 计算机体系结构',
+            due: future,
+            semesterId: 'term',
+            location: '',
+            batchName: '',
+          ).toJson(),
+          Assignment(
+            id: 'unrelated',
+            platform: 'blackboard',
+            title: 'Calculus Problem Set',
+            course: 'MATH101',
+            due: future,
+          ).toJson(),
+        ]),
+        'deadlines_show_exams': false,
+      },
+      child: const AssignmentsPage(),
+    );
+    await tester.pumpWidget(host.widget);
+    await tester.pumpAndSettle();
+    expect(find.text('Lab 2: Pipeline'), findsNothing);
+    expect(find.text('Cache Worksheet'), findsNothing);
+
+    await tester.tap(find.byTooltip('搜索截止事项'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    await tester.enterText(field, '  cS110  ');
+    await tester.pumpAndSettle();
+    expect(find.text('Lab 3: Virtual Memory'), findsOneWidget);
+    expect(find.text('Cache Worksheet'), findsOneWidget);
+    expect(find.text('Lab 2: Pipeline'), findsOneWidget);
+    expect(find.text('体系结构期末考试'), findsNothing);
+    expect(find.text('Calculus Problem Set'), findsNothing);
+
+    await tester.enterText(field, 'cs110  MEMORY');
+    await tester.pumpAndSettle();
+    expect(find.text('Lab 3: Virtual Memory'), findsOneWidget);
+    expect(find.text('Lab 2: Pipeline'), findsNothing);
+
+    await tester.longPress(find.text('Lab 3: Virtual Memory'));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(find.text('搜索筛选：「cs110  MEMORY」'), findsOneWidget);
+    await tester.tap(find.byTooltip('全不选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('全选'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 1 个'), findsOneWidget);
+    await tester.tap(find.byTooltip('退出多选'));
+    await tester.pumpAndSettle();
+    expect(find.text('cs110  MEMORY'), findsOneWidget);
+    expect(find.text('Calculus Problem Set'), findsNothing);
+
+    await tester.enterText(field, '期末考试');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的截止事项'), findsOneWidget);
+    expect(find.text('当前仅显示作业，已隐藏考试。'), findsOneWidget);
+    expect(find.text('恢复显示全部'), findsOneWidget);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is PopupMenuItem<String> && widget.value == 'toggleExams',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('体系结构期末考试'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('Calculus Problem Set'), findsOneWidget);
+    expect(find.text('Lab 2: Pipeline'), findsNothing);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'iOS Deadlines search preserves expanded large title when typing from top',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final due = DateTime.now().add(const Duration(days: 1));
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([
+            for (var i = 0; i < 20; i++)
+              Assignment(
+                id: 'hw-$i',
+                platform: 'gradescope',
+                title: 'Lab $i',
+                course: i.isEven ? 'CS110' : 'CS120',
+                due: due.add(Duration(minutes: i)),
+              ).toJson(),
+          ]),
+        },
+        child: const AssignmentsPage(),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+
+      final nested = tester.state<NestedScrollViewState>(
+        find.byType(NestedScrollView),
+      );
+      final outer = nested.outerController;
+      expect(outer.offset, 0);
+
+      await tester.tap(find.bySemanticsLabel('搜索截止事项'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'CS110');
+      await tester.pumpAndSettle();
+      expect(outer.offset, 0);
+
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pumpAndSettle();
+      expect(outer.offset, 0);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'Deadlines empty search lets user restore hidden assignment or exam kinds',
+    (tester) async {
+      final exam = ExamAssignment(
+        id: 'term:exam',
+        title: '体系结构期末考试',
+        course: 'CS110',
+        due: DateTime.now().add(const Duration(days: 1)),
+        semesterId: 'term',
+        location: '',
+        batchName: '',
+      );
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([exam.toJson()]),
+          'deadlines_show_exams': false,
+        },
+        child: const AssignmentsPage(),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '期末考试');
+      await tester.pumpAndSettle();
+      expect(find.text('当前仅显示作业，已隐藏考试。'), findsOneWidget);
+
+      await tester.tap(find.text('恢复显示全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('体系结构期末考试'), findsOneWidget);
+      expect(host.storage.deadlinesShowAssignments, isTrue);
+      expect(host.storage.deadlinesShowExams, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Escape closes Deadlines search only when active and Android back closes search before popping',
+    (tester) async {
+      final active = ValueNotifier(false);
+      addTearDown(active.dispose);
+      final assignment = Assignment(
+        id: 'hw-1',
+        platform: 'ecourse',
+        title: 'Lab 1',
+        course: 'CS100',
+        due: DateTime.now().add(const Duration(days: 1)),
+      );
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([assignment.toJson()]),
+        },
+        child: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ValueListenableBuilder<bool>(
+                      valueListenable: active,
+                      child: const AssignmentsPage(platformFilter: 'ecourse'),
+                      builder: (_, visible, child) => TickerMode(
+                        enabled: visible,
+                        child: child!,
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('打开作业'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('打开作业'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+
+      active.value = true;
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(AssignmentsPage), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('打开作业'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'Deadlines starts a changed search at the top of a long list',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final due = DateTime.now().add(const Duration(days: 1));
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([
+            for (var i = 0; i < 24; i++)
+              Assignment(
+                id: 'hw-$i',
+                platform: 'gradescope',
+                title: 'Lab $i',
+                course: i.isEven ? 'CS110' : 'CS120',
+                due: due.add(Duration(minutes: i)),
+              ).toJson(),
+          ]),
+        },
+        child: const AssignmentsPage(),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView);
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find.descendant(of: list, matching: find.byType(Scrollable)),
+          )
+          .position;
+
+      Future<void> scrollDown() async {
+        await tester.drag(list, const Offset(0, -400));
+        await tester.pumpAndSettle();
+        expect(position().pixels, greaterThan(position().minScrollExtent));
+      }
+
+      await scrollDown();
+      final scaffold = tester.widget<AdaptiveNavigationScaffold>(
+        find.byType(AdaptiveNavigationScaffold),
+      );
+      await tester.tap(
+        scaffold.appBar is IosNativeNavigationBar
+            ? find.bySemanticsLabel('搜索截止事项')
+            : find.byTooltip('搜索截止事项'),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField);
+      await tester.enterText(field, 'Lab');
+      await tester.pumpAndSettle();
+      expect(position().pixels, position().minScrollExtent);
+      await scrollDown();
+      await tester.enterText(field, 'Lab CS110');
+      await tester.pumpAndSettle();
+      expect(position().pixels, position().minScrollExtent);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
+    'Deadlines search releases keyboard focus when switching tabs',
+    (tester) async {
+      final active = ValueNotifier(true);
+      addTearDown(active.dispose);
+      final assignment = Assignment(
+        id: 'hw-1',
+        platform: 'gradescope',
+        title: 'Lab 3: Virtual Memory',
+        course: 'CS110',
+        due: DateTime.now().add(const Duration(days: 1)),
+      );
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([assignment.toJson()]),
+        },
+        child: ValueListenableBuilder<bool>(
+          valueListenable: active,
+          child: const AssignmentsPage(),
+          builder: (_, visible, child) => Offstage(
+            offstage: !visible,
+            child: TickerMode(enabled: visible, child: child!),
+          ),
+        ),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('搜索截止事项'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Memory');
+      await tester.pumpAndSettle();
+      final editableText = tester.widget<EditableText>(find.byType(EditableText));
+      final focusNode = editableText.focusNode;
+      expect(focusNode.hasFocus, isTrue);
+
+      active.value = false;
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isFalse);
+
+      active.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text('Memory'), findsOneWidget);
+      expect(find.text(assignment.title), findsOneWidget);
+      expect(focusNode.hasFocus, isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'iOS E 云课堂搜索只显示该平台的作业',
+    (tester) async {
+      final due = DateTime.now().add(const Duration(days: 1));
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {
+          'cached_assignments': jsonEncode([
+            for (final platform in ['ecourse', 'gradescope'])
+              Assignment(
+                id: platform,
+                platform: platform,
+                title: '$platform 作业',
+                course: '算法',
+                due: due,
+              ).toJson(),
+          ]),
+        },
+        child: const AssignmentsPage(platformFilter: 'ecourse'),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('搜索截止事项'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '算法');
+      await tester.pumpAndSettle();
+
+      expect(find.text('ecourse 作业'), findsOneWidget);
+      expect(find.text('gradescope 作业'), findsNothing);
+      await tester.enterText(find.byType(TextField), '无匹配项');
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('打开 E 云课堂网页'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('关闭搜索'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets(

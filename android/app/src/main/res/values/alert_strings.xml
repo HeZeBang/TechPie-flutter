@@ -4,4 +4,6 @@
     <string name="spending_channel_desc">Reports campus card payments the app has just read from the ledger</string>
     <string name="class_reminder_channel_name">Class &amp; exam reminders</string>
     <string name="class_reminder_channel_desc">Notifies before upcoming classes and exams</string>
+    <string name="library_reminder_channel_name">Library check-in reminders</string>
+    <string name="library_reminder_channel_desc">Reminds you before a library reservation check-in closes</string>
 </resources>

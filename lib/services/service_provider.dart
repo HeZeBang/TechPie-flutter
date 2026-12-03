@@ -17,6 +17,7 @@ import 'grade_service.dart';
 import 'holiday_travel_service.dart';
 import 'home_widgets_service.dart';
 import 'island_service.dart';
+import 'library_sign_in_reminder_service.dart';
 import 'oa_gym_service.dart';
 import 'pnp_minor_service.dart';
 import 'schedule_service.dart';
@@ -68,6 +69,7 @@ class ServiceProvider extends InheritedWidget {
   final HolidayTravelService? holidayTravelService;
   final IslandService? islandService;
   final ClassReminderService? classReminderService;
+  final LibrarySignInReminderService? librarySignInReminderService;
 
   const ServiceProvider({
     super.key,
@@ -104,6 +106,7 @@ class ServiceProvider extends InheritedWidget {
     this.holidayTravelService,
     this.islandService,
     this.classReminderService,
+    this.librarySignInReminderService,
     required super.child,
   });
 
@@ -119,6 +122,7 @@ class ServiceProvider extends InheritedWidget {
       holidayTravelService != oldWidget.holidayTravelService ||
       islandService != oldWidget.islandService ||
       classReminderService != oldWidget.classReminderService ||
+      librarySignInReminderService != oldWidget.librarySignInReminderService ||
       authService != oldWidget.authService ||
       debugLogger != oldWidget.debugLogger ||
       storageService != oldWidget.storageService ||

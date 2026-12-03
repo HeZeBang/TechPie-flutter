@@ -82,6 +82,10 @@ Widget buildCampusServiceHomeWidget(
       HomeWidgetId.campusCounseling => const _CounselingHomeWidget(),
       HomeWidgetId.campusLibrary => const _LibraryReservationHomeWidget(),
       HomeWidgetId.campusActivities => const _ActivitiesHomeWidget(),
+      HomeWidgetId.campusActivityVenues => const _CampusServiceCard(
+          id: HomeWidgetId.campusActivityVenues,
+          child: SizedBox.shrink(),
+        ),
       HomeWidgetId.campusJobs => const _JobsHomeWidget(),
       HomeWidgetId.campusStudentAllowance => const _StudentAllowanceHomeWidget(),
       HomeWidgetId.campusPnpMinor => const _PnpMinorHomeWidget(),

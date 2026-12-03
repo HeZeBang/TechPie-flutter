@@ -121,7 +121,10 @@ android {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
+        buildConfigField("int", "PRODUCT_BUILD", flutter.versionCode.toString())
         applicationId = "club.geekpie.techpie"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

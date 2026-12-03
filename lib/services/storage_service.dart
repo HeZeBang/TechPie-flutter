@@ -39,6 +39,7 @@ class StorageService {
   static const _colorSchemeKey = 'color_scheme';
   static const _useLocalhostKey = 'use_localhost';
   static const _syncEnabledKey = 'sync_enabled';
+  static const _syncOwnerKey = 'sync_owner';
   static const _syncLastAtKey = 'sync_last_at';
   static const _syncMasterKeyKey = 'sync_master_key'; // secure storage
   static const _deviceIdKey = 'device_id';
@@ -150,12 +151,32 @@ class StorageService {
 
   static const _emapCachePrefix = 'emap_cache_';
   static const _campusCachePrefix = 'campus_cache_';
+  static const _activityVenueAttemptPrefix = '${_emapCachePrefix}activity_venue_attempts_';
 
   String? readEmapCache(String feature) => _prefs.getString('$_emapCachePrefix$feature');
 
   Future<void> writeEmapCache(String feature, String? value) => value == null
       ? _prefs.remove('$_emapCachePrefix$feature')
       : _prefs.setString('$_emapCachePrefix$feature', value);
+
+  String? readActivityVenueAttempts(String owner) =>
+      _prefs.getString('$_activityVenueAttemptPrefix$owner');
+
+  Future<bool> writeActivityVenueAttempts(String owner, String value) =>
+      _prefs.setString('$_activityVenueAttemptPrefix$owner', value);
+
+  Future<bool> removeActivityVenueAttempts(String owner) =>
+      _prefs.remove('$_activityVenueAttemptPrefix$owner');
+
+  Future<void> clearActivityVenueAttempts() async {
+    final keys = _prefs
+        .getKeys()
+        .where((k) => k.startsWith(_activityVenueAttemptPrefix))
+        .toList();
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
+  }
 
   bool _isScheduleCacheKey(String key) =>
       key == _semestersKey ||
@@ -175,7 +196,8 @@ class StorageService {
         .getKeys()
         .where(
           (k) =>
-              k.startsWith(_emapCachePrefix) ||
+              // Keep unresolved writes available to the same account after reauthentication.
+              (k.startsWith(_emapCachePrefix) && !k.startsWith(_activityVenueAttemptPrefix)) ||
               k.startsWith(_campusCachePrefix) ||
               (includeSchedule && _isScheduleCacheKey(k)),
         )
@@ -363,6 +385,21 @@ class StorageService {
   Future<void> setClassRemindersEnabled(bool value) =>
       _prefs.setBool('class_reminders_enabled', value);
 
+  bool get librarySignInRemindersEnabled =>
+      _prefs.getBool('library_sign_in_reminders_enabled') ?? false;
+  Future<void> setLibrarySignInRemindersEnabled(bool value) =>
+      _prefs.setBool('library_sign_in_reminders_enabled', value);
+
+  String? get librarySignInReminderOwner =>
+      _prefs.getString('library_sign_in_reminder_owner');
+  Future<void> setLibrarySignInReminderOwner(String? owner) async {
+    if (owner == null) {
+      await _prefs.remove('library_sign_in_reminder_owner');
+    } else {
+      await _prefs.setString('library_sign_in_reminder_owner', owner);
+    }
+  }
+
   int get classReminderLeadMinutes {
     final raw = _prefs.getInt('class_reminder_lead_minutes') ?? 15;
     return const {10, 15, 20, 30}.contains(raw) ? raw : 15;
@@ -482,6 +519,10 @@ class StorageService {
   // piece — it lives in secure storage, never in SharedPreferences.
   bool get syncEnabled => _prefs.getBool(_syncEnabledKey) ?? false;
   Future<void> setSyncEnabled(bool value) => _prefs.setBool(_syncEnabledKey, value);
+
+  String? get syncOwner => _prefs.getString(_syncOwnerKey);
+  Future<void> setSyncOwner(String owner) => _prefs.setString(_syncOwnerKey, owner);
+  Future<void> clearSyncOwner() => _prefs.remove(_syncOwnerKey);
 
   String? get syncLastAt => _prefs.getString(_syncLastAtKey);
   Future<void> setSyncLastAt(String iso) => _prefs.setString(_syncLastAtKey, iso);

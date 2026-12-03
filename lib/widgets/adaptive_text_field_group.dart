@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import 'linked_account_input.dart';
 import 'secure_password_field.dart';
 
 class AdaptiveTextFieldGroupItem {
   const AdaptiveTextFieldGroupItem({
     required this.controller,
     required this.placeholder,
+    this.linkedAccount,
     this.keyboardType = TextInputType.text,
     this.textInputAction = TextInputAction.next,
     this.obscureText = false,
@@ -19,6 +21,7 @@ class AdaptiveTextFieldGroupItem {
 
   final TextEditingController controller;
   final String placeholder;
+  final LinkedAccountInput? linkedAccount;
   final TextInputType keyboardType;
   final TextInputAction textInputAction;
   final bool obscureText;
@@ -47,7 +50,7 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
         children: [
           for (var i = 0; i < items.length; i++) ...[
             if (i > 0) const SizedBox(height: TpTokens.space3),
-            _buildMaterialField(items[i]),
+            _buildField(items[i]),
           ],
         ],
       );
@@ -73,7 +76,7 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               for (var index = 0; index < items.length; index++) ...[
-                _buildCupertinoField(context, items[index]),
+                SizedBox(height: 56, child: _buildField(items[index])),
                 if (index < items.length - 1)
                   SizedBox(
                     height: 1,
@@ -93,59 +96,61 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
     );
   }
 
-  Widget _buildCupertinoField(
-    BuildContext context,
-    AdaptiveTextFieldGroupItem item,
-  ) {
-    return SizedBox(
-      height: 56,
-      child: item.obscureText
-          ? SecurePasswordField(
-              controller: item.controller,
-              placeholder: item.placeholder,
-              enabled: item.enabled,
-              textInputAction: item.textInputAction,
-              onChanged: item.onChanged,
-              onSubmitted: item.onSubmitted,
-            )
-          : CupertinoTextField(
-              controller: item.controller,
-              placeholder: item.placeholder,
-              keyboardType: item.keyboardType,
-              textInputAction: item.textInputAction,
-              obscureText: item.obscureText,
-              enabled: item.enabled,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(),
-              clearButtonMode: item.obscureText
-                  ? OverlayVisibilityMode.never
-                  : OverlayVisibilityMode.editing,
-              onChanged: item.onChanged,
-              onSubmitted: item.onSubmitted,
-            ),
-    );
-  }
-
-  Widget _buildMaterialField(AdaptiveTextFieldGroupItem item) {
-    if (item.obscureText) {
+  Widget _buildField(AdaptiveTextFieldGroupItem item) {
+    final account = item.linkedAccount;
+    if (item.obscureText || account?.loginField == LoginField.password) {
       return SecurePasswordField(
         controller: item.controller,
         placeholder: item.placeholder,
+        linkedAccount: account,
         enabled: item.enabled,
         textInputAction: item.textInputAction,
         onChanged: item.onChanged,
         onSubmitted: item.onSubmitted,
       );
     }
-    return TextField(
-      controller: item.controller,
-      decoration: InputDecoration(hintText: item.placeholder),
-      keyboardType: item.keyboardType,
-      textInputAction: item.textInputAction,
-      obscureText: item.obscureText,
-      enabled: item.enabled,
-      onChanged: item.onChanged,
-      onSubmitted: item.onSubmitted,
-    );
+    final autofillHints = LinkedAccountInput.textFieldHints(account);
+    final enableSuggestions = account?.enableSuggestions ?? true;
+    final smartDashes = account == null ? null : SmartDashesType.disabled;
+    final smartQuotes = account == null ? null : SmartQuotesType.disabled;
+    final Widget field;
+    if (isIos()) {
+      field = CupertinoTextField(
+        controller: item.controller,
+        placeholder: item.placeholder,
+        keyboardType: item.keyboardType,
+        autofillHints: autofillHints,
+        autocorrect: account == null,
+        enableSuggestions: enableSuggestions,
+        smartDashesType: smartDashes,
+        smartQuotesType: smartQuotes,
+        textInputAction: item.textInputAction,
+        enabled: item.enabled,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: const BoxDecoration(),
+        clearButtonMode: OverlayVisibilityMode.editing,
+        onChanged: item.onChanged,
+        onSubmitted: item.onSubmitted,
+      );
+    } else {
+      field = TextField(
+        controller: item.controller,
+        decoration: InputDecoration(
+          hintText: item.placeholder,
+          hintFadeDuration: account?.hintFadeDuration(item.placeholder),
+        ),
+        keyboardType: item.keyboardType,
+        autofillHints: autofillHints,
+        autocorrect: account == null,
+        enableSuggestions: enableSuggestions,
+        smartDashesType: smartDashes,
+        smartQuotesType: smartQuotes,
+        textInputAction: item.textInputAction,
+        enabled: item.enabled,
+        onChanged: item.onChanged,
+        onSubmitted: item.onSubmitted,
+      );
+    }
+    return account?.labelField(item.controller, item.placeholder, field) ?? field;
   }
 }

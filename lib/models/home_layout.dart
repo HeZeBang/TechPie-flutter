@@ -34,6 +34,7 @@ enum HomeWidgetId {
   campusCounseling('campus_counseling'),
   campusLibrary('campus_library'),
   campusActivities('campus_egate_xshd'),
+  campusActivityVenues('campus_egate_activity_venues'),
   campusJobs('campus_jobs'),
   campusStudentAllowance('campus_student_allowance'),
   campusPnpMinor('campus_pnp_minor');
@@ -285,6 +286,15 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
     group: HomeWidgetGroup.activities,
     featureId: 'egate_xshd',
     keywords: ['egate', 'huodong', '活动报名', '签到'],
+  ),
+  HomeWidgetId.campusActivityVenues: HomeWidgetMeta(
+    id: HomeWidgetId.campusActivityVenues,
+    title: '活动场馆',
+    subtitle: '按日期查看时段并填写场馆预约申请',
+    defaultDesktopColumn: HomeBentoColumn.secondary,
+    group: HomeWidgetGroup.activities,
+    featureId: 'egate_activity_venues',
+    keywords: ['场馆预约', '场馆借用', '琴房', '活动中心', 'venue'],
   ),
   HomeWidgetId.campusJobs: HomeWidgetMeta(
     id: HomeWidgetId.campusJobs,

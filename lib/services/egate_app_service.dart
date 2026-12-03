@@ -262,7 +262,7 @@ class EgateAppService extends EmapAccountCache {
     if (data is Map &&
         data['MSG'] is String &&
         (data['MSG'] as String).trim().isNotEmpty) {
-      return data['MSG'] as String;
+      return _checkActionReply(data['MSG'] as String, code: reply['code']);
     }
     throw CampusRequestException.invalid;
   }
@@ -281,18 +281,48 @@ class EgateAppService extends EmapAccountCache {
       form: {'WID': wid.trim()},
     ))
         .trim();
-    if (raw.isEmpty) return '学校已接收请求，请刷新签到记录确认结果';
+    if (raw.isEmpty) return _unverifiedCheckin;
     try {
       final parsed = jsonDecode(raw);
-      if (parsed is Map &&
-          parsed['datas'] is Map &&
-          (parsed['datas'] as Map)['MSG'] is String) {
-        return (parsed['datas'] as Map)['MSG'] as String;
+      if (parsed is Map) {
+        final data = parsed['datas'];
+        final message = (data is Map ? data['MSG'] : null) ?? parsed['message'] ?? parsed['msg'];
+        if (message is String && message.trim().isNotEmpty) {
+          return _checkActionReply(message, code: parsed['code']);
+        }
+        return _checkActionReply(
+          _unverifiedCheckin,
+          code: parsed['code'],
+          rejectionFallback: '学校系统未接受签到请求',
+        );
       }
     } on FormatException {
-      return raw;
+      return _checkActionReply(raw);
     }
-    return raw;
+    return _checkActionReply(raw);
+  }
+
+  static const _unverifiedCheckin = '请求已提交，请刷新签到记录确认结果';
+  static final _actionRejection = RegExp(
+    r'失败|名额已满|未成功|不能报名|无法报名|不可报名|不允许|已结束|未开始|未开放|'
+    r'无效|错误|过期|不在.*范围',
+  );
+  static final _actionSuccess = RegExp(r'^(报名成功|签到成功)(?:$|[！!。；，,：:])');
+
+  static bool actionConfirmed(String message) => _actionSuccess.hasMatch(message.trim());
+
+  static String _checkActionReply(
+    String message, {
+    Object? code,
+    String? rejectionFallback,
+  }) {
+    if ((code != null && code.toString() != '0') || _actionRejection.hasMatch(message)) {
+      throw CampusRequestException(
+        CampusErrorKind.rejected,
+        rejectionFallback ?? message,
+      );
+    }
+    return message;
   }
 
   @override

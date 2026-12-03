@@ -11,7 +11,9 @@ import '../widgets/adaptive_account_setup.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_area.dart';
 import '../widgets/adaptive_text_field_group.dart';
+import '../widgets/credential_autofill_group.dart';
 import '../widgets/design_system/design_system.dart';
+import '../widgets/linked_account_input.dart';
 import 'ids_bind_page.dart';
 
 enum _SetupStep { courses, site, credentials, renewal, connected }
@@ -210,9 +212,10 @@ class _ThirdPartyBindPageState extends State<ThirdPartyBindPage> with WidgetsBin
   Widget _field(
     String label,
     TextEditingController controller, {
-    bool password = false,
+    LoginField? loginField,
     TextInputType keyboard = TextInputType.text,
   }) {
+    final isPassword = loginField == LoginField.password;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -223,12 +226,12 @@ class _ThirdPartyBindPageState extends State<ThirdPartyBindPage> with WidgetsBin
             AdaptiveTextFieldGroupItem(
               controller: controller,
               placeholder: label,
-              obscureText: password,
               keyboardType: keyboard,
+              linkedAccount: LinkedAccountInput(loginField: loginField),
               enabled: !_busy,
-              textInputAction: password ? TextInputAction.done : TextInputAction.next,
+              textInputAction: isPassword ? TextInputAction.done : TextInputAction.next,
               onChanged: (_) => _clearErrors(),
-              onSubmitted: password ? (_) => unawaited(_submit()) : null,
+              onSubmitted: isPassword ? (_) => unawaited(_submit()) : null,
             ),
           ],
         ),
@@ -288,6 +291,7 @@ class _ThirdPartyBindPageState extends State<ThirdPartyBindPage> with WidgetsBin
               AdaptiveTextArea(
                 controller: _hydroDomainsCtrl,
                 placeholder: 'SI100B_2025_Autumn',
+                linkedAccount: LinkedAccountInput(label: _text('Course domains', '课程域')),
                 minLines: 1,
                 maxLines: 4,
                 textInputAction: TextInputAction.done,
@@ -319,12 +323,25 @@ class _ThirdPartyBindPageState extends State<ThirdPartyBindPage> with WidgetsBin
         title = _text('Connect $_name', '连接 $_name');
         icon = TpIcons.lock;
         children.addAll([
-          _field(
-            _identityLabel,
-            _accountCtrl,
-            keyboard: _isGradescope ? TextInputType.emailAddress : TextInputType.text,
+          CredentialAutofillGroup(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _field(
+                  _identityLabel,
+                  _accountCtrl,
+                  keyboard: _isGradescope ? TextInputType.emailAddress : TextInputType.text,
+                  loginField: LoginField.username,
+                ),
+                const SizedBox(height: TpTokens.space4),
+                _field(
+                  _text('Password', '密码'),
+                  _passwordCtrl,
+                  loginField: LoginField.password,
+                ),
+              ],
+            ),
           ),
-          _field(_text('Password', '密码'), _passwordCtrl, password: true),
           _choice(
             _text('Automatic sign-in', '自动登录'),
             _autoRenew ? _text('On · Change', '已开启 · 更改') : _text('Off · Change', '已关闭 · 更改'),

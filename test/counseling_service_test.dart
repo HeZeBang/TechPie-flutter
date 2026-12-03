@@ -80,6 +80,24 @@ void main() {
     expect(logs.join(), isNot(matches('private-|13912345678')));
   });
 
+  test('a full page without total size continues to the next page', () async {
+    final requestedPages = <String>[];
+    final fixture = CampusFixture('https://egate.shanghaitech.edu.cn', (r) {
+      if (!r.uri.path.endsWith('/zxsbd.do')) return respond({});
+      final page = (r.data as Map)['pageNumber'] as String;
+      requestedPages.add(page);
+      final rows = page == '1'
+          ? List.generate(100, (index) => {'XM': 'Counselor $index'})
+          : [{'XM': 'Last counselor'}];
+      return respond({'code': 0, 'datas': {'zxsbd': {'rows': rows}}});
+    });
+    final service = CounselingService(EmapClient(fixture.session), '20240000');
+    final result = await service.slots('2026-12-01');
+    expect(result, hasLength(101));
+    expect(result.last.name, 'Last counselor');
+    expect(requestedPages, ['1', '2']);
+  });
+
   test('a delayed response after exit cannot restore appointment records', () async {
     final started = Completer<void>();
     final release = Completer<void>();

@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.1+33
+version: 1.1.1+34
 
 environment:
   sdk: ">=3.6.2 <4.0.0"
@@ -44,6 +44,8 @@ dependencies:
   dio: ^5.8.0
   dynamic_color: ">=1.7.0 <1.8.0"
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   flutter_lucide: ^1.77.0
   flutter_riverpod: 2.6.1
@@ -100,11 +102,22 @@ dependencies:
   web: ^1.1.1
   webview_flutter:
     # HeZeBang/br_webview_flutter_ohos: the OHOS fork, plus document-start
-    # user-script injection on every platform.
+    # user-script injection on every platform. Keep the platform packages at
+    # the same revision as the fork's relative dependencies.
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
       path: webview_flutter
-      ref: main
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
+  webview_flutter_android:
+    git:
+      url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
+      path: webview_flutter_android
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
+  webview_flutter_wkwebview:
+    git:
+      url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
+      path: webview_flutter_wkwebview
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
 
 dependency_overrides:
   # iOS tab bar: upstream 1.8.3 plus a fix for the native bar resending every
@@ -146,7 +159,7 @@ dependency_overrides:
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
       path: webview_flutter_platform_interface
-      ref: main
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
   # flutter_secure_storage:
   #   git:
   #     url: https://gitcode.com/openharmony-sig/fluttertpc_flutter_secure_storage.git

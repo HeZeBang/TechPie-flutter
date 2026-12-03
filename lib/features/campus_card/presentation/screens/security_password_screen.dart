@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
@@ -12,6 +11,7 @@ import '../app/navigation.dart';
 import '../icons/platform_icons.dart';
 import '../theme/colors.dart';
 import '../widgets/apple_wallet_components.dart';
+import '../widgets/campus_card_pin_field.dart';
 import '../widgets/gp_state.dart';
 
 final class SecurityPasswordScreen extends ConsumerStatefulWidget {
@@ -181,12 +181,8 @@ final class _PasswordRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-      child: TextField(
+      child: CampusCardPinField(
         controller: controller,
-        obscureText: true,
-        maxLength: 6,
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
         decoration: InputDecoration(
           labelText: label,
           counterText: '',

@@ -1,8 +1,10 @@
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/update_service.dart';
+import '../utils/platform.dart';
 import 'adaptive_alert_dialog.dart';
+import 'android_update_dialog.dart';
 
 /// The dialogs the update check can raise.
 ///
@@ -29,6 +31,19 @@ Future<void> showUpdateAvailableDialog(
     ],
   );
   if (openReleasePage == true) {
+    if (isAndroid() && release.source == UpdateSource.github) {
+      if (context.mounted) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => AndroidUpdateDialog(
+            assets: release.androidApks,
+            onOpenReleasePage: () => _openReleasePage(release.source),
+          ),
+        );
+      }
+      return;
+    }
     await _openReleasePage(release.source);
   }
 }

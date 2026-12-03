@@ -30,6 +30,21 @@ void main() {
     expect(result.paidAt, isNull);
   });
 
+  test('keeps a confirmed legacy receipt with malformed optional fen fields', () async {
+    final transport = FakeEcardTransport()
+      ..enqueue('POST', '/scan/scanningResult', {
+        'success': true,
+        'issuccess': '1',
+        'txamt': 'bad',
+        'managefee': 'not provided',
+        'balance': '--',
+      });
+    final result = await EcardScanPaymentRepository(transport)
+        .submit(qrCode: 'TEST', payTime: DateTime.utc(2026)) as ScanSucceeded;
+    expect(result.kind, ScanSuccessKind.payment);
+    expect((result.amount, result.fee, result.balance), (null, null, null));
+  });
+
   test('recognizes inputPass with a nested server QR and no issuccess',
       () async {
     final transport = FakeEcardTransport()

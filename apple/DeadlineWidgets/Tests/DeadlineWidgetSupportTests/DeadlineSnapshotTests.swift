@@ -17,6 +17,22 @@ final class DeadlineSnapshotTests: XCTestCase {
     XCTAssertEqual(snapshot.upcoming(at: now.addingTimeInterval(3600), limit: 2).map(\.id), ["2", "3"])
   }
 
+  func testLateDeadlineTakesOverAtNormalDeadline() throws {
+    let due = now.addingTimeInterval(1800)
+    let late = now.addingTimeInterval(7200)
+    let assignment = DeadlineItem(
+      id: "late", kind: .assignment, title: "Assignment", subtitle: "",
+      dueAt: due.timeIntervalSince1970, lateDueAt: late.timeIntervalSince1970
+    )
+    let snapshot = DeadlineSnapshot(writtenAt: now.timeIntervalSince1970, items: [assignment])
+    let decoded = try DeadlineSnapshot.decode(JSONEncoder().encode(snapshot))
+    XCTAssertEqual(decoded.upcoming(at: now, limit: 1).first?.due, due)
+    XCTAssertEqual(decoded.upcoming(at: due, limit: 1).first?.due, late)
+    XCTAssertEqual(decoded.upcoming(at: late, limit: 1), [])
+    XCTAssertTrue(decoded.timelineDates(after: now).contains(due))
+    XCTAssertTrue(decoded.timelineDates(after: now).contains(late))
+  }
+
   func testTimelineIncludesHourlyAndExpiryBoundaries() {
     let snapshot = DeadlineSnapshot(writtenAt: now.timeIntervalSince1970, items: [item("soon", seconds: 60), item("later", seconds: 30 * 3600)])
     let dates = snapshot.timelineDates(after: now)

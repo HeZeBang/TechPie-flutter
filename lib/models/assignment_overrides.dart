@@ -17,6 +17,7 @@ class AssignmentOverrides {
   final Map<String, bool> completed;
   final Map<String, bool> scopedCompleted;
   final Set<String> hidden;
+  final Set<String> scopedHidden;
   final Map<String, int> reminderCompletions;
   final Map<String, DeadlineReminderChange> reminderChanges;
   final Map<String, ScheduledReminderRemoval> reminderRemovals;
@@ -26,6 +27,7 @@ class AssignmentOverrides {
     Map<String, bool>? completed,
     Map<String, bool>? scopedCompleted,
     Set<String>? hidden,
+    Set<String>? scopedHidden,
     Map<String, int>? reminderCompletions,
     Map<String, DeadlineReminderChange>? reminderChanges,
     Map<String, ScheduledReminderRemoval>? reminderRemovals,
@@ -33,6 +35,7 @@ class AssignmentOverrides {
   })  : completed = completed ?? {},
         scopedCompleted = scopedCompleted ?? {},
         hidden = hidden ?? {},
+        scopedHidden = scopedHidden ?? {},
         reminderCompletions = reminderCompletions ?? {},
         reminderChanges = reminderChanges ?? {},
         reminderRemovals = reminderRemovals ?? {},
@@ -42,6 +45,7 @@ class AssignmentOverrides {
         completed: {...completed},
         scopedCompleted: {...scopedCompleted},
         hidden: {...hidden},
+        scopedHidden: {...scopedHidden},
         reminderCompletions: {...reminderCompletions},
         reminderChanges: {...reminderChanges},
         reminderRemovals: {...reminderRemovals},
@@ -49,8 +53,6 @@ class AssignmentOverrides {
       );
 
   static String keyFor(Assignment a) => '${a.platform}:${a.id}';
-
-  bool isHidden(Assignment a) => hidden.contains(keyFor(a));
 
   Assignment applyEdit(Assignment source, String key) {
     final edit = edits[key];
@@ -62,6 +64,7 @@ class AssignmentOverrides {
       title: edit.title ?? source.title,
       course: edit.course ?? source.course,
       notes: edit.notes ?? source.notes,
+      hydroDomain: source.hydroDomain,
       due: edit.due ?? source.due,
       lateDue: edit.clearLateDue ? null : (edit.lateDue ?? source.lateDue),
       status: source.status,
@@ -98,6 +101,7 @@ class AssignmentOverrides {
                 if (value.clearLateDue) 'clearLateDue': true,
               },
           },
+        if (scopedHidden.isNotEmpty) 'scopedHidden': scopedHidden.toList(),
         if (reminderCompletions.isNotEmpty) 'reminderCompletions': reminderCompletions,
         if (reminderChanges.isNotEmpty)
           'reminderChanges': reminderChanges.map((key, change) => MapEntry(key, change.name)),
@@ -131,6 +135,9 @@ class AssignmentOverrides {
             if (entry.value is bool) entry.key: entry.value as bool,
       },
       hidden: h,
+      scopedHidden: (json['scopedHidden'] as List? ?? const [])
+          .whereType<String>()
+          .toSet(),
       reminderCompletions: reminderCompletions,
       reminderChanges: DeadlineReminderChange.decode(json['reminderChanges']),
       edits: {

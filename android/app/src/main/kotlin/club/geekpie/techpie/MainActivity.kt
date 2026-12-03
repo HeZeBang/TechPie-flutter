@@ -2,6 +2,7 @@ package club.geekpie.techpie
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
@@ -33,9 +34,18 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
+    private val apkUpdate by lazy { ApkUpdateBridge(this) }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pendingUpdateHash", apkUpdate.pendingHash)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        apkUpdate.pendingHash = savedInstanceState?.getString("pendingUpdateHash")
         applyResponsiveOrientation(resources.configuration)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
@@ -58,6 +68,13 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingCalendarImport: PendingCalendarImport? = null
+    private val calendarImportExecutor = Executors.newSingleThreadExecutor()
+
+    override fun onDestroy() {
+        calendarImportExecutor.shutdown()
+        super.onDestroy()
+    }
+
     private var pendingVpnConsent: PendingVpnConsent? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ecardWidgets: EcardWidgetBridge? = null
@@ -72,6 +89,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "techpie/android_update")
+            .setMethodCallHandler(apkUpdate::handle)
         ecardWidgets = EcardWidgetBridge(this, flutterEngine.dartExecutor.binaryMessenger).also {
             it.capture(intent, notifyFlutter = false)
         }
@@ -145,6 +164,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        apkUpdate.detachEngine()
         pendingVpnConsent?.let {
             pendingVpnConsent = null
             it.result.error("engine_detached", "The VPN consent request was dropped.", null)
@@ -214,6 +234,10 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == ApkUpdateBridge.REQUEST_INSTALL_ACCESS) {
+            apkUpdate.afterPermission()
+            return
+        }
         if (requestCode != REQUEST_VPN_CONSENT) return
         val request = pendingVpnConsent ?: return
         pendingVpnConsent = null
@@ -322,12 +346,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun importCalendarEvents(request: PendingCalendarImport) {
-        try {
-            val calendarId = resolveCalendar(request.calendarName)
-            val importedCount = insertEvents(request.events, calendarId)
-            request.result.success(importedCount)
-        } catch (error: Exception) {
-            request.result.error("import_failed", error.localizedMessage, null)
+        calendarImportExecutor.execute {
+            try {
+                val calendarId = resolveCalendar(request.calendarName)
+                val importedCount = importEvents(request.events, calendarId)
+                mainHandler.post { request.result.success(importedCount) }
+            } catch (error: Exception) {
+                mainHandler.post { request.result.error("import_failed", error.localizedMessage, null) }
+            }
         }
     }
 
@@ -389,37 +415,113 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
-    private fun insertEvents(
+    private data class CalendarEventDetails(
+        val title: String,
+        val start: Long,
+        val end: Long,
+        val location: String,
+        val notes: String,
+    )
+
+    private data class SavedCalendarEvent(
+        val id: Long,
+        val details: CalendarEventDetails,
+        val timedSingleEvent: Boolean,
+    )
+
+    private fun importEvents(
         events: List<Map<String, Any?>>,
         calendarId: Long,
     ): Int {
-        var importedCount = 0
+        val incoming = linkedMapOf<String, CalendarEventDetails>()
+        for (event in events) {
+            val uid = event["id"] as? String ?: continue
+            val title = event["title"] as? String ?: continue
+            val start = (event["startMillis"] as? Number)?.toLong() ?: continue
+            val end = (event["endMillis"] as? Number)?.toLong() ?: continue
+            if (!uid.endsWith("@techpie") || title.isBlank() || end <= start) continue
+            incoming[uid] = CalendarEventDetails(
+                title, start, end,
+                (event["location"] as? String).orEmpty(),
+                (event["notes"] as? String).orEmpty(),
+            )
+        }
+        if (incoming.isEmpty()) return 0
 
-        for (rawEvent in events) {
-            val title = rawEvent["title"] as? String ?: continue
-            val startMillis = (rawEvent["startMillis"] as? Number)?.toLong() ?: continue
-            val endMillis = (rawEvent["endMillis"] as? Number)?.toLong() ?: continue
-
-            val values = ContentValues().apply {
-                put(Events.CALENDAR_ID, calendarId)
-                put(Events.TITLE, title)
-                put(Events.DTSTART, startMillis)
-                put(Events.DTEND, endMillis)
-                put(Events.EVENT_TIMEZONE, TIME_ZONE)
-                put(Events.EVENT_LOCATION, rawEvent["location"] as? String)
-
-                val notes = (rawEvent["notes"] as? String)?.trim()
-                if (!notes.isNullOrEmpty()) {
-                    put(Events.DESCRIPTION, notes)
+        val saved = mutableMapOf<String, SavedCalendarEvent>()
+        val legacy = mutableMapOf<CalendarEventDetails, Int>()
+        val projection = arrayOf(
+            Events._ID, Events.UID_2445, Events.TITLE, Events.DTSTART, Events.DTEND,
+            Events.EVENT_LOCATION, Events.DESCRIPTION, Events.ALL_DAY, Events.RRULE, Events.RDATE,
+            Events.DURATION, Events.EXRULE, Events.EXDATE,
+        )
+        val selection = "${Events.CALENDAR_ID}=? AND ${Events.DELETED}=0 AND " +
+            "${Events.ORIGINAL_ID} IS NULL AND ${Events.ORIGINAL_SYNC_ID} IS NULL AND " +
+            "(${Events.UID_2445} LIKE ? OR ${Events.DTSTART} BETWEEN ? AND ?)"
+        val selectionArgs = arrayOf(
+            calendarId.toString(),
+            "%@techpie",
+            incoming.values.minOf { it.start }.toString(),
+            incoming.values.maxOf { it.start }.toString(),
+        )
+        val cursor = contentResolver.query(Events.CONTENT_URI, projection, selection, selectionArgs, null)
+            ?: throw IllegalStateException("无法读取目标日历。")
+        cursor.use {
+            while (it.moveToNext()) {
+                val uid = it.getString(1)
+                val fields = CalendarEventDetails(
+                    it.getString(2).orEmpty(), it.getLong(3), it.getLong(4),
+                    it.getString(5).orEmpty(), it.getString(6).orEmpty(),
+                )
+                val timedSingleEvent = it.getInt(7) == 0 && (8..12).all { column ->
+                    it.getString(column).isNullOrEmpty()
                 }
-            }
-
-            if (contentResolver.insert(Events.CONTENT_URI, values) != null) {
-                importedCount += 1
+                if (uid != null && incoming.containsKey(uid)) {
+                    saved[uid] = SavedCalendarEvent(it.getLong(0), fields, timedSingleEvent)
+                } else if (timedSingleEvent) {
+                    legacy[fields] = (legacy[fields] ?: 0) + 1
+                }
             }
         }
 
-        return importedCount
+        val operations = arrayListOf<ContentProviderOperation>()
+        for ((uid, fields) in incoming) {
+            val existing = saved[uid]
+            val legacyCount = legacy[fields] ?: 0
+            if (existing == null && legacyCount > 0) {
+                // Older imports have no stable ID. Count exact matches without editing them.
+                legacy[fields] = legacyCount - 1
+                continue
+            }
+            if (existing?.timedSingleEvent == true && existing.details == fields) continue
+            val values = ContentValues().apply {
+                put(Events.UID_2445, uid)
+                put(Events.TITLE, fields.title)
+                put(Events.DTSTART, fields.start)
+                put(Events.DTEND, fields.end)
+                put(Events.EVENT_TIMEZONE, TIME_ZONE)
+                put(Events.ALL_DAY, 0)
+                putNull(Events.DURATION)
+                putNull(Events.RRULE)
+                putNull(Events.RDATE)
+                putNull(Events.EXRULE)
+                putNull(Events.EXDATE)
+                put(Events.EVENT_LOCATION, fields.location)
+                put(Events.DESCRIPTION, fields.notes)
+            }
+            val operation = if (existing == null) {
+                values.put(Events.CALENDAR_ID, calendarId)
+                ContentProviderOperation.newInsert(Events.CONTENT_URI)
+            } else {
+                val uri = ContentUris.withAppendedId(Events.CONTENT_URI, existing.id)
+                ContentProviderOperation.newUpdate(uri).withExpectedCount(1)
+            }
+            operations.add(operation.withValues(values).build())
+        }
+        if (operations.isNotEmpty()) {
+            contentResolver.applyBatch(CalendarContract.AUTHORITY, operations)
+        }
+        return incoming.size
     }
 
     private data class PendingCalendarImport(
