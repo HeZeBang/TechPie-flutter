@@ -24,6 +24,8 @@ import 'campus_session_handle.dart';
 import 'elrc_player_page.dart';
 import 'elrc_webview.dart';
 
+enum _LinuxElrcSso { unavailable, ready, inProgress }
+
 class ElrcRecordingsPage extends StatefulWidget {
   const ElrcRecordingsPage({super.key, this.visit});
   final UsageVisit? visit;
@@ -70,6 +72,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _reviewFinished = false;
   bool _sessionReloadRequired = false;
   bool _loginPresented = false;
+  bool _linuxLoginOpen = false;
+  _LinuxElrcSso _linuxSso = _LinuxElrcSso.unavailable;
   var _expectedMainFrameCancellations = 0;
   ThirdPartyAuthService? _tpAuth;
   AuthService? _auth;
@@ -128,6 +132,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _request++;
     _campusAttempted = false;
     _loginPresented = false;
+    _linuxSso = _LinuxElrcSso.unavailable;
     _releaseWebView();
     setState(() {
       _courses = null;
@@ -141,6 +146,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   void _releaseWebView() {
+    if (_linuxLoginOpen) unawaited(dismissLinuxElrcLogin());
     final relay = _mediaRelay;
     _mediaRelay = null;
     if (relay != null) unawaited(relay.close());
@@ -151,11 +157,23 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   Future<void> _writeCampusSession(WebViewController controller) async {
-    if (isLinux()) return;
     final owner = _tpAuth!.campusWebSession.owner;
     try {
       final session = CampusSessionHandle(_tpAuth!, _tpAuth!.idsNode);
       await session.prepare();
+      if (isLinux()) {
+        bool isCurrent() =>
+            mounted && _authorized && _tpAuth!.campusWebSession.owner == owner;
+        final ssoAvailable = await prepareLinuxElrcSession(
+          owner: owner,
+          cookies: session.cookies,
+          isCurrent: isCurrent,
+        );
+        if (isCurrent()) {
+          _linuxSso = ssoAvailable ? _LinuxElrcSso.ready : _LinuxElrcSso.unavailable;
+        }
+        return;
+      }
       if (isDesktopElrcWebView(controller)) {
         prepareWindowsElrcSession(
           controller,
@@ -175,6 +193,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         await cookieManager.setCookie(cookie);
       }
     } catch (error) {
+      // A failed reset must not let Linux load the previous account's session.
+      if (isLinux()) rethrow;
       _trace('campus session pre-flight failed: ${error.runtimeType}');
     }
   }
@@ -185,12 +205,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final client = ElrcClient(controller);
     try {
       await _writeCampusSession(controller);
-      _campusAttempted = true;
       if (!mounted || !_authorized || generation != _bindingOwner) {
         client.dispose();
         await disposeElrcWebView(controller);
         return;
       }
+      _campusAttempted = true;
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await client.initialize();
       await controller.setNavigationDelegate(
@@ -318,7 +338,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
     if (!mounted) return;
 
-    final login = _isLogin(uri);
+    final login = _isLogin(uri) && !isLinux();
     setState(() {
       _webVisible = login;
       if (login) {
@@ -347,6 +367,19 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       return;
     }
     if (_isLogin(uri) && _isLogin(_activeUri) && mounted) {
+      if (isLinux()) {
+        if (_linuxLoginOpen) return;
+        if (!_loginPresented) {
+          unawaited(_openLogin());
+        } else {
+          setState(() {
+            _starting = false;
+            _sessionReloadRequired = true;
+            _error = '请重新登录课程录播';
+          });
+        }
+        return;
+      }
       setState(() {
         _starting = false;
         _webVisible = true;
@@ -411,14 +444,18 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   Future<void> _openLogin() async {
+    if (_linuxLoginOpen) return;
     final controller = _controller;
     if (controller == null) {
       await _prepare();
       return;
     }
+    final silentSso = _linuxSso == _LinuxElrcSso.ready && !_isLogin(_activeUri);
+    _linuxSso = silentSso ? _LinuxElrcSso.inProgress : _LinuxElrcSso.unavailable;
     _reviewFinished = false;
     setState(() {
-      _loginPresented = true;
+      if (!silentSso) _loginPresented = true;
+      _linuxLoginOpen = isLinux() && !silentSso;
       _error = null;
       _starting = true;
       _busy = false;
@@ -434,13 +471,28 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         _trace('IDS cookie written; awaiting official SSO');
       }
       if (!mounted || request != _request) return;
-      await controller.loadRequest(_loginUri);
+      if (_linuxLoginOpen) {
+        final signedIn = await openLinuxElrcLogin(_loginUri);
+        if (!mounted || request != _request) return;
+        if (signedIn) {
+          await _reloadReview();
+        } else {
+          setState(() {
+            _starting = false;
+            _error = '已取消课程录播登录';
+          });
+        }
+      } else {
+        await controller.loadRequest(_loginUri);
+      }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _starting = false;
         _error = 'ELRC 登录页面加载失败';
       });
+    } finally {
+      _linuxLoginOpen = false;
     }
   }
 
@@ -459,6 +511,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       final courses = await client.courses();
       if (!mounted || request != _request) return;
       _trace('course request completed with ${courses.length} courses');
+      if (_linuxSso == _LinuxElrcSso.inProgress) {
+        _linuxSso = _LinuxElrcSso.unavailable;
+        _loginPresented = true;
+      }
       if (courses.isEmpty && !_loginPresented) {
         _trace('empty initial course list; opening login');
         await _openLogin();
@@ -473,7 +529,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
       _trace('course request failed; needsLogin=${error.needsLogin}');
-      if (error.needsLogin) {
+      if (error.needsLogin && (!isLinux() || !_loginPresented)) {
         await _openLogin();
         return;
       }
@@ -754,7 +810,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         colors,
         icon: TpIcons.recordings,
         title: '正在连接课程录播…',
-        subtitle: '正在自动同步校园认证会话',
+        subtitle: _linuxLoginOpen
+            ? '请在登录窗口完成校园认证'
+            : '正在自动同步校园认证会话',
         loading: true,
       );
     }

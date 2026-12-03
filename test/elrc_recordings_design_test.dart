@@ -38,21 +38,40 @@ const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
   testWidgets(
-    'Linux loads the native course list through the embedded WebView',
+    'Linux opens native ELRC login, supports cancel and retry, then loads courses',
     (tester) async {
       const channel = MethodChannel('com.infradise.webview_core');
+      const sessionChannel = MethodChannel('techpie/elrc_media');
+      const loginChannel = MethodChannel('techpie/uni_auth');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       late Map<Object?, Object?> creation;
+      final logins = <String>[];
+      late Completer<String> login;
       final calls = <String>[];
+      final loads = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call.method);
         if (call.method == 'create') {
           creation = call.arguments as Map<Object?, Object?>;
+        } else if (call.method == 'loadRequest') {
+          loads.add(call.arguments['url'] as String);
         }
         return null;
       });
+      messenger.setMockMethodCallHandler(loginChannel, (call) {
+        expect(call.method, 'authenticateElrc');
+        logins.add(call.arguments['url'] as String);
+        login = Completer<String>();
+        return login.future;
+      });
+      messenger.setMockMethodCallHandler(sessionChannel, (call) async {
+        expect(call.method, 'clearSession');
+        return null;
+      });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => messenger.setMockMethodCallHandler(sessionChannel, null));
+      addTearDown(() => messenger.setMockMethodCallHandler(loginChannel, null));
 
       await _pumpRecordingsPage(tester);
       await tester.pump();
@@ -81,6 +100,36 @@ void main() {
           'id': 1,
           'status': 200,
           'body': jsonEncode({
+            'data': {'page': 1, 'total': 0, 'size': 50, 'results': <Object?>[]},
+          }),
+        }),
+      });
+      await tester.pump();
+      final loginUri = Uri.parse(logins.single);
+      expect(loginUri.host, 'elrc.shanghaitech.edu.cn');
+      expect(loginUri.path, '/unifiedlogin/v1/loginmanage/login/direction');
+      expect(loginUri.queryParameters['redirect_url'], _portal);
+      expect(find.text('请在登录窗口完成校园认证'), findsOneWidget);
+      expect(find.byType(desktop.WebViewWidget), findsNothing);
+
+      login.completeError(PlatformException(code: 'CANCELLED'));
+      await tester.pump();
+      expect(find.text('已取消课程录播登录'), findsOneWidget);
+      await tester.tap(find.text('重新加载'));
+      await tester.pump();
+      expect(logins, [loginUri.toString(), loginUri.toString()]);
+
+      login.complete('');
+      await tester.pump();
+      expect(loads, [_portal]);
+      await notify('onPageStarted', {'url': _portal});
+      await notify('onPageFinished', {'url': _portal});
+      await notify('onJavaScriptMessage', {
+        'channel': 'TechPieElrc',
+        'message': jsonEncode({
+          'id': 2,
+          'status': 200,
+          'body': jsonEncode({
             'data': {
               'page': 1,
               'total': 1,
@@ -100,6 +149,125 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
+  testWidgets(
+    'Linux waits for IDS cookies, tries ELRC sign-in silently, and clears on unbind',
+    (tester) async {
+      const webViewChannel = MethodChannel('com.infradise.webview_core');
+      const sessionChannel = MethodChannel('techpie/elrc_media');
+      const loginChannel = MethodChannel('techpie/uni_auth');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final sessionCalls = <MethodCall>[];
+      final loginCalls = <MethodCall>[];
+      final creations = <Map<Object?, Object?>>[];
+      final loads = <String>[];
+      final write = Completer<void>();
+      final clearAfterUnbind = Completer<void>();
+      messenger.setMockMethodCallHandler(sessionChannel, (call) async {
+        sessionCalls.add(call);
+        if (call.method == 'setIdsCookie') await write.future;
+        if (sessionCalls.length == 3) await clearAfterUnbind.future;
+        return null;
+      });
+      messenger.setMockMethodCallHandler(webViewChannel, (call) async {
+        if (call.method == 'create') {
+          creations.add(call.arguments as Map<Object?, Object?>);
+        } else if (call.method == 'loadRequest') {
+          loads.add(call.arguments['url'] as String);
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(loginChannel, (call) async {
+        loginCalls.add(call);
+        throw PlatformException(code: 'CANCELLED');
+      });
+      for (final channel in [webViewChannel, sessionChannel, loginChannel]) {
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+
+      final auth = await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'test-ids',
+          token: '',
+          raw: const {'authMethod': 'passkey', 'tgc': 'test-linux-ticket'},
+          boundAt: DateTime(2026),
+        ),
+      );
+      await tester.pump();
+      expect(sessionCalls.map((call) => call.method), ['clearSession', 'setIdsCookie']);
+      expect(sessionCalls.last.arguments, {
+        'name': 'CASTGC',
+        'value': 'test-linux-ticket',
+      });
+      expect(creations, isEmpty);
+
+      write.complete();
+      await tester.pump();
+      expect(creations.single['initialUrl'], _portal);
+
+      Future<void> notify(String method, [Map<String, Object?> arguments = const {}]) =>
+          messenger.handlePlatformMessage(
+            webViewChannel.name,
+            webViewChannel.codec.encodeMethodCall(
+              MethodCall(method, {
+                'controllerId': creations.single['controllerId'],
+                ...arguments,
+              }),
+            ),
+            null,
+          );
+
+      Future<void> deliverCourses(int id, List<Map<String, String>> courses) async {
+        await notify('onPageStarted', {'url': _portal});
+        await notify('onPageFinished', {'url': _portal});
+        await notify('onJavaScriptMessage', {
+          'channel': 'TechPieElrc',
+          'message': jsonEncode({
+            'id': id,
+            'status': 200,
+            'body': jsonEncode({
+              'data': {
+                'page': 1,
+                'size': 50,
+                'total': courses.length,
+                'results': courses,
+              },
+            }),
+          }),
+        });
+        await tester.pump();
+      }
+
+      await notify('onViewCreated');
+      await deliverCourses(1, []);
+      final loginUri = Uri.parse(loads.single);
+      expect(loginUri.path, '/unifiedlogin/v1/loginmanage/login/direction');
+      expect(loginUri.queryParameters['redirect_url'], _portal);
+      expect(loginCalls, isEmpty);
+
+      await deliverCourses(2, [
+        {'courseName': 'Computer Networks', 'courseId': 'course-1'},
+      ]);
+      expect(find.text('Computer Networks'), findsOneWidget);
+      expect(loginCalls, isEmpty);
+
+      auth.idsNode.setAccount(null);
+      await tester.pump();
+      expect(sessionCalls.map((call) => call.method), [
+        'clearSession',
+        'setIdsCookie',
+        'clearSession',
+      ]);
+      expect(creations, hasLength(1));
+      clearAfterUnbind.complete();
+      await tester.pump();
+      expect(creations, hasLength(2));
+      expect(creations.last['initialUrl'], _portal);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
   testWidgets(
     'Windows installs the current IDS session before loading ELRC',

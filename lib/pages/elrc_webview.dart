@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
@@ -12,11 +13,69 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 import '../services/elrc_client.dart';
 import '../utils/platform.dart';
 
-const _idsOrigin = 'https://ids.shanghaitech.edu.cn';
+const _idsHost = 'ids.shanghaitech.edu.cn';
+const _idsOrigin = 'https://$_idsHost';
 const _recordingsOrigin = 'https://elrc.shanghaitech.edu.cn';
 const _mediaChannel = MethodChannel('techpie/elrc_media');
+const _linuxAuthChannel = MethodChannel('techpie/uni_auth');
 String? _windowsSessionOwner;
 Future<void> _windowsSessionWrites = Future.value();
+String? _linuxSessionOwner;
+Future<void>? _linuxSessionWrites;
+
+Future<bool> prepareLinuxElrcSession({
+  required String owner,
+  required List<WebViewCookie> cookies,
+  required bool Function() isCurrent,
+}) async {
+  // A new account must clear the store after any in-flight write has finished.
+  final previous = _linuxSessionWrites;
+  final finished = Completer<void>();
+  _linuxSessionWrites = finished.future;
+  try {
+    await previous;
+    if (!isCurrent()) return false;
+    if (_linuxSessionOwner != owner) {
+      await _mediaChannel.invokeMethod<void>('clearSession');
+      _linuxSessionOwner = owner;
+    }
+    final idsCookies = cookies.where((cookie) => cookie.domain == _idsHost);
+    try {
+      for (final cookie in idsCookies) {
+        if (!isCurrent()) return false;
+        await _mediaChannel.invokeMethod<void>('setIdsCookie', {
+          'name': cookie.name,
+          'value': cookie.value,
+        });
+      }
+    } on PlatformException catch (error) {
+      debugPrint('[ELRC] IDS cookie write failed: ${error.runtimeType}');
+      return false;
+    }
+    return idsCookies.isNotEmpty && isCurrent();
+  } finally {
+    if (identical(_linuxSessionWrites, finished.future)) {
+      _linuxSessionWrites = null;
+    }
+    finished.complete();
+  }
+}
+
+Future<bool> openLinuxElrcLogin(Uri uri) async {
+  try {
+    await _linuxAuthChannel.invokeMethod<String>(
+      'authenticateElrc',
+      {'url': uri.toString()},
+    );
+    return true;
+  } on PlatformException catch (error) {
+    if (error.code == 'CANCELLED') return false;
+    rethrow;
+  }
+}
+
+Future<void> dismissLinuxElrcLogin() =>
+    _linuxAuthChannel.invokeMethod<void>('dismissElrc');
 
 Future<String> elrcCookiesForUrl(WebViewController controller, Uri uri) async {
   if (!isElrcMediaUri(uri)) throw const FormatException('Invalid ELRC media URL');
@@ -104,7 +163,7 @@ void prepareWindowsElrcSession(
       if (!isCurrent()) return false;
       final idsCookies = [
         for (final cookie in cookies)
-          if (cookie.domain == 'ids.shanghaitech.edu.cn')
+          if (cookie.domain == _idsHost)
             {
               'name': cookie.name,
               'value': cookie.value,

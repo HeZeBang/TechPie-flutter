@@ -2,6 +2,8 @@
 #include "deadline_snapshot_store.h"
 #include "uni_auth_window.h"
 
+#include <cstring>
+
 #include <flutter_linux/flutter_linux.h>
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
@@ -47,7 +49,94 @@ static void deadline_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpoi
   fl_method_call_respond(call, response, nullptr);
 }
 
-static void elrc_cookies_ready(GObject* source, GAsyncResult* result, gpointer data) {
+namespace {
+
+constexpr char kIdsHost[] = "ids.shanghaitech.edu.cn";
+constexpr char kElrcHost[] = "elrc.shanghaitech.edu.cn";
+constexpr char kCampusDomain[] = "shanghaitech.edu.cn";
+
+void elrc_session_removed(GObject* source, GAsyncResult* result, gpointer data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
+  if (webkit_website_data_manager_remove_finish(
+          WEBKIT_WEBSITE_DATA_MANAGER(source), result, nullptr)) {
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else {
+    fl_method_call_respond_error(call, "ELRC_SESSION_RESET_FAILED",
+                                 "Cannot clear the campus session", nullptr, nullptr);
+  }
+}
+
+void elrc_session_data_ready(GObject* source, GAsyncResult* result, gpointer data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
+  auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(source);
+  g_autoptr(GError) error = nullptr;
+  GList* entries = webkit_website_data_manager_fetch_finish(manager, result, &error);
+  if (error) {
+    fl_method_call_respond_error(call, "ELRC_SESSION_RESET_FAILED",
+                                 "Cannot read campus website data", nullptr, nullptr);
+    return;
+  }
+
+  GList* campus = nullptr;
+  for (GList* item = entries; item; item = item->next) {
+    auto* website = static_cast<WebKitWebsiteData*>(item->data);
+    const gchar* name = webkit_website_data_get_name(website);
+    // WebKit may group IDS and ELRC data by their registrable domain.
+    if (g_str_equal(name, kCampusDomain) || g_str_equal(name, kIdsHost) ||
+        g_str_equal(name, kElrcHost)) {
+      campus = g_list_prepend(campus, website);
+    }
+  }
+  if (campus) {
+    webkit_website_data_manager_remove(manager, WEBKIT_WEBSITE_DATA_ALL, campus,
+                                       nullptr, elrc_session_removed, g_object_ref(call));
+  } else {
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+  g_list_free(campus);
+  g_list_free_full(entries, [](gpointer website) {
+    webkit_website_data_unref(static_cast<WebKitWebsiteData*>(website));
+  });
+}
+
+void elrc_ids_cookie_added(GObject* source, GAsyncResult* result, gpointer data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
+  if (webkit_cookie_manager_add_cookie_finish(WEBKIT_COOKIE_MANAGER(source), result, nullptr)) {
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else {
+    fl_method_call_respond_error(call, "ELRC_COOKIE_ERROR", "Cannot set IDS cookie",
+                                 nullptr, nullptr);
+  }
+}
+
+const gchar* elrc_cookie_arg(FlValue* args, const gchar* key) {
+  FlValue* value = args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP
+      ? fl_value_lookup_string(args, key)
+      : nullptr;
+  return value && fl_value_get_type(value) == FL_VALUE_TYPE_STRING
+      ? fl_value_get_string(value)
+      : nullptr;
+}
+
+void elrc_set_ids_cookie(FlMethodCall* call, WebKitCookieManager* manager) {
+  FlValue* args = fl_method_call_get_args(call);
+  const gchar* name = elrc_cookie_arg(args, "name");
+  const gchar* value = elrc_cookie_arg(args, "value");
+  if (!name || !*name || std::strpbrk(name, " \t\r\n;=") ||
+      !value || !*value || std::strpbrk(value, "\r\n;")) {
+    fl_method_call_respond_error(call, "INVALID_IDS_COOKIE", "Expected an IDS cookie",
+                                 nullptr, nullptr);
+    return;
+  }
+  SoupCookie* cookie = soup_cookie_new(name, value, kIdsHost, "/", -1);
+  soup_cookie_set_secure(cookie, TRUE);
+  soup_cookie_set_http_only(cookie, TRUE);
+  webkit_cookie_manager_add_cookie(manager, cookie, nullptr, elrc_ids_cookie_added,
+                                   g_object_ref(call));
+  soup_cookie_free(cookie);
+}
+
+void elrc_cookies_ready(GObject* source, GAsyncResult* result, gpointer data) {
   g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
   g_autoptr(GError) error = nullptr;
   GList* cookies =
@@ -72,8 +161,20 @@ static void elrc_cookies_ready(GObject* source, GAsyncResult* result, gpointer d
   fl_method_call_respond_success(call, value, nullptr);
 }
 
-static void elrc_media_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpointer /*data*/) {
-  if (!g_str_equal(fl_method_call_get_name(call), "cookiesForUrl")) {
+void elrc_media_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpointer /*data*/) {
+  const gchar* method = fl_method_call_get_name(call);
+  auto* context = webkit_web_context_get_default();
+  if (g_str_equal(method, "clearSession")) {
+    webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context),
+                                      WEBKIT_WEBSITE_DATA_ALL, nullptr,
+                                      elrc_session_data_ready, g_object_ref(call));
+    return;
+  }
+  if (g_str_equal(method, "setIdsCookie")) {
+    elrc_set_ids_cookie(call, webkit_web_context_get_cookie_manager(context));
+    return;
+  }
+  if (!g_str_equal(method, "cookiesForUrl")) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;
   }
@@ -82,16 +183,18 @@ static void elrc_media_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gp
       args && fl_value_get_type(args) == FL_VALUE_TYPE_STRING ? fl_value_get_string(args) : nullptr;
   g_autoptr(GUri) uri = url ? g_uri_parse(url, G_URI_FLAGS_NONE, nullptr) : nullptr;
   if (!uri || g_strcmp0(g_uri_get_scheme(uri), "https") != 0 ||
-      g_strcmp0(g_uri_get_host(uri), "elrc.shanghaitech.edu.cn") != 0 ||
+      g_strcmp0(g_uri_get_host(uri), kElrcHost) != 0 ||
       (g_uri_get_port(uri) != -1 && g_uri_get_port(uri) != 443) ||
       g_uri_get_userinfo(uri) || g_uri_get_fragment(uri)) {
     fl_method_call_respond_error(call, "INVALID_ELRC_URL", "Expected an ELRC HTTPS URL",
                                  nullptr, nullptr);
     return;
   }
-  WebKitCookieManager* manager = webkit_web_context_get_cookie_manager(webkit_web_context_get_default());
+  WebKitCookieManager* manager = webkit_web_context_get_cookie_manager(context);
   webkit_cookie_manager_get_cookies(manager, url, nullptr, elrc_cookies_ready, g_object_ref(call));
 }
+
+}  // namespace
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
