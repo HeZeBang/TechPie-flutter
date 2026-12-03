@@ -1,0 +1,9 @@
+[Unit]
+Description=TechPie announcements HTTP socket
+[Socket]
+ListenStream=/run/techpie-announcements.sock
+SocketMode=0660
+SocketGroup=caddy
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target
