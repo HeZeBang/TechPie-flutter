@@ -167,9 +167,12 @@ final class SpotlightBridge {
     let dueAtSeconds = (map["dueAt"] as? NSNumber)?.doubleValue
     let expiresAtSeconds = (map["expiresAt"] as? NSNumber)?.doubleValue
 
-    let attributes = CSSearchableItemAttributeSet(contentType: .content)
+    let attributes = CSSearchableItemAttributeSet(contentType: .text)
+    attributes.identifier = id
     attributes.title = title
     attributes.displayName = title
+    attributes.containerDisplayName = "TechPie"
+    attributes.creator = "TechPie"
     attributes.rankingHint = NSNumber(value: max(0, min(100, rankingHint)))
     if let dueAtSeconds, dueAtSeconds.isFinite {
       attributes.dueDate = Date(timeIntervalSince1970: dueAtSeconds)
@@ -194,6 +197,8 @@ final class SpotlightBridge {
 
     let keywords = deduplicated([title, group, "TechPie"] + rawAliases + rawKeywords)
     attributes.keywords = keywords
+    attributes.textContent = deduplicated([title, group, subtitle] + rawAliases + rawKeywords)
+      .joined(separator: " ")
 
     let item = CSSearchableItem(
       uniqueIdentifier: id,
