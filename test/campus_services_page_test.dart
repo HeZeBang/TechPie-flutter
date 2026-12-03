@@ -67,6 +67,14 @@ void main() {
           expect(find.text('场馆预约'), findsOneWidget);
           expect(find.text('课程录播'), findsNothing);
         }
+        await tester.enterText(search, '琴房');
+        await tester.pumpAndSettle();
+        expect(find.text('活动场馆'), findsOneWidget);
+        expect(find.text('场馆预约'), findsNothing);
+        await tester.enterText(search, '场馆');
+        await tester.pumpAndSettle();
+        expect(find.text('活动场馆'), findsOneWidget);
+        expect(find.text('场馆预约'), findsOneWidget);
         await tester.enterText(search, 'xxx');
         await tester.pumpAndSettle();
         expect(find.text('没有找到相关服务'), findsOneWidget);
