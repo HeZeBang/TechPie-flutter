@@ -18,6 +18,7 @@ import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
+import '../widgets/coursebench/coursebench_inline_card.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
@@ -468,9 +469,16 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                   if (c.department.isNotEmpty) c.department,
                 ].join(' · '),
               ),
-              trailing: status(c) == PlanCourseStatus.unknown
-                  ? null
-                  : TpBadge(
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CourseBenchInlineBadge(
+                    courseCode: c.code,
+                    courseName: c.name,
+                  ),
+                  if (status(c) != PlanCourseStatus.unknown) ...[
+                    const SizedBox(width: TpTokens.space1),
+                    TpBadge(
                       label: status(c).label,
                       tone: switch (status(c)) {
                         PlanCourseStatus.passed => TpBadgeTone.success,
@@ -480,6 +488,9 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                         PlanCourseStatus.unknown => TpBadgeTone.muted,
                       },
                     ),
+                  ],
+                ],
+              ),
             ),
         ],
       ),

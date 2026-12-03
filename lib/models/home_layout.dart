@@ -27,6 +27,7 @@ enum HomeWidgetId {
   campusElrcRecordings('campus_elrc_recordings'),
   campusEcourse('campus_ecourse'),
   campusCourseCatalog('campus_course_catalog'),
+  campusCourseBench('campus_coursebench'),
   campusCertificates('campus_certificates'),
   campusOaGym('campus_oa_gym'),
   campusStudentLeave('campus_student_leave'),
@@ -223,6 +224,15 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
     group: HomeWidgetGroup.academics,
     featureId: 'course_catalog',
     keywords: ['课程目录', '选课', 'catalog', '搜课', 'kecheng'],
+  ),
+  HomeWidgetId.campusCourseBench: HomeWidgetMeta(
+    id: HomeWidgetId.campusCourseBench,
+    title: 'CourseBench 评教',
+    subtitle: '查看已缓存的热门课程评分与最新评教',
+    defaultDesktopColumn: HomeBentoColumn.secondary,
+    group: HomeWidgetGroup.academics,
+    featureId: 'coursebench',
+    keywords: ['coursebench', '评教', '课程评价', '评分', 'pingjiao'],
   ),
   HomeWidgetId.campusCertificates: HomeWidgetMeta(
     id: HomeWidgetId.campusCertificates,

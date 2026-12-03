@@ -49,6 +49,14 @@ abstract final class TpIcons {
   static const IconData gitBranch = LucideIcons.git_branch;
   static const IconData counseling = LucideIcons.hand_heart;
   static const IconData library = LucideIcons.library_big;
+  static const IconData courseBench = LucideIcons.star;
+  static const IconData star = LucideIcons.star;
+  static const IconData thumbsUp = LucideIcons.thumbs_up;
+  static const IconData thumbsDown = LucideIcons.thumbs_down;
+  static const IconData reply = LucideIcons.reply;
+  static const IconData messageCircle = LucideIcons.message_circle;
+  static const IconData sortAsc = LucideIcons.arrow_up_down;
+  static const IconData userCheck = LucideIcons.user_check;
 
   // Account, privacy & settings.
   static const IconData login = LucideIcons.log_in;

@@ -18,6 +18,7 @@ import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
+import '../widgets/coursebench/coursebench_inline_card.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
@@ -632,6 +633,11 @@ class _GradesViewState extends State<_GradesView> {
       title: Row(
         children: [
           Expanded(child: Text(grade.courseName)),
+          CourseBenchInlineBadge(
+            courseCode: grade.courseCode,
+            courseName: grade.courseName,
+            margin: const EdgeInsets.only(left: TpTokens.space2),
+          ),
           if (grade.isRetake) ...[
             const SizedBox(width: TpTokens.space2),
             const TpBadge(label: '重修/补考', tone: TpBadgeTone.warning),
