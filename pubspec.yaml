@@ -54,6 +54,7 @@ dependencies:
       url: https://gitcode.com/openharmony-sig/fluttertpc_flutter_secure_storage.git
       path: flutter_secure_storage_ohos
       ref: br_v9.2.2_ohos
+  fvp: 0.40.0
   html: ^0.15.6
   http: ^1.4.0
   image_picker:
@@ -98,6 +99,7 @@ dependencies:
       url: https://gitee.com/openharmony-sig/flutter_packages.git
       path: packages/url_launcher/url_launcher_ohos
       ref: 35fb467533e174411a117b2a030c15d2a3a9687c
+  video_player: 2.11.1
   web: ^1.1.1
   webview_core: 1.1.0
   webview_flutter:
@@ -180,6 +182,7 @@ dev_dependencies:
   flutter_lints: ^5.0.0
   flutter_test:
     sdk: flutter
+  video_player_platform_interface: ^6.3.0
 
 flutter_launcher_icons:
   image_path: "assets/icon/icon.png"

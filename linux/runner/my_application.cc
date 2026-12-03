@@ -3,6 +3,8 @@
 #include "uni_auth_window.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <libsoup/soup.h>
+#include <webkit2/webkit2.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -13,6 +15,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* deadline_channel;
+  FlMethodChannel* elrc_media_channel;
   gboolean pending_deadlines;
   UniAuthWindow* uni_auth_window;
 };
@@ -42,6 +45,52 @@ static void deadline_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpoi
                         error ? error->message : "Invalid snapshot", nullptr));
   } else response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   fl_method_call_respond(call, response, nullptr);
+}
+
+static void elrc_cookies_ready(GObject* source, GAsyncResult* result, gpointer data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
+  g_autoptr(GError) error = nullptr;
+  GList* cookies =
+      webkit_cookie_manager_get_cookies_finish(WEBKIT_COOKIE_MANAGER(source), result, &error);
+  if (error) {
+    fl_method_call_respond_error(call, "ELRC_COOKIE_ERROR", "Cannot read ELRC session",
+                                 nullptr, nullptr);
+    return;
+  }
+
+  GString* header = g_string_new(nullptr);
+  for (GList* item = cookies; item; item = item->next) {
+    g_autofree gchar* value = soup_cookie_to_cookie_header(static_cast<SoupCookie*>(item->data));
+    if (header->len > 0) g_string_append(header, "; ");
+    g_string_append(header, value);
+  }
+  g_list_free_full(cookies, [](gpointer cookie) {
+    soup_cookie_free(static_cast<SoupCookie*>(cookie));
+  });
+  g_autoptr(FlValue) value = header->len > 0 ? fl_value_new_string(header->str) : nullptr;
+  g_string_free(header, TRUE);
+  fl_method_call_respond_success(call, value, nullptr);
+}
+
+static void elrc_media_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpointer /*data*/) {
+  if (!g_str_equal(fl_method_call_get_name(call), "cookiesForUrl")) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  FlValue* args = fl_method_call_get_args(call);
+  const gchar* url =
+      args && fl_value_get_type(args) == FL_VALUE_TYPE_STRING ? fl_value_get_string(args) : nullptr;
+  g_autoptr(GUri) uri = url ? g_uri_parse(url, G_URI_FLAGS_NONE, nullptr) : nullptr;
+  if (!uri || g_strcmp0(g_uri_get_scheme(uri), "https") != 0 ||
+      g_strcmp0(g_uri_get_host(uri), "elrc.shanghaitech.edu.cn") != 0 ||
+      (g_uri_get_port(uri) != -1 && g_uri_get_port(uri) != 443) ||
+      g_uri_get_userinfo(uri) || g_uri_get_fragment(uri)) {
+    fl_method_call_respond_error(call, "INVALID_ELRC_URL", "Expected an ELRC HTTPS URL",
+                                 nullptr, nullptr);
+    return;
+  }
+  WebKitCookieManager* manager = webkit_web_context_get_cookie_manager(webkit_web_context_get_default());
+  webkit_cookie_manager_get_cookies(manager, url, nullptr, elrc_cookies_ready, g_object_ref(call));
 }
 
 // Called when first Flutter frame received.
@@ -117,6 +166,10 @@ static void my_application_activate(GApplication* application) {
   self->deadline_channel = fl_method_channel_new(fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "techpie/deadline_widgets", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->deadline_channel, deadline_call, self, nullptr);
+  g_clear_object(&self->elrc_media_channel);
+  self->elrc_media_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "techpie/elrc_media", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->elrc_media_channel, elrc_media_call, nullptr, nullptr);
   delete self->uni_auth_window;
   self->uni_auth_window = new UniAuthWindow(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), window);
@@ -200,6 +253,7 @@ static void my_application_dispose(GObject* object) {
   }
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->deadline_channel);
+  g_clear_object(&self->elrc_media_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

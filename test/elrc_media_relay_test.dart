@@ -1,0 +1,91 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/services/elrc_client.dart';
+import 'package:techpie/services/elrc_media_relay.dart';
+
+void main() {
+  test('ELRC relay forwards byte ranges and limits session cookies to ELRC', () async {
+    final fixture = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => fixture.close(force: true));
+    final requests = <(String, String?, String?)>[];
+    fixture.listen((request) async {
+      final response = request.response;
+      final path = request.uri.path;
+      if (path == '/redirect') {
+        response.statusCode = HttpStatus.found;
+        response.headers.set(HttpHeaders.locationHeader, 'https://example.org/video.mp4');
+      } else {
+        requests.add(
+          (
+            request.headers.value(HttpHeaders.cookieHeader) ?? '',
+            request.headers.value(HttpHeaders.refererHeader),
+            request.headers.value(HttpHeaders.rangeHeader),
+          ),
+        );
+        response.statusCode = HttpStatus.partialContent;
+        response.headers.contentType = ContentType('video', 'mp4');
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 3-5/6');
+        response.contentLength = 3;
+        response.write('def');
+      }
+      await response.close();
+    });
+
+    final referer = Uri.https('elrc.shanghaitech.edu.cn', '/learn/videoreview/test');
+    final video = Uri.https(referer.host, '/video.mp4');
+    final redirect = Uri.https(referer.host, '/redirect');
+    final cookieLookups = <Uri>[];
+    final upstream = HttpClient();
+    final relay = await HttpOverrides.runZoned(
+      () => ElrcMediaRelay.start(
+        sources: [ElrcSource('视频', video), ElrcSource('重定向', redirect)],
+        referer: referer,
+        cookiesForUrl: (uri) async {
+          cookieLookups.add(uri);
+          return 'ELRC_SESSION=test';
+        },
+      ),
+      createHttpClient: (_) => _FixtureHttpClient(upstream, fixture.port),
+    );
+    addTearDown(relay.close);
+
+    final player = HttpClient();
+    addTearDown(() => player.close(force: true));
+    final request = await player.getUrl(relay.sources.first.uri);
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=3-5');
+    final response = await request.close();
+    expect(response.statusCode, HttpStatus.partialContent);
+    expect(response.headers.value(HttpHeaders.contentRangeHeader), 'bytes 3-5/6');
+    expect(await utf8.decodeStream(response), 'def');
+    expect(requests, [('ELRC_SESSION=test', referer.toString(), 'bytes=3-5')]);
+
+    final rejected = await (await player.getUrl(relay.sources.last.uri)).close();
+    expect(rejected.statusCode, HttpStatus.badGateway);
+    await rejected.drain<void>();
+    expect(cookieLookups, [video, redirect]);
+  });
+}
+
+class _FixtureHttpClient implements HttpClient {
+  _FixtureHttpClient(this.client, this.port);
+
+  final HttpClient client;
+  final int port;
+
+  @override
+  set autoUncompress(bool value) => client.autoUncompress = value;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) => client.openUrl(
+        method,
+        url.replace(scheme: 'http', host: '127.0.0.1', port: port),
+      );
+
+  @override
+  void close({bool force = false}) => client.close(force: force);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

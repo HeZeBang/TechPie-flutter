@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:fvp/fvp.dart' as fvp;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/utils/platform.dart';
@@ -77,6 +78,14 @@ void main(List<String> args) async {
   if (runWebViewTitleBarWidget(args)) return;
 
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb) {
+    fvp.registerWith(
+      // The Windows hardware decoder can leave the texture stale after a paused seek.
+      options: defaultTargetPlatform == TargetPlatform.windows
+          ? {'video.decoders': ['FFmpeg']}
+          : null,
+    );
+  }
   StartupTrace.mark('binding');
   await initializePlatformCapabilities();
   StartupTrace.mark('platform_capabilities');

@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
+import '../services/elrc_media_relay.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/usage_telemetry.dart';
@@ -44,6 +45,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   final _searchCtrl = TextEditingController();
   WebViewController? _controller;
   ElrcClient? _client;
+  ElrcMediaRelay? _mediaRelay;
   List<ElrcCourse>? _courses;
   ElrcCourse? _selectedCourse;
   List<ElrcLesson>? _lessons;
@@ -76,7 +78,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _campusAttempted = false;
 
   bool get _supportsEmbeddedPlayback =>
-      isDesktop() || isIos() || isAndroid() || isOhos();
+      isDesktop() || isApplePlatform() || isAndroid() || isOhos();
 
   @override
   void didChangeDependencies() {
@@ -139,6 +141,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   void _releaseWebView() {
+    final relay = _mediaRelay;
+    _mediaRelay = null;
+    if (relay != null) unawaited(relay.close());
     _client?.dispose();
     _client = null;
     unawaited(disposeElrcWebView(_controller));
@@ -523,9 +528,18 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _error = null;
       _sessionReloadRequired = false;
     });
+    ElrcMediaRelay? relay;
     try {
       final sources = await client.sources(course, lesson);
       if (!mounted || request != _request) return;
+      relay = await ElrcMediaRelay.start(
+        sources: sources,
+        referer: course.referer,
+        cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
+      );
+      if (!mounted || request != _request) return;
+      _mediaRelay = relay;
+      final playbackSources = relay.sources;
       setState(() => _busy = false);
       // The player covers the tab bar but belongs to the same recording visit.
       _playingLesson = true;
@@ -536,8 +550,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           onPlaybackError: () => _visit?.recordingError(),
           courseName: course.name,
           lessonTitle: lesson.title,
-          referer: course.referer,
-          sources: sources,
+          sources: playbackSources,
         ),
       );
     } on ElrcException catch (error) {
@@ -550,6 +563,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       if (!mounted || request != _request) return;
       setState(() => _error = '播放地址加载失败');
     } finally {
+      if (identical(_mediaRelay, relay)) _mediaRelay = null;
+      await relay?.close();
       _playingLesson = false;
       if (mounted && request == _request) setState(() => _busy = false);
     }

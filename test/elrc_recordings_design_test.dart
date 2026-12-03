@@ -28,6 +28,8 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
+import 'package:video_player/video_player.dart' show VideoPlayer;
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:webview_core/webview_core.dart' as desktop;
 import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -173,48 +175,6 @@ void main() {
   );
 
   testWidgets(
-    'Windows loads the recording with its course-page Referer',
-    (tester) async {
-      final browser = _WindowsBrowser();
-      final previousPlatform = windows.InAppWebViewPlatform.instance;
-      windows.InAppWebViewPlatform.instance = browser;
-      if (previousPlatform != null) {
-        addTearDown(() => windows.InAppWebViewPlatform.instance = previousPlatform);
-      }
-
-      const mediaUrl = 'https://elrc.shanghaitech.edu.cn/recording.mp4';
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ElrcPlayerPage(
-            courseName: 'Computer Networks',
-            lessonTitle: 'Week 1',
-            referer: Uri.parse(_portal),
-            sources: [ElrcSource('讲台', Uri.parse(mediaUrl))],
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(find.text('正在加载视频'), findsOneWidget);
-
-      final nativeView = browser.view;
-      final controller = _WindowsMediaController();
-      final dartController = nativeView.controllerFromPlatform<windows.InAppWebViewController>(controller);
-      expect(nativeView.params.initialUserScripts!.single.source, contains('TechPiePlayer'));
-      nativeView.params.onWebViewCreated!(dartController);
-      await tester.pump();
-      expect(controller.request.url.toString(), mediaUrl);
-      expect(controller.request.headers!['Referer'], _portal);
-      expect(controller.handlerName, 'TechPiePlayer');
-
-      nativeView.params.onLoadStop!(dartController, windows.WebUri(mediaUrl));
-      await tester.pump();
-      expect(find.text('正在加载视频'), findsNothing);
-      expect(find.byType(windows.InAppWebView), findsOneWidget);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.windows),
-  );
-
-  testWidgets(
     'macOS opens the recordings portal in an attached WebView',
     (tester) async {
       final browser = _Browser();
@@ -234,44 +194,89 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
+
   testWidgets(
-    'macOS shows playback when WebKit hands off the video document',
+    'recordings play, pause, seek and preserve position when changing cameras',
     (tester) async {
-      final browser = _Browser();
-      WebViewPlatform.instance = browser;
-      const mediaUrl = 'https://elrc.shanghaitech.edu.cn/recording.mp4';
+      final player = _VideoPlayer();
+      final previousPlatform = VideoPlayerPlatform.instance;
+      VideoPlayerPlatform.instance = player;
+      addTearDown(() => VideoPlayerPlatform.instance = previousPlatform);
+
+      const first = 'https://elrc.shanghaitech.edu.cn/first.mp4';
+      const second = 'https://elrc.shanghaitech.edu.cn/second.mp4';
       await tester.pumpWidget(
         MaterialApp(
           home: ElrcPlayerPage(
             courseName: 'Computer Networks',
             lessonTitle: 'Week 1',
-            referer: Uri.parse(_portal),
-            sources: [ElrcSource('讲台', Uri.parse(mediaUrl))],
+            sources: [
+              ElrcSource('讲台', Uri.parse(first)),
+              ElrcSource('全景', Uri.parse(second)),
+            ],
           ),
         ),
       );
-      await tester.pump();
-      expect(find.text('正在加载视频'), findsOneWidget);
-      final request = browser.controller.loads.single;
-      expect(request.uri.toString(), mediaUrl);
-      expect(request.headers['Referer'], _portal);
+      await tester.pumpAndSettle();
 
-      browser.delegate.resourceError!(
-        const WebResourceError(
-          errorCode: 204,
-          description: 'WebKit media document handoff',
-          isForMainFrame: true,
-          url: mediaUrl,
-        ),
-      );
-      await tester.pump();
+      expect(player.sources.single.uri, first);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(player.played, [0]);
 
-      expect(find.text('正在加载视频'), findsNothing);
-      expect(find.text('视频加载失败'), findsNothing);
-      expect(find.byType(WebViewWidget), findsOneWidget);
+      await tester.tap(find.byTooltip('暂停'));
+      await tester.pump();
+      expect(player.paused.last, 0);
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      slider.onChanged!(12000);
+      slider.onChangeEnd!(12000);
+      await tester.pump();
+      expect(player.positions[0], const Duration(seconds: 12));
+
+      await tester.tap(find.widgetWithText(ChoiceChip, '全景'));
+      await tester.pumpAndSettle();
+      expect(player.sources.last.uri, second);
+      expect(player.positions[1], const Duration(seconds: 12));
+      expect(player.disposed, [0]);
+      expect(player.played, [0]);
+      expect(find.byTooltip('播放'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('播放'));
+      await tester.pump();
+      expect(player.played, [0, 1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(player.disposed, [0, 1]);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets('recording load errors can be retried', (tester) async {
+    final player = _VideoPlayer()..failNextLoad = true;
+    final previousPlatform = VideoPlayerPlatform.instance;
+    VideoPlayerPlatform.instance = player;
+    addTearDown(() => VideoPlayerPlatform.instance = previousPlatform);
+
+    var errors = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ElrcPlayerPage(
+          courseName: 'Computer Networks',
+          lessonTitle: 'Week 1',
+          sources: [ElrcSource('讲台', Uri.parse('https://elrc.shanghaitech.edu.cn/recording.mp4'))],
+          onPlaybackError: () => errors++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('视频加载失败'), findsOneWidget);
+    expect(errors, 1);
+
+    await tester.tap(find.text('重新加载'));
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoPlayer), findsOneWidget);
+    expect(player.sources, hasLength(2));
+    expect(player.disposed, [0]);
+  });
 }
 
 Future<ThirdPartyAuthService> _pumpRecordingsPage(
@@ -331,6 +336,82 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
   return tpAuth;
 }
 
+class _VideoPlayer extends VideoPlayerPlatform {
+  final sources = <DataSource>[];
+  final positions = <int, Duration>{};
+  final played = <int>[];
+  final paused = <int>[];
+  final disposed = <int>[];
+  final _events = <int, StreamController<VideoEvent>>{};
+  bool failNextLoad = false;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<int> createWithOptions(VideoCreationOptions options) async {
+    sources.add(options.dataSource);
+    return sources.length - 1;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) {
+    final events = _events[playerId] = StreamController<VideoEvent>(
+      // Native event subscriptions acknowledge cancellation asynchronously.
+      onCancel: () async {},
+    );
+    if (failNextLoad) {
+      failNextLoad = false;
+      events.addError(
+        PlatformException(code: 'video_error', message: 'video failed'),
+      );
+    } else {
+      events.add(
+        VideoEvent(
+          eventType: VideoEventType.initialized,
+          duration: const Duration(seconds: 60),
+          size: const Size(640, 360),
+        ),
+      );
+    }
+    return events.stream;
+  }
+
+  @override
+  Widget buildViewWithOptions(VideoViewOptions options) =>
+      const SizedBox.expand();
+
+  @override
+  Future<void> dispose(int playerId) async {
+    disposed.add(playerId);
+    unawaited(_events.remove(playerId)?.close());
+  }
+
+  @override
+  Future<void> play(int playerId) async { played.add(playerId); }
+
+  @override
+  Future<void> pause(int playerId) async { paused.add(playerId); }
+
+  @override
+  Future<void> seekTo(int playerId, Duration position) async {
+    positions[playerId] = position;
+  }
+
+  @override
+  Future<Duration> getPosition(int playerId) async =>
+      positions[playerId] ?? Duration.zero;
+
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+}
+
 class _SignedInAuth extends AuthService {
   _SignedInAuth(super.storage, super.http, super.uniAuth);
 
@@ -371,7 +452,6 @@ class _WindowsMediaController extends windows.PlatformInAppWebViewController {
     : super.implementation(const windows.PlatformInAppWebViewControllerCreationParams(id: 1));
 
   late windows.URLRequest request;
-  late String handlerName;
   bool hasRequest = false;
   final devToolsCalls = <(String, Map<String, dynamic>?)>[];
   Future<void> Function(String, Map<String, dynamic>?)? onDevToolsCall;
@@ -401,7 +481,7 @@ class _WindowsMediaController extends windows.PlatformInAppWebViewController {
     required String handlerName,
     required windows.JavaScriptHandlerCallback callback,
   }) {
-    this.handlerName = handlerName;
+
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as windows;
 import 'package:webview_core/webview_core.dart' as desktop;
@@ -8,12 +9,78 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart'
     as platform;
 
+import '../services/elrc_client.dart';
 import '../utils/platform.dart';
 
 const _idsOrigin = 'https://ids.shanghaitech.edu.cn';
 const _recordingsOrigin = 'https://elrc.shanghaitech.edu.cn';
+const _mediaChannel = MethodChannel('techpie/elrc_media');
 String? _windowsSessionOwner;
 Future<void> _windowsSessionWrites = Future.value();
+
+Future<String> elrcCookiesForUrl(WebViewController controller, Uri uri) async {
+  if (!isElrcMediaUri(uri)) throw const FormatException('Invalid ELRC media URL');
+  final backingController = controller.platform;
+  final Iterable<String> cookies;
+  if (backingController is _WindowsController) {
+    final webView = backingController._webView;
+    if (webView == null) throw const FormatException('ELRC WebView is unavailable');
+    final Object? result = await webView.callDevToolsProtocolMethod(
+      methodName: 'Network.getCookies',
+      parameters: {
+        'urls': [uri.toString()],
+      },
+    );
+    final stored = result is Map<Object?, Object?> ? result['cookies'] : null;
+    if (stored is! List<Object?>) {
+      throw const FormatException('Invalid ELRC cookie response');
+    }
+    cookies = [
+      for (final cookie in stored.whereType<Map<Object?, Object?>>())
+        if (cookie['name'] is String && cookie['value'] is String)
+          '${cookie['name']}=${cookie['value']}',
+    ];
+  } else if (isLinux() || isOhos()) {
+    final value = await _mediaChannel.invokeMethod<String>(
+      'cookiesForUrl',
+      uri.toString(),
+    );
+    cookies = value?.split(';') ?? const [];
+  } else {
+    final stored = await windows.CookieManager.instance().getCookies(
+      url: windows.WebUri(uri.toString()),
+    );
+    cookies = stored
+        .where((cookie) => _matchesCookieUrl(cookie, uri))
+        .map((cookie) => '${cookie.name}=${cookie.value}');
+  }
+  return cookies
+      .map((cookie) => cookie.trim())
+      .where(
+        (cookie) =>
+            cookie.indexOf('=') > 0 &&
+            !cookie.toUpperCase().startsWith('CASTGC=') &&
+            !cookie.contains(RegExp(r'[\r\n]')),
+      )
+      .join('; ');
+}
+
+bool _matchesCookieUrl(windows.Cookie cookie, Uri uri) {
+  final domain = cookie.domain?.toLowerCase();
+  if (domain != null &&
+      domain != uri.host &&
+      !(domain.startsWith('.') &&
+          (uri.host.endsWith(domain) || uri.host == domain.substring(1)))) {
+    return false;
+  }
+  final path = cookie.path ?? '/';
+  if (uri.path != path &&
+      !uri.path.startsWith(path.endsWith('/') ? path : '$path/')) {
+    return false;
+  }
+  final expires = cookie.expiresDate;
+  return expires == null || expires > DateTime.now().millisecondsSinceEpoch;
+}
 
 void prepareWindowsElrcSession(
   WebViewController controller, {
