@@ -130,12 +130,32 @@ class StorageService {
 
   static const _emapCachePrefix = 'emap_cache_';
   static const _campusCachePrefix = 'campus_cache_';
+  static const _activityVenueAttemptPrefix = '${_emapCachePrefix}activity_venue_attempts_';
 
   String? readEmapCache(String feature) => _prefs.getString('$_emapCachePrefix$feature');
 
   Future<void> writeEmapCache(String feature, String? value) => value == null
       ? _prefs.remove('$_emapCachePrefix$feature')
       : _prefs.setString('$_emapCachePrefix$feature', value);
+
+  String? readActivityVenueAttempts(String owner) =>
+      _prefs.getString('$_activityVenueAttemptPrefix$owner');
+
+  Future<bool> writeActivityVenueAttempts(String owner, String value) =>
+      _prefs.setString('$_activityVenueAttemptPrefix$owner', value);
+
+  Future<bool> removeActivityVenueAttempts(String owner) =>
+      _prefs.remove('$_activityVenueAttemptPrefix$owner');
+
+  Future<void> clearActivityVenueAttempts() async {
+    final keys = _prefs
+        .getKeys()
+        .where((k) => k.startsWith(_activityVenueAttemptPrefix))
+        .toList();
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
+  }
 
   bool _isScheduleCacheKey(String key) =>
       key == _semestersKey ||
@@ -155,7 +175,8 @@ class StorageService {
         .getKeys()
         .where(
           (k) =>
-              k.startsWith(_emapCachePrefix) ||
+              // Keep unresolved writes available to the same account after reauthentication.
+              (k.startsWith(_emapCachePrefix) && !k.startsWith(_activityVenueAttemptPrefix)) ||
               k.startsWith(_campusCachePrefix) ||
               (includeSchedule && _isScheduleCacheKey(k)),
         )

@@ -132,6 +132,7 @@ class UsageTelemetry extends ChangeNotifier {
     'campus_card',
     'oa_gym',
     'egate_xshd',
+    'egate_activity_venues',
     'study_plan',
     'blackboard',
     'student_allowance',

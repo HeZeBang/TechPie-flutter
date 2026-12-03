@@ -33,6 +33,7 @@ IconData homeWidgetIcon(HomeWidgetId id) => switch (id) {
       HomeWidgetId.campusCounseling => TpIcons.counseling,
       HomeWidgetId.campusLibrary => TpIcons.library,
       HomeWidgetId.campusActivities => TpIcons.scan,
+      HomeWidgetId.campusActivityVenues => TpIcons.building,
       HomeWidgetId.campusJobs => TpIcons.briefcase,
       HomeWidgetId.campusStudentAllowance => TpIcons.allowance,
       HomeWidgetId.campusPnpMinor => TpIcons.pnpMinor,
