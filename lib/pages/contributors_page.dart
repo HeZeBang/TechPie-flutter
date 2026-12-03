@@ -25,6 +25,7 @@ class ContributorsPage extends StatefulWidget {
 }
 
 class _ContributorsPageState extends State<ContributorsPage> {
+  final _search = TextEditingController();
   http.Client? _ownedClient;
   late GitHubContributorsService _service;
   late Future<List<GitHubContributor>> _contributors;
@@ -59,6 +60,7 @@ class _ContributorsPageState extends State<ContributorsPage> {
 
   @override
   void dispose() {
+    _search.dispose();
     _ownedClient?.close();
     super.dispose();
   }
@@ -72,6 +74,9 @@ class _ContributorsPageState extends State<ContributorsPage> {
 
   String _errorMessage(Object? error) {
     if (error is GitHubContributorsException) {
+      if (error.statusCode == 202) {
+        return 'GitHub 正在生成贡献统计，请稍后重试。';
+      }
       if (error.statusCode == 403 || error.statusCode == 429) {
         return 'GitHub 请求过于频繁，请稍后重试或点击上方链接查看。';
       }
@@ -94,6 +99,147 @@ class _ContributorsPageState extends State<ContributorsPage> {
       message: '无法打开 GitHub 链接',
       style: AdaptiveFeedbackStyle.error,
     );
+  }
+
+  Widget _buildSearchField(BuildContext context) {
+    final colors = context.tpColors;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(TpTokens.radiusM),
+      borderSide: BorderSide(color: colors.border),
+    );
+    return TextField(
+      controller: _search,
+      onChanged: (_) => setState(() {}),
+      textInputAction: TextInputAction.search,
+      autocorrect: false,
+      enableSuggestions: false,
+      style: TpTypography.itemTitle(colors),
+      decoration: InputDecoration(
+        labelText: '搜索 GitHub 用户名',
+        labelStyle: TpTypography.itemMeta(colors),
+        filled: true,
+        fillColor: colors.surface,
+        enabledBorder: border,
+        focusedBorder: border.copyWith(
+          borderSide: BorderSide(color: colors.brandInk, width: 2),
+        ),
+        prefixIcon: ExcludeSemantics(
+          child: Icon(TpIcons.search, color: colors.textMuted),
+        ),
+        suffixIcon: _search.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '清除搜索',
+                icon: const Icon(TpIcons.close),
+                onPressed: () => setState(_search.clear),
+              ),
+      ),
+    );
+  }
+
+  List<Widget> _contributorSlivers(
+    BuildContext context,
+    AsyncSnapshot<List<GitHubContributor>> snapshot,
+  ) {
+    if (snapshot.connectionState != ConnectionState.done) {
+      return [
+        SliverToBoxAdapter(
+          child: Semantics(
+            label: '正在加载贡献者',
+            liveRegion: true,
+            child: const TpSkeletonList(lineCount: 0, showLeadingAvatar: true),
+          ),
+        ),
+      ];
+    }
+    if (snapshot.hasError) {
+      return [
+        SliverToBoxAdapter(
+          child: TpStateCard.error(
+            title: '暂时无法加载贡献者',
+            message: _errorMessage(snapshot.error),
+            onPrimaryAction: _retry,
+          ),
+        ),
+      ];
+    }
+
+    final contributors = snapshot.requireData;
+    if (contributors.isEmpty) {
+      return const [
+        SliverToBoxAdapter(child: TpStateCard.empty(title: '暂无贡献者')),
+      ];
+    }
+
+    final input = _search.text.trim().toLowerCase();
+    final query = input.startsWith('@') ? input.substring(1) : input;
+    final matches = query.isEmpty
+        ? contributors
+        : contributors.where((item) => item.login.toLowerCase().contains(query)).toList();
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+    return [
+      SliverToBoxAdapter(child: _buildSearchField(context)),
+      SliverToBoxAdapter(child: SizedBox(height: density.sectionGap)),
+      if (matches.isEmpty)
+        SliverToBoxAdapter(
+          child: Semantics(
+            liveRegion: true,
+            child: const TpStateCard.empty(
+              icon: TpIcons.search,
+              title: '没有匹配的贡献者',
+              message: '请尝试其他 GitHub 用户名。',
+              compact: true,
+            ),
+          ),
+        )
+      else ...[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              TpTokens.space2,
+              0,
+              TpTokens.space2,
+              TpTokens.space2,
+            ),
+            child: Semantics(
+              header: true,
+              liveRegion: true,
+              child: Text(
+                query.isEmpty ? '共 ${contributors.length} 位贡献者' : '找到 ${matches.length} 位贡献者',
+                style: TpTypography.cardMeta(colors),
+              ),
+            ),
+          ),
+        ),
+        DecoratedSliver(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            border: Border.all(color: colors.border, width: 0.75),
+            borderRadius: BorderRadius.circular(TpTokens.radiusM),
+          ),
+          sliver: SliverList.separated(
+            itemCount: matches.length,
+            separatorBuilder: (_, index) => Padding(
+              padding: EdgeInsets.only(
+                left: density.cardPaddingHorizontal + _ContributorRow.avatarSize + TpTokens.space3,
+                right: density.cardPaddingHorizontal,
+              ),
+              child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+            ),
+            itemBuilder: (context, index) {
+              final contributor = matches[index];
+              return _ContributorRow(
+                contributor: contributor,
+                isFirst: index == 0,
+                isLast: index == matches.length - 1,
+                onTap: () => unawaited(_openGitHub(contributor.profileUrl)),
+              );
+            },
+          ),
+        ),
+      ],
+    ];
   }
 
   @override
@@ -133,66 +279,45 @@ class _ContributorsPageState extends State<ContributorsPage> {
               );
               return FutureBuilder<List<GitHubContributor>>(
                 future: _contributors,
-                builder: (context, snapshot) {
-                  final contributors = snapshot.data ?? const [];
-                  final Widget? status;
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    status = const TpSkeletonList(
-                      lineCount: 0,
-                      showLeadingAvatar: true,
-                    );
-                  } else if (snapshot.hasError) {
-                    status = TpStateCard.error(
-                      title: '暂时无法加载贡献者',
-                      message: _errorMessage(snapshot.error),
-                      onPrimaryAction: _retry,
-                    );
-                  } else if (contributors.isEmpty) {
-                    status = const TpStateCard.empty(title: '暂无贡献者');
-                  } else {
-                    status = null;
-                  }
-                  return ListView.separated(
-                    primary: AdaptiveNavigationScaffold.coordinatesPrimaryScroll() ? true : null,
-                    padding: EdgeInsets.fromLTRB(
-                      horizontalPadding,
-                      AdaptiveNavigationScaffold.contentTopInsetOf(
-                        context,
-                        extra: TpTokens.space4,
+                builder: (context, snapshot) => CustomScrollView(
+                  primary: AdaptiveNavigationScaffold.coordinatesPrimaryScroll() ? true : null,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        horizontalPadding,
+                        AdaptiveNavigationScaffold.contentTopInsetOf(
+                          context,
+                          extra: TpTokens.space4,
+                        ),
+                        horizontalPadding,
+                        AppShellMetrics.bottomContentPaddingOf(context),
                       ),
-                      horizontalPadding,
-                      AppShellMetrics.bottomContentPaddingOf(context),
-                    ),
-                    separatorBuilder: (_, index) => SizedBox(height: density.sectionGap),
-                    itemCount: 1 + (status == null ? contributors.length : 1),
-                    itemBuilder: (context, index) {
-                      if (index == 0) {
-                        return TpCard(
-                          child: TpListRow(
-                            title: '在 GitHub 查看',
-                            icon: TpIcons.gitBranch,
-                            trailing: Icon(
-                              TpIcons.externalLink,
-                              size: TpTokens.iconS,
-                              color: colors.textMuted,
-                            ),
-                            onTap: () => unawaited(
-                              _openGitHub(GitHubContributorsService.webPage),
+                      sliver: SliverMainAxisGroup(
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: TpCard(
+                              child: TpListRow(
+                                title: '在 GitHub 查看',
+                                subtitle: '查看提交记录和贡献统计',
+                                subtitleMaxLines: null,
+                                icon: TpIcons.gitBranch,
+                                trailing: const _ExternalLinkIcon(),
+                                onTap: () => unawaited(
+                                  _openGitHub(GitHubContributorsService.webPage),
+                                ),
+                              ),
                             ),
                           ),
-                        );
-                      }
-                      if (status != null) return status;
-                      final contributor = contributors[index - 1];
-                      return _ContributorRow(
-                        contributor: contributor,
-                        onTap: () => unawaited(
-                          _openGitHub(contributor.profileUrl),
-                        ),
-                      );
-                    },
-                  );
-                },
+                          SliverToBoxAdapter(
+                            child: SizedBox(height: density.sectionGap),
+                          ),
+                          ..._contributorSlivers(context, snapshot),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               );
             },
           ),
@@ -203,19 +328,25 @@ class _ContributorsPageState extends State<ContributorsPage> {
 }
 
 class _ContributorRow extends StatelessWidget {
-  const _ContributorRow({required this.contributor, required this.onTap});
+  const _ContributorRow({
+    required this.contributor,
+    required this.isFirst,
+    required this.isLast,
+    required this.onTap,
+  });
 
+  static const avatarSize = TpTokens.space6 + TpTokens.space2;
   final GitHubContributor contributor;
+  final bool isFirst;
+  final bool isLast;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final density = context.tpDensity;
-    const avatarSize = TpTokens.space6 + TpTokens.space1;
-    final decodePx = (avatarSize * MediaQuery.devicePixelRatioOf(context))
-        .round()
-        .clamp(48, 256);
+    const radius = Radius.circular(TpTokens.radiusM);
+    final decodePx = (avatarSize * MediaQuery.devicePixelRatioOf(context)).round().clamp(48, 256);
     final placeholder = ColoredBox(
       color: colors.surfaceSubtle,
       child: Icon(
@@ -225,49 +356,67 @@ class _ContributorRow extends StatelessWidget {
       ),
     );
     final avatarUrl = contributor.avatarUrl;
-    return TpCard(
-      onTap: onTap,
-      padding: EdgeInsets.symmetric(
-        horizontal: density.cardPaddingHorizontal,
-        vertical: TpTokens.space2,
+    return Material(
+      type: MaterialType.transparency,
+      borderRadius: BorderRadius.vertical(
+        top: isFirst ? radius : Radius.zero,
+        bottom: isLast ? radius : Radius.zero,
       ),
-      child: Row(
-        children: [
-          SizedBox.square(
-            dimension: avatarSize,
-            child: ClipOval(
-              child: avatarUrl == null
-                  ? placeholder
-                  : Image.network(
-                      avatarUrl.toString(),
-                      fit: BoxFit.cover,
-                      cacheWidth: decodePx,
-                      cacheHeight: decodePx,
-                      excludeFromSemantics: true,
-                      frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
-                          wasSynchronouslyLoaded || frame != null
-                              ? child
-                              : placeholder,
-                      errorBuilder: (_, error, stackTrace) => placeholder,
-                    ),
-            ),
+      clipBehavior: Clip.antiAlias,
+      child: TpTapSurface(
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: density.cardPaddingHorizontal,
+            vertical: TpTokens.space2,
           ),
-          const SizedBox(width: TpTokens.space3),
-          Expanded(
-            child: Text(
-              contributor.login,
-              style: TpTypography.itemTitle(colors),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: SizedBox.square(
+                  dimension: avatarSize,
+                  child: ClipOval(
+                    child: avatarUrl == null
+                        ? placeholder
+                        : Image.network(
+                            avatarUrl.toString(),
+                            fit: BoxFit.cover,
+                            cacheWidth: decodePx,
+                            cacheHeight: decodePx,
+                            frameBuilder: (_, child, frame, synchronous) =>
+                                synchronous || frame != null ? child : placeholder,
+                            errorBuilder: (_, error, stackTrace) => placeholder,
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: TpTokens.space3),
+              Expanded(
+                child: Text(
+                  contributor.login,
+                  style: TpTypography.itemTitle(colors),
+                ),
+              ),
+              const SizedBox(width: TpTokens.space2),
+              const _ExternalLinkIcon(),
+            ],
           ),
-          const SizedBox(width: TpTokens.space2),
-          Icon(
-            TpIcons.externalLink,
-            size: TpTokens.iconS,
-            color: colors.textMuted,
-          ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ExternalLinkIcon extends StatelessWidget {
+  const _ExternalLinkIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: Icon(
+        TpIcons.externalLink,
+        size: TpTokens.iconS,
+        color: context.tpColors.textMuted,
       ),
     );
   }

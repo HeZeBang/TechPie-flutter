@@ -8,63 +8,48 @@ import 'package:techpie/services/github_contributors_service.dart';
 void main() {
   setUp(GitHubContributorsService.clearCache);
 
-  test('loads the public contributor pages in GitHub order', () async {
-    final requestedPages = <String>[];
+  test('ranks contributors like the GitHub all-time graph', () async {
     final client = MockClient((request) async {
       expect(request.url.host, 'api.github.com');
-      expect(request.url.path, '/repos/HeZeBang/TechPie-flutter/contributors');
+      expect(
+        request.url.path,
+        '/repos/HeZeBang/TechPie-flutter/stats/contributors',
+      );
       expect(request.headers['Accept'], 'application/vnd.github+json');
       expect(request.headers['X-GitHub-Api-Version'], '2022-11-28');
       expect(request.headers['User-Agent'], 'TechPie-flutter');
-      final page = request.url.queryParameters['page']!;
-      requestedPages.add(page);
-      return page == '1'
-          ? http.Response(
-              jsonEncode([
-                {
-                  'type': 'User',
-                  'login': 'developer-one',
-                  'avatar_url': 'https://avatars.githubusercontent.com/u/1?v=4',
-                },
-                {'type': 'Bot', 'login': 'automation[bot]'},
-                {'type': 'User', 'login': '../invalid'},
-              ]),
-              200,
-              headers: {
-                'link':
-                    '<https://api.github.com/repos/HeZeBang/TechPie-flutter/contributors?per_page=100&page=2>; rel="next"',
-              },
-            )
-          : http.Response(
-              jsonEncode([
-                {
-                  'type': 'User',
-                  'login': 'DEVELOPER-ONE',
-                  'avatar_url': 'https://avatars.githubusercontent.com/u/1?v=4',
-                },
-                {
-                  'type': 'User',
-                  'login': 'developer-two',
-                  'avatar_url': 'https://example.com/avatar.png',
-                },
-                {
-                  'type': 'User',
-                  'login': 'developer-three',
-                  'avatar_url':
-                      'https://user@avatars.githubusercontent.com:8443/u/3',
-                },
-              ]),
-              200,
-            );
+      return http.Response(
+        jsonEncode([
+          _activity('DEVELOPER-ONE', 1),
+          _activity(
+            'developer-two',
+            2,
+            avatarUrl: 'https://example.com/avatar.png',
+          ),
+          _activity(
+            'developer-three',
+            2,
+            avatarUrl: 'https://user@avatars.githubusercontent.com:8443/u/3',
+          ),
+          {'total': 4, 'author': null},
+          _activity('../invalid', 5),
+          _activity('automation[bot]', 6, type: 'Bot'),
+          _activity(
+            'developer-one',
+            8,
+            avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
+          ),
+        ]),
+        200,
+      );
     });
 
     final contributors = await GitHubContributorsService(client: client).fetch();
 
-    expect(requestedPages, ['1', '2']);
     expect(contributors.map((item) => item.login), [
       'developer-one',
-      'developer-two',
       'developer-three',
+      'developer-two',
     ]);
     expect(
       contributors.first.avatarUrl,
@@ -78,59 +63,83 @@ void main() {
     expect(contributors[2].avatarUrl, isNull);
   });
 
-  test('caps pagination and stops on empty pages', () async {
-    final requestedPages = <String>[];
-    final cappedClient = MockClient((request) async {
-      final page = request.url.queryParameters['page']!;
-      requestedPages.add(page);
+  test('hides named automation accounts and preserves other contributors', () async {
+    final client = MockClient((_) async {
       return http.Response(
         jsonEncode([
-          {'type': 'User', 'login': 'user-$page'},
+          _activity('claude-wang', 2),
+          _activity('CoDeX', 3),
+          _activity('Copilot', 4),
+          _activity('developer', 5),
+          _activity('Claude', 6),
         ]),
         200,
-        headers: const {
-          'link':
-              '<https://api.github.com/repos/HeZeBang/TechPie-flutter/contributors?page=99>; rel="next"',
-        },
       );
     });
 
-    final capped = await GitHubContributorsService(client: cappedClient).fetch();
-    expect(requestedPages, ['1', '2', '3', '4', '5']);
-    expect(capped, hasLength(5));
+    final contributors = await GitHubContributorsService(client: client).fetch();
+    expect(contributors.map((item) => item.login), ['developer', 'claude-wang']);
+  });
 
-    final emptyPageRequests = <String>[];
-    final emptyFollowupClient = MockClient((request) async {
-      final page = request.url.queryParameters['page']!;
-      emptyPageRequests.add(page);
-      return http.Response(
-        page == '1' ? '[{"type":"User","login":"only-one"}]' : '[]',
-        200,
-        headers: const {
-          'link':
-              '<https://api.github.com/repos/HeZeBang/TechPie-flutter/contributors?page=2>; rel="next"',
-        },
-      );
+  testWidgets('waits for GitHub to calculate the contributor statistics', (
+    tester,
+  ) async {
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return requests == 1
+          ? http.Response('{}', 202)
+          : http.Response(jsonEncode([_activity('only-one', 1)]), 200);
     });
+    final result = GitHubContributorsService(client: client).fetch();
+    final verification = expectLater(
+      result.then((items) => items.single.login),
+      completion('only-one'),
+    );
+    await tester.pump();
+    expect(requests, 1);
+    await tester.pump(const Duration(seconds: 1));
+    await verification;
+    expect(requests, 2);
+  });
 
-    final single = await GitHubContributorsService(
-      client: emptyFollowupClient,
-    ).fetch();
-    expect(emptyPageRequests, ['1', '2']);
-    expect(single.map((item) => item.login), ['only-one']);
+  testWidgets('stops waiting when GitHub statistics remain pending', (
+    tester,
+  ) async {
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return http.Response('{}', 202);
+    });
+    final verification = expectLater(
+      GitHubContributorsService(client: client).fetch(),
+      throwsA(
+        isA<GitHubContributorsException>().having(
+          (error) => error.statusCode,
+          'statusCode',
+          202,
+        ),
+      ),
+    );
+    await tester.pump();
+    for (final seconds in [1, 2, 4, 8]) {
+      await tester.pump(Duration(seconds: seconds));
+    }
+    await verification;
+    expect(requests, 5);
   });
 
   test('distinguishes a failed request from an empty list', () async {
     final limitedClient = MockClient((_) async => http.Response('{}', 403));
-    final emptyClient = MockClient((_) async => http.Response('[]', 200));
+    final emptyClient = MockClient((_) async => http.Response('', 204));
 
     await expectLater(
       GitHubContributorsService(client: limitedClient).fetch(),
       throwsA(
-        isA<http.ClientException>().having(
-          (e) => e is GitHubContributorsException && e.statusCode == 403,
-          'statusCode == 403',
-          isTrue,
+        isA<GitHubContributorsException>().having(
+          (error) => error.statusCode,
+          'statusCode',
+          403,
         ),
       ),
     );
@@ -141,10 +150,7 @@ void main() {
     var calls = 0;
     final client = MockClient((_) async {
       calls++;
-      return http.Response(
-        '[{"type":"User","login":"cached-$calls"}]',
-        200,
-      );
+      return http.Response(jsonEncode([_activity('cached-$calls', 1)]), 200);
     });
     final service = GitHubContributorsService(client: client, useCache: true);
 
@@ -159,3 +165,14 @@ void main() {
     expect(refreshed.single.login, 'cached-2');
   });
 }
+
+Map<String, Object?> _activity(
+  String login,
+  int total, {
+  String type = 'User',
+  String? avatarUrl,
+}) =>
+    {
+      'total': total,
+      'author': {'type': type, 'login': login, 'avatar_url': avatarUrl},
+    };

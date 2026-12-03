@@ -38,9 +38,20 @@ final class GitHubContributorsService {
   static final webPage = Uri.https(
     'github.com',
     '/${UpdateService.repository}/graphs/contributors',
+    {'all': '1'},
+  );
+  static final _statisticsUrl = Uri.https(
+    'api.github.com',
+    '/repos/${UpdateService.repository}/stats/contributors',
   );
   static final _validLogin = RegExp(r'^[a-zA-Z0-9_-]+$');
-  static const int _maxPages = 5;
+  static const _hiddenLogins = {'claude', 'copilot', 'codex'};
+  static const _statisticsRetryDelays = [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+  ];
   static const Duration _cacheTtl = Duration(minutes: 10);
 
   static List<GitHubContributor>? _cachedContributors;
@@ -67,85 +78,101 @@ final class GitHubContributorsService {
     );
   }
 
+  static Future<http.Response> _requestStatistics(http.Client client) async {
+    var retry = 0;
+    while (true) {
+      final response = await client.get(
+        _statisticsUrl,
+        headers: <String, String>{
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          if (!kIsWeb) 'User-Agent': 'TechPie-flutter',
+        },
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode != 202 || retry == _statisticsRetryDelays.length) {
+        return response;
+      }
+      await Future<void>.delayed(_statisticsRetryDelays[retry]);
+      retry++;
+    }
+  }
+
+  static List<GitHubContributor> _rankContributors(http.Response response) {
+    final items = jsonDecode(utf8.decode(response.bodyBytes));
+    if (items is! List) {
+      throw const FormatException('Expected GitHub contributor statistics');
+    }
+
+    final ranked = <({GitHubContributor contributor, int total, int index})>[];
+    for (final (index, item) in items.indexed) {
+      if (item is! Map<String, dynamic>) continue;
+      final author = item['author'];
+      final total = item['total'];
+      if (total is! int ||
+          total <= 0 ||
+          author is! Map<String, dynamic> ||
+          author['type'] != 'User') {
+        continue;
+      }
+      final login = author['login'];
+      if (login is! String ||
+          !_validLogin.hasMatch(login) ||
+          _hiddenLogins.contains(login.toLowerCase())) {
+        continue;
+      }
+      final contributor = GitHubContributor._(
+        login,
+        _normalizeAvatarUrl(author['avatar_url']),
+      );
+      ranked.add((contributor: contributor, total: total, index: index));
+    }
+
+    // The all-time graph reverses the statistics order for tied commit totals.
+    ranked.sort((a, b) {
+      final byTotal = b.total.compareTo(a.total);
+      return byTotal == 0 ? b.index.compareTo(a.index) : byTotal;
+    });
+    final seenLogins = <String>{};
+    return List.unmodifiable(
+      ranked
+          .map((entry) => entry.contributor)
+          .where((contributor) => seenLogins.add(contributor.login.toLowerCase())),
+    );
+  }
+
   Future<List<GitHubContributor>> fetch({bool forceRefresh = false}) async {
     final now = DateTime.now();
     if (_useCache && !forceRefresh) {
       final cached = _cachedContributors;
       final cachedAt = _cachedAt;
-      if (cached != null &&
-          cachedAt != null &&
-          now.difference(cachedAt) < _cacheTtl) {
+      if (cached != null && cachedAt != null && now.difference(cachedAt) < _cacheTtl) {
         return cached;
       }
     }
 
     final client = _client ?? http.Client();
-    final contributors = <GitHubContributor>[];
-    final seenLogins = <String>{};
-    var page = 1;
     try {
-      while (page <= _maxPages) {
-        final url = Uri.https(
-          'api.github.com',
-          '/repos/${UpdateService.repository}/contributors',
-          {'per_page': '100', 'page': '$page'},
+      final response = await _requestStatistics(client);
+      if (response.statusCode != 200 && response.statusCode != 204) {
+        throw GitHubContributorsException(
+          'Contributor statistics request returned ${response.statusCode}',
+          _statisticsUrl,
+          statusCode: response.statusCode,
         );
-        final http.Response response;
-        try {
-          response = await client
-              .get(
-                url,
-                headers: <String, String>{
-                  'Accept': 'application/vnd.github+json',
-                  'X-GitHub-Api-Version': '2022-11-28',
-                  if (!kIsWeb) 'User-Agent': 'TechPie-flutter',
-                },
-              )
-              .timeout(const Duration(seconds: 10));
-        } on TimeoutException {
-          throw GitHubContributorsException(
-            'Contributors request timed out',
-            url,
-            isTimeout: true,
-          );
-        }
-        if (response.statusCode == 204) break;
-        if (response.statusCode != 200) {
-          throw GitHubContributorsException(
-            'Contributors request returned ${response.statusCode}',
-            url,
-            statusCode: response.statusCode,
-          );
-        }
-
-        final items = jsonDecode(utf8.decode(response.bodyBytes));
-        if (items is! List) {
-          throw const FormatException('Expected a GitHub contributors list');
-        }
-        if (items.isEmpty) break;
-
-        for (final item in items) {
-          if (item is! Map<String, dynamic> || item['type'] != 'User') continue;
-          final login = item['login'];
-          if (login is! String || !_validLogin.hasMatch(login)) continue;
-          if (!seenLogins.add(login.toLowerCase())) continue;
-          contributors.add(
-            GitHubContributor._(login, _normalizeAvatarUrl(item['avatar_url'])),
-          );
-        }
-        final link = response.headers['link'] ?? '';
-        if (!link.contains('rel="next"')) {
-          break;
-        }
-        page++;
       }
-
-      final result = List<GitHubContributor>.unmodifiable(contributors);
+      final result =
+          response.statusCode == 204 ? const <GitHubContributor>[] : _rankContributors(response);
       if (_useCache) {
         _cachedContributors = result;
         _cachedAt = DateTime.now();
       }
       return result;
+    } on TimeoutException {
+      throw GitHubContributorsException(
+        'Contributor statistics request timed out',
+        _statisticsUrl,
+        isTimeout: true,
+      );
     } finally {
       if (_client == null) client.close();
     }
