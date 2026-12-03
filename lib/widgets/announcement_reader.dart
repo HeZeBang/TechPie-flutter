@@ -63,10 +63,11 @@ class _AnnouncementReaderState extends State<AnnouncementReader> with WidgetsBin
   void didChangeAppLifecycleState(AppLifecycleState state) => _syncTimer();
 
   void _syncTimer() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (_required &&
         _laidOut &&
         _current &&
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
         _remaining > 0) {
       _visibleTime.start();
       _tick ??= Timer(Duration(milliseconds: 1000 - _visibleTime.elapsedMilliseconds % 1000), () {

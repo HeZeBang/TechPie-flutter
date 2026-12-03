@@ -13,9 +13,12 @@ Future<GlobalKey<NavigatorState>> openReader(
   int seconds = 0,
   String markdown = '正文',
   bool history = false,
+  bool setResumed = true,
   List<AnnouncementLink> buttons = const [],
 }) async {
-  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  if (setResumed) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
   final nav = GlobalKey<NavigatorState>();
   await tester.pumpWidget(
     MaterialApp(
@@ -54,6 +57,26 @@ bool confirmEnabled(WidgetTester tester) =>
     tester.widget<FilledButton>(find.widgetWithText(FilledButton, '确认已读')).onPressed != null;
 
 void main() {
+  testWidgets('forced notice counts foreground time before the first lifecycle event',
+      (tester) async {
+    expect(tester.binding.lifecycleState, isNull);
+    var confirmed = 0;
+    await openReader(
+      tester,
+      seconds: 2,
+      setResumed: false,
+      onConfirm: () async {
+        confirmed++;
+      },
+    );
+    expect(confirmEnabled(tester), isFalse);
+    await tester.pump(const Duration(seconds: 2));
+    expect(confirmEnabled(tester), isTrue);
+    await tester.tap(find.text('确认已读'));
+    await tester.pumpAndSettle();
+    expect(confirmed, 1);
+  });
+
   testWidgets('forced short notice counts only time visible in the foreground', (tester) async {
     var confirmed = 0;
     final nav = await openReader(
