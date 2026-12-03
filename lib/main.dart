@@ -14,6 +14,7 @@ import 'package:techpie/utils/platform.dart';
 
 import 'features/campus_card/app/app_providers.dart';
 import 'island_background_refresh.dart';
+import 'models/assignment.dart';
 import 'models/third_party_account.dart';
 import 'services/academic_certificate_service.dart';
 import 'services/announcement_service.dart';
@@ -245,31 +246,39 @@ Future<void> _realMain(SharedPreferences prefs) async {
   // It talks to GitHub rather than our backend, so it keeps its own client
   // instead of the logging one the API services share.
   final updateService = UpdateService();
+  var loggingOut = false;
 
   authService.onLogout = () async {
-    if (wearEngineService != null) {
-      unawaited(
-        wearEngineService.clear(reason: 'logout').catchError((Object error) {
-          if (error is! WearFailure) throw error;
-        }),
-      );
+    loggingOut = true;
+    try {
+      await spotlightService.clearDeadlines();
+      if (wearEngineService != null) {
+        unawaited(
+          wearEngineService.clear(reason: 'logout').catchError((Object error) {
+            if (error is! WearFailure) throw error;
+          }),
+        );
+      }
+      // Reset local cloud-sync key/state so another user never inherits them.
+      await syncService.clearLocalStateOnLogout();
+      // Queue Reminder reverts before clearing _remoteAssignments!
+      await assignmentService.clearAllOverrides();
+      await assignmentService.clearCache();
+      scheduleService.clearOnLogout();
+      await storageService.clearCampusCaches();
+      await storageService.clearActivityVenueAttempts();
+      await islandService.clearOnLogout();
+      await classReminderService.clearOnLogout();
+      await librarySignInReminderService.clearOnLogout();
+      debugLogger.clear();
+      await CampusFileShare.clearScopedFiles();
+      oaGymService.clearSession();
+      await homeWidgetsService.clearSchedule();
+      await spotlightService.clearDeadlines();
+      await thirdPartyAuthService.campusWebSession.prepare();
+    } finally {
+      loggingOut = false;
     }
-    // Reset local cloud-sync key/state so another user never inherits them.
-    await syncService.clearLocalStateOnLogout();
-    // Queue Reminder reverts before clearing _remoteAssignments!
-    await assignmentService.clearAllOverrides();
-    await assignmentService.clearCache();
-    scheduleService.clearOnLogout();
-    await storageService.clearCampusCaches();
-    await storageService.clearActivityVenueAttempts();
-    await islandService.clearOnLogout();
-    await classReminderService.clearOnLogout();
-    await librarySignInReminderService.clearOnLogout();
-    debugLogger.clear();
-    await CampusFileShare.clearScopedFiles();
-    oaGymService.clearSession();
-    await homeWidgetsService.clearSchedule();
-    await thirdPartyAuthService.campusWebSession.prepare();
   };
 
   // Cloud-sync push hook: after any binding mutation, best-effort push the new
@@ -394,6 +403,21 @@ Future<void> _realMain(SharedPreferences prefs) async {
     if (homeWidgetsService.enabled) {
       homeWidgetsService.initialize();
       StartupTrace.mark('home_widgets_init');
+    }
+    if (spotlightService.enabled) {
+      bool isSpotlightDeadlinesAllowed() =>
+          !loggingOut &&
+          storageService.privacyAccepted &&
+          (authService.isLoggedIn ||
+              thirdPartyAuthService.boundPlatforms.isNotEmpty ||
+              assignmentService.visibleAssignments
+                  .any((item) => item.kind == DeadlineKind.custom));
+      spotlightService.attachAssignments(
+        assignmentService,
+        isAllowed: isSpotlightDeadlinesAllowed,
+      );
+      authService.addListener(spotlightService.refreshDeadlines);
+      thirdPartyAuthService.addListener(spotlightService.refreshDeadlines);
     }
 
     islandService.start();
@@ -972,7 +996,9 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
       );
       return;
     }
-    if (commandId.startsWith('tab.') || commandId == 'action.edit_home') {
+    if (commandId.startsWith('tab.') ||
+        commandId == 'action.edit_home' ||
+        commandId.startsWith('deadline.')) {
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     } else {
       _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
