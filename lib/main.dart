@@ -259,6 +259,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
     await assignmentService.clearCache();
     scheduleService.clearOnLogout();
     await storageService.clearCampusCaches();
+    await storageService.clearActivityVenueAttempts();
     await islandService.clearOnLogout();
     await classReminderService.clearOnLogout();
     await librarySignInReminderService.clearOnLogout();

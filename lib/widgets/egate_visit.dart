@@ -117,7 +117,10 @@ class _EgateQueryResultState<T> extends State<EgateQueryResult<T>> {
 
   void retry() {
     if (!mounted) return;
-    setState(() => future = widget.load()..ignore());
+    final next = widget.load()..ignore();
+    setState(() {
+      future = next;
+    });
   }
 
   @override

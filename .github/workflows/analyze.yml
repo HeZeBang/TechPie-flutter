@@ -81,7 +81,6 @@ jobs:
         run: flutter analyze --no-pub
 
       - name: Test
-        # Test the dependency graph verified above without resolving it again.
         run: flutter test --no-pub
 
       - name: Test usage collector and reports
