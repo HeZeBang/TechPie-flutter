@@ -14,6 +14,7 @@ LABELS = {
     'profile': '我的', 'campus_services': '校园服务', 'feedback': '意见反馈',
     'elrc_recordings': '课程录播', 'ecourse': '课程平台', 'student_leave': '请假',
     'campus_card': '校园卡', 'oa_gym': '体育场馆', 'egate_xshd': '学生活动',
+    'egate_activity_venues': '活动场馆',
     'study_plan': '培养方案', 'blackboard': 'Blackboard', 'student_allowance': '补助',
     'grades': '成绩', 'course_catalog': '课程目录', 'pnp_minor': 'P/NP 与辅修',
     'academic_certificates': '学业证明', 'holiday_travel': '节假日离返校',
