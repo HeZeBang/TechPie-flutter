@@ -72,7 +72,7 @@ final class ClassReminderBridge {
     case "openNotificationSettings":
       DispatchQueue.main.async {
         let settingsURL: String
-        if #available(iOS 15.4, *) {
+        if #available(iOS 16.0, *) {
           settingsURL = UIApplication.openNotificationSettingsURLString
         } else {
           settingsURL = UIApplication.openSettingsURLString
