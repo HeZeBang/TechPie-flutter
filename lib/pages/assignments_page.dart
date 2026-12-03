@@ -430,13 +430,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   visible,
                   hasItems: allVisible.isNotEmpty,
                 ),
-          body: PopScope(
-            canPop: !_selectionMode && (!_showSearch || isIos()),
-            onPopInvokedWithResult: (didPop, _) {
-              if (didPop) return;
+          body: AdaptivePagePopScope<void>(
+            canPop: !_selectionMode && !_showSearch,
+            interceptOnIos: _selectionMode,
+            onPopBlocked: () {
               if (_selectionMode) {
                 _exitSelection();
-              } else if (_showSearch && !isIos()) {
+              } else if (_showSearch) {
                 _toggleSearch();
               }
             },
