@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,15 +20,19 @@ import 'package:techpie/models/course_table.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/assignments_page.dart';
 import 'package:techpie/pages/home_page.dart';
+import 'package:techpie/pages/library_reservation_records_page.dart';
 import 'package:techpie/pages/schedule_page.dart';
 import 'package:techpie/pages/settings_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
+import 'package:techpie/services/campus/campus_file_share_io.dart';
 import 'package:techpie/services/campus_card_service.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/http_client.dart';
+import 'package:techpie/services/ics/ics_file_saver_native_impl.dart';
+import 'package:techpie/services/library_reservation_service.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
 import 'package:techpie/services/service_provider.dart';
@@ -62,6 +68,39 @@ class _BoundThirdParty extends ThirdPartyAuthService {
 
   @override
   bool get hasIdsBinding => true;
+}
+
+class _CalendarReservations extends LibraryReservationService {
+  _CalendarReservations(super.auth);
+
+  static LibraryReservationRecord _record(
+    String id,
+    String status,
+    String statusLabel,
+  ) =>
+      LibraryReservationRecord(
+        id: id,
+        name: '讨论室 $id',
+        typeLabel: '讨论室',
+        date: '2099-10-10',
+        startTime: '14:00',
+        endTime: '15:00',
+        statusLabel: statusLabel,
+        status: status,
+      );
+
+  @override
+  Future<LibraryReservationPageData> listReservations({
+    required bool history,
+    required int page,
+  }) async =>
+      (
+        records: [
+          _record('102', 'WAIT_SIGN', '待签到'),
+          if (!history) _record('103', 'CANCELLED', '已取消'),
+        ],
+        hasMore: false,
+      );
 }
 
 Future<({Widget widget, StorageService storage})> _buildTestHost({
@@ -130,6 +169,118 @@ Future<({Widget widget, StorageService storage})> _buildTestHost({
 }
 
 void main() {
+  testWidgets(
+    'current library reservations export an importable calendar file',
+    (tester) async {
+      final sharesFile = defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+      tester.view.physicalSize = const Size(320, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final directory = Directory.systemTemp.createTempSync('techpie-calendar-test');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      String? openedPath;
+      String? openedMimeType;
+      debugTempDirectoryOverride = () async => directory;
+      debugIcsDirectoryOverride = (_) async => directory;
+      debugOpenFileOverride = (path, {mimeType}) async {
+        openedPath = path;
+        openedMimeType = mimeType;
+        return true;
+      };
+      addTearDown(() {
+        debugTempDirectoryOverride = null;
+        debugIcsDirectoryOverride = null;
+        debugOpenFileOverride = null;
+      });
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const fileShare = MethodChannel('techpie/platform');
+      MethodCall? shareCall;
+      messenger.setMockMethodCallHandler(fileShare, (call) async {
+        shareCall = call;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(fileShare, null),
+      );
+      _CalendarReservations? school;
+      final host = await _buildTestHost(
+        signedIn: true,
+        child: Builder(
+          builder: (context) => LibraryReservationRecordsPage(
+            service: school ??= _CalendarReservations(
+              ServiceProvider.of(context).thirdPartyAuthService,
+            ),
+            onCancelled: () {},
+          ),
+        ),
+      );
+      addTearDown(() => school?.close());
+
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+      final export = find.text('导出日历');
+      expect(find.text('已取消'), findsOneWidget);
+      expect(export, findsOneWidget);
+      final destination = sharesFile
+          ? '${directory.path}/campus_files/library_calendar'
+          : directory.path;
+      final file = File('$destination/library_reservation_102.ics');
+      await tester.runAsync(() async {
+        await tester.tap(export);
+        for (var attempt = 0; attempt < 100; attempt++) {
+          final dispatched = switch (defaultTargetPlatform) {
+            TargetPlatform.iOS => shareCall != null,
+            TargetPlatform.android => openedPath != null,
+            _ => true,
+          };
+          if (file.existsSync() &&
+              file.readAsStringSync().contains('END:VCALENDAR') &&
+              dispatched) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(file.existsSync(), isTrue);
+        expect(
+          file.readAsStringSync(),
+          contains('DTSTART;TZID=Asia/Shanghai:20991010T140000'),
+        );
+      });
+      await tester.pumpAndSettle();
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        expect(shareCall?.method, 'shareFile');
+        expect(shareCall?.arguments, {
+          'scope': 'library_calendar',
+          'filename': 'library_reservation_102.ics',
+          'mimeType': 'text/calendar',
+        });
+        expect(openedPath, isNull);
+      } else if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(openedPath, file.path);
+        expect(openedMimeType, 'text/calendar');
+        expect(shareCall, isNull);
+      } else {
+        expect(find.text('打开文件'), findsOneWidget);
+      }
+      adaptiveFeedbackHostKey.currentState?.dismiss();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('历史记录'));
+      await tester.pumpAndSettle();
+      expect(find.text('讨论室 102'), findsOneWidget);
+      expect(export, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
   for (final width in [360.0, 1280.0]) {
     testWidgets('edit and reset a grid title at width $width', (tester) async {
       tester.view.physicalSize = Size(width, 800);
