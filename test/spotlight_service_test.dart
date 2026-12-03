@@ -1,10 +1,16 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/main.dart';
+import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/feature.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
+import 'package:techpie/pages/assignments_page.dart';
 import 'package:techpie/pages/grades_page.dart';
 import 'package:techpie/pages/schedule_page.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -179,6 +185,401 @@ void main() {
       expect(scheduleItem.matches("ke'biao"), isTrue);
       expect(scheduleItem.matches('kebiao'), isTrue);
       expect(scheduleItem.matches('cls'), isTrue);
+    });
+
+    test('serializeDeadlines emits ddl:<course> summaries and individual items',
+        () {
+      final now = DateTime(2026, 11, 28, 12, 0);
+      final items = [
+        Assignment(
+          id: 'a1',
+          platform: 'Gradescope',
+          title: 'Lab 3',
+          course: 'CS100 计算机导论',
+          due: DateTime(2026, 11, 30, 23, 59),
+        ),
+        Assignment(
+          id: 'a2',
+          platform: 'Blackboard',
+          title: 'HW 4',
+          course: 'CS100 计算机导论',
+          due: DateTime(2026, 12, 3, 23, 59),
+        ),
+        Assignment(
+          id: 'a3',
+          platform: 'Blackboard',
+          title: 'Completed HW',
+          course: 'CS100 计算机导论',
+          due: DateTime(2026, 12, 1, 23, 59),
+          status: 'Submitted',
+        ),
+        Assignment(
+          id: 'a4',
+          platform: 'Blackboard',
+          title: 'Past Due',
+          course: 'MATH101',
+          due: DateTime(2026, 11, 20, 23, 59),
+        ),
+      ];
+
+      final serialized = SpotlightService.serializeDeadlines(
+        items,
+        (a) => a.submitted,
+        now: now,
+      );
+
+      // 1 per-course summary + 2 active individual items (completed & past-due excluded).
+      expect(serialized, hasLength(3));
+      final courseSummary = serialized.first;
+      expect(courseSummary['id'], startsWith('deadline.course.cs100_计算机导论_'));
+      expect(courseSummary['title'], 'DDL: CS100 计算机导论 — Lab 3 (11/30 23:59) · 共 2 项');
+      expect(courseSummary['subtitle'], 'Lab 3 · HW 4');
+      expect(courseSummary['group'], '截止日期');
+      expect(
+        courseSummary['aliases'],
+        containsAll([
+          'ddl:CS100 计算机导论',
+          'ddl CS100 计算机导论',
+          'ddl:CS100',
+          'ddl CS100',
+          'CS100',
+        ]),
+      );
+      expect(courseSummary['rankingHint'], 95);
+      expect(courseSummary['dueAt'], items.first.due.toUtc().millisecondsSinceEpoch / 1000);
+      expect(
+        courseSummary['expiresAt'],
+        items.first.due.toUtc().millisecondsSinceEpoch / 1000,
+      );
+
+      final individual = serialized[1];
+      expect(individual['id'], 'deadline.item.Gradescope:a1');
+      expect(individual['title'], 'DDL: CS100 计算机导论 · Lab 3 (11/30 23:59)');
+      expect(individual['subtitle'], '作业 · Gradescope');
+      expect(individual['group'], '截止日期');
+      expect(individual['rankingHint'], 85);
+      expect(
+        individual['expiresAt'],
+        items.first.due.toUtc().millisecondsSinceEpoch / 1000,
+      );
+    });
+
+    test('serializeDeadlines prevents ID collisions, normalizes courses, and extracts embedded course codes',
+        () {
+      final now = DateTime(2026, 11, 28, 12, 0);
+      final due = DateTime(2026, 11, 30, 23, 59);
+      final serialized = SpotlightService.serializeDeadlines(
+        [
+          Assignment(
+            id: 'same-id',
+            platform: 'Gradescope',
+            title: 'Lab A',
+            course: 'CS 100',
+            due: due,
+          ),
+          Assignment(
+            id: 'same-id',
+            platform: 'Blackboard',
+            title: 'HW B',
+            course: 'CS_100',
+            due: due.add(const Duration(hours: 1)),
+          ),
+          Assignment(
+            id: 'sym',
+            platform: 'Blackboard',
+            title: 'Symbol Course',
+            course: '---',
+            due: due.add(const Duration(hours: 2)),
+          ),
+          Assignment(
+            id: 'norm1',
+            platform: 'Blackboard',
+            title: 'Normalized 1',
+            course: '高等数学  MATH101',
+            due: due.add(const Duration(hours: 3)),
+          ),
+          Assignment(
+            id: 'norm2',
+            platform: 'Blackboard',
+            title: 'Normalized 2',
+            course: '高等数学 math101',
+            due: due.add(const Duration(hours: 4)),
+          ),
+        ],
+        (_) => false,
+        now: now,
+      );
+
+      final summaries = serialized
+          .where((e) => (e['id'] as String).startsWith('deadline.course.'))
+          .toList();
+      final items = serialized
+          .where((e) => (e['id'] as String).startsWith('deadline.item.'))
+          .toList();
+
+      // 4 distinct courses (the two whitespace/casing variants merged into one), 5 items.
+      expect(summaries, hasLength(4));
+      expect(summaries.map((e) => e['id']).toSet(), hasLength(4));
+      expect(items, hasLength(5));
+      expect(
+        items.map((e) => e['id']).toSet(),
+        containsAll(['deadline.item.Gradescope:same-id', 'deadline.item.Blackboard:same-id']),
+      );
+
+      final symSummary = summaries.firstWhere((e) => (e['title'] as String).contains('Symbol Course'));
+      expect(symSummary['id'], startsWith('deadline.course.c_'));
+
+      final mathSummary = summaries.firstWhere((e) => (e['title'] as String).contains('Normalized 1'));
+      expect(mathSummary['title'], contains('共 2 项'));
+      expect(mathSummary['aliases'], containsAll(['ddl:MATH101', 'ddl MATH101', 'MATH101']));
+    });
+
+    test('serializeDeadlines handles Gradescope lateDue and ExamAssignment lifecycle',
+        () {
+      final regularDue = DateTime(2026, 11, 29, 23, 59);
+      final lateDue = DateTime(2026, 12, 2, 23, 59);
+      final gsItem = Assignment(
+        id: 'gs1',
+        platform: 'Gradescope',
+        title: 'Project 1',
+        course: 'CS110',
+        due: regularDue,
+        lateDue: lateDue,
+      );
+      final examStart = DateTime(2026, 11, 30, 14, 0);
+      final examEnd = DateTime(2026, 11, 30, 16, 0);
+      final exam = ExamAssignment(
+        id: 'ex1',
+        title: '期中考试',
+        course: 'CS110',
+        due: examStart,
+        lateDue: examEnd,
+        semesterId: '2026f',
+        location: '教东 101',
+        batchName: '期中',
+      );
+
+      // Before regularDue & before examStart.
+      final beforeDue = DateTime(2026, 11, 29, 12, 0);
+      final beforePayload = SpotlightService.serializeDeadlines(
+        [gsItem, exam],
+        (_) => false,
+        now: beforeDue,
+      );
+      final courseBefore = beforePayload.first;
+      expect(courseBefore['title'], contains('Project 1 (11/29 23:59)'));
+      expect(
+        courseBefore['expiresAt'],
+        regularDue.toUtc().millisecondsSinceEpoch / 1000,
+      );
+      final gsBefore = beforePayload.firstWhere((e) => e['id'] == 'deadline.item.Gradescope:gs1');
+      expect(gsBefore['dueAt'], regularDue.toUtc().millisecondsSinceEpoch / 1000);
+      expect(gsBefore['expiresAt'], lateDue.toUtc().millisecondsSinceEpoch / 1000);
+
+      // Inside late-due window and while exam is in progress.
+      final duringBoth = DateTime(2026, 11, 30, 15, 0);
+      final activePayload = SpotlightService.serializeDeadlines(
+        [gsItem, exam],
+        (_) => false,
+        now: duringBoth,
+      );
+      final examActive = activePayload.firstWhere(
+        (e) => e['id'] == 'deadline.item.${exam.platform}:ex1',
+      );
+      expect(examActive['title'], contains('进行中'));
+      expect(examActive['subtitle'], contains('考试'));
+      expect(examActive['keywords'], containsAll(['考试', '进行中']));
+      expect(examActive['dueAt'], examEnd.toUtc().millisecondsSinceEpoch / 1000);
+      expect(examActive['expiresAt'], examEnd.toUtc().millisecondsSinceEpoch / 1000);
+
+      final gsLate = activePayload.firstWhere((e) => e['id'] == 'deadline.item.Gradescope:gs1');
+      expect(gsLate['title'], contains('迟交 12/02 23:59'));
+      expect(gsLate['keywords'], contains('迟交'));
+      expect(gsLate['dueAt'], lateDue.toUtc().millisecondsSinceEpoch / 1000);
+
+      // After exam ended: exam excluded, late-window assignment remains.
+      final afterExam = DateTime(2026, 11, 30, 17, 0);
+      final afterExamPayload = SpotlightService.serializeDeadlines(
+        [gsItem, exam],
+        (_) => false,
+        now: afterExam,
+      );
+      expect(
+        afterExamPayload.where((e) => (e['id'] as String).endsWith(':ex1')),
+        isEmpty,
+      );
+      expect(
+        afterExamPayload.where((e) => e['id'] == 'deadline.item.Gradescope:gs1'),
+        hasLength(1),
+      );
+    });
+
+    test('syncCommands and syncDeadlines retry when native bridge returns false',
+        () async {
+      const channel = MethodChannel('techpie/spotlight_false_retry_test');
+      var syncItemCalls = 0;
+      var syncDeadlineCalls = 0;
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'syncItems') {
+          syncItemCalls++;
+          return syncItemCalls > 1;
+        }
+        if (call.method == 'syncDeadlines') {
+          syncDeadlineCalls++;
+          return syncDeadlineCalls > 1;
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final now = DateTime(2026, 11, 28, 12, 0);
+      final service = SpotlightService(
+        channel: channel,
+        enabled: true,
+        now: () => now,
+      );
+      final cmdItems = [
+        DesktopCommandItem(
+          id: 'tab.schedule',
+          title: '课表',
+          subtitle: '查看周课表',
+          group: '导航',
+          icon: TpIcons.schedule,
+          onExecute: () {},
+        ),
+      ];
+      final deadlines = [
+        Assignment(
+          id: 'a1',
+          platform: 'Gradescope',
+          title: 'Lab 1',
+          course: 'CS100',
+          due: now.add(const Duration(hours: 5)),
+        ),
+      ];
+
+      await service.syncCommands(cmdItems);
+      await service.syncCommands(cmdItems);
+      await service.syncCommands(cmdItems);
+      expect(syncItemCalls, 2);
+
+      await service.syncDeadlines(deadlines, (_) => false, now: now);
+      await service.syncDeadlines(deadlines, (_) => false, now: now);
+      await service.syncDeadlines(deadlines, (_) => false, now: now);
+      expect(syncDeadlineCalls, 2);
+
+      service.dispose();
+    });
+
+    test('attachAssignments gates by isAllowed, refreshes via transition timer, and cleans up on dispose',
+        () async {
+      const channel = MethodChannel('techpie/spotlight_attach_test');
+      final methods = <String>[];
+      final syncedBatches = <List<Map<Object?, Object?>>>[];
+      final secondSync = Completer<void>();
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        methods.add(call.method);
+        if (call.method == 'syncDeadlines') {
+          syncedBatches.add(
+            (call.arguments as List).cast<Map<Object?, Object?>>(),
+          );
+          if (syncedBatches.length == 2 && !secondSync.isCompleted) {
+            secondSync.complete();
+          }
+          return true;
+        }
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      var currentTime = DateTime.utc(2026, 11, 28, 12, 0, 0, 940);
+      final firstDue = DateTime.utc(2026, 11, 28, 12, 0, 1);
+      final laterDue = DateTime.utc(2026, 11, 28, 14, 0, 0);
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final storage = StorageService(await SharedPreferences.getInstance());
+      final logger = DebugLogger();
+      final http = LoggingHttpClient(logger);
+      final auth = AuthService(storage, http, UniAuthService());
+      final tpAuth = ThirdPartyAuthService(storage, http);
+      final schedule = ScheduleService(storage, http, auth, tpAuth);
+      await storage.saveCachedAssignments([
+        Assignment(
+          id: 'soon',
+          platform: 'Gradescope',
+          title: 'Soon Lab',
+          course: 'CS100',
+          due: firstDue,
+        ).toJson(),
+        Assignment(
+          id: 'later',
+          platform: 'Blackboard',
+          title: 'Later HW',
+          course: 'CS100',
+          due: laterDue,
+        ).toJson(),
+      ]);
+      final assignments = AssignmentService(storage, http, auth, tpAuth, schedule)
+        ..loadCached();
+
+      var allowed = false;
+      final service = SpotlightService(
+        channel: channel,
+        enabled: true,
+        now: () => currentTime,
+      );
+      addTearDown(() {
+        service.dispose();
+        assignments.dispose();
+        schedule.dispose();
+        tpAuth.dispose();
+        auth.dispose();
+        http.close();
+      });
+
+      service.attachAssignments(assignments, isAllowed: () => allowed);
+      await service.flush();
+      expect(methods, ['clearDeadlines']);
+      expect(syncedBatches, isEmpty);
+
+      // Grant permission -> syncs both items.
+      allowed = true;
+      service.refreshDeadlines();
+      await service.flush();
+      expect(syncedBatches, hasLength(1));
+      expect(syncedBatches.last.first['title'], contains('共 2 项'));
+
+      // Advance logical clock to firstDue so when the 60ms transition timer fires,
+      // the first item is expired and Spotlight re-syncs to Later HW.
+      currentTime = firstDue;
+      await secondSync.future.timeout(const Duration(seconds: 2));
+      await service.flush();
+      expect(syncedBatches, hasLength(2));
+      expect(syncedBatches.last.first['title'], contains('Later HW'));
+
+      // Revoking permission clears deadlines cleanly.
+      allowed = false;
+      service.refreshDeadlines();
+      await service.flush();
+      expect(methods.last, 'clearDeadlines');
+
+      // Disposing stops further syncs even when assignments notify.
+      allowed = true;
+      service.dispose();
+      final countBefore = methods.length;
+      await assignments.clearCache();
+      await service.flush();
+      expect(methods.length, countBefore);
     });
 
     test('syncCommands deduplicates identical payloads and retries on failure',
@@ -416,6 +817,48 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         expect(acks, 3);
+
+        // Simulate Spotlight opening a course deadline item (`deadline.course.*`).
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+          channel.name,
+          codec.encodeMethodCall(
+            const MethodCall('openCommand', 'deadline.course.cs100'),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AssignmentsPage), findsOneWidget);
+        expect(acks, 4);
+
+        // Push a covering root route above AppShell and ensure `deadline.*`
+        // activation pops it cleanly back to the Deadlines tab.
+        unawaited(
+          Navigator.of(
+            tester.element(find.byType(AppShell)),
+            rootNavigator: true,
+          ).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Covering Root Route')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Covering Root Route'), findsOneWidget);
+
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+          channel.name,
+          codec.encodeMethodCall(
+            const MethodCall('openCommand', 'deadline.item.Gradescope:a1'),
+          ),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Covering Root Route'), findsNothing);
+        expect(find.byType(AssignmentsPage), findsOneWidget);
+        expect(acks, 5);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );

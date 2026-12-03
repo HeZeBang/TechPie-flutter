@@ -8,12 +8,40 @@ import UniformTypeIdentifiers
 final class SpotlightBridge {
   static let channelName = "techpie/spotlight"
   static let domainIdentifier = "club.geekpie.techpie.commands"
+  static let deadlinesDomainIdentifier = "club.geekpie.techpie.deadlines"
   static let commandActivityType = "club.geekpie.techpie.command"
   private static let indexedIdsDefaultsKey = "techpie.spotlight.indexed_command_ids"
+  private static let indexedDeadlineIdsDefaultsKey = "techpie.spotlight.indexed_deadline_ids"
 
   private var channel: FlutterMethodChannel?
   private var pendingCommandId: String?
   private var currentActivity: NSUserActivity?
+  private var pendingIndexOps: [(@escaping () -> Void) -> Void] = []
+  private var isRunningIndexOp = false
+
+  private func enqueueIndexOp(_ op: @escaping (@escaping () -> Void) -> Void) {
+    DispatchQueue.main.async {
+      self.pendingIndexOps.append(op)
+      if !self.isRunningIndexOp {
+        self.runNextIndexOp()
+      }
+    }
+  }
+
+  private func runNextIndexOp() {
+    dispatchPrecondition(condition: .onQueue(.main))
+    guard !pendingIndexOps.isEmpty else {
+      isRunningIndexOp = false
+      return
+    }
+    isRunningIndexOp = true
+    let nextOp = pendingIndexOps.removeFirst()
+    nextOp { [weak self] in
+      DispatchQueue.main.async {
+        self?.runNextIndexOp()
+      }
+    }
+  }
 
   func configure(messenger: FlutterBinaryMessenger) {
     guard channel == nil else { return }
@@ -38,7 +66,29 @@ final class SpotlightBridge {
           )
           return
         }
-        self.syncItems(rawItems, result: result)
+        self.syncItems(
+          rawItems,
+          domain: Self.domainIdentifier,
+          defaultsKey: Self.indexedIdsDefaultsKey,
+          result: result
+        )
+      case "syncDeadlines":
+        guard let rawItems = call.arguments as? [[String: Any]] else {
+          result(
+            FlutterError(
+              code: "INVALID_ARGS",
+              message: "Expected a list of Spotlight deadline maps.",
+              details: nil
+            )
+          )
+          return
+        }
+        self.syncItems(
+          rawItems,
+          domain: Self.deadlinesDomainIdentifier,
+          defaultsKey: Self.indexedDeadlineIdsDefaultsKey,
+          result: result
+        )
       case "donateUsage":
         guard let rawItem = call.arguments as? [String: Any] else {
           result(
@@ -52,7 +102,17 @@ final class SpotlightBridge {
         }
         self.donateUsage(rawItem, result: result)
       case "clearItems":
-        self.clearItems(result: result)
+        self.clearDomain(
+          Self.domainIdentifier,
+          defaultsKey: Self.indexedIdsDefaultsKey,
+          result: result
+        )
+      case "clearDeadlines":
+        self.clearDomain(
+          Self.deadlinesDomainIdentifier,
+          defaultsKey: Self.indexedDeadlineIdsDefaultsKey,
+          result: result
+        )
       case "consumePendingCommand":
         result(self.pendingCommandId)
       case "acknowledgePendingCommand":
@@ -88,6 +148,7 @@ final class SpotlightBridge {
 
   private func buildSearchableItem(
     from map: [String: Any],
+    domain: String = SpotlightBridge.domainIdentifier,
     lastUsedDate: Date? = nil
   ) -> (item: CSSearchableItem, title: String, id: String)? {
     guard
@@ -103,11 +164,19 @@ final class SpotlightBridge {
     let rawAliases = map["aliases"] as? [String] ?? []
     let rawKeywords = map["keywords"] as? [String] ?? []
     let rankingHint = (map["rankingHint"] as? NSNumber)?.intValue ?? 50
+    let dueAtSeconds = (map["dueAt"] as? NSNumber)?.doubleValue
+    let expiresAtSeconds = (map["expiresAt"] as? NSNumber)?.doubleValue
 
-    let attributes = CSSearchableItemAttributeSet(contentType: .content)
+    let attributes = CSSearchableItemAttributeSet(contentType: .text)
+    attributes.identifier = id
     attributes.title = title
     attributes.displayName = title
+    attributes.containerDisplayName = "TechPie"
+    attributes.creator = "TechPie"
     attributes.rankingHint = NSNumber(value: max(0, min(100, rankingHint)))
+    if let dueAtSeconds, dueAtSeconds.isFinite {
+      attributes.dueDate = Date(timeIntervalSince1970: dueAtSeconds)
+    }
     if let lastUsedDate {
       attributes.lastUsedDate = lastUsedDate
       attributes.contentModificationDate = lastUsedDate
@@ -128,13 +197,19 @@ final class SpotlightBridge {
 
     let keywords = deduplicated([title, group, "TechPie"] + rawAliases + rawKeywords)
     attributes.keywords = keywords
+    attributes.textContent = deduplicated([title, group, subtitle] + rawAliases + rawKeywords)
+      .joined(separator: " ")
 
     let item = CSSearchableItem(
       uniqueIdentifier: id,
-      domainIdentifier: Self.domainIdentifier,
+      domainIdentifier: domain,
       attributeSet: attributes
     )
-    item.expirationDate = .distantFuture
+    if let expiresAtSeconds, expiresAtSeconds.isFinite {
+      item.expirationDate = Date(timeIntervalSince1970: expiresAtSeconds)
+    } else {
+      item.expirationDate = .distantFuture
+    }
     return (item, title, id)
   }
 
@@ -152,63 +227,103 @@ final class SpotlightBridge {
     return out
   }
 
-  private func syncItems(_ rawItems: [[String: Any]], result: @escaping FlutterResult) {
-    guard CSSearchableIndex.isIndexingAvailable() else {
-      result(false)
-      return
-    }
-    let built = rawItems.compactMap { buildSearchableItem(from: $0) }
-    let searchableItems = built.map(\.item)
-    let currentIds = Set(built.map(\.id))
-    let previousIds = Set(
-      UserDefaults.standard.stringArray(forKey: Self.indexedIdsDefaultsKey) ?? []
-    )
-    let removedIds = Array(previousIds.subtracting(currentIds))
-
-    let index = CSSearchableIndex.default()
-    let finishUpsert: () -> Void = {
-      UserDefaults.standard.set(Array(currentIds), forKey: Self.indexedIdsDefaultsKey)
-      guard !searchableItems.isEmpty else {
-        DispatchQueue.main.async { result(true) }
+  private func syncItems(
+    _ rawItems: [[String: Any]],
+    domain: String,
+    defaultsKey: String,
+    result: @escaping FlutterResult
+  ) {
+    enqueueIndexOp { done in
+      guard CSSearchableIndex.isIndexingAvailable() else {
+        result(false)
+        done()
         return
       }
-      // Upsert directly without wiping the domain so Spotlight preserves
-      // learned engagement/selection history for existing commands.
-      index.indexSearchableItems(searchableItems) { indexError in
-        if let indexError {
-          NSLog("[TechPie Spotlight] indexSearchableItems error: %@", indexError.localizedDescription)
-          DispatchQueue.main.async { result(false) }
-          return
-        }
-        DispatchQueue.main.async { result(true) }
-      }
-    }
+      let built = rawItems.compactMap { self.buildSearchableItem(from: $0, domain: domain) }
+      let searchableItems = built.map(\.item)
+      let currentIds = Set(built.map(\.id))
+      let index = CSSearchableIndex.default()
 
-    if removedIds.isEmpty {
-      finishUpsert()
-    } else {
-      index.deleteSearchableItems(withIdentifiers: removedIds) { deleteError in
-        if let deleteError {
-          NSLog(
-            "[TechPie Spotlight] deleteSearchableItems(removed) error: %@",
-            deleteError.localizedDescription
-          )
+      guard !searchableItems.isEmpty else {
+        index.deleteSearchableItems(withDomainIdentifiers: [domain]) { deleteError in
+          DispatchQueue.main.async {
+            if let deleteError {
+              NSLog(
+                "[TechPie Spotlight] deleteSearchableItems(domain: %@) error: %@",
+                domain,
+                deleteError.localizedDescription
+              )
+              result(false)
+            } else {
+              UserDefaults.standard.removeObject(forKey: defaultsKey)
+              result(true)
+            }
+            done()
+          }
         }
+        return
+      }
+
+      let previousIds = Set(
+        UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
+      )
+      let removedIds = Array(previousIds.subtracting(currentIds))
+      let retainedIds = previousIds.subtracting(Set(removedIds))
+
+      let finishUpsert: () -> Void = {
+        // Upsert directly without wiping the domain so Spotlight preserves
+        // learned engagement/selection history for existing items.
+        index.indexSearchableItems(searchableItems) { indexError in
+          DispatchQueue.main.async {
+            if let indexError {
+              NSLog("[TechPie Spotlight] indexSearchableItems error: %@", indexError.localizedDescription)
+              // Record retained + attempted IDs so a subsequent shrink still
+              // cleans up any partially indexed entries, while returning false
+              // so Dart retries this payload.
+              UserDefaults.standard.set(Array(retainedIds.union(currentIds)), forKey: defaultsKey)
+              result(false)
+            } else {
+              UserDefaults.standard.set(Array(currentIds), forKey: defaultsKey)
+              result(true)
+            }
+            done()
+          }
+        }
+      }
+
+      if removedIds.isEmpty {
         finishUpsert()
+      } else {
+        index.deleteSearchableItems(withIdentifiers: removedIds) { deleteError in
+          DispatchQueue.main.async {
+            if let deleteError {
+              NSLog(
+                "[TechPie Spotlight] deleteSearchableItems(removed) error: %@",
+                deleteError.localizedDescription
+              )
+              result(false)
+              done()
+              return
+            }
+            UserDefaults.standard.set(Array(retainedIds), forKey: defaultsKey)
+            finishUpsert()
+          }
+        }
       }
     }
   }
 
   private func donateUsage(_ rawItem: [String: Any], result: @escaping FlutterResult) {
-    let now = Date()
-    guard let built = buildSearchableItem(from: rawItem, lastUsedDate: now) else {
-      result(false)
-      return
-    }
+    enqueueIndexOp { done in
+      let now = Date()
+      guard let built = self.buildSearchableItem(from: rawItem, lastUsedDate: now) else {
+        result(false)
+        done()
+        return
+      }
 
-    // Donate an NSUserActivity linked to the CoreSpotlight item so Spotlight
-    // learns command recency and frequency.
-    DispatchQueue.main.async {
+      // Donate an NSUserActivity linked to the CoreSpotlight item so Spotlight
+      // learns command recency and frequency.
       let activity = NSUserActivity(activityType: Self.commandActivityType)
       activity.title = built.title
       activity.isEligibleForSearch = true
@@ -219,37 +334,56 @@ final class SpotlightBridge {
       }
       self.currentActivity = activity
       activity.becomeCurrent()
-    }
 
-    guard CSSearchableIndex.isIndexingAvailable() else {
-      result(false)
-      return
-    }
-    CSSearchableIndex.default().indexSearchableItems([built.item]) { error in
-      if let error {
-        NSLog("[TechPie Spotlight] donateUsage index error: %@", error.localizedDescription)
-        DispatchQueue.main.async { result(false) }
+      guard CSSearchableIndex.isIndexingAvailable() else {
+        result(false)
+        done()
         return
       }
-      DispatchQueue.main.async { result(true) }
+      CSSearchableIndex.default().indexSearchableItems([built.item]) { error in
+        DispatchQueue.main.async {
+          if let error {
+            NSLog("[TechPie Spotlight] donateUsage index error: %@", error.localizedDescription)
+            result(false)
+          } else {
+            var trackedIds = Set(
+              UserDefaults.standard.stringArray(forKey: Self.indexedIdsDefaultsKey) ?? []
+            )
+            trackedIds.insert(built.id)
+            UserDefaults.standard.set(Array(trackedIds), forKey: Self.indexedIdsDefaultsKey)
+            result(true)
+          }
+          done()
+        }
+      }
     }
   }
 
-  private func clearItems(result: @escaping FlutterResult) {
-    UserDefaults.standard.removeObject(forKey: Self.indexedIdsDefaultsKey)
-    guard CSSearchableIndex.isIndexingAvailable() else {
-      result(false)
-      return
-    }
-    CSSearchableIndex.default().deleteSearchableItems(
-      withDomainIdentifiers: [Self.domainIdentifier]
-    ) { error in
-      if let error {
-        NSLog("[TechPie Spotlight] clearItems error: %@", error.localizedDescription)
-        DispatchQueue.main.async { result(false) }
+  private func clearDomain(
+    _ domain: String,
+    defaultsKey: String,
+    result: @escaping FlutterResult
+  ) {
+    enqueueIndexOp { done in
+      guard CSSearchableIndex.isIndexingAvailable() else {
+        result(false)
+        done()
         return
       }
-      DispatchQueue.main.async { result(true) }
+      CSSearchableIndex.default().deleteSearchableItems(
+        withDomainIdentifiers: [domain]
+      ) { error in
+        DispatchQueue.main.async {
+          if let error {
+            NSLog("[TechPie Spotlight] clearDomain(%@) error: %@", domain, error.localizedDescription)
+            result(false)
+          } else {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+            result(true)
+          }
+          done()
+        }
+      }
     }
   }
 }
