@@ -25,11 +25,13 @@ import 'package:techpie/pages/schedule_page.dart';
 import 'package:techpie/pages/settings_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
+import 'package:techpie/services/campus/campus_file_share_io.dart';
 import 'package:techpie/services/campus_card_service.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/http_client.dart';
+import 'package:techpie/services/ics/ics_file_saver_native_impl.dart';
 import 'package:techpie/services/library_reservation_service.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
@@ -178,13 +180,21 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final directory = Directory.systemTemp.createTempSync('techpie-calendar-test');
       addTearDown(() => directory.deleteSync(recursive: true));
-      final messenger = tester.binding.defaultBinaryMessenger;
-      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
-      messenger.setMockMethodCallHandler(pathProvider, (call) async {
-        final method = sharesFile ? 'getTemporaryDirectory' : 'getDownloadsDirectory';
-        return call.method == method ? directory.path : null;
+      String? openedPath;
+      String? openedMimeType;
+      debugTempDirectoryOverride = () async => directory;
+      debugIcsDirectoryOverride = (_) async => directory;
+      debugOpenFileOverride = (path, {mimeType}) async {
+        openedPath = path;
+        openedMimeType = mimeType;
+        return true;
+      };
+      addTearDown(() {
+        debugTempDirectoryOverride = null;
+        debugIcsDirectoryOverride = null;
+        debugOpenFileOverride = null;
       });
-      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      final messenger = tester.binding.defaultBinaryMessenger;
       const fileShare = MethodChannel('techpie/platform');
       MethodCall? shareCall;
       messenger.setMockMethodCallHandler(fileShare, (call) async {
@@ -220,9 +230,14 @@ void main() {
       await tester.runAsync(() async {
         await tester.tap(export);
         for (var attempt = 0; attempt < 100; attempt++) {
+          final dispatched = switch (defaultTargetPlatform) {
+            TargetPlatform.iOS => shareCall != null,
+            TargetPlatform.android => openedPath != null,
+            _ => true,
+          };
           if (file.existsSync() &&
               file.readAsStringSync().contains('END:VCALENDAR') &&
-              (!sharesFile || shareCall != null)) {
+              dispatched) {
             break;
           }
           await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -234,13 +249,18 @@ void main() {
         );
       });
       await tester.pumpAndSettle();
-      if (sharesFile) {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
         expect(shareCall?.method, 'shareFile');
         expect(shareCall?.arguments, {
           'scope': 'library_calendar',
           'filename': 'library_reservation_102.ics',
           'mimeType': 'text/calendar',
         });
+        expect(openedPath, isNull);
+      } else if (defaultTargetPlatform == TargetPlatform.android) {
+        expect(openedPath, file.path);
+        expect(openedMimeType, 'text/calendar');
+        expect(shareCall, isNull);
       } else {
         expect(find.text('打开文件'), findsOneWidget);
       }
@@ -257,6 +277,7 @@ void main() {
       TargetPlatform.android,
       TargetPlatform.iOS,
       TargetPlatform.macOS,
+      TargetPlatform.linux,
     }),
   );
 

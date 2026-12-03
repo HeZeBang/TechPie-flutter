@@ -13,6 +13,9 @@ const MethodChannel _platformChannel = MethodChannel('techpie/platform');
 @visibleForTesting
 Future<Directory> Function()? debugTempDirectoryOverride;
 
+@visibleForTesting
+Future<bool> Function(String path, {String? mimeType})? debugOpenFileOverride;
+
 Future<Directory> _baseRoot() async {
   final dir = await (debugTempDirectoryOverride ?? getTemporaryDirectory)();
   return Directory('${dir.path}${Platform.pathSeparator}campus_files');
@@ -42,12 +45,18 @@ Future<CampusFileOpenResult> openOrShareImpl({
     return CampusFileOpenResult(status: CampusFileOpenStatus.shared, path: file.path);
   }
 
-  try {
-    final openResult = await OpenFilex.open(file.path, type: mimeType);
-    if (openResult.type == ResultType.done) {
+  if (debugOpenFileOverride case final openOverride?) {
+    if (await openOverride(file.path, mimeType: mimeType)) {
       return CampusFileOpenResult(status: CampusFileOpenStatus.opened, path: file.path);
     }
-  } catch (_) {}
+  } else {
+    try {
+      final openResult = await OpenFilex.open(file.path, type: mimeType);
+      if (openResult.type == ResultType.done) {
+        return CampusFileOpenResult(status: CampusFileOpenStatus.opened, path: file.path);
+      }
+    } catch (_) {}
+  }
 
   try {
     final launched = await launchUrl(Uri.file(file.path), mode: LaunchMode.externalApplication);

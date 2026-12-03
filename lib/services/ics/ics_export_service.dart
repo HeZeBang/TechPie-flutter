@@ -111,18 +111,20 @@ class IcsExportService {
   }) {
     if (!record.canExportCalendar) return null;
     final start = _reservationClockOffset(record.startTime);
-    final end = _reservationClockOffset(record.endTime);
+    final end = _reservationClockOffset(record.endTime, allowMidnightEnd: true);
     if (start == null || end == null || end <= start) return null;
 
     final utcNow = (now ?? DateTime.now()).toUtc();
     // UTC DateTimes hold Shanghai clock fields here so host DST rules cannot
     // change the values. The ICS properties supply the actual time zone.
     final campusNow = utcNow.add(const Duration(hours: 8));
-    final dates = record.reservationDates.toSet().toList()..sort();
+    final dates = record.reservationDates.map((d) => d.trim()).toSet().toList()..sort();
+    final firstDate = record.reservationDates.first.trim();
     final room = record.name.trim();
     final name = room.isEmpty ? '图书馆预约' : '图书馆预约 · $room';
     final location = room.isEmpty ? '上海科技大学图书馆' : '$room 上海科技大学图书馆';
-    final description = record.awaitsSignIn ? record.signInLocation ?? '' : '';
+    final signInLocation = record.signInLocation?.trim() ?? '';
+    final typeLabel = record.typeLabel.trim();
     final events = <_CalendarEventData>[];
     for (final label in dates) {
       if (label.length != 10) continue;
@@ -130,10 +132,20 @@ class IcsExportService {
       if (date == null || !date.toIso8601String().startsWith('${label}T')) continue;
       final endTime = date.add(Duration(seconds: end));
       if (!endTime.isAfter(campusNow)) continue;
+      final isFirstDay = label == firstDate;
+      final needsSignIn = isFirstDay ? record.awaitsSignIn : record.canRemindOnLaterDays;
+      final deadline = isFirstDay ? record.signInWindow.end : record.dailySignInDeadline;
+      final descriptionLines = <String>[
+        if (needsSignIn) ...[
+          if (signInLocation.isNotEmpty) signInLocation,
+          if (deadline != null && deadline.trim().isNotEmpty) '请在 ${deadline.trim()} 前签到',
+        ],
+        if (typeLabel.isNotEmpty) typeLabel,
+      ];
       events.add(
         _CalendarEventData(
           name: name,
-          description: description,
+          description: descriptionLines.join('\n'),
           uidSeed: 'library-${record.id}-${_formatDateForUid(date)}',
           startDateTime: date.add(Duration(seconds: start)),
           endDateTime: endTime,
@@ -151,13 +163,21 @@ class IcsExportService {
     );
   }
 
-  static int? _reservationClockOffset(String value) {
+  static int? _reservationClockOffset(
+    String value, {
+    bool allowMidnightEnd = false,
+  }) {
     final match = _reservationClock.firstMatch(value.trim());
     if (match == null) return null;
     final hour = int.parse(match[1]!);
     final minute = int.parse(match[2]!);
     final second = int.parse(match[3] ?? '0');
-    if (hour >= 24 || minute >= 60 || second >= 60) return null;
+    if (minute >= 60 || second >= 60) return null;
+    if (hour == 24) {
+      if (!allowMidnightEnd || minute != 0 || second != 0) return null;
+      return 24 * 3600;
+    }
+    if (hour > 24) return null;
     return hour * 3600 + minute * 60 + second;
   }
 

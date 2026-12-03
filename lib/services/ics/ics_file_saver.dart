@@ -56,7 +56,7 @@ Future<SavedIcsFile?> exportIcsFile(
       filename: fileName,
       bytes: utf8.encode(content),
       mimeType: _icsMimeType,
-      preferShare: true,
+      preferShare: isIos(),
     );
     return null;
   }

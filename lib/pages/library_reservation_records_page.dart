@@ -53,6 +53,7 @@ class _LibraryReservationRecordsPageState
   bool _hasMore = false;
   int _page = 1;
   int _request = 0;
+  int _exportToken = 0;
   String? _error;
   String? _cancellingId;
   String? _exportingId;
@@ -94,6 +95,7 @@ class _LibraryReservationRecordsPageState
 
   @override
   void dispose() {
+    _exportToken++;
     _auth?.removeListener(_onIdentityChanged);
     _thirdPartyAuth?.removeListener(_onIdentityChanged);
     _thirdPartyAuth?.idsNode.removeListener(_onIdentityChanged);
@@ -106,12 +108,14 @@ class _LibraryReservationRecordsPageState
     if (nextKey == _identityKey) return;
     _identityKey = nextKey;
     _request++;
+    _exportToken++;
     setState(() {
       _records = const [];
       _hasMore = false;
       _page = 1;
       _error = null;
       _cancellingId = null;
+      _exportingId = null;
       _loading = nextKey.isNotEmpty;
     });
     if (nextKey.isNotEmpty) {
@@ -120,7 +124,7 @@ class _LibraryReservationRecordsPageState
   }
 
   Future<void> _load({int? page}) async {
-    if (_cancellingId != null || _confirming) return;
+    if (_cancellingId != null || _confirming || _exportingId != null) return;
     if (!_isReady) {
       if (mounted) {
         setState(() {
@@ -168,7 +172,12 @@ class _LibraryReservationRecordsPageState
   }
 
   void _selectHistory(bool history) {
-    if (_history == history || _cancellingId != null || _confirming) return;
+    if (_history == history ||
+        _cancellingId != null ||
+        _confirming ||
+        _exportingId != null) {
+      return;
+    }
     setState(() {
       _history = history;
       _page = 1;
@@ -179,7 +188,13 @@ class _LibraryReservationRecordsPageState
   }
 
   Future<void> _exportCalendar(LibraryReservationRecord record) async {
-    if (_exportingId != null) return;
+    if (_exportingId != null ||
+        _loading ||
+        _confirming ||
+        _cancellingId != null ||
+        !_isReady) {
+      return;
+    }
     final content = IcsExportService().buildLibraryReservationCalendar(record);
     if (content == null) {
       showAdaptiveFeedback(context: context, message: '没有可导出的预约时段');
@@ -187,6 +202,7 @@ class _LibraryReservationRecordsPageState
     }
 
     final expectedKey = _identityKey;
+    final token = ++_exportToken;
     setState(() => _exportingId = record.id);
     try {
       final file = await exportIcsFile(
@@ -194,7 +210,12 @@ class _LibraryReservationRecordsPageState
         content,
         shareScope: 'library_calendar',
       );
-      if (file == null || !mounted || _identityKey != expectedKey) return;
+      if (file == null ||
+          !mounted ||
+          token != _exportToken ||
+          _identityKey != expectedKey) {
+        return;
+      }
       final path = file.filePath;
       final canOpen = file.launchUri != null;
       showAdaptiveFeedback(
@@ -206,25 +227,40 @@ class _LibraryReservationRecordsPageState
         duration: const Duration(seconds: 10),
         actionLabel: canOpen ? '打开文件' : null,
         onAction: canOpen
-            ? () => unawaited(_openCalendarFile(file, expectedKey))
+            ? () {
+                if (!mounted || token != _exportToken || _identityKey != expectedKey) {
+                  return;
+                }
+                unawaited(_openCalendarFile(file, expectedKey, token));
+              }
             : null,
       );
     } catch (_) {
-      if (!mounted || _identityKey != expectedKey) return;
+      if (!mounted || token != _exportToken || _identityKey != expectedKey) {
+        return;
+      }
       showAdaptiveFeedback(
         context: context,
         message: '日历文件导出失败，请重试',
         style: AdaptiveFeedbackStyle.error,
       );
     } finally {
-      if (mounted) setState(() => _exportingId = null);
+      if (mounted && token == _exportToken) {
+        setState(() => _exportingId = null);
+      }
     }
   }
 
-  Future<void> _openCalendarFile(SavedIcsFile file, String expectedKey) async {
-    if (!mounted || _identityKey != expectedKey) return;
+  Future<void> _openCalendarFile(
+    SavedIcsFile file,
+    String expectedKey,
+    int token,
+  ) async {
+    if (!mounted || token != _exportToken || _identityKey != expectedKey) return;
     final opened = await openIcsFile(file);
-    if (opened || !mounted || _identityKey != expectedKey) return;
+    if (opened || !mounted || token != _exportToken || _identityKey != expectedKey) {
+      return;
+    }
     showAdaptiveFeedback(
       context: context,
       message: '无法打开日历文件，文件已保存\n${file.filePath ?? file.fileName}',
@@ -237,6 +273,7 @@ class _LibraryReservationRecordsPageState
         _loading ||
         !record.canCancel ||
         _cancellingId != null ||
+        _exportingId != null ||
         _confirming ||
         !_isReady) {
       return;
@@ -326,7 +363,7 @@ class _LibraryReservationRecordsPageState
       extra: TpTokens.space3,
     );
     final canRefresh =
-        _isReady && !_loading && !_confirming && _cancellingId == null;
+        _isReady && !_loading && !_confirming && _cancellingId == null && _exportingId == null;
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -363,7 +400,8 @@ class _LibraryReservationRecordsPageState
           actions: [
             PageRefreshButton(
               onRefresh: () => _load(page: 1),
-              enabled: _isReady && !_confirming && _cancellingId == null,
+              enabled:
+                  _isReady && !_confirming && _cancellingId == null && _exportingId == null,
               refreshing: _loading,
             ),
             if (!isDesktop())
@@ -403,7 +441,7 @@ class _LibraryReservationRecordsPageState
                           AdaptiveSegmentedControl(
                             value: _history ? 1 : 0,
                             segments: const ['当前预约', '历史记录'],
-                            enabled: !_confirming && _cancellingId == null,
+                            enabled: !_confirming && _cancellingId == null && _exportingId == null,
                             onChanged: (index) => _selectHistory(index == 1),
                           ),
                           const SizedBox(height: TpTokens.sectionGap),
@@ -500,7 +538,8 @@ class _LibraryReservationRecordsPageState
       ];
     }
 
-    final canPage = !_loading && !_confirming && _cancellingId == null;
+    final canPage =
+        !_loading && !_confirming && _cancellingId == null && _exportingId == null;
     return [
       if (_error != null) ...[
         TpCard(
@@ -588,7 +627,8 @@ class _LibraryReservationRecordsPageState
     final showActions = !_history && !cancellationUnconfirmed;
     final canExport = showActions && record.canExportCalendar;
     final canCancel = showActions && record.canCancel;
-    final actionsEnabled = !_loading && !_confirming && _cancellingId == null;
+    final actionsEnabled =
+        !_loading && !_confirming && _cancellingId == null && _exportingId == null;
     final signIn = record.signInWindow;
     return TpCard(
       padding: const EdgeInsets.fromLTRB(
