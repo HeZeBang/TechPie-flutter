@@ -10,25 +10,27 @@ import '../services/schedule_service.dart';
 List<Course> coursesOnDay(
   ScheduleService schedule,
   AssignmentService assignments,
-  DateTime day,
-) {
-  final table = schedule.fullCourseTable;
+  DateTime day, {
+  DailyScheduleTerm? term,
+}) {
+  final source = term ?? schedule.dailyScheduleTerm();
+  final table = source.table;
   final periods = table != null && table.periods.isNotEmpty
       ? table.periods.map((period) => period.toPeriod()).toList()
       : defaultPeriods;
-  final begin = schedule.termBegin;
+  final begin = source.calendar?.termBegin;
   final date = DateTime(day.year, day.month, day.day);
   final firstDay =
       begin == null ? null : DateTime(begin.year, begin.month, begin.day);
   final int week;
-  if (schedule.isGraduate) {
+  if (source.graduate) {
     week = teachingWeekOf(date, begin) ?? 0;
   } else {
     week = firstDay == null ? 1 : date.difference(firstDay).inDays ~/ 7 + 1;
   }
-  final inTerm = schedule.isGraduate ||
+  final inTerm = source.graduate ||
       firstDay == null ||
-      (!date.isBefore(firstDay) && week <= schedule.totalWeeks);
+      (!date.isBefore(firstDay) && week <= source.weeks);
   final timetableCourses =
       inTerm ? (table?.courses ?? const <EamsCourse>[]) : const <EamsCourse>[];
   final withCustom = withCustomCourses(
@@ -38,7 +40,9 @@ List<Course> coursesOnDay(
       timetablePeriods: periods,
       onDate: date,
     ),
-    schedule.customCourses,
+    source.id == schedule.selectedSemesterId
+        ? schedule.customCourses
+        : schedule.customCoursesFor(source.id),
     week,
     begin,
     periods: periods,
@@ -48,7 +52,7 @@ List<Course> coursesOnDay(
     withCustom,
     examsForSemester(
       assignments.visibleAssignments,
-      schedule.selectedSemesterId,
+      source.id,
     ),
     week,
     begin,

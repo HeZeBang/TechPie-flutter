@@ -91,6 +91,26 @@ void main() {
     expect(calls.where((c) => c.method == 'publish'), hasLength(1));
   });
 
+  test('publishes both deadlines through the Gradescope late window', () {
+    final assignment = Assignment(
+      id: 'gradescope-late',
+      platform: 'gradescope',
+      title: 'Assignment',
+      course: 'Course',
+      due: now.add(const Duration(hours: 1)),
+      lateDue: now.add(const Duration(hours: 3)),
+    );
+    List<Map<String, Object>> itemsAt(DateTime date) =>
+        DeadlineWidgetService.displayItems([assignment], (_) => false, date);
+
+    for (final date in [now, assignment.due, now.add(const Duration(hours: 2))]) {
+      final row = itemsAt(date).single;
+      expect(row['dueAt'], assignment.due.millisecondsSinceEpoch / 1000);
+      expect(row['lateDueAt'], assignment.lateDue!.millisecondsSinceEpoch / 1000);
+    }
+    expect(itemsAt(assignment.lateDue!), isEmpty);
+  });
+
   test('completion and hidden overrides immediately update the snapshot', () async {
     service.initialize();
     await service.flush();

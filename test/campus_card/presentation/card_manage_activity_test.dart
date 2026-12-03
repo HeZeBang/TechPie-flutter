@@ -7,12 +7,18 @@ import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/data/repositories/ecard_transaction_history_repository.dart';
 import 'package:techpie/features/campus_card/domain/bill_analytics.dart';
+import 'package:techpie/features/campus_card/domain/models/card_models.dart';
+import 'package:techpie/features/campus_card/domain/money_fen.dart';
+import 'package:techpie/features/campus_card/domain/ports/card_ports.dart';
 import 'package:techpie/features/campus_card/presentation/screens/card_manage_screen.dart';
 import 'package:techpie/features/campus_card/presentation/theme/theme.dart';
+import 'package:techpie/features/campus_card/presentation/widgets/apple_wallet_components.dart';
 
 import '../support/fake_ecard_transport.dart';
 
-Future<(FakeEcardTransport, AppRuntime)> historyFixture() async {
+Future<(FakeEcardTransport, AppRuntime)> historyFixture({
+  CardRepository? cards,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final fake = FakeEcardTransport();
   for (final (index, merchant) in [(0, '商户甲'), (1, '商户乙')]) {
@@ -39,7 +45,7 @@ Future<(FakeEcardTransport, AppRuntime)> historyFixture() async {
     environment: demo.environment,
     capabilities: demo.capabilities,
     auth: demo.auth,
-    cards: demo.cards,
+    cards: cards ?? demo.cards,
     paymentCodes: demo.paymentCodes,
     scanPayments: demo.scanPayments,
     transactions: EcardTransactionHistoryRepository(
@@ -77,6 +83,31 @@ Future<FakeEcardTransport> openActivity(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('refreshing the information tab updates the card balance', (tester) async {
+    final cards = _RefreshingCards();
+    final (_, runtime) = await historyFixture(cards: cards);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appRuntimeProvider.overrideWithValue(runtime)],
+        child: MaterialApp(
+          theme: GeekPayTheme.inherit(ThemeData.light(useMaterial3: true)),
+          home: const CardManageScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    CampusCard? card() =>
+        tester.widget<CampusWalletCard>(find.byType(CampusWalletCard)).card;
+    expect(card()?.balance, const MoneyFen(100));
+
+    await tester.widget<EcardSliverRefreshControl>(
+      find.byType(EcardSliverRefreshControl, skipOffstage: false),
+    ).onRefresh();
+    await tester.pumpAndSettle();
+    expect(card()?.balance, const MoneyFen(200));
+    expect(find.text('¥2.00'), findsOneWidget);
+  });
+
   testWidgets('a search continues when the only match is on history page two', (tester) async {
     final fake = await openActivity(tester);
     await tester.enterText(find.byKey(const Key('ecard-tx-search')), '商户乙');
@@ -105,4 +136,27 @@ void main() {
     expect(csv, contains('商户甲'));
     expect(csv, contains('商户乙'));
   });
+}
+
+final class _RefreshingCards implements CardRepository {
+  int _readCount = 0;
+
+  @override
+  Future<CampusCard?> currentCard() async => CampusCard(
+        id: 'fixture-card',
+        maskedNumber: '••01',
+        ownerName: 'Test',
+        balance: MoneyFen(100 * ++_readCount),
+        status: CampusCardStatus.normal,
+        positionName: 'Student',
+        offlineCodeAllowed: true,
+      );
+
+  @override
+  Future<BindCardResult> bind(BindCardCommand command) =>
+      throw UnsupportedError('Binding is outside this test');
+
+  @override
+  Future<void> unbind({required String cardPassword}) =>
+      throw UnsupportedError('Unbinding is outside this test');
 }

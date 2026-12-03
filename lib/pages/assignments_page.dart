@@ -605,7 +605,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                     ),
                   IosNativeNavigationBarMenuItem(
                     value: 'hidden',
-                    title: '查看已忽略 (${service.overrides.hidden.length})',
+                    title: '查看已忽略 (${service.hiddenKeys.length})',
                   ),
                 ],
               ),
@@ -682,7 +682,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   ),
                 AdaptivePopupMenuItem<String>(
                   value: 'hidden',
-                  label: '查看已忽略 (${service.overrides.hidden.length})',
+                  label: '查看已忽略 (${service.hiddenKeys.length})',
                   icon: TpIcons.eyeOff,
                   sfSymbol: 'eye.slash',
                 ),
@@ -776,7 +776,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               DesktopMenuRow(
                 leading: const Icon(TpIcons.eyeOff, size: TpTokens.iconM),
                 title: Text(
-                  '查看已忽略 (${service.overrides.hidden.length})',
+                  '查看已忽略 (${service.hiddenKeys.length})',
                   style: TpTypography.itemTitle(colors),
                 ),
                 onTap: () {

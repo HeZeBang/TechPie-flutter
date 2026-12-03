@@ -69,6 +69,20 @@ final class ClassReminderBridge {
         let status = settings.authorizationStatus
         DispatchQueue.main.async { result(status == .authorized || status == .provisional) }
       }
+    case "openNotificationSettings":
+      DispatchQueue.main.async {
+        let settingsURL: String
+        if #available(iOS 15.4, *) {
+          settingsURL = UIApplication.openNotificationSettingsURLString
+        } else {
+          settingsURL = UIApplication.openSettingsURLString
+        }
+        guard let url = URL(string: settingsURL) else {
+          result(false)
+          return
+        }
+        UIApplication.shared.open(url) { result($0) }
+      }
     case "cancelAll":
       clearAll(center: center) {
         DispatchQueue.main.async { result(true) }

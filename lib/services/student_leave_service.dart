@@ -174,8 +174,7 @@ class StudentLeaveService extends EmapAccountCache {
         allowMissingTotalSize: true,
       );
       records.addAll(result.rows.map((r) => StudentLeave(r).summary));
-      if (result.rows.length < 50 ||
-          (result.totalSize >= 0 && records.length >= result.totalSize)) {
+      if (result.isLastPage(pageSize: 50, received: records.length)) {
         break;
       }
     }

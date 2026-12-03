@@ -95,10 +95,12 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
   bool _started = false;
   bool _disposed = false;
   bool _requestingPermission = false;
+  bool _notificationPermissionDenied = false;
   bool? _preciseDelivery;
 
   bool get supported => isAndroid() || isIos() || isMacOs();
   bool get enabled => supported && _storage.librarySignInRemindersEnabled;
+  bool get needsNotificationPermission => supported && _notificationPermissionDenied;
   bool get needsExactAlarmPermission => enabled && _preciseDelivery == false;
   String? get _owner {
     if (!_storage.privacyAccepted || !_auth.isLoggedIn || !_bindings.hasIdsBinding) {
@@ -138,7 +140,12 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && enabled) unawaited(synchronize());
+    if (state != AppLifecycleState.resumed) return;
+    if (enabled) {
+      unawaited(synchronize());
+    } else if (needsNotificationPermission && !_requestingPermission) {
+      unawaited(_recheckNotificationPermission());
+    }
   }
 
   Future<void> setEnabled(bool value) async {
@@ -148,6 +155,7 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       try {
         final granted = await _notificationPermission('requestPermission');
         if (_disposed) return;
+        if (granted != null) _notificationPermissionDenied = !granted;
         if (granted != true) {
           notifyListeners();
           return;
@@ -210,6 +218,7 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       if (!isCurrent()) return;
       await _storage.setLibrarySignInRemindersEnabled(false);
       if (!isCurrent()) return;
+      _notificationPermissionDenied = true;
       notifyListeners();
     }
     if (!isCurrent()) return;
@@ -284,6 +293,22 @@ final class LibrarySignInReminderService extends ChangeNotifier with WidgetsBind
       'title': '图书馆签到提醒（测试）',
       'body': '这是一条测试通知。实际预约将在签到截止前提醒。',
     });
+  }
+
+  Future<bool> openNotificationSettings() =>
+      _invoke('openNotificationSettings');
+
+  Future<void> _recheckNotificationPermission() async {
+    final granted = await _notificationPermission('permissionGranted');
+    if (!_disposed && !_requestingPermission && granted != null) {
+      _setNotificationPermissionDenied(!granted);
+    }
+  }
+
+  void _setNotificationPermissionDenied(bool denied) {
+    if (_notificationPermissionDenied == denied) return;
+    _notificationPermissionDenied = denied;
+    notifyListeners();
   }
 
   Future<void> openExactAlarmSettings() async {

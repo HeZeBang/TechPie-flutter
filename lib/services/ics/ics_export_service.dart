@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../models/assignment.dart';
@@ -287,8 +288,12 @@ class IcsExportService {
     return null;
   }
 
-  String _buildUid(_CalendarEventData event) {
-    return '${Uri.encodeComponent(event.uidSeed)}@techpie';
+  static String _buildUid(_CalendarEventData event) {
+    final seed = event.uidSeed;
+    final id = seed.startsWith('course-')
+        ? sha256.convert(utf8.encode(seed)).toString()
+        : Uri.encodeComponent(seed);
+    return '$id@techpie';
   }
 
   Iterable<_CalendarEventData> _expandCalendarEvents(
@@ -297,7 +302,13 @@ class IcsExportService {
     List<CustomCourse> customCourses,
     List<ExamAssignment> exams,
   ) sync* {
-    final mondayOfWeekOne = termBegin?.subtract(Duration(days: termBegin.weekday - 1));
+    final mondayOfWeekOne = termBegin == null
+        ? null
+        : DateTime.utc(
+            termBegin.year,
+            termBegin.month,
+            termBegin.day - termBegin.weekday + 1,
+          );
     final periods = table.periods.map((p) => p.toPeriod()).toList();
 
     DateTime dateFor(int week, int day) =>
@@ -314,20 +325,22 @@ class IcsExportService {
             PeriodCourseTime(startPeriod: indices.first, endPeriod: indices.last);
         final times = clock.clockRange(periods);
         if (times == null) continue;
-        final meetings = <(DateTime, int?)>[
+        final meetings = <DateTime>[
           if (dated != null)
             for (final date in dated)
-              if (date.weekday == entry.key) (date, null),
+              if (date.weekday == entry.key) date,
           if (dated == null && mondayOfWeekOne != null)
-            for (final week in course.activeWeeks) (dateFor(week, entry.key), week),
+            for (final week in course.activeWeeks) dateFor(week, entry.key),
         ];
-        for (final (date, week) in meetings) {
+        for (final date in meetings) {
+          final timing = course.clockTime == null && dated == null
+              ? [indices.first, indices.last]
+              : [times.$1, times.$2];
+          final identity = [_formatDateForUid(date), course.name, classroom, ...timing];
           yield _CalendarEventData(
             name: course.name,
             description: course.teachers,
-            uidSeed: course.clockTime == null && week != null
-                ? '${course.name}-$classroom-$week-${entry.key}-${indices.first}-${indices.last}'
-                : '${course.name}-$classroom-${_formatDateForUid(date)}-${times.$1}-${times.$2}',
+            uidSeed: 'course-${jsonEncode(identity)}',
             startDateTime: _combineDateAndTime(date, times.$1),
             endDateTime: _combineDateAndTime(date, times.$2),
             location: location,
@@ -362,8 +375,12 @@ class IcsExportService {
     }
 
     for (final exam in exams) {
-      final end = exam.lateDue;
-      if (end == null || !end.isAfter(exam.due)) continue;
+      final legacyEnd = exam.lateDue;
+      final wall = exam.shanghaiWallTimes;
+      // A legacy cache has only the saved instant. Its original timezone cannot be recovered.
+      final start = wall?.start ?? exam.due.toUtc().add(_shanghaiOffset);
+      final end = wall?.end ?? legacyEnd?.toUtc().add(_shanghaiOffset);
+      if (end == null || !end.isAfter(start)) continue;
       final classroom = exam.location.trim();
       final examDesc = <String>[
         if (exam.course.trim().isNotEmpty) exam.course.trim(),
@@ -375,7 +392,7 @@ class IcsExportService {
         name: exam.title,
         description: examDesc,
         uidSeed: 'exam-${exam.id}',
-        startDateTime: exam.due,
+        startDateTime: start,
         endDateTime: end,
         location: classroom.isEmpty ? '上海科技大学' : '$classroom 上海科技大学',
         structuredLocation: _findStructuredLocation(classroom),
@@ -500,11 +517,12 @@ List<Map<String, Object?>> _buildCalendarEventPayloadsInBackground(
   final exams = _examsFromPayload(payload);
   return service._expandCalendarEvents(table, termBegin, customCourses, exams).map((event) {
     final payload = <String, Object?>{
+      'id': IcsExportService._buildUid(event),
       'title': event.name,
       'location': event.location,
       'notes': event.description.trim(),
-      'startMillis': event.startDateTime.millisecondsSinceEpoch,
-      'endMillis': event.endDateTime.millisecondsSinceEpoch,
+      'startMillis': _shanghaiInstant(event.startDateTime).millisecondsSinceEpoch,
+      'endMillis': _shanghaiInstant(event.endDateTime).millisecondsSinceEpoch,
     };
     final structuredLocation = event.structuredLocation;
     if (structuredLocation != null) {
@@ -524,5 +542,17 @@ DateTime _combineDateAndTime(DateTime date, String hhmm) {
   final parts = hhmm.split(':');
   final hour = parts.isNotEmpty ? int.tryParse(parts[0]) ?? 0 : 0;
   final minute = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
-  return DateTime(date.year, date.month, date.day, hour, minute);
+  // Store wall-clock components independent of the device's daylight saving rules.
+  return DateTime.utc(date.year, date.month, date.day, hour, minute);
 }
+
+const _shanghaiOffset = Duration(hours: 8);
+
+DateTime _shanghaiInstant(DateTime wallTime) => DateTime.utc(
+      wallTime.year,
+      wallTime.month,
+      wallTime.day,
+      wallTime.hour,
+      wallTime.minute,
+      wallTime.second,
+    ).subtract(_shanghaiOffset);

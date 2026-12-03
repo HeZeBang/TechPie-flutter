@@ -636,6 +636,36 @@ void main() {
     expect(find.textContaining('讨论室 101-3'), findsOneWidget);
   });
 
+  test('refreshes denied notification permission after returning from system settings', () async {
+    final bindings = await _auth();
+    final storage = StorageService(await SharedPreferences.getInstance());
+    final primary = _SignedInAuth(storage, LoggingHttpClient(DebugLogger()), UniAuthService());
+    addTearDown(primary.dispose);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('techpie/library_reminders');
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return call.method != 'requestPermission';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final reminders = LibrarySignInReminderService(storage, primary, bindings);
+    addTearDown(reminders.dispose);
+
+    await reminders.setEnabled(true);
+    expect(reminders.enabled, isFalse);
+    expect(reminders.needsNotificationPermission, isTrue);
+    expect(await reminders.openNotificationSettings(), isTrue);
+    reminders.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
+    expect(reminders.needsNotificationPermission, isFalse);
+    expect(calls, [
+      'requestPermission',
+      'openNotificationSettings',
+      'permissionGranted',
+    ]);
+  });
+
   test('cancelReservation clears confirmed booking cache without reloading reservations', () async {
     final auth = await _auth();
     var posts = 0;
@@ -757,80 +787,130 @@ void main() {
     expect(posts, 2);
   });
 
-  test('overlapping time interval after unconfirmed 502 write is rejected locally', () async {
-    final auth = await _auth();
-    var posts = 0;
-    final client = _FakeClient((request) async {
-      if (request.url.path.endsWith('/login') &&
-          request.url.host == 'libspace.shanghaitech.edu.cn') {
-        return _response('', 302, {
-          'location':
-              'https://ids.shanghaitech.edu.cn/authserver/oauth2.0/authorize?state=s',
-        });
+  for (final (initialStatus, recordAppears) in [
+    (200, false),
+    (200, true),
+    (502, false),
+  ]) {
+    test('reconciles an overlapping booking (status $initialStatus, record appears $recordAppears)', () async {
+      final auth = await _auth();
+      var now = DateTime.utc(2026, 11, 20, 8);
+      var posts = 0;
+      var lists = 0;
+      var canReadRecords = true;
+      var recordIsVisible = false;
+      final client = _FakeClient((request) async {
+        if (request.url.path.endsWith('/login') &&
+            request.url.host == 'libspace.shanghaitech.edu.cn') {
+          return _response('', 302, {
+            'location':
+                'https://ids.shanghaitech.edu.cn/authserver/oauth2.0/authorize?state=s',
+          });
+        }
+        if (request.url.host == 'ids.shanghaitech.edu.cn') {
+          return _response('', 302, {
+            'location':
+                'https://libspace.shanghaitech.edu.cn/login?code=c&state=s',
+          });
+        }
+        if (request.url.path.endsWith('/callBack')) {
+          return _json({
+            'code': 0,
+            'data': {'access_token': 'token'},
+          });
+        }
+        if (request.url.path.endsWith('/my/reservations/list')) {
+          lists++;
+          if (!canReadRecords) return _json({'code': 503}, status: 503);
+          return _json({
+            'code': 0,
+            'data': {
+              'total': recordIsVisible ? 1 : 0,
+              'list': [
+                if (recordIsVisible)
+                  {
+                    'reservationId': 42,
+                    'spaceId': 'booth',
+                    'spaceName': '静音舱',
+                    'reserveDate': '2026-11-20',
+                    'startTime': '10:00',
+                    'endTime': '10:30',
+                    'reservationStatus': 'WAIT_SIGN',
+                    'reservationStatusStr': '待签到',
+                  },
+              ],
+            },
+          });
+        }
+        final preflight = _bookingPreflightResponse(request);
+        if (preflight != null) return preflight;
+        posts++;
+        return initialStatus == 200
+            ? _json({'code': 0})
+            : _json({'code': 502, 'msg': 'bad gateway'}, status: initialStatus);
+      });
+      final service = LibraryReservationService(
+        auth,
+        client: client,
+        now: () => now,
+      );
+      addTearDown(service.close);
+
+      const room = LibraryRoom(
+        id: 'booth',
+        name: '静音舱',
+        capacity: 1,
+        disabled: false,
+        slots: {
+          600: LibrarySlotStatus.available,
+          630: LibrarySlotStatus.available,
+        },
+      );
+
+      Future<void> book(int end) => service.book(
+            type: LibrarySpaceType.silent,
+            room: room,
+            dates: [DateTime(2026, 11, 20)],
+            start: 600,
+            end: end,
+            continuous: false,
+            acknowledgedViolations: 0,
+          );
+      final blocked = throwsA(isA<LibraryReservationException>());
+      final first = book(630);
+      if (initialStatus == 200) {
+        await first;
+        final lagged = await service.listReservations(history: false, page: 1);
+        expect(lagged.records, isEmpty);
+      } else {
+        await expectLater(first, blocked);
       }
-      if (request.url.host == 'ids.shanghaitech.edu.cn') {
-        return _response('', 302, {
-          'location':
-              'https://libspace.shanghaitech.edu.cn/login?code=c&state=s',
-        });
+      expect(posts, 1);
+
+      now = now.add(const Duration(seconds: 59));
+      await expectLater(book(660), blocked);
+      expect(posts, 1);
+      if (initialStatus != 200) return;
+      expect(lists, 1);
+
+      now = now.add(const Duration(seconds: 1));
+      canReadRecords = false;
+      await expectLater(book(660), blocked);
+      expect(posts, 1);
+      expect(lists, 2);
+
+      canReadRecords = true;
+      recordIsVisible = recordAppears;
+      if (recordAppears) {
+        await expectLater(book(660), blocked);
+        expect(posts, 1);
+      } else {
+        await book(660);
+        expect(posts, 2);
       }
-      if (request.url.path.endsWith('/callBack')) {
-        return _json({
-          'code': 0,
-          'data': {'access_token': 'token'},
-        });
-      }
-      final preflight = _bookingPreflightResponse(request);
-      if (preflight != null) return preflight;
-      posts++;
-      return _json({'code': 502, 'msg': 'bad gateway'}, status: 502);
+      expect(lists, 3);
     });
-    final service = LibraryReservationService(
-      auth,
-      client: client,
-      now: () => DateTime.utc(2026, 11, 20, 8),
-    );
-    addTearDown(service.close);
-
-    const room = LibraryRoom(
-      id: 'booth',
-      name: '静音舱',
-      capacity: 1,
-      disabled: false,
-      slots: {
-        600: LibrarySlotStatus.available,
-        630: LibrarySlotStatus.available,
-      },
-    );
-
-    await expectLater(
-      service.book(
-        type: LibrarySpaceType.silent,
-        room: room,
-        dates: [DateTime(2026, 11, 20)],
-        start: 600,
-        end: 630,
-        continuous: false,
-        acknowledgedViolations: 0,
-      ),
-      throwsA(isA<LibraryReservationException>()),
-    );
-    expect(posts, 1);
-
-    await expectLater(
-      service.book(
-        type: LibrarySpaceType.silent,
-        room: room,
-        dates: [DateTime(2026, 11, 20)],
-        start: 600,
-        end: 660,
-        continuous: false,
-        acknowledgedViolations: 0,
-      ),
-      throwsA(isA<LibraryReservationException>()),
-    );
-    expect(posts, 1);
-  });
+  }
 
   test('listReservations aborts when account switches during pagination', () async {
     final auth = await _auth();
