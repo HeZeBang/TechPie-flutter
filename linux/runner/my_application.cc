@@ -165,6 +165,11 @@ void elrc_media_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpointer 
   const gchar* method = fl_method_call_get_name(call);
   auto* context = webkit_web_context_get_default();
   if (g_str_equal(method, "clearSession")) {
+    // WebKitGTK can crash while fetching website data before the context has
+    // a WebView. Keep an unmapped view alive through the async reset.
+    GtkWidget* view = webkit_web_view_new_with_context(context);
+    g_object_set_data_full(G_OBJECT(call), "elrc-session-view",
+                           g_object_ref_sink(view), g_object_unref);
     webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context),
                                       WEBKIT_WEBSITE_DATA_ALL, nullptr,
                                       elrc_session_data_ready, g_object_ref(call));
