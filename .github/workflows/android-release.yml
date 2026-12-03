@@ -178,7 +178,7 @@ jobs:
           test -s "$keystore_path"
           echo "ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
 
-      - name: Build signed ARM64 and ARM32 split APKs, plus the universal APK
+      - name: Build signed ARM64 and ARM32 split APKs
         shell: bash
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -205,17 +205,6 @@ jobs:
             --build-name "$BUILD_NAME" \
             --build-number "$BUILD_NUMBER"
 
-          # The universal APK: one file carrying every ABI, for the devices the
-          # two splits do not cover — x86_64 emulators above all. Its versionCode
-          # is `+B` itself while the splits carry ABI×1000 + B, so replacing a
-          # split install with this one is a downgrade the installer refuses
-          # (CLAUDE.md → Artifact names).
-          flutter build apk \
-            --release \
-            --no-pub \
-            --build-name "$BUILD_NAME" \
-            --build-number "$BUILD_NUMBER"
-
       - name: Verify signatures and collect APKs
         shell: bash
         env:
@@ -236,8 +225,7 @@ jobs:
           # names). Two candidates of one version must not produce two files a
           # user cannot tell apart.
           #
-          # $3 is the ABI a split must contain *only*; empty means the universal
-          # APK, which has to contain every ABI instead.
+          # $3 is the only ABI the APK must contain.
           check_and_collect() {
             local apk="$1" token="$2" expect_abi="$3" badging native cert application_id
             badging="$("$aapt" dump badging "$apk")"
@@ -249,13 +237,8 @@ jobs:
             fi
 
             native="$(sed -n 's/^native-code: //p' <<< "$badging")"
-            if [[ -n "$expect_abi" ]]; then
-              if [[ "$native" != "'$expect_abi'" ]]; then
-                echo "::error::$apk must contain only $expect_abi native libraries, but has $native."
-                exit 1
-              fi
-            elif [[ "$native" != *"arm64-v8a"* || "$native" != *"armeabi-v7a"* || "$native" != *"x86_64"* ]]; then
-              echo "::error::$apk is not universal: native-code is $native."
+            if [[ "$native" != "'$expect_abi'" ]]; then
+              echo "::error::$apk must contain only $expect_abi native libraries, but has $native."
               exit 1
             fi
 
@@ -383,7 +366,6 @@ jobs:
           apks=build/app/outputs/flutter-apk
           check_and_collect "$apks/app-arm64-v8a-release.apk" arm64v8 arm64-v8a
           check_and_collect "$apks/app-armeabi-v7a-release.apk" arm32v7 armeabi-v7a
-          check_and_collect "$apks/app-release.apk" universal ""
 
       - name: Upload signed APKs
         uses: actions/upload-artifact@v7
