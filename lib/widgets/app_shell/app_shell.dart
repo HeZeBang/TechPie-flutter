@@ -582,6 +582,7 @@ class _AppShellState extends State<AppShell> {
         .getInheritedWidgetOfExactType<ServiceProvider>()
         ?.spotlightService;
     if (spotlight == null || !spotlight.enabled) return;
+    spotlight.refreshDeadlines();
     unawaited(
       spotlight.syncCommands(
         _buildCommandPaletteItems(
@@ -622,10 +623,13 @@ class _AppShellState extends State<AppShell> {
     appShellPendingCommandId.value = null;
     closeDesktopCommandPaletteIfOpen();
     if (commandId.startsWith('deadline.')) {
-      _tabNavigatorKeys[AppShell.deadlinesTabIndex]
-          ?.currentState
-          ?.popUntil((route) => route.isFirst);
-      _onDestinationSelected(AppShell.deadlinesTabIndex);
+      const index = AppShell.deadlinesTabIndex;
+      final wasSelected = _selectedIndex == index;
+      _onDestinationSelected(index, donateSpotlight: false);
+      if (!wasSelected) {
+        final navigator = _tabNavigatorKeys[index]?.currentState;
+        if (navigator != null) _popTabToRoot(navigator);
+      }
       return;
     }
     final items = _buildCommandPaletteItems(
