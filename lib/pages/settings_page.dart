@@ -43,6 +43,7 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/uni_auth_login.dart';
 import '../widgets/update_dialogs.dart';
 import 'account_deletion_page.dart';
+import 'announcement_history_page.dart';
 import 'contributors_page.dart';
 import 'debug_log_page.dart';
 import 'developer_options_page.dart';
@@ -533,6 +534,19 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       TpSectionCard(
                         title: '支持与关于',
                         children: [
+                          if (sp.announcements case final announcements?)
+                            TpListRow(
+                              icon: TpIcons.bell,
+                              iconColor: colors.textSecondary,
+                              title: '历史公告',
+                              showChevron: true,
+                              onTap: () => unawaited(
+                                pushAdaptivePage<void>(
+                                  context,
+                                  builder: (_) => AnnouncementHistoryPage(service: announcements),
+                                ),
+                              ),
+                            ),
                           TpListRow(
                             icon: TpIcons.feedback,
                             iconColor: colors.textSecondary,
@@ -648,7 +662,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             showChevron: !_checkingUpdate,
                             onTap: _appVersion.isEmpty || _checkingUpdate
                                 ? null
-                                : () => unawaited(_checkForUpdate()),
+                                : () => unawaited(
+                                    sp.announcements?.duringUpdatePrompt(_checkForUpdate) ?? _checkForUpdate(),
+                                  ),
                           ),
                         ],
                       ),

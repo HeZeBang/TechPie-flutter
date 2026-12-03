@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'academic_certificate_service.dart';
+import 'announcement_service.dart';
 import 'assignment_service.dart';
 import 'auth_service.dart';
 import 'campus/campus_clients.dart';
@@ -40,6 +41,7 @@ class ServiceProvider extends InheritedWidget {
   final DebugLogger debugLogger;
   final StorageService storageService;
   final UsageTelemetry? telemetry;
+  final AnnouncementService? announcements;
   final StudyPlanService? studyPlanService;
   final ThemeService themeService;
   final ScheduleService scheduleService;
@@ -77,6 +79,7 @@ class ServiceProvider extends InheritedWidget {
     required this.debugLogger,
     required this.storageService,
     this.telemetry,
+    this.announcements,
     this.studyPlanService,
     required this.themeService,
     required this.scheduleService,
@@ -127,6 +130,7 @@ class ServiceProvider extends InheritedWidget {
       debugLogger != oldWidget.debugLogger ||
       storageService != oldWidget.storageService ||
       telemetry != oldWidget.telemetry ||
+      announcements != oldWidget.announcements ||
       studyPlanService != oldWidget.studyPlanService ||
       themeService != oldWidget.themeService ||
       scheduleService != oldWidget.scheduleService ||
