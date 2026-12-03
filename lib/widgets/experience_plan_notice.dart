@@ -51,22 +51,30 @@ class ExperiencePlanNotice extends StatelessWidget {
               ),
               const _Section(
                 '记录哪些数据',
-                '加入后，TechPie 会逐条发送启动、首次登录、功能访问、反馈提交及结果、录播加载、报错与退出事件。'
-                    '每条记录含事件类型、毫秒级时间、版本号、系统平台及随机事件编号。功能访问含功能名称，部分录播事件含耗时。'
-                    '随机安装编号关联同一安装的事件，随机访问编号关联同一次反馈或录播访问的事件。'
-                    '记录范围限于这些字段。',
+                '加入后，TechPie 会发送启动、首次登录、功能访问、反馈提交结果及部分功能的运行记录。'
+                    '记录包括事件类型、时间、App 版本、平台和随机编号，部分记录包含功能名称或用时。'
+                    '体验计划不记录键盘输入、表单内容或发送的正文。',
               ),
               const _Section(
                 '用途与服务说明',
-                '数据通过加密连接发送至 GeekPie 维护的统计服务（techpie.services.geekpie.club），由团队管理的日本东京服务器保存，用于统计功能使用情况和排查故障。',
+                '数据发送至 GeekPie 的统计服务，用于改进功能和排查问题。',
               ),
               const _Section(
                 '随时自由退出',
                 '可随时在「我的 → 支持与关于 → 用户体验计划」中关闭。关闭后停止记录与发送，并清除本机安装编号及待发记录。已发送的数据可联系团队咨询处理方式。',
               ),
               const _Section(
-                '开源公益与免责说明',
-                'TechPie 由学生社团免费开源维护，按「现状」提供服务。团队会采取合理措施保护统计记录；在法律允许范围内，开发团队不对因网络环境、第三方服务故障、不可抗力或非故意原因导致的风险承担额外担保或赔偿责任。',
+                '开源可查',
+                'TechPie 源码开源。会上报哪些数据，都可以在源码里核对。',
+              ),
+              TextButton(
+                onPressed: () => launchUrl(
+                  Uri.parse(
+                    'https://github.com/HeZeBang/TechPie-flutter/blob/master/lib/services/usage_telemetry.dart',
+                  ),
+                  mode: LaunchMode.externalApplication,
+                ),
+                child: const Text('查看遥测源码'),
               ),
               TextButton(
                 onPressed: () => launchUrl(
