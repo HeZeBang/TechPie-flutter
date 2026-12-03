@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:techpie/services/android_apk_update.dart';
 import 'package:techpie/services/update_service.dart';
 import 'package:techpie/utils/product_version.dart';
 
@@ -247,6 +248,52 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  testWidgets(
+    'normalizes Android split APK build numbers and attaches verified APK assets',
+    (tester) async {
+      const arm64Hash = '4df63f89e343d8e646fb4261a66d0e87f4f9d5caf3f3c996cc4186c078ce6e93';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var productBuild = 30;
+      messenger.setMockMethodCallHandler(androidUpdateChannel, (call) async {
+        if (call.method == 'productBuild') return productBuild;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(androidUpdateChannel, null));
+
+      final service = UpdateService(
+        client: _FakeClient(
+          (_) async => _jsonResponse({
+            'tag_name': 'v1.0.8+31',
+            'name': 'v1.0.8',
+            'body': '修复若干问题',
+            'assets': [
+              {
+                'name': 'TechPie-1.0.8-android-arm64v8.apk',
+                'digest': 'sha256:$arm64Hash',
+                'browser_download_url':
+                    'https://github.com/HeZeBang/TechPie-flutter/releases/download/v1.0.8%2B31/TechPie-1.0.8-android-arm64v8.apk',
+                'size': 33470383,
+              },
+            ],
+          }),
+        ),
+      );
+
+      // Split arm64 APK has Android versionCode 2030 (2000 + 30) while release tag is +31.
+      final offer = await service.checkForUpdate(const ProductVersion(1, 0, 8, null, 2030));
+      expect(offer, isNotNull);
+      expect(offer!.name, 'v1.0.8+31');
+      expect(offer.androidApks, hasLength(1));
+      expect(offer.androidApks.single.flavor, 'arm64v8');
+      expect(offer.androidApks.single.hash, arm64Hash);
+
+      // Once running build 31 (versionCode 2031), the same release is no longer offered.
+      productBuild = 31;
+      expect(await service.checkForUpdate(const ProductVersion(1, 0, 8, null, 2031)), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 }
 
 class SocketExceptionStub implements Exception {

@@ -17,6 +17,7 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/design_system/tp_card.dart';
+import '../widgets/linked_account_input.dart';
 import 'ecard_wizard_copy.dart';
 import 'sync_settings_page.dart';
 
@@ -329,6 +330,7 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
               AdaptiveTextFieldGroupItem(
                 controller: _openId,
                 placeholder: 'OPENID',
+                linkedAccount: const LinkedAccountInput(),
                 obscureText: true,
                 enabled: enabled,
                 textInputAction: TextInputAction.done,
@@ -368,6 +370,7 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
           AdaptiveTextFieldGroupItem(
             controller: _code,
             placeholder: _text('Binding code', '绑定码'),
+            linkedAccount: const LinkedAccountInput(enableSuggestions: false),
             enabled: !_busy && !_card.busy,
             textInputAction: TextInputAction.done,
             onChanged: (_) {

@@ -35,7 +35,15 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val apkUpdate by lazy { ApkUpdateBridge(this) }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pendingUpdateHash", apkUpdate.pendingHash)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        apkUpdate.pendingHash = savedInstanceState?.getString("pendingUpdateHash")
         super.onCreate(savedInstanceState)
         applyResponsiveOrientation(resources.configuration)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -81,6 +89,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "techpie/android_update")
+            .setMethodCallHandler(apkUpdate::handle)
         ecardWidgets = EcardWidgetBridge(this, flutterEngine.dartExecutor.binaryMessenger).also {
             it.capture(intent, notifyFlutter = false)
         }
@@ -153,6 +163,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        apkUpdate.detachEngine()
         pendingVpnConsent?.let {
             pendingVpnConsent = null
             it.result.error("engine_detached", "The VPN consent request was dropped.", null)
@@ -222,6 +233,10 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == ApkUpdateBridge.REQUEST_INSTALL_ACCESS) {
+            apkUpdate.afterPermission()
+            return
+        }
         if (requestCode != REQUEST_VPN_CONSENT) return
         val request = pendingVpnConsent ?: return
         pendingVpnConsent = null

@@ -4,4 +4,6 @@
     <string name="spending_channel_desc">报告应用刚从账单里读到的校园卡消费</string>
     <string name="class_reminder_channel_name">课前与考前提醒</string>
     <string name="class_reminder_channel_desc">在上课与考试开始前发送本地通知</string>
+    <string name="library_reminder_channel_name">图书馆签到提醒</string>
+    <string name="library_reminder_channel_desc">在图书馆预约签到截止前发送通知</string>
 </resources>

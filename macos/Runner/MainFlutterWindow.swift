@@ -52,6 +52,7 @@ class MainFlutterWindow: NSWindow {
       appDelegate.configureEcardDeepLink(messenger: messenger)
       appDelegate.spotlightBridge.configure(messenger: messenger)
       appDelegate.classReminderBridge.configure(messenger: messenger)
+      appDelegate.libraryReminderBridge.configure(messenger: messenger)
     }
     deadlineReminderBridge.configure(messenger: flutterViewController.engine.binaryMessenger)
 
