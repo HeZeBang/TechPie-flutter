@@ -51,28 +51,33 @@ class AdaptivePagePopScope<T> extends StatelessWidget {
   const AdaptivePagePopScope({
     super.key,
     required this.canPop,
+    this.interceptOnIos = true,
     this.onPopBlocked,
     required this.child,
   });
 
   final bool canPop;
+  final bool interceptOnIos;
   final VoidCallback? onPopBlocked;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => PopScope<T>(
-        canPop: canPop,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) onPopBlocked?.call();
-        },
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            child,
-            if (isIos() && !canPop && onPopBlocked != null) _buildBackSwipe(context),
-          ],
-        ),
-      );
+  Widget build(BuildContext context) {
+    final effectiveCanPop = canPop || (!interceptOnIos && isIos());
+    return PopScope<T>(
+      canPop: effectiveCanPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) onPopBlocked?.call();
+      },
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          child,
+          if (isIos() && !effectiveCanPop && onPopBlocked != null) _buildBackSwipe(context),
+        ],
+      ),
+    );
+  }
 
   Widget _buildBackSwipe(BuildContext context) {
     final isRtl = Directionality.of(context) == TextDirection.rtl;

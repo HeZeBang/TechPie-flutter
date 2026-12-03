@@ -1010,7 +1010,7 @@ void main() {
 
       Future<void> openSelection() async {
         if (isIos) {
-          final more = bar().trailingItems.single;
+          final more = bar().trailingItems.singleWhere((item) => item.id == 'more');
           expect(
             more.menuItems.expand((item) => item.children).map((item) => item.title),
             contains('添加到提醒事项'),
