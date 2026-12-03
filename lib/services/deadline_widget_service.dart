@@ -70,9 +70,14 @@ class DeadlineWidgetService with WidgetsBindingObserver {
     bool Function(Assignment) completed,
     DateTime now,
   ) {
-    final items = assignments.where((a) => !completed(a) && a.due.isAfter(now)).toList()
+    int displayedDue(Assignment assignment) =>
+        (assignment.due.isAfter(now) ? assignment.due : assignment.effectiveDue)
+            .millisecondsSinceEpoch;
+    final items = assignments
+        .where((a) => !completed(a) && a.effectiveDue.isAfter(now))
+        .toList()
       ..sort((a, b) {
-        final order = a.due.compareTo(b.due);
+        final order = displayedDue(a).compareTo(displayedDue(b));
         return order != 0
             ? order
             : AssignmentOverrides.keyFor(a).compareTo(AssignmentOverrides.keyFor(b));
@@ -93,6 +98,8 @@ class DeadlineWidgetService with WidgetsBindingObserver {
             _ => a.course,
           },
           'dueAt': a.due.toUtc().millisecondsSinceEpoch / 1000,
+          if (a.effectiveLateDue case final late? when late.millisecondsSinceEpoch > a.due.millisecondsSinceEpoch)
+            'lateDueAt': late.toUtc().millisecondsSinceEpoch / 1000,
         },
     ];
   }
@@ -101,9 +108,15 @@ class DeadlineWidgetService with WidgetsBindingObserver {
     final result = <Map<String, Object>>[];
     final ids = <String>{};
     var bytes = 1024; // Reserve the envelope and list separators.
-    for (final item in items) {
+    num dueAt(Map<String, Object> item) => (item['lateDueAt'] ?? item['dueAt'])! as num;
+    final chronological = List.of(items)..sort((a, b) {
+      final order = dueAt(a).compareTo(dueAt(b));
+      return order == 0 ? (a['id']! as String).compareTo(b['id']! as String) : order;
+    });
+    for (final item in chronological) {
       final id = item['id']! as String;
-      final due = item['dueAt']! as num;
+      // Keep the installed Linux extensions' strict five-field format.
+      final due = dueAt(item);
       if (utf8.encode(id).length > 4096 || !ids.add(id) || due < 0 || due > 253402300799) continue;
       final row = <String, Object>{
         'id': id,

@@ -23,6 +23,14 @@ import 'third_party_auth_service.dart';
 typedef _GraduateTerm = ({Map<String, CourseTable> tables, TermCalendar? calendar});
 typedef _FetchContext = ({int accountRevision, String? idsSession});
 
+typedef DailyScheduleTerm = ({
+  String? id,
+  CourseTable? table,
+  TermCalendar? calendar,
+  int weeks,
+  bool graduate,
+});
+
 class ScheduleService extends ChangeNotifier {
   final StorageService _storage;
   final LoggingHttpClient _http;
@@ -125,12 +133,53 @@ class ScheduleService extends ChangeNotifier {
   }
 
   /// All fetched courses, with the selected period grid for display.
-  CourseTable? get fullCourseTable {
-    final table = _courseTable;
-    if (table == null || _graduateTables.length <= 1) return table;
+  CourseTable? get fullCourseTable => _combineTables(_courseTable, _graduateTables);
+
+  static CourseTable? _combineTables(
+    CourseTable? table,
+    Map<String, CourseTable> schemeTables,
+  ) {
+    if (table == null || schemeTables.length <= 1) return table;
     return CourseTable(
       periods: table.periods,
-      courses: [for (final schemeTable in _graduateTables.values) ...schemeTable.courses],
+      courses: [for (final schemeTable in schemeTables.values) ...schemeTable.courses],
+    );
+  }
+
+  /// Uses the school-provided current term for background work such as reminders.
+  /// The selected term remains the default for views that follow the picker.
+  DailyScheduleTerm dailyScheduleTerm({bool current = false}) {
+    final id = current
+        ? _validSemester(_semesterInfo?.defaultSemester ?? _selectedSemesterId)
+        : _selectedSemesterId;
+    if (id == null || id == _selectedSemesterId) {
+      return (
+        id: id,
+        table: fullCourseTable,
+        calendar: _termCalendar,
+        weeks: totalWeeks,
+        graduate: isGraduate,
+      );
+    }
+    var calendar = termCalendarFor(id);
+    var table = courseTableFor(id);
+    Map<String, CourseTable> schemes = const {};
+    if (_graduateSchedule case final snapshot?) {
+      try {
+        final term = _buildGraduateTerm(snapshot, id);
+        schemes = term.tables;
+        calendar = term.calendar;
+        table = _combineTables(schemes[_schemeFor(snapshot, id)], schemes);
+      } on FormatException {
+        // Fall back to the timetable and calendar previously saved for this term.
+      }
+    }
+    return (
+      id: id,
+      table: table,
+      calendar: calendar,
+      weeks: _lastGraduateWeek(schemes, _weeksOf(calendar)),
+      graduate: isGraduate,
     );
   }
 
@@ -145,8 +194,9 @@ class ScheduleService extends ChangeNotifier {
   /// teaching ends. Falls back to a generous default until the calendar loads.
   int get totalWeeks => _lastGraduateWeek(_graduateTables, _calendarWeeks);
 
-  int get _calendarWeeks {
-    final calendar = _termCalendar;
+  int get _calendarWeeks => _weeksOf(_termCalendar);
+
+  static int _weeksOf(TermCalendar? calendar) {
     if (calendar == null) return _fallbackTotalWeeks;
     final weeks = math.max(calendar.allTeachWeeks, calendar.allTermWeeks);
     return weeks > 0 ? weeks : _fallbackTotalWeeks;
@@ -234,12 +284,17 @@ class ScheduleService extends ChangeNotifier {
     return '${account.sid}|${account.account}';
   }
 
-  bool _needsFetch({required bool retry}) {
+  bool _needsFetch({required bool retry, bool reminderPrefetch = false}) {
     if (!_hasIdsBinding) return false;
     final previous = _lastFetch;
     if (previous == null || previous.accountRevision != _accountRevision) return true;
     if (retry && _error != null) return true;
     if (!isGraduate && _semesterInfo != null && _termCalendar == null) return true;
+    final reminderTerm = reminderPrefetch ? _otherReminderTerm : null;
+    if (reminderTerm != null &&
+        (courseTableFor(reminderTerm) == null || termCalendarFor(reminderTerm) == null)) {
+      return true;
+    }
     return previous.idsSession != _idsSession &&
         (scheduleSource == CampusScheduleSource.automatic ||
             _loading ||
@@ -247,11 +302,30 @@ class ScheduleService extends ChangeNotifier {
             _error != null);
   }
 
+  String? get _otherReminderTerm {
+    final info = _semesterInfo;
+    final current = info == null ? null : _validSemester(info.defaultSemester);
+    if (!_storage.classRemindersEnabled ||
+        isGraduate ||
+        current == null ||
+        current.isEmpty ||
+        current == _selectedSemesterId) {
+      return null;
+    }
+    return current;
+  }
+
   /// Combine boot and binding notifications for the same IDS account and
   /// session. A failed renewal still notifies listeners, with the same session.
   void requestFetch({bool force = false}) {
     final retry = force && !_loading;
-    if (!_needsFetch(retry: retry)) return;
+    // A round already in progress may have passed reminder prefetch, or may
+    // not have discovered the current semester yet. Re-evaluate after it.
+    final reminderPrefetch = force && _storage.classRemindersEnabled;
+    if (!_needsFetch(retry: retry, reminderPrefetch: reminderPrefetch) &&
+        !(_loading && reminderPrefetch)) {
+      return;
+    }
 
     _pendingFetch?.cancel();
     _pendingFetch = Timer(const Duration(milliseconds: 600), () async {
@@ -262,7 +336,9 @@ class ScheduleService extends ChangeNotifier {
       if (active != null) await active.future;
       if (_pendingFetch != timer) return;
       _pendingFetch = null;
-      if (_needsFetch(retry: retry)) await fetchAll();
+      if (_needsFetch(retry: retry, reminderPrefetch: reminderPrefetch)) {
+        await fetchAll();
+      }
     });
   }
 
@@ -514,6 +590,17 @@ class ScheduleService extends ChangeNotifier {
       await fetchSemesters();
       if (revision != _accountRevision || !_identityIsCurrent) return;
       _selectedSemesterId = _validSemester(_selectedSemesterId);
+      if (_otherReminderTerm case final current?) {
+        try {
+          await Future.wait([
+            fetchCourseTable(current, cacheOnly: true),
+            _fetchTermBeginForSemester(current, cacheOnly: true),
+          ]);
+        } catch (_) {
+          // Continue loading the visible timetable if the reminder cache fails.
+        }
+        if (revision != _accountRevision || !_identityIsCurrent) return;
+      }
       if (_selectedSemesterId != null) {
         if (_storage.selectedSemester != _selectedSemesterId) {
           await _storage.setSelectedSemester(_selectedSemesterId!);
@@ -781,7 +868,7 @@ class ScheduleService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> fetchCourseTable(String semesterId) async {
+  Future<void> fetchCourseTable(String semesterId, {bool cacheOnly = false}) async {
     if (semesterId.startsWith(graduateSemesterPrefix)) {
       final snapshot = _graduateSchedule;
       if (snapshot == null) throw const FormatException('请先刷新研究生课表');
@@ -808,13 +895,17 @@ class ScheduleService extends ChangeNotifier {
       'tutorRedirectstudentId': _semesterInfo!.tableId,
     });
     _checkUndergraduate(revision, session);
-    if (semesterId != _selectedSemesterId) return;
-    _courseTable = EamsScheduleParser.timetable(source);
-    await _storage.saveCourseTable(semesterId, _courseTable!, owner: owner);
-    notifyListeners();
+    if (!cacheOnly && semesterId != _selectedSemesterId) return;
+    final table = EamsScheduleParser.timetable(source);
+    if (!cacheOnly) _courseTable = table;
+    await _storage.saveCourseTable(semesterId, table, owner: owner);
+    if (!cacheOnly) notifyListeners();
   }
 
-  Future<void> _fetchTermBeginForSemester(String semesterId) async {
+  Future<void> _fetchTermBeginForSemester(
+    String semesterId, {
+    bool cacheOnly = false,
+  }) async {
     // Try to find the year and semester number from semesterInfo
     if (_semesterInfo == null) return;
 
@@ -836,14 +927,15 @@ class ScheduleService extends ChangeNotifier {
     }
 
     if (year == null || semNum == null) return;
-    await fetchTermBegin(year, semNum, semesterId);
+    await fetchTermBegin(year, semNum, semesterId, cacheOnly: cacheOnly);
   }
 
   Future<void> fetchTermBegin(
     String year,
     String semester,
-    String cacheKey,
-  ) async {
+    String cacheKey, {
+    bool cacheOnly = false,
+  }) async {
     final revision = _accountRevision;
     final automatic = scheduleSource == CampusScheduleSource.automatic;
     const changedSession = FormatException('IDS 会话不可用或已变更，请刷新课表');
@@ -879,10 +971,10 @@ class ScheduleService extends ChangeNotifier {
     if (calendar == null) {
       throw const FormatException('校历登录会话已失效，请刷新 IDS 绑定后重试');
     }
-    if (_selectedSemesterId != null && cacheKey != _selectedSemesterId) return;
-    _termCalendar = calendar;
-    await _storage.saveTermCalendar(cacheKey, _termCalendar!);
-    notifyListeners();
+    if (!cacheOnly && _selectedSemesterId != null && cacheKey != _selectedSemesterId) return;
+    if (!cacheOnly) _termCalendar = calendar;
+    await _storage.saveTermCalendar(cacheKey, calendar);
+    if (!cacheOnly) notifyListeners();
   }
 
   Future<void> selectSemester(String semesterId) async {

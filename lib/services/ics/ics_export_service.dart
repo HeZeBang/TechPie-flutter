@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../models/assignment.dart';
 import '../../models/course.dart';
 import '../../models/course_table.dart';
 import '../../models/custom_course.dart';
+import '../library_reservation_service.dart';
 import 'ics_file_saver.dart';
 
 class StructuredLocation {
@@ -24,8 +26,7 @@ class StructuredLocation {
 
 class _CalendarEventData {
   final String name;
-  final String classroom;
-  final String teachers;
+  final String description;
   final String uidSeed;
   final DateTime startDateTime;
   final DateTime endDateTime;
@@ -34,8 +35,7 @@ class _CalendarEventData {
 
   const _CalendarEventData({
     required this.name,
-    required this.classroom,
-    required this.teachers,
+    required this.description,
     required this.uidSeed,
     required this.startDateTime,
     required this.endDateTime,
@@ -91,6 +91,7 @@ class IcsExportService {
   ];
 
   static const String _structuredLocationAddress = '上海市浦东新区中科路1号';
+  static final _reservationClock = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$');
 
   String buildCalendar({
     required CourseTable table,
@@ -98,11 +99,99 @@ class IcsExportService {
     String calendarName = '课表',
     List<CustomCourse> customCourses = const [],
     List<ExamAssignment> exams = const [],
+  }) =>
+      _renderCalendar(
+        _expandCalendarEvents(table, termBegin, customCourses, exams),
+        calendarName: calendarName,
+        productId: '-//TechPie//Schedule Export//CN',
+      );
+
+  String? buildLibraryReservationCalendar(
+    LibraryReservationRecord record, {
+    DateTime? now,
+  }) {
+    if (!record.canExportCalendar) return null;
+    final start = _reservationClockOffset(record.startTime);
+    final end = _reservationClockOffset(record.endTime, allowMidnightEnd: true);
+    if (start == null || end == null || end <= start) return null;
+
+    final utcNow = (now ?? DateTime.now()).toUtc();
+    // UTC DateTimes hold Shanghai clock fields here so host DST rules cannot
+    // change the values. The ICS properties supply the actual time zone.
+    final campusNow = utcNow.add(const Duration(hours: 8));
+    final dates = record.reservationDates.map((d) => d.trim()).toSet().toList()..sort();
+    final firstDate = record.reservationDates.first.trim();
+    final room = record.name.trim();
+    final name = room.isEmpty ? '图书馆预约' : '图书馆预约 · $room';
+    final location = room.isEmpty ? '上海科技大学图书馆' : '$room 上海科技大学图书馆';
+    final signInLocation = record.signInLocation?.trim() ?? '';
+    final typeLabel = record.typeLabel.trim();
+    final events = <_CalendarEventData>[];
+    for (final label in dates) {
+      if (label.length != 10) continue;
+      final date = DateTime.tryParse('${label}T00:00:00Z');
+      if (date == null || !date.toIso8601String().startsWith('${label}T')) continue;
+      final endTime = date.add(Duration(seconds: end));
+      if (!endTime.isAfter(campusNow)) continue;
+      final isFirstDay = label == firstDate;
+      final needsSignIn = isFirstDay ? record.awaitsSignIn : record.canRemindOnLaterDays;
+      final deadline = isFirstDay ? record.signInWindow.end : record.dailySignInDeadline;
+      final descriptionLines = <String>[
+        if (needsSignIn) ...[
+          if (signInLocation.isNotEmpty) signInLocation,
+          if (deadline != null && deadline.trim().isNotEmpty) '请在 ${deadline.trim()} 前签到',
+        ],
+        if (typeLabel.isNotEmpty) typeLabel,
+      ];
+      events.add(
+        _CalendarEventData(
+          name: name,
+          description: descriptionLines.join('\n'),
+          uidSeed: 'library-${record.id}-${_formatDateForUid(date)}',
+          startDateTime: date.add(Duration(seconds: start)),
+          endDateTime: endTime,
+          location: location,
+          structuredLocation: null,
+        ),
+      );
+    }
+    if (events.isEmpty) return null;
+    return _renderCalendar(
+      events,
+      calendarName: '图书馆预约',
+      productId: '-//TechPie//Library Reservation Export//CN',
+      timestamp: utcNow,
+    );
+  }
+
+  static int? _reservationClockOffset(
+    String value, {
+    bool allowMidnightEnd = false,
+  }) {
+    final match = _reservationClock.firstMatch(value.trim());
+    if (match == null) return null;
+    final hour = int.parse(match[1]!);
+    final minute = int.parse(match[2]!);
+    final second = int.parse(match[3] ?? '0');
+    if (minute >= 60 || second >= 60) return null;
+    if (hour == 24) {
+      if (!allowMidnightEnd || minute != 0 || second != 0) return null;
+      return 24 * 3600;
+    }
+    if (hour > 24) return null;
+    return hour * 3600 + minute * 60 + second;
+  }
+
+  String _renderCalendar(
+    Iterable<_CalendarEventData> events, {
+    required String calendarName,
+    required String productId,
+    DateTime? timestamp,
   }) {
     final lines = <String>[
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//TechPie//Schedule Export//CN',
+      'PRODID:$productId',
       'CALSCALE:GREGORIAN',
       'METHOD:PUBLISH',
       'X-WR-CALNAME:${_escapeText(calendarName)}',
@@ -118,11 +207,11 @@ class IcsExportService {
       'END:VTIMEZONE',
     ];
 
-    for (final event in _expandCalendarEvents(table, termBegin, customCourses, exams)) {
+    for (final event in events) {
       lines.add('BEGIN:VEVENT');
       lines.add('UID:${_buildUid(event)}');
       lines.add(
-        'DTSTAMP:${_formatUtcTimestamp(DateTime.now().toUtc())}',
+        'DTSTAMP:${_formatUtcTimestamp(timestamp ?? DateTime.now().toUtc())}',
       );
       lines.add(
         'DTSTART;TZID=Asia/Shanghai:${_formatDateTimeForIcs(event.startDateTime)}',
@@ -142,8 +231,8 @@ class IcsExportService {
           'X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-ADDRESS="${_escapeAppleText(_structuredLocationAddress)}";X-APPLE-RADIUS=200;X-TITLE="${_escapeAppleText(structuredLocation.title)}":geo:${structuredLocation.latitude},${structuredLocation.longitude}',
         );
       }
-      if (event.teachers.trim().isNotEmpty) {
-        lines.add('DESCRIPTION:${_escapeText(event.teachers)}');
+      if (event.description.trim().isNotEmpty) {
+        lines.add('DESCRIPTION:${_escapeText(event.description)}');
       }
       lines.add('SEQUENCE:0');
       lines.add('END:VEVENT');
@@ -199,8 +288,12 @@ class IcsExportService {
     return null;
   }
 
-  String _buildUid(_CalendarEventData event) {
-    return '${Uri.encodeComponent(event.uidSeed)}@techpie';
+  static String _buildUid(_CalendarEventData event) {
+    final seed = event.uidSeed;
+    final id = seed.startsWith('course-')
+        ? sha256.convert(utf8.encode(seed)).toString()
+        : Uri.encodeComponent(seed);
+    return '$id@techpie';
   }
 
   Iterable<_CalendarEventData> _expandCalendarEvents(
@@ -209,7 +302,13 @@ class IcsExportService {
     List<CustomCourse> customCourses,
     List<ExamAssignment> exams,
   ) sync* {
-    final mondayOfWeekOne = termBegin?.subtract(Duration(days: termBegin.weekday - 1));
+    final mondayOfWeekOne = termBegin == null
+        ? null
+        : DateTime.utc(
+            termBegin.year,
+            termBegin.month,
+            termBegin.day - termBegin.weekday + 1,
+          );
     final periods = table.periods.map((p) => p.toPeriod()).toList();
 
     DateTime dateFor(int week, int day) =>
@@ -226,21 +325,22 @@ class IcsExportService {
             PeriodCourseTime(startPeriod: indices.first, endPeriod: indices.last);
         final times = clock.clockRange(periods);
         if (times == null) continue;
-        final meetings = <(DateTime, int?)>[
+        final meetings = <DateTime>[
           if (dated != null)
             for (final date in dated)
-              if (date.weekday == entry.key) (date, null),
+              if (date.weekday == entry.key) date,
           if (dated == null && mondayOfWeekOne != null)
-            for (final week in course.activeWeeks) (dateFor(week, entry.key), week),
+            for (final week in course.activeWeeks) dateFor(week, entry.key),
         ];
-        for (final (date, week) in meetings) {
+        for (final date in meetings) {
+          final timing = course.clockTime == null && dated == null
+              ? [indices.first, indices.last]
+              : [times.$1, times.$2];
+          final identity = [_formatDateForUid(date), course.name, classroom, ...timing];
           yield _CalendarEventData(
             name: course.name,
-            classroom: classroom,
-            teachers: course.teachers,
-            uidSeed: course.clockTime == null && week != null
-                ? '${course.name}-$classroom-$week-${entry.key}-${indices.first}-${indices.last}'
-                : '${course.name}-$classroom-${_formatDateForUid(date)}-${times.$1}-${times.$2}',
+            description: course.teachers,
+            uidSeed: 'course-${jsonEncode(identity)}',
             startDateTime: _combineDateAndTime(date, times.$1),
             endDateTime: _combineDateAndTime(date, times.$2),
             location: location,
@@ -264,8 +364,7 @@ class IcsExportService {
       for (final classDate in dates) {
         yield _CalendarEventData(
           name: custom.name,
-          classroom: classroom,
-          teachers: custom.teachers,
+          description: custom.teachers,
           uidSeed: 'custom-${custom.id}-${_formatDateForUid(classDate)}',
           startDateTime: _combineDateAndTime(classDate, times.$1),
           endDateTime: _combineDateAndTime(classDate, times.$2),
@@ -276,8 +375,12 @@ class IcsExportService {
     }
 
     for (final exam in exams) {
-      final end = exam.lateDue;
-      if (end == null || !end.isAfter(exam.due)) continue;
+      final legacyEnd = exam.lateDue;
+      final wall = exam.shanghaiWallTimes;
+      // A legacy cache has only the saved instant. Its original timezone cannot be recovered.
+      final start = wall?.start ?? exam.due.toUtc().add(_shanghaiOffset);
+      final end = wall?.end ?? legacyEnd?.toUtc().add(_shanghaiOffset);
+      if (end == null || !end.isAfter(start)) continue;
       final classroom = exam.location.trim();
       final examDesc = <String>[
         if (exam.course.trim().isNotEmpty) exam.course.trim(),
@@ -287,10 +390,9 @@ class IcsExportService {
       ].join(' · ');
       yield _CalendarEventData(
         name: exam.title,
-        classroom: classroom,
-        teachers: examDesc,
+        description: examDesc,
         uidSeed: 'exam-${exam.id}',
-        startDateTime: exam.due,
+        startDateTime: start,
         endDateTime: end,
         location: classroom.isEmpty ? '上海科技大学' : '$classroom 上海科技大学',
         structuredLocation: _findStructuredLocation(classroom),
@@ -415,11 +517,12 @@ List<Map<String, Object?>> _buildCalendarEventPayloadsInBackground(
   final exams = _examsFromPayload(payload);
   return service._expandCalendarEvents(table, termBegin, customCourses, exams).map((event) {
     final payload = <String, Object?>{
+      'id': IcsExportService._buildUid(event),
       'title': event.name,
       'location': event.location,
-      'notes': event.teachers.trim(),
-      'startMillis': event.startDateTime.millisecondsSinceEpoch,
-      'endMillis': event.endDateTime.millisecondsSinceEpoch,
+      'notes': event.description.trim(),
+      'startMillis': _shanghaiInstant(event.startDateTime).millisecondsSinceEpoch,
+      'endMillis': _shanghaiInstant(event.endDateTime).millisecondsSinceEpoch,
     };
     final structuredLocation = event.structuredLocation;
     if (structuredLocation != null) {
@@ -439,5 +542,17 @@ DateTime _combineDateAndTime(DateTime date, String hhmm) {
   final parts = hhmm.split(':');
   final hour = parts.isNotEmpty ? int.tryParse(parts[0]) ?? 0 : 0;
   final minute = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
-  return DateTime(date.year, date.month, date.day, hour, minute);
+  // Store wall-clock components independent of the device's daylight saving rules.
+  return DateTime.utc(date.year, date.month, date.day, hour, minute);
 }
+
+const _shanghaiOffset = Duration(hours: 8);
+
+DateTime _shanghaiInstant(DateTime wallTime) => DateTime.utc(
+      wallTime.year,
+      wallTime.month,
+      wallTime.day,
+      wallTime.hour,
+      wallTime.minute,
+      wallTime.second,
+    ).subtract(_shanghaiOffset);

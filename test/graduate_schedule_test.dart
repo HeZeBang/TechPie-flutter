@@ -379,8 +379,8 @@ void main() {
       expect(
         payloads.map((e) => (e['title'], e['startMillis'])),
         unorderedEquals([
-          ('合成研究生课程', DateTime(2026, 9, 22, 8, 15).millisecondsSinceEpoch),
-          ('合成研选本课程', DateTime(2026, 9, 22, 9).millisecondsSinceEpoch),
+          ('合成研究生课程', DateTime.utc(2026, 9, 22, 0, 15).millisecondsSinceEpoch),
+          ('合成研选本课程', DateTime.utc(2026, 9, 22, 1).millisecondsSinceEpoch),
         ]),
       );
     }
@@ -887,8 +887,8 @@ void main() {
       expect(
         events.map((event) => event['startMillis']),
         unorderedEquals([
-          DateTime(2026, 9, 7, 8, 15).millisecondsSinceEpoch,
-          DateTime(2026, 9, 7, 9, 10).millisecondsSinceEpoch,
+          DateTime.utc(2026, 9, 7, 0, 15).millisecondsSinceEpoch,
+          DateTime.utc(2026, 9, 7, 1, 10).millisecondsSinceEpoch,
         ]),
       );
     }

@@ -69,6 +69,20 @@ final class ClassReminderBridge {
         let status = settings.authorizationStatus
         DispatchQueue.main.async { result(status == .authorized || status == .provisional) }
       }
+    case "openNotificationSettings":
+      DispatchQueue.main.async {
+        let pane: String
+        if #available(macOS 13.0, *) {
+          pane = "com.apple.Notifications-Settings.extension"
+        } else {
+          pane = "com.apple.preference.notifications"
+        }
+        guard let url = URL(string: "x-apple.systempreferences:\(pane)") else {
+          result(false)
+          return
+        }
+        result(NSWorkspace.shared.open(url))
+      }
     case "cancelAll":
       clearAll(center: center) {
         DispatchQueue.main.async { result(true) }

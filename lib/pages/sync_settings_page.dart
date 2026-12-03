@@ -41,7 +41,9 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
     final sync = sp.syncService;
     if (!_versionFetchStarted && sync.enabled) {
       _versionFetchStarted = true;
-      unawaited(_loadCloudVersion(sync));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (sync.enabled) unawaited(_loadCloudVersion(sync));
+      });
     }
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
       context,
@@ -50,8 +52,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
 
     return Scaffold(
       backgroundColor: colors.canvas,
-      extendBodyBehindAppBar:
-          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '云同步',
@@ -230,9 +231,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       trailing: IconButton(
         icon: const Icon(TpIcons.refresh, size: TpTokens.iconS),
         tooltip: '刷新云端版本',
-        onPressed: _loadingCloudVersion
-            ? null
-            : () => unawaited(_loadCloudVersion(sync)),
+        onPressed: _loadingCloudVersion ? null : () => unawaited(_loadCloudVersion(sync)),
       ),
     );
   }
@@ -253,11 +252,15 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   }
 
   Future<void> _loadCloudVersion(SyncService sync) async {
-    if (!mounted) return;
+    if (!mounted || _loadingCloudVersion) return;
+    _versionFetchStarted = true;
+    final generation = sync.sessionGeneration;
     setState(() => _loadingCloudVersion = true);
     try {
       final at = await sync.cloudLastModified();
-      if (mounted) setState(() => _cloudLastModified = at);
+      if (mounted && sync.enabled && generation == sync.sessionGeneration) {
+        setState(() => _cloudLastModified = at);
+      }
     } finally {
       if (mounted) setState(() => _loadingCloudVersion = false);
     }
@@ -305,42 +308,34 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
     String action,
     Future<void> Function() task,
   ) async {
+    if (!mounted || _busy) return;
     setState(() => _busyAction = action);
     try {
       await task();
     } catch (error) {
-      _toast('操作失败：$error');
+      _toast('操作失败：$error', style: AdaptiveFeedbackStyle.error);
     } finally {
       if (mounted) setState(() => _busyAction = null);
     }
   }
 
-  Future<void> _setup(SyncService sync) async {
-    final bool hasRemoteBackup;
-    try {
-      hasRemoteBackup = await sync.cloudHasBlob();
-    } catch (error) {
-      _toast('无法确认云端备份状态：$error');
-      return;
-    }
-    if (hasRemoteBackup && await _confirmRemoteBackupOverwrite() != true) {
-      return;
-    }
-    final pwd = await _askMasterPassword(
-      title: '设置主密码',
-      confirm: true,
-      warning: _e2eExplanation,
-    );
-    if (pwd == null) return;
-    await _guard('setup', () async {
-      final outcome = await sync.setupWithMasterPassword(
-        pwd,
-        overwriteRemote: hasRemoteBackup,
-      );
-      _feedback(outcome);
-      if (outcome.ok) unawaited(_loadCloudVersion(sync));
-    });
-  }
+  Future<void> _setup(SyncService sync) => _guard('setup', () async {
+        final backup = await sync.inspectRemoteBackup();
+        if (!mounted) return;
+        if (backup.exists && !await _confirmRemoteBackupOverwrite()) return;
+        if (!mounted) return;
+        final pwd = await _askMasterPassword(
+          title: '设置主密码',
+          confirm: true,
+          confirmLabel: '备份本机绑定',
+          warning: '此操作会将本机当前的第三方账号绑定备份到你登录的 GeekPie 账号。'
+              '若设备由多人使用，请先确认本机绑定属于你。\n\n$_e2eExplanation',
+        );
+        if (pwd == null || !mounted) return;
+        final outcome = await sync.setupWithMasterPassword(pwd, confirmedBackup: backup);
+        _feedback(outcome);
+        if (outcome.ok) unawaited(_loadCloudVersion(sync));
+      });
 
   Future<bool> _confirmRemoteBackupOverwrite() async {
     final ok = await showAdaptiveAlertDialog<bool>(
@@ -361,77 +356,72 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
     return ok == true;
   }
 
-  Future<void> _restore(SyncService sync) async {
-    final pwd = await _askMasterPassword(
-      title: '输入主密码恢复',
-      confirm: false,
-      warning: _e2eExplanation,
-    );
-    if (pwd == null) return;
-    await _guard('restore', () async {
-      final outcome = await sync.restoreWithMasterPassword(pwd);
-      _feedback(outcome);
-      if (outcome.ok) unawaited(_loadCloudVersion(sync));
-    });
-  }
+  Future<void> _restore(SyncService sync) => _guard('restore', () async {
+        final generation = sync.sessionGeneration;
+        final pwd = await _askMasterPassword(
+          title: '输入主密码恢复',
+          confirm: false,
+          confirmLabel: '合并绑定并恢复',
+          warning: '恢复会合并云端与本机当前的第三方账号绑定，并将合并结果备份到你登录的 GeekPie 账号。'
+              '若设备由多人使用，请先确认本机绑定属于你。',
+        );
+        if (pwd == null || !mounted) return;
+        final outcome = await sync.restoreWithMasterPassword(pwd, expectedSession: generation);
+        _feedback(outcome);
+        if (outcome.ok) unawaited(_loadCloudVersion(sync));
+      });
 
-  Future<void> _changePassword(SyncService sync) async {
-    final oldPwd = await _askMasterPassword(
-      title: '当前主密码',
-      confirm: false,
-      warning: null,
-    );
-    if (oldPwd == null) return;
-    final newPwd = await _askMasterPassword(
-      title: '设置新主密码',
-      confirm: true,
-      warning: _e2eExplanation,
-    );
-    if (newPwd == null) return;
-    await _guard('password', () async {
-      final outcome = await sync.changeMasterPassword(oldPwd, newPwd);
-      _feedback(outcome);
-    });
-  }
+  Future<void> _changePassword(SyncService sync) => _guard('password', () async {
+        final generation = sync.sessionGeneration;
+        final oldPwd = await _askMasterPassword(
+          title: '当前主密码',
+          confirm: false,
+          warning: null,
+        );
+        if (oldPwd == null || !mounted) return;
+        final newPwd = await _askMasterPassword(
+          title: '设置新主密码',
+          confirm: true,
+          warning: _e2eExplanation,
+        );
+        if (newPwd == null || !mounted) return;
+        final outcome = await sync.changeMasterPassword(
+          oldPwd,
+          newPwd,
+          expectedSession: generation,
+        );
+        _feedback(outcome);
+      });
 
-  Future<void> _disable(SyncService sync) async {
-    final ok = await showAdaptiveAlertDialog<bool>(
-      context: context,
-      title: '关闭云同步？',
-      message: '将清除云端加密备份与本设备主密码。本设备上的绑定不受影响；其它设备将无法再从云端恢复。',
-      actions: const [
-        AdaptiveAlertAction<bool>(label: '取消', value: false),
-        AdaptiveAlertAction<bool>(
-          label: '关闭',
-          value: true,
-          isDestructive: true,
-        ),
-      ],
-    );
-    if (ok != true) return;
-    await _guard('disable', () async {
-      final outcome = await sync.disable();
-      _feedback(outcome);
-      if (outcome.ok) {
-        _versionFetchStarted = false;
-        setState(() => _cloudLastModified = null);
-      }
-    });
-  }
+  Future<void> _disable(SyncService sync) => _guard('disable', () async {
+        final generation = sync.sessionGeneration;
+        final ok = await showAdaptiveAlertDialog<bool>(
+          context: context,
+          title: '关闭云同步？',
+          message: '将删除云端加密备份和此设备缓存的密钥。每台设备保留自己的本地绑定。',
+          actions: const [
+            AdaptiveAlertAction<bool>(label: '取消', value: false),
+            AdaptiveAlertAction<bool>(
+              label: '关闭',
+              value: true,
+              isDestructive: true,
+            ),
+          ],
+        );
+        if (ok != true || !mounted) return;
+        final outcome = await sync.disable(expectedSession: generation);
+        _feedback(outcome);
+        if (mounted && outcome.ok) {
+          _versionFetchStarted = false;
+          setState(() => _cloudLastModified = null);
+        }
+      });
 
-  Future<void> _pull(SyncService sync) async {
-    await _guard('pull', () async {
-      try {
-        await sync.pull();
-        _toast('已从云端恢复绑定');
-        unawaited(_loadCloudVersion(sync));
-      } on NeedMasterPassword {
-        _toast('需要主密码，请在下方输入');
-      } catch (_) {
-        _toast('恢复失败，请检查网络或重新登录');
-      }
-    });
-  }
+  Future<void> _pull(SyncService sync) => _guard('pull', () async {
+        final outcome = await sync.pull();
+        _feedback(outcome);
+        if (outcome.ok) unawaited(_loadCloudVersion(sync));
+      });
 
   Future<void> _push(SyncService sync) async {
     await _guard('push', () async {
@@ -440,35 +430,35 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
         _toast('已备份到云端');
         unawaited(_loadCloudVersion(sync));
       } else {
-        _toast(res.describe('备份失败'));
+        _toast(res.describe('备份失败'), style: AdaptiveFeedbackStyle.error);
       }
     });
   }
 
   void _feedback(SyncOutcome outcome) {
-    _toast(outcome.message);
+    _toast(
+      outcome.message,
+      style: outcome.ok
+          ? AdaptiveFeedbackStyle.success
+          : outcome.needMasterPassword
+              ? AdaptiveFeedbackStyle.info
+              : AdaptiveFeedbackStyle.error,
+    );
   }
 
-  void _toast(String message) {
+  void _toast(
+    String message, {
+    AdaptiveFeedbackStyle style = AdaptiveFeedbackStyle.success,
+  }) {
     if (!mounted) return;
-    final isError = message.contains('失败') ||
-        message.contains('不正确') ||
-        message.contains('不能为空') ||
-        message.contains('过期') ||
-        message.contains('Unauthorized') ||
-        message.contains('错误');
-    showAdaptiveFeedback(
-      context: context,
-      message: message,
-      style:
-          isError ? AdaptiveFeedbackStyle.error : AdaptiveFeedbackStyle.success,
-    );
+    showAdaptiveFeedback(context: context, message: message, style: style);
   }
 
   Future<String?> _askMasterPassword({
     required String title,
     required bool confirm,
     required String? warning,
+    String confirmLabel = '确定',
   }) async {
     return showAdaptiveTextInputDialog(
       context: context,
@@ -477,16 +467,15 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       fieldLabel: '主密码',
       confirmationFieldLabel: confirm ? '再次输入' : null,
       mismatchMessage: '两次输入不一致',
-      confirmLabel: '确定',
+      confirmLabel: confirmLabel,
       obscureText: true,
     );
   }
 }
 
-const String _e2eExplanation =
-    '启用后，你的 IDS Passkey、Gradescope/Hydro token 及(若开启自动续期)密码'
-    '将以端到端加密形式存于 Casdoor，仅你能用主密码解密，TechPie 与 Casdoor 服务器均无法读取。'
-    '请妥善保管主密码——遗忘将无法在其它设备恢复。';
+const String _e2eExplanation = '备份包含 IDS Passkey、校园卡登录参数、Gradescope 和 Hydro 的登录令牌，'
+    '以及启用自动续期时保存的密码。备份经端到端加密后保存在 Casdoor。'
+    '请妥善保管主密码，其他设备需要主密码才能恢复绑定。';
 
 class _ExplanationCard extends StatelessWidget {
   final bool enabled;
@@ -509,9 +498,8 @@ class _ExplanationCard extends StatelessWidget {
         TpTokens.space4,
       ),
       child: Text(
-        '把第三方账号绑定(eGate / Gradescope / Hydro)加密备份到 Casdoor，'
-        '跟随你的 GeekPie 账号在设备间同步。用一个你设定的主密码派生密钥加密，'
-        '服务器只存密文，无法读取。换设备登录后输入主密码即可恢复全部绑定。',
+        '将 IDS、校园卡、Gradescope 和 Hydro 账号绑定加密备份到 Casdoor，'
+        '并在登录同一个 GeekPie 账号的设备间同步。换设备后输入主密码即可恢复绑定。',
         style: TpTypography.itemMeta(colors).copyWith(height: 1.45),
       ),
     );

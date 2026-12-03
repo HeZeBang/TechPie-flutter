@@ -29,6 +29,20 @@ class DeadlineWidgetResolverTest {
     }
 
     @Test
+    fun keepsAnAssignmentUntilItsLateDeadlineAndRefreshesAtBothBoundaries() {
+        val due = now + 25 * 60_000L
+        val late = now + 50 * 60_000L
+        val snapshot = DeadlineSnapshot(1, now, listOf(
+            DeadlineItem("late", DeadlineKind.ASSIGNMENT, "HW", "CS", due, late),
+        ))
+        assertEquals(due, DeadlineWidgetResolver.activeItems(snapshot, now).single().dueAtMillis)
+        assertEquals(late, DeadlineWidgetResolver.activeItems(snapshot, due).single().dueAtMillis)
+        assertTrue(DeadlineWidgetResolver.activeItems(snapshot, late).isEmpty())
+        assertEquals(due, DeadlineWidgetResolver.nextRefreshMillis(snapshot, now, TimeZone.getTimeZone("UTC")))
+        assertEquals(late, DeadlineWidgetResolver.nextRefreshMillis(snapshot, due, TimeZone.getTimeZone("UTC")))
+    }
+
+    @Test
     fun urgencyAndCountdownTokensMatchThresholdBoundaries() {
         assertEquals(DeadlineUrgency.URGENT, DeadlineWidgetResolver.urgency(now + 24 * hour, now))
         assertEquals(DeadlineUrgency.SOON, DeadlineWidgetResolver.urgency(now + 24 * hour + 1, now))

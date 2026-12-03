@@ -40,5 +40,7 @@ final class EcardSyncBinding {
 
 abstract interface class EcardSyncStore {
   Future<EcardSyncBinding?> readSyncBinding();
-  Future<void> applySyncBinding(EcardSyncBinding? binding);
+  Future<T> withSyncBindingLock<T>(
+    Future<T> Function(Future<void> Function(EcardSyncBinding?) apply) action,
+  );
 }

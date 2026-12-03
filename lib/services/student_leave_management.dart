@@ -9,6 +9,7 @@ enum LeaveRecordAction { edit, withdraw, delete, print }
 extension StudentLeaveManagement on StudentLeaveService {
   Future<Set<LeaveRecordAction>> availableActions(StudentLeave record, int rev) async {
     if (record.id.isEmpty) throw CampusRequestException.invalid;
+    var received = 0;
     for (var page = 1;; page++) {
       check(rev);
       final result = await client.queryModel(
@@ -45,7 +46,8 @@ extension StudentLeaveManagement on StudentLeaveService {
             ? {LeaveRecordAction.withdraw}
             : {};
       }
-      if (result.rows.length < 50 || (result.totalSize >= 0 && page * 50 >= result.totalSize)) {
+      received += result.rows.length;
+      if (result.isLastPage(pageSize: 50, received: received)) {
         throw const CampusRequestException(CampusErrorKind.notFound, '当前账号的请假记录中没有这条申请');
       }
     }

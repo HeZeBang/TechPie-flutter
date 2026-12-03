@@ -230,6 +230,12 @@ void main() {
             'attemptable': true,
           },
           {'calendarId': 'personal', 'title': '报告', 'start': personalDue, 'attemptable': false},
+          {
+            'calendarId': 'c',
+            'calendarName': '电路',
+            'title': 'Graded assignment',
+            'end': recentPast,
+          },
         ]);
       }
       if (path == '/learn/api/public/v1/users/me') {
@@ -331,19 +337,22 @@ void main() {
     expect(int.tryParse(endParam ?? ''), greaterThan(int.parse(startParam!)));
     expect(requestedColumns, ['/learn/api/public/v1/courses/c/gradebook/columns']);
     expect(gradePageRequests, 1);
+    final graded = deadlines.singleWhere((item) => item.title == 'Graded assignment');
+    expect(graded.graded, isTrue);
+    expect(graded.score, '8.5 / 10');
     expect(
       deadlines.map((item) => item.id),
-      ['_101_1', 'personal:报告:$personalDue', '_102_1', '_103_1', '_104_1'],
+      ['_101_1', 'personal:报告:$personalDue', graded.id, '_102_1', '_104_1'],
     );
     expect(
       deadlines.map((item) => item.status),
-      ['Submitted', 'Closed', 'Submitted', 'Graded', 'Open'],
+      ['Submitted', 'Closed', 'Graded', 'Submitted', 'Open'],
     );
-    expect(deadlines.map((item) => item.score), [null, null, null, '8.5 / 10', null]);
+    expect(deadlines.map((item) => item.score), [null, null, '8.5 / 10', null, null]);
     expect(deadlines.where((item) => item.scoreLookupFailed), isEmpty);
     expect(
       deadlines.where((item) => item.submitted).map((item) => item.id),
-      ['_101_1', '_102_1', '_103_1'],
+      ['_101_1', graded.id, '_102_1'],
     );
     expect(deadlines.first.due.toUtc(), DateTime.utc(2030, 2, 3, 2));
     expect(deadlines.first.url, endsWith('GradableItem-_101_1'));
@@ -352,15 +361,15 @@ void main() {
       (courseId: 'c', contentId: 'calendar-item'),
     );
     expect(deadlines[1].blackboardContent, isNull);
-    expect(deadlines[2].url, contains('content_id=item'));
-    expect(deadlines[2].blackboardContent, (courseId: 'c', contentId: 'item'));
+    expect(deadlines[3].url, contains('content_id=item'));
+    expect(deadlines[3].blackboardContent, (courseId: 'c', contentId: 'item'));
 
     marksUnavailable = true;
     final withoutScores = await service.deadlines();
     expect(meCalls, 1);
     expect(withoutScores.map((item) => item.status), deadlines.map((item) => item.status));
     expect(withoutScores.every((item) => item.score == null), isTrue);
-    expect(withoutScores.where((item) => item.scoreLookupFailed).map((item) => item.id), ['_103_1']);
+    expect(withoutScores.where((item) => item.scoreLookupFailed).map((item) => item.id), [graded.id]);
   });
 
   test('formats zero-possible and text scales safely and rethrows gradebook session expiry',

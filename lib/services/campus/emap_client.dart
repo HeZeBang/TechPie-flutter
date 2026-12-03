@@ -8,13 +8,24 @@ import 'campus_session.dart';
 import 'eams_html_parser.dart';
 
 class EmapPageResult {
-  const EmapPageResult(this.rows, this.totalSize, {int? sourceRowCount})
-      : _sourceRowCount = sourceRowCount;
+  const EmapPageResult(
+    this.rows,
+    this.totalSize, {
+    int? sourceRowCount,
+    this.hasExplicitTotal = true,
+  }) : _sourceRowCount = sourceRowCount;
 
   final List<Map<String, dynamic>> rows;
   final int totalSize;
   final int? _sourceRowCount;
+  final bool hasExplicitTotal;
   int get receivedRows => _sourceRowCount ?? rows.length;
+
+  bool isLastPage({required int pageSize, required int received}) =>
+      receivedRows == 0 ||
+      (hasExplicitTotal && totalSize >= 0
+          ? received >= totalSize
+          : receivedRows < pageSize);
 }
 
 class EmapClient {
@@ -175,10 +186,15 @@ class EmapClient {
         rows.whereType<Map<String, dynamic>>().toList(),
         total,
         sourceRowCount: rows.length,
+        hasExplicitTotal: rawTotal != null,
       );
     }
     if (!rows.every((row) => row is Map<String, dynamic>)) throw CampusRequestException.invalid;
-    return EmapPageResult(rows.cast<Map<String, dynamic>>(), total);
+    return EmapPageResult(
+      rows.cast<Map<String, dynamic>>(),
+      total,
+      hasExplicitTotal: rawTotal != null,
+    );
   }
 
   Future<Map<String, dynamic>> getAction({
