@@ -127,17 +127,34 @@ export default class TechPieDeadlines extends Extension {
             const direction = 'orientation' in St.BoxLayout.prototype
                 ? {orientation: Clutter.Orientation.VERTICAL} : {vertical: true};
             const level = urgency(item.dueAt, now);
-            const box = new St.BoxLayout({...direction,
-                style_class: `techpie-deadline-row techpie-deadline-card-${level}`});
-            const heading = new St.BoxLayout({style_class: 'techpie-deadline-heading'});
-            heading.add_child(new St.Label({text: `${item.kind === 'exam' ? '考试' : '作业'}  ${item.title}`,
-                style_class: 'techpie-deadline-title', x_expand: true}));
+            const isExam = item.kind === 'exam';
+            const barKind = level === 'urgent' ? 'urgent'
+                : level === 'soon' ? 'soon'
+                : isExam ? 'exam' : 'assignment';
+            const container = new St.BoxLayout({
+                x_expand: true,
+                style_class: `techpie-deadline-row techpie-deadline-card-${level}`,
+            });
+            container.add_child(new St.Widget({
+                style_class: `techpie-accent-bar techpie-accent-bar-${barKind}`,
+                y_expand: true,
+            }));
+            const box = new St.BoxLayout({...direction, x_expand: true, style_class: 'techpie-deadline-text-col'});
+            const heading = new St.BoxLayout({style_class: 'techpie-deadline-heading', x_expand: true});
+            heading.add_child(new St.Label({text: item.title,
+                style_class: 'techpie-deadline-title',
+                y_align: Clutter.ActorAlign.CENTER,
+                x_expand: true}));
             heading.add_child(new St.Label({text: remaining(item.dueAt, now),
+                y_align: Clutter.ActorAlign.CENTER,
                 style_class: `techpie-deadline-time techpie-deadline-time-${level}`}));
             box.add_child(heading);
-            box.add_child(new St.Label({text: `${item.course}  ·  ${new Date(item.dueAt * 1000).toLocaleString()}`,
-                style_class: 'techpie-deadline-detail'}));
-            row.add_child(box);
+            box.add_child(new St.Label({
+                text: `${isExam ? '考试' : '作业'} · ${item.course} · ${new Date(item.dueAt * 1000).toLocaleString()}`,
+                style_class: 'techpie-deadline-detail',
+            }));
+            container.add_child(box);
+            row.add_child(container);
             row.connect('activate', () => this._open());
             menu.addMenuItem(row);
         }

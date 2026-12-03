@@ -178,6 +178,11 @@ class _WidgetSetupScreenState extends ConsumerState<WidgetSetupScreen> {
 final class PayWidgetPreview extends StatelessWidget {
   const PayWidgetPreview({super.key});
 
+  static const _campusRedLight = Color(0xFFB81520);
+  static const _campusRedDeep = Color(0xFF940910);
+  static const _titleInk = Color(0xFF1D1D1F);
+  static const _subtitleInk = Color(0xFF6E6E73);
+
   @override
   Widget build(BuildContext context) {
     return Semantics(
@@ -187,44 +192,121 @@ final class PayWidgetPreview extends StatelessWidget {
         child: Container(
           width: 176,
           height: 176,
-          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
+            color: GpTokens.cardCanvas,
             borderRadius: BorderRadius.circular(24),
-            image: const DecorationImage(
-              image: AssetImage(GeekPayAssets.widgetBackground),
-              fit: BoxFit.cover,
+            border: Border.all(
+              color: GpTokens.campusRed.withValues(alpha: 0.10),
             ),
             boxShadow: const [
               BoxShadow(
-                color: Color(0x18000000),
-                blurRadius: 16,
-                offset: Offset(0, 6),
+                color: Color(0x16000000),
+                blurRadius: 20,
+                offset: Offset(0, 8),
               ),
             ],
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                GpPlatformIcons.qrCode(context),
-                size: 36,
-                color: GpTokens.campusRed,
-              ),
-              const Spacer(),
-              const Text(
-                '消费码',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF242428),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(23),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const Image(
+                  image: AssetImage(GeekPayAssets.widgetBackground),
+                  fit: BoxFit.cover,
                 ),
-              ),
-              const SizedBox(height: 3),
-              const Text(
-                '支付一触即达',
-                style: TextStyle(fontSize: 12, color: Color(0xFF76656A)),
-              ),
-            ],
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        GpTokens.campusRed.withValues(alpha: 0.06),
+                        GpTokens.cardCanvas.withValues(alpha: 0.0),
+                        GpTokens.cardCanvas.withValues(alpha: 0.42),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [_campusRedLight, _campusRedDeep],
+                              ),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.22),
+                                width: 0.75,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: GpTokens.campusRed.withValues(
+                                    alpha: 0.22,
+                                  ),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              GpPlatformIcons.qrCode(context),
+                              size: 24,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const Spacer(),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              'TechPie',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: GpTokens.campusRed.withValues(
+                                  alpha: 0.45,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      const Text(
+                        '消费码',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
+                          color: _titleInk,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        '支付一触即达',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: _subtitleInk,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

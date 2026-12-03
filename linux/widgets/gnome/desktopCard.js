@@ -18,17 +18,48 @@ export class DesktopCard {
         this.actor = column({style_class: 'popup-menu-content techpie-desktop-card',
             reactive: true, x_expand: false, y_expand: false,
             x_align: Clutter.ActorAlign.START, y_align: Clutter.ActorAlign.START});
-        this._header = new St.Label({text: 'TechPie · Deadlines', reactive: true,
-            style_class: 'techpie-desktop-header'});
+
+        this._header = new St.BoxLayout({
+            reactive: true, x_expand: true,
+            style_class: 'techpie-desktop-header-bar',
+        });
+        this._header.add_child(new St.Label({
+            text: 'Deadlines',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'techpie-desktop-header',
+        }));
+        this._countLabel = new St.Label({
+            text: '',
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'techpie-count-number',
+        });
+        this._header.add_child(this._countLabel);
         this.actor.add_child(this._header);
+
         this._rows = column({style_class: 'techpie-desktop-rows'});
         this.actor.add_child(this._rows);
-        this._footer = new St.Label({style_class: 'techpie-deadline-detail'});
-        this.actor.add_child(this._footer);
-        const button = new St.Button({label: 'Open TechPie', can_focus: true,
-            style_class: 'button'});
+
+        const footerBar = new St.BoxLayout({
+            style_class: 'techpie-desktop-footer-bar',
+            x_expand: true,
+        });
+        this._footer = new St.Label({
+            style_class: 'techpie-desktop-footer',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        footerBar.add_child(this._footer);
+        const button = new St.Button({
+            label: 'Open TechPie',
+            can_focus: true,
+            style_class: 'techpie-open-button',
+        });
         button.connect('clicked', open);
-        this.actor.add_child(button);
+        footerBar.add_child(button);
+        this.actor.add_child(footerBar);
+
         this._windowGroup = global.window_group;
         this._windowGroup.add_child(this.actor);
         Main.layoutManager.trackChrome(this.actor, {affectsStruts: false});
@@ -89,8 +120,8 @@ export class DesktopCard {
         // can shrink the card as well as adding content can grow it.
         this.actor.set_size(-1, -1);
         const [, naturalWidth] = this.actor.get_preferred_width(-1);
-        const maxWidth = Math.min(440, Math.max(1, area.width - 48));
-        this.actor.width = Math.min(maxWidth, Math.max(300, naturalWidth));
+        const maxWidth = Math.min(410, Math.max(1, area.width - 48));
+        this.actor.width = Math.min(maxWidth, Math.max(312, naturalWidth));
         const [, height] = this.actor.get_preferred_height(this.actor.width);
         this.actor.height = height;
         return {x: area.x + 24, y: area.y + 24,
@@ -122,36 +153,81 @@ export class DesktopCard {
     update(snapshot, state) {
         this._rows.destroy_all_children();
         const now = Date.now() / 1000;
-        const items = snapshot ? upcoming(snapshot, now).slice(0, 4) : [];
-        for (const item of items) {
+        const allItems = snapshot ? upcoming(snapshot, now, 99) : [];
+        const items = allItems.slice(0, 4);
+        this._countLabel.visible = allItems.length > 0;
+        this._countLabel.text = allItems.length > 0 ? `${allItems.length}` : '';
+
+        items.forEach((item, index) => {
             const level = urgency(item.dueAt, now);
-            const row = column({style_class: `techpie-deadline-row techpie-deadline-card-${level}`,
+            const prevUrgent = index > 0 && urgency(items[index - 1].dueAt, now) === 'urgent';
+            if (index > 0 && level !== 'urgent' && !prevUrgent) {
+                this._rows.add_child(new St.Widget({
+                    style_class: 'techpie-row-separator',
+                    x_expand: true,
+                }));
+            }
+            const isExam = item.kind === 'exam';
+            const barKind = level === 'urgent' ? 'urgent'
+                : level === 'soon' ? 'soon'
+                : isExam ? 'exam' : 'assignment';
+
+            const container = new St.BoxLayout({
+                style_class: `techpie-deadline-row techpie-deadline-card-${level}`,
                 x_expand: true,
-                x_align: Clutter.ActorAlign.FILL});
+                x_align: Clutter.ActorAlign.FILL,
+            });
+            container.add_child(new St.Widget({
+                style_class: `techpie-accent-bar techpie-accent-bar-${barKind}`,
+                y_expand: true,
+            }));
+
+            const textCol = column({style_class: 'techpie-deadline-text-col', x_expand: true});
             const heading = new St.BoxLayout({style_class: 'techpie-deadline-heading', x_expand: true});
-            heading.add_child(new St.Label({text: item.kind === 'exam' ? '考试' : '作业',
-                style_class: 'techpie-deadline-kind'}));
-            heading.add_child(new St.Label({text: item.title, x_expand: true,
-                style_class: 'techpie-deadline-title'}));
-            const time = new St.Label({text: remaining(item.dueAt, now),
-                style_class: `techpie-deadline-time techpie-deadline-time-${level}`});
-            heading.add_child(time);
-            row.add_child(heading);
+            heading.add_child(new St.Label({
+                text: item.title,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: 'techpie-deadline-title',
+            }));
+            heading.add_child(new St.Label({
+                text: remaining(item.dueAt, now),
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: `techpie-deadline-time techpie-deadline-time-${level}`,
+            }));
+            textCol.add_child(heading);
+
             const due = new Date(item.dueAt * 1000).toLocaleString(undefined,
                 {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'});
-            row.add_child(new St.Label({text: `${item.course} · ${due}`,
-                x_expand: true, style_class: 'techpie-deadline-detail'}));
-            const button = new St.Button({child: row, x_expand: true, can_focus: true,
-                style_class: 'techpie-desktop-item'});
+            const kindLabel = isExam ? '考试' : '作业';
+            textCol.add_child(new St.Label({
+                text: `${kindLabel} · ${item.course} · ${due}`,
+                x_expand: true,
+                style_class: 'techpie-deadline-detail',
+            }));
+            container.add_child(textCol);
+
+            const button = new St.Button({
+                child: container,
+                x_expand: true,
+                can_focus: true,
+                style_class: 'techpie-desktop-item',
+            });
             button.connect('clicked', this._open);
             this._rows.add_child(button);
+        });
+
+        if (!items.length) {
+            this._rows.add_child(new St.Label({
+                text: state === 'unavailable' ? 'Deadline data is unavailable' : snapshot
+                    ? 'No upcoming deadlines' : 'Enable Deadline widgets\nin TechPie Settings',
+                style_class: 'techpie-empty-label',
+                x_expand: true,
+            }));
         }
-        if (!items.length) this._rows.add_child(new St.Label({
-            text: state === 'unavailable' ? 'Deadline data is unavailable' : snapshot
-                ? 'No upcoming deadlines' : 'Enable Deadline widgets\nin TechPie Settings',
-        }));
         this._footer.text = snapshot
-            ? `Cached · ${new Date(snapshot.writtenAt * 1000).toLocaleString()}` : 'Drag the heading to move';
+            ? `Updated ${new Date(snapshot.writtenAt * 1000).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'})}`
+            : 'Drag header to move';
         this._position();
     }
 

@@ -1,22 +1,160 @@
-.techpie-deadline-row { spacing: 4px; max-width: 420px; }
-.techpie-deadline-heading { spacing: 6px; }
-.techpie-deadline-title { font-weight: bold; }
-.techpie-deadline-kind { font-size: 0.75em; color: rgba(255, 255, 255, 0.68); }
-.techpie-deadline-detail { font-size: 0.85em; color: rgba(255, 255, 255, 0.72); }
-.techpie-deadline-time { padding: 3px 8px; border-radius: 999px; font-weight: bold; }
-.techpie-deadline-time-urgent { color: #ed333b; }
-.techpie-deadline-time-soon { color: -st-accent-color; }
-.techpie-deadline-card-urgent { background-color: rgba(163, 11, 25, 0.92); }
-.techpie-deadline-card-soon { background-color: rgba(163, 11, 25, 0.45); }
-.techpie-deadline-card-normal { background-color: rgba(255, 255, 255, 0.08); }
-.techpie-deadline-card-urgent, .techpie-deadline-card-soon, .techpie-deadline-card-normal {
-  padding: 9px 11px; border-radius: 12px;
+/* TechPie Deadlines — Apple HIG inspired low-chrome GNOME Shell stylesheet */
+
+.techpie-desktop-card {
+  background-color: rgba(28, 28, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.40);
+  padding: 18px 18px 14px 18px;
+  spacing: 10px;
 }
-.techpie-deadline-card-urgent .techpie-deadline-time { background-color: rgba(255, 255, 255, 0.18); color: #fff; }
-.techpie-deadline-card-soon .techpie-deadline-time { background-color: rgba(163, 11, 25, 0.3); }
-.techpie-deadline-card-normal .techpie-deadline-time { background-color: rgba(255, 255, 255, 0.1); }
-.techpie-desktop-card { padding: 18px; spacing: 14px; border-radius: 16px; }
-.techpie-desktop-header { font-weight: bold; padding: 8px 0; }
-.techpie-desktop-rows { spacing: 12px; }
-.techpie-desktop-item { text-align: left; border-radius: 8px; padding: 8px; }
-.techpie-desktop-item:hover { background-color: rgba(128, 128, 128, 0.2); }
+
+.techpie-desktop-header-bar {
+  spacing: 8px;
+  padding: 0 2px 4px 2px;
+}
+
+.techpie-desktop-header {
+  font-weight: 700;
+  font-size: 1.08em;
+  color: #ff453a;
+}
+
+.techpie-count-number {
+  font-size: 1.32em;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.techpie-desktop-rows {
+  spacing: 3px;
+}
+
+.techpie-row-separator {
+  height: 1px;
+  background-color: rgba(255, 255, 255, 0.08);
+  margin: 2px 2px 2px 13px;
+}
+
+.techpie-desktop-item {
+  text-align: left;
+  border-radius: 12px;
+  padding: 0;
+}
+
+.techpie-desktop-item:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.techpie-deadline-row {
+  spacing: 10px;
+  max-width: 374px;
+}
+
+.techpie-deadline-card-urgent {
+  background-color: rgba(255, 69, 58, 0.14);
+  border-radius: 12px;
+  padding: 9px 10px;
+}
+
+.techpie-deadline-card-soon,
+.techpie-deadline-card-normal {
+  background-color: transparent;
+  border-radius: 12px;
+  padding: 8px 4px;
+}
+
+.techpie-accent-bar {
+  width: 3px;
+  border-radius: 999px;
+  margin: 2px 0;
+}
+
+.techpie-accent-bar-urgent {
+  background-color: #ff453a;
+}
+
+.techpie-accent-bar-soon {
+  background-color: #ff9f0a;
+}
+
+.techpie-accent-bar-exam {
+  background-color: #ff9f0a;
+}
+
+.techpie-accent-bar-assignment {
+  background-color: #0a84ff;
+}
+
+.techpie-deadline-text-col {
+  spacing: 3px;
+}
+
+.techpie-deadline-heading {
+  spacing: 8px;
+}
+
+.techpie-deadline-title {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.techpie-deadline-detail {
+  font-size: 0.82em;
+  color: rgba(235, 235, 245, 0.60);
+}
+
+.techpie-deadline-time {
+  font-size: 0.84em;
+  font-weight: 600;
+  border-radius: 999px;
+}
+
+.techpie-deadline-time-urgent {
+  color: #ff453a;
+  background-color: rgba(255, 69, 58, 0.22);
+  padding: 2px 8px;
+}
+
+.techpie-deadline-time-soon {
+  color: #ff9f0a;
+  background-color: rgba(255, 159, 10, 0.20);
+  padding: 2px 8px;
+}
+
+.techpie-deadline-time-normal {
+  color: rgba(235, 235, 245, 0.56);
+  background-color: transparent;
+  padding: 2px 2px;
+}
+
+.techpie-empty-label {
+  color: rgba(235, 235, 245, 0.58);
+  font-size: 0.92em;
+  padding: 16px 4px;
+}
+
+.techpie-desktop-footer-bar {
+  spacing: 10px;
+  padding: 4px 2px 0 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.techpie-desktop-footer {
+  font-size: 0.78em;
+  color: rgba(235, 235, 245, 0.44);
+}
+
+.techpie-open-button {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 0.80em;
+  font-weight: 600;
+  padding: 4px 11px;
+}
+
+.techpie-open-button:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}

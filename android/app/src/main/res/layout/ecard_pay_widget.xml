@@ -7,19 +7,39 @@
     <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
         android:src="@drawable/ecard_widget_background" android:scaleType="centerCrop"
         android:importantForAccessibility="no"/>
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/ecard_widget_scrim" android:scaleType="fitXY"
+        android:importantForAccessibility="no"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
         android:padding="16dp" android:orientation="vertical">
-        <ImageView android:layout_width="36dp" android:layout_height="36dp"
-            android:src="@drawable/ic_ecard_widget_qr" android:importantForAccessibility="no"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="top">
+            <FrameLayout android:layout_width="44dp" android:layout_height="44dp"
+                android:background="@drawable/ecard_widget_qr_badge">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_ecard_widget_qr"
+                    android:importantForAccessibility="no"/>
+            </FrameLayout>
+            <TextView android:layout_width="0dp" android:layout_height="1dp"
+                android:layout_weight="1" android:importantForAccessibility="no"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingTop="2dp"
+                android:text="TechPie"
+                android:textColor="#739D0A12" android:textSize="11sp"
+                android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no"/>
+        </LinearLayout>
         <TextView android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"
             android:importantForAccessibility="no"/>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="8dp" android:text="@string/ecard_widget_title"
-            android:textColor="#242428" android:textSize="18sp" android:fontFamily="sans-serif-medium"
+            android:textColor="#1D1D1F" android:textSize="18sp" android:fontFamily="sans-serif-medium"
+            android:textStyle="bold"
             android:maxLines="1" android:ellipsize="end"/>
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="3dp" android:text="@string/ecard_widget_subtitle"
-            android:textColor="#76656A" android:textSize="12sp"
+            android:layout_marginTop="2dp" android:text="@string/ecard_widget_subtitle"
+            android:textColor="#6E6E73" android:textSize="12sp"
             android:maxLines="1" android:ellipsize="end"/>
     </LinearLayout>
 </FrameLayout>
