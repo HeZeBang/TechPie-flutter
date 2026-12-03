@@ -176,6 +176,22 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(prune_events(self.db, MONDAY + 500), 1)
         self.assertEqual(self.db.execute('SELECT count(*) FROM event').fetchone()[0], 1)
 
+    def test_dashboard_shows_recent_events_per_version_and_platform(self):
+        cutoff = MONDAY + DAY
+        self.emit(1, 'app_open', cutoff - DAY, platform='ios', version='1.0.8+31')
+        self.emit(1, 'app_open', cutoff - 3_000, platform='ios', version='1.1.1+35')
+        self.emit(1, 'feature_open', cutoff - 2_000, platform='ios', version='1.1.1+35',
+                  feature='schedule')
+        self.emit(2, 'app_open', cutoff - 1_000, platform='android', version='1.1.1+35')
+        self.emit(3, 'app_open', cutoff + 1, platform='ios', version='1.1.1+36')
+        dashboard = render(self.db, datetime(2026, 11, 3, tzinfo=timezone.utc))
+        self.assertIn('<td>ios</td><td>1.1.1+35</td><td>1</td><td>2</td><td>11-02 23:59:58</td>',
+                      dashboard)
+        self.assertIn('<td>android</td><td>1.1.1+35</td><td>1</td><td>1</td><td>11-02 23:59:59</td>',
+                      dashboard)
+        self.assertNotIn('1.0.8+31', dashboard)
+        self.assertNotIn('1.1.1+36', dashboard)
+
 
 class HttpTest(unittest.TestCase):
     def test_collector_persists_retries_and_reports_via_cli(self):

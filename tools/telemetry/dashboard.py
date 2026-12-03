@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 from string import Template
 
-from reports import DAY, make_report
+from reports import DAY, make_report, utc
 
 LABELS = {
     'home': '首页', 'schedule': '课表', 'deadlines': '待办 DDL', 'settings': '设置',
@@ -53,6 +53,16 @@ def render(db, now):
             SELECT date(at / 1000,'unixepoch'), count(DISTINCT installation) FROM event
             WHERE kind IN ('app_open','first_launch') AND at BETWEEN ? AND ? GROUP BY 1
         """, (midnight - 13 * DAY, cutoff)))
+        recent_events = db.execute(
+            """
+            SELECT platform, version, count(DISTINCT installation), count(*), max(at)
+            FROM event
+            WHERE at > ? AND at <= ?
+            GROUP BY platform, version
+            ORDER BY max(at) DESC, platform, version
+            """,
+            (cutoff - DAY, cutoff),
+        ).fetchall()
     finally:
         db.rollback()
     a, f, r = report['adoption'], report['feedback'], report['recordings']['all']
@@ -80,6 +90,12 @@ def render(db, now):
     return Template(Path(__file__).with_name('dashboard.html').read_text()).substitute(
         stamp=now.strftime('%Y-%m-%d %H:%M UTC'), cards=metrics, chart=''.join(bars),
         period=f'{dates[0]:%m/%d} – {today:%m/%d}',
+        recent_events=table(
+            ['平台', '版本', '安装数', '事件数', '最新事件时间（UTC）'],
+            ((platform, version, installations, events, utc(at).strftime('%m-%d %H:%M:%S'))
+             for platform, version, installations, events, at in recent_events),
+            '近 24 小时暂无事件。',
+        ),
         features=table(['功能'] + [day[5:].replace('-', '/') for day in days],
                        ((LABELS.get(key, key), *(features[key].get(day, 0) for day in days)) for key in ordering),
                        '近 7 天暂无功能打开记录。'),
