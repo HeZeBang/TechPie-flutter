@@ -1,0 +1,16 @@
+[Unit]
+Description=TechPie announcements and reading receipts
+Requires=techpie-announcements.socket
+After=techpie-announcements.socket network.target
+[Service]
+DynamicUser=yes
+StateDirectory=techpie-announcements
+StateDirectoryMode=0700
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/techpie-telemetry/announcement_server.py --db /var/lib/techpie-announcements/announcements.sqlite
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

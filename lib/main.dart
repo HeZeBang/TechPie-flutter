@@ -17,6 +17,7 @@ import 'island_background_refresh.dart';
 import 'models/assignment.dart';
 import 'models/third_party_account.dart';
 import 'services/academic_certificate_service.dart';
+import 'services/announcement_service.dart';
 import 'services/assignment_service.dart';
 import 'services/auth_service.dart';
 import 'services/campus/campus_clients.dart';
@@ -60,6 +61,7 @@ import 'services/wear/wear_engine_service.dart';
 import 'services/wear/wear_protocol.dart';
 import 'spending_background_refresh.dart';
 import 'widgets/adaptive_feedback.dart';
+import 'widgets/announcement_host.dart';
 import 'widgets/app_shell/app_shell.dart';
 import 'widgets/privacy_consent.dart';
 import 'widgets/update_dialogs.dart';
@@ -349,6 +351,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
 
   runApp(
     TechPieApp(
+      announcements: AnnouncementService(authService, prefs),
       telemetry: telemetry,
       authService: authService,
       debugLogger: debugLogger,
@@ -618,6 +621,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
 // }
 class TechPieApp extends StatefulWidget {
   final UsageTelemetry? telemetry;
+  final AnnouncementService? announcements;
   final AuthService authService;
   final DebugLogger debugLogger;
   final StorageService storageService;
@@ -647,6 +651,7 @@ class TechPieApp extends StatefulWidget {
   const TechPieApp({
     super.key,
     this.telemetry,
+    this.announcements,
     required this.authService,
     required this.debugLogger,
     required this.storageService,
@@ -887,6 +892,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     _grades.dispose();
     if (_ownsCampusClients) _campusClients.dispose();
     widget.telemetry?.dispose();
+    widget.announcements?.dispose();
     widget.campusCardService.dispose();
     widget.wearEngineService?.dispose();
     super.dispose();
@@ -940,15 +946,30 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     final dialogContext = _navigatorKey.currentContext;
     if (dialogContext == null || !dialogContext.mounted) return;
     _promptedThisLaunch = true;
-    await showUpdateAvailableDialog(dialogContext, release);
+    Future<void> show() async {
+      if (mounted && dialogContext.mounted) {
+        await showUpdateAvailableDialog(dialogContext, release!);
+      }
+    }
+
+    final announcements = widget.announcements;
+    await (announcements == null ? show() : announcements.duringUpdatePrompt(show));
   }
 
   Future<void> _openSchedule() async {
+    if (widget.announcements?.readerClosed case final reader?) {
+      await reader;
+      if (!mounted) return;
+    }
     _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
     appShellPendingSchedule.value = true;
   }
 
   Future<void> _openDeadlines() async {
+    if (widget.announcements?.readerClosed case final reader?) {
+      await reader;
+      if (!mounted) return;
+    }
     // Only dialogs and sheets are dismissed: a login or player covering the
     // shell stays, and back from it lands on the Deadlines tab.
     _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
@@ -956,6 +977,10 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   }
 
   Future<void> _openEcardPayCode() async {
+    if (widget.announcements?.readerClosed case final reader?) {
+      await reader;
+      if (!mounted) return;
+    }
     // The shell performs the push: it knows which stack the entry belongs in —
     // the Home tab's on iOS — and it is still there after a cold start.
     _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
@@ -963,6 +988,14 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   }
 
   void _openSpotlightCommand(String commandId) {
+    if (widget.announcements?.readerClosed case final reader?) {
+      unawaited(
+        reader.then((_) {
+          if (mounted) _openSpotlightCommand(commandId);
+        }),
+      );
+      return;
+    }
     if (commandId.startsWith('tab.') ||
         commandId == 'action.edit_home' ||
         commandId.startsWith('deadline.')) {
@@ -992,6 +1025,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: widget.themeService,
       builder: (context, _) => ServiceProvider(
+        announcements: widget.announcements,
         authService: widget.authService,
         debugLogger: widget.debugLogger,
         storageService: widget.storageService,
@@ -1056,7 +1090,11 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
           theme: widget.themeService.lightTheme,
           darkTheme: widget.themeService.darkTheme,
           themeMode: widget.themeService.themeMode,
-          home: const PrivacyGate(child: AppShell()),
+          home: PrivacyGate(
+            child: widget.announcements == null
+                ? const AppShell()
+                : AnnouncementHost(service: widget.announcements!, child: const AppShell()),
+          ),
         ),
       ),
     );
