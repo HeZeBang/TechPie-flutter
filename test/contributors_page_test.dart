@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,84 @@ import 'package:techpie/widgets/design_system/design_system.dart';
 
 void main() {
   setUp(GitHubContributorsService.clearCache);
+
+  testWidgets('filters GitHub usernames without changing their rank order', (
+    tester,
+  ) async {
+    var requests = 0;
+    final client = MockClient((_) async {
+      requests++;
+      return _statistics({'techpie-alpha': 1, 'campus-editor': 2, 'TechPie-Dev': 3});
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ContributorsPage(
+          service: GitHubContributorsService(client: client),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final search = find.byType(TextField);
+    expect(search, findsOneWidget);
+    expect(find.text('共 3 位贡献者'), findsOneWidget);
+    final higherRank = find.text('TechPie-Dev');
+    final lowerRank = find.text('techpie-alpha');
+    expect(tester.getTopLeft(higherRank).dy, lessThan(tester.getTopLeft(lowerRank).dy));
+
+    await tester.enterText(search, '  @TECHPIE  ');
+    await tester.pumpAndSettle();
+    expect(find.text('campus-editor'), findsNothing);
+    expect(find.text('找到 2 位贡献者'), findsOneWidget);
+    expect(tester.getTopLeft(higherRank).dy, lessThan(tester.getTopLeft(lowerRank).dy));
+
+    await tester.enterText(search, 'missing-name');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的贡献者'), findsOneWidget);
+    expect(find.text('在 GitHub 查看'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('campus-editor'), findsOneWidget);
+    expect(find.text('共 3 位贡献者'), findsOneWidget);
+    expect(requests, 1);
+  });
+
+  testWidgets('search and contributor rows fit at large text sizes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const login = 'a-contributor-with-a-long-github-login';
+    final client = MockClient((_) async => _statistics({login: 1}));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2),
+            disableAnimations: true,
+          ),
+          child: child!,
+        ),
+        home: ContributorsPage(
+          service: GitHubContributorsService(client: client),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text(login).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(812, 375);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(TextField)).width, 680);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('keeps the GitHub link available and retries a failed load', (
     tester,
@@ -31,9 +110,7 @@ void main() {
     var calls = 0;
     final client = MockClient((_) async {
       calls++;
-      return calls == 1
-          ? initial.future
-          : http.Response('[{"type":"User","login":"techpie-dev"}]', 200);
+      return calls == 1 ? initial.future : _statistics({'techpie-dev': 1});
     });
     await tester.pumpWidget(
       MaterialApp(
@@ -63,7 +140,7 @@ void main() {
     await tester.tap(find.text('techpie-dev'));
     await tester.pumpAndSettle();
     expect(openedUrls, [
-      'https://github.com/HeZeBang/TechPie-flutter/graphs/contributors',
+      'https://github.com/HeZeBang/TechPie-flutter/graphs/contributors?all=1',
       'https://github.com/techpie-dev',
     ]);
   });
@@ -116,3 +193,14 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 }
+
+http.Response _statistics(Map<String, int> totals) => http.Response(
+      jsonEncode([
+        for (final entry in totals.entries)
+          {
+            'total': entry.value,
+            'author': {'type': 'User', 'login': entry.key},
+          },
+      ]),
+      200,
+    );
