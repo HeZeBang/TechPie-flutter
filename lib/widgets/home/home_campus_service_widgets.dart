@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../models/academic_certificate.dart';
 import '../../models/assignment.dart';
 import '../../models/campus_job.dart';
+import '../../models/coursebench_models.dart';
 import '../../models/elearning_models.dart';
 import '../../models/feature.dart';
 import '../../models/grade_record.dart';
@@ -20,6 +21,7 @@ import '../../pages/academic_certificates_page.dart';
 import '../../pages/campus_feature_navigation.dart';
 import '../../pages/campus_jobs_page.dart';
 import '../../pages/course_catalog_search_page.dart';
+import '../../pages/coursebench/coursebench_course_detail_page.dart';
 import '../../pages/deadline_detail_sheet.dart';
 import '../../pages/egate_app_page.dart';
 import '../../pages/elearning_hub_page.dart';
@@ -75,6 +77,7 @@ Widget buildCampusServiceHomeWidget(
       HomeWidgetId.campusElrcRecordings => const _ElrcRecordingsHomeWidget(),
       HomeWidgetId.campusEcourse => const _EcourseHomeWidget(),
       HomeWidgetId.campusCourseCatalog => const _CourseCatalogHomeWidget(),
+      HomeWidgetId.campusCourseBench => const _CourseBenchHomeWidget(),
       HomeWidgetId.campusCertificates => const _CertificatesHomeWidget(),
       HomeWidgetId.campusOaGym => const _OaGymHomeWidget(),
       HomeWidgetId.campusStudentLeave => const _StudentLeaveHomeWidget(),

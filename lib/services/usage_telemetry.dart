@@ -138,6 +138,7 @@ class UsageTelemetry extends ChangeNotifier {
     'student_allowance',
     'grades',
     'course_catalog',
+    'coursebench',
     'pnp_minor',
     'academic_certificates',
     'holiday_travel',

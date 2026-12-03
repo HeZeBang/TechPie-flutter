@@ -10,6 +10,7 @@ import '../theme/theme.dart';
 import '../utils/haptics.dart';
 import '../utils/platform.dart';
 import 'adaptive_feedback.dart';
+import 'coursebench/coursebench_inline_card.dart';
 import 'design_system/design_system.dart';
 
 class CourseDetailContent extends StatelessWidget {
@@ -207,6 +208,11 @@ class CourseDetailContent extends StatelessWidget {
             ),
           ),
           if (course.source is EamsCourseSource) BlackboardTimetableLink(course.name),
+          if (course.source is EamsCourseSource)
+            CourseBenchInlineCard(
+              courseName: course.name,
+              teachers: course.teachers,
+            ),
           if (onEdit != null) ...[
             const SizedBox(height: TpTokens.space3),
             Align(

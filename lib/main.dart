@@ -25,6 +25,7 @@ import 'services/campus/campus_file_share.dart';
 import 'services/campus_card_service.dart';
 import 'services/class_reminder_service.dart';
 import 'services/course_catalog_service.dart';
+import 'services/coursebench_service.dart';
 import 'services/deadline_reminder_service.dart';
 import 'services/deadline_widget_service.dart';
 import 'services/debug_logger.dart';
@@ -352,6 +353,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
   runApp(
     TechPieApp(
       announcements: AnnouncementService(authService, prefs),
+      courseBenchService: CourseBenchService(authService, prefs),
       telemetry: telemetry,
       authService: authService,
       debugLogger: debugLogger,
@@ -622,6 +624,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
 class TechPieApp extends StatefulWidget {
   final UsageTelemetry? telemetry;
   final AnnouncementService? announcements;
+  final CourseBenchService? courseBenchService;
   final AuthService authService;
   final DebugLogger debugLogger;
   final StorageService storageService;
@@ -652,6 +655,7 @@ class TechPieApp extends StatefulWidget {
     super.key,
     this.telemetry,
     this.announcements,
+    this.courseBenchService,
     required this.authService,
     required this.debugLogger,
     required this.storageService,
@@ -893,6 +897,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     if (_ownsCampusClients) _campusClients.dispose();
     widget.telemetry?.dispose();
     widget.announcements?.dispose();
+    widget.courseBenchService?.dispose();
     widget.campusCardService.dispose();
     widget.wearEngineService?.dispose();
     super.dispose();
@@ -1026,6 +1031,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
       listenable: widget.themeService,
       builder: (context, _) => ServiceProvider(
         announcements: widget.announcements,
+        courseBenchService: widget.courseBenchService,
         authService: widget.authService,
         debugLogger: widget.debugLogger,
         storageService: widget.storageService,

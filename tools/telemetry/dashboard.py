@@ -16,7 +16,7 @@ LABELS = {
     'campus_card': '校园卡', 'oa_gym': '体育场馆', 'egate_xshd': '学生活动',
     'egate_activity_venues': '活动场馆',
     'study_plan': '培养方案', 'blackboard': 'Blackboard', 'student_allowance': '补助',
-    'grades': '成绩', 'course_catalog': '课程目录', 'pnp_minor': 'P/NP 与辅修',
+    'grades': '成绩', 'course_catalog': '课程目录', 'coursebench': 'CourseBench 评教', 'pnp_minor': 'P/NP 与辅修',
     'academic_certificates': '学业证明', 'holiday_travel': '节假日离返校',
     'campus_jobs': '校园岗位', 'counseling': '心理咨询', 'library_reservation': '图书馆预约',
     'more': '更多',

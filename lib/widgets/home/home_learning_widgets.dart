@@ -274,3 +274,117 @@ class _CourseCatalogHomeWidget extends StatelessWidget {
     );
   }
 }
+
+class _CourseBenchHomeWidget extends StatelessWidget {
+  const _CourseBenchHomeWidget();
+
+  @override
+  Widget build(BuildContext context) {
+    final service = ServiceProvider.of(context).courseBenchService;
+    if (service == null) {
+      return const _CampusServiceCard(
+        id: HomeWidgetId.campusCourseBench,
+        autoRefresh: false,
+        child: SizedBox.shrink(),
+      );
+    }
+
+    return ListenableBuilder(
+      listenable: service,
+      builder: (context, _) {
+        final limit = _CampusWidgetSize.previewLimit(context, 3);
+        final recent = service.cachedRecentComments.take(limit).toList();
+        if (recent.isNotEmpty) {
+          return _CampusServiceCard(
+            id: HomeWidgetId.campusCourseBench,
+            autoRefresh: false,
+            onRefresh: () async {
+              await Future.wait<void>([
+                service.loadCourses(forceRefresh: true),
+                service.loadRecentComments(page: 1),
+              ]);
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < recent.length; i++)
+                  TpListRow(
+                    title: recent[i].displayTitle.isNotEmpty
+                        ? recent[i].displayTitle
+                        : (recent[i].course?.name ?? '课程评教'),
+                    subtitle: [
+                      if (recent[i].course != null) recent[i].course!.name,
+                      if (recent[i].semester > 0) recent[i].semesterLabel,
+                    ].join(' · '),
+                    trailing: recent[i].scores.any((s) => s > 0)
+                        ? TpBadge(
+                            label: CourseBenchScore.formatScore(recent[i].averageScore),
+                            tone: TpBadgeTone.brand,
+                          )
+                        : null,
+                    showChevron: recent[i].course != null,
+                    showDivider: i < recent.length - 1,
+                    onTap: recent[i].course == null
+                        ? null
+                        : () => unawaited(
+                              pushAdaptivePage<void>(
+                                context,
+                                builder: (_) => CourseBenchCourseDetailPage(
+                                  courseId: recent[i].course!.id,
+                                ),
+                              ),
+                            ),
+                  ),
+              ],
+            ),
+          );
+        }
+
+        final topCourses = service.courses
+            .where((c) => c.commentNum > 0)
+            .take(limit)
+            .toList();
+
+        return _CampusServiceCard(
+          id: HomeWidgetId.campusCourseBench,
+          autoRefresh: false,
+          onRefresh: () async {
+            await Future.wait<void>([
+              service.loadCourses(forceRefresh: true),
+              service.loadRecentComments(page: 1),
+            ]);
+          },
+          child: topCourses.isEmpty
+              ? const SizedBox.shrink()
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < topCourses.length; i++)
+                      TpListRow(
+                        title: topCourses[i].name,
+                        subtitle: '${topCourses[i].code} · ${topCourses[i].commentNum} 条评教',
+                        trailing: TpBadge(
+                          label: topCourses[i].tier.hasEnoughData
+                              ? CourseBenchScore.formatScore(topCourses[i].averageScore)
+                              : '评教',
+                          tone: TpBadgeTone.brand,
+                        ),
+                        showChevron: true,
+                        showDivider: i < topCourses.length - 1,
+                        onTap: () => unawaited(
+                          pushAdaptivePage<void>(
+                            context,
+                            builder: (_) => CourseBenchCourseDetailPage(
+                              courseId: topCourses[i].id,
+                              initialCourse: topCourses[i],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}

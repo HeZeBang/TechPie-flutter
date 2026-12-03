@@ -10,7 +10,7 @@ PLATFORMS = set('android ios linux windows macos ohos web fuchsia unknown'.split
 FEATURES = set('''
     home schedule deadlines settings profile campus_services feedback
     elrc_recordings ecourse student_leave campus_card oa_gym egate_xshd egate_activity_venues study_plan
-    blackboard student_allowance grades course_catalog pnp_minor academic_certificates
+    blackboard student_allowance grades course_catalog coursebench pnp_minor academic_certificates
     more holiday_travel campus_jobs counseling library_reservation
 '''.split())
 BASE = {'id', 'kind', 'at', 'version', 'platform'}
