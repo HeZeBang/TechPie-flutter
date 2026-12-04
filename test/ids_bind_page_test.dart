@@ -94,69 +94,63 @@ class _CaptchaAuth extends ThirdPartyAuthService {
 }
 
 void main() {
-  for (final upgradeExistingBinding in [false, true]) {
-    final flow = upgradeExistingBinding ? 'passkey upgrade' : 'password sign-in';
+  for (final legacy in [false, true]) {
     testWidgets(
-      'CAPTCHA and password saving work during $flow',
-      (tester) async {
-        tester.view.physicalSize = const Size(320, 900);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        SharedPreferences.setMockInitialValues({});
-        final auth = _CaptchaAuth(StorageService(await SharedPreferences.getInstance()));
-        final old = ThirdPartyAccount(
-          platform: ThirdPartyPlatform.ids,
-          account: 'synthetic-student',
-          password: 'synthetic-password',
-          token: '',
-          boundAt: DateTime(2026),
-        );
-        await tester.pumpWidget(await _host(auth, legacy: upgradeExistingBinding ? old : null));
-        await tester.pumpAndSettle();
-        if (!upgradeExistingBinding) {
-          final fields = find.byType(EditableText);
-          await tester.enterText(fields.first, 'synthetic-student');
-          final password = find.byWidgetPredicate((w) => w is EditableText && w.obscureText);
-          await tester.tap(password);
-          tester.testTextInput.enterText('synthetic-password');
-          await tester.pump();
-        }
-        final action = upgradeExistingBinding ? 'Upgrade to a passkey' : 'Connect account';
-        await tester.tap(find.text(action));
-        await tester.pumpAndSettle();
-        await tester.pumpWidget(
-          await _host(auth, legacy: upgradeExistingBinding ? old : null, scale: 3),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Enter the verification code'), findsOneWidget);
-        final autofillCompletions = tester.testTextInput.log
-            .where((call) => call.method == 'TextInput.finishAutofillContext')
-            .map((call) => call.arguments);
+        'CAPTCHA remains actionable with large text during ${legacy ? "upgrade" : "sign-in"}',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final auth = _CaptchaAuth(StorageService(await SharedPreferences.getInstance()));
+      final old = ThirdPartyAccount(
+        platform: ThirdPartyPlatform.ids,
+        account: 'synthetic-student',
+        password: 'synthetic-password',
+        token: '',
+        boundAt: DateTime(2026),
+      );
+      await tester.pumpWidget(await _host(auth, legacy: legacy ? old : null));
+      await tester.pumpAndSettle();
+      if (!legacy) {
+        final fields = find.byType(EditableText);
+        await tester.enterText(fields.first, 'synthetic-student');
+        final password = find.byWidgetPredicate((w) => w is EditableText && w.obscureText);
+        await tester.tap(password);
+        tester.testTextInput.enterText('synthetic-password');
+        await tester.pump();
+      }
+      await tester.tap(find.text(legacy ? 'Upgrade to a passkey' : 'Connect account'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(await _host(auth, legacy: legacy ? old : null, scale: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter the verification code'), findsOneWidget);
+      final autofillCompletions = tester.testTextInput.log
+          .where((call) => call.method == 'TextInput.finishAutofillContext')
+          .map((call) => call.arguments);
+      expect(autofillCompletions, isEmpty);
+      expect(find.text('synthetic-student'), findsNothing);
+      expect(find.text('Sign in manually'), findsNothing);
+      await tester.ensureVisible(find.text('New image'));
+      await tester.tap(find.text('New image'));
+      await tester.pumpAndSettle();
+      expect(auth.refreshCalls, 1);
+      final field = find.byWidgetPredicate((w) => w is EditableText && !w.obscureText);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, 'sample-code');
+      await tester.tap(find.text('Verify'));
+      await tester.pumpAndSettle();
+      expect(auth.submittedCode, 'sample-code');
+      expect(find.text('Campus account connected'), findsOneWidget);
+      if (legacy) {
         expect(autofillCompletions, isEmpty);
-        expect(find.text('synthetic-student'), findsNothing);
-        expect(find.text('Sign in manually'), findsNothing);
-        await tester.ensureVisible(find.text('New image'));
-        await tester.tap(find.text('New image'));
-        await tester.pumpAndSettle();
-        expect(auth.refreshCalls, 1);
-        final field = find.byWidgetPredicate((w) => w is EditableText && !w.obscureText);
-        await tester.ensureVisible(field);
-        await tester.enterText(field, 'sample-code');
-        await tester.tap(find.text('Verify'));
-        await tester.pumpAndSettle();
-        expect(auth.submittedCode, 'sample-code');
-        expect(find.text('Campus account connected'), findsOneWidget);
-        if (upgradeExistingBinding) {
-          expect(autofillCompletions, isEmpty);
-        } else {
-          expect(autofillCompletions, [true]);
-        }
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-      },
-      variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
-    );
+      } else {
+        expect(autofillCompletions, [true]);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
   }
 
   testWidgets('IDS validation error clears on edit and connected card has inner padding', (

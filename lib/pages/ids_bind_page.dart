@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInput;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/third_party_account.dart';
 import '../services/ids/ids_client.dart' show IdsCaptchaRefresh, IdsVerificationAnswer;
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
+import '../utils/platform.dart' show isAndroid, isIos;
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/credential_autofill_group.dart';
@@ -163,6 +165,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
   Future<void> _bind() async {
     if (_busy) return;
     final upgrading = _canUpgrade;
+    final manageAutofill = !upgrading && (isAndroid() || isIos());
     final account = upgrading ? widget.legacyAccount!.account : _account.text.trim();
     final password = upgrading ? widget.legacyAccount!.password! : _password.text;
     if (account.isEmpty || password.isEmpty) {
@@ -182,7 +185,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
             promptCaptcha: _prompt,
           );
       if (!mounted) return;
-      if (!upgrading) CredentialAutofillGroup.finish(shouldSave: true);
+      if (manageAutofill) TextInput.finishAutofillContext(shouldSave: true);
       setState(() {
         _connected = connected;
         _password.clear();
@@ -190,7 +193,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
       });
     } catch (error) {
       if (!mounted) return;
-      if (!upgrading) CredentialAutofillGroup.finish(shouldSave: false);
+      if (manageAutofill) TextInput.finishAutofillContext(shouldSave: false);
       setState(() {
         _manual = true;
         _retry = true;
