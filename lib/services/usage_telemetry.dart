@@ -152,6 +152,9 @@ class UsageTelemetry extends ChangeNotifier {
     if (_features.contains(feature)) _event('feature_open', fields: {'feature': feature});
   }
 
+  void scheduleRefreshed({required bool succeeded}) =>
+      _event(succeeded ? 'schedule_refresh_success' : 'schedule_refresh_failure');
+
   UsageVisit? beginFeedback() => _begin('feedback');
   UsageVisit? beginRecording() => _begin('recording');
   UsageVisit? _begin(String type) {

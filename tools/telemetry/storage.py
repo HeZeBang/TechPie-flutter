@@ -16,6 +16,7 @@ FEATURES = set('''
 BASE = {'id', 'kind', 'at', 'version', 'platform'}
 EXTRAS = {
     **dict.fromkeys(('first_launch', 'app_open', 'first_login'), set()),
+    **dict.fromkeys(('schedule_refresh_success', 'schedule_refresh_failure'), set()),
     'feature_open': {'feature'},
     **dict.fromkeys(('feedback_open', 'feedback_attempt', 'feedback_success',
                      'feedback_failure', 'recording_open'), {'visit'}),
