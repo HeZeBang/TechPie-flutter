@@ -173,7 +173,34 @@ void main() {
     next.opened();
     await next.flush();
     expect((batches.last['events'] as List).map((e) => e['kind']), ['app_open', 'app_open']);
+    expect(batches[1], {'installation': batches.first['installation'], 'withdraw': true});
     expect(batches.first['installation'], isNot(batches.last['installation']));
+  });
+
+  test('offline withdrawal survives restart and clears its identifier after acknowledgement', () async {
+    final first = create();
+    await first.setEnabled(true);
+    await first.flush();
+    final id = batches.single['installation'];
+    first.featureOpened('grades');
+
+    status = 503;
+    await first.setEnabled(false);
+    expect(first.enabled, isFalse);
+    expect(batches.last, {'installation': id, 'withdraw': true});
+    first.dispose();
+    await prefs.reload();
+
+    final reopened = create();
+    addTearDown(reopened.dispose);
+    expect(reopened.hasDecision, isTrue);
+    expect(reopened.enabled, isFalse);
+    status = 204;
+    await reopened.flush();
+    expect(batches.skip(1), List.filled(2, {'installation': id, 'withdraw': true}));
+    expect(prefs.getKeys().where((key) => prefs.get(key) is String), isEmpty);
+    await reopened.flush();
+    expect(batches, hasLength(3));
   });
 
   test('unacknowledged batches survive a restart with stable event IDs', () async {
@@ -218,7 +245,8 @@ void main() {
     ack.complete();
     await oldFlush;
     await metrics.flush();
-    expect(batches, hasLength(2));
+    expect(batches, hasLength(3));
+    expect(batches[1], {'installation': batches.first['installation'], 'withdraw': true});
     expect(batches.first['installation'], isNot(batches.last['installation']));
     expect((batches.last['events'] as List).map((e) => e['kind']), ['app_open', 'feature_open']);
   });

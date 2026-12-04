@@ -211,10 +211,17 @@ class HttpTest(unittest.TestCase):
                         self.assertEqual(post(malformed), 400)
                     for wrong_type in (dict(kind=[]), dict(platform={}), dict(version=None)):
                         self.assertEqual(post(json.dumps({**batch, 'events': [{**event, **wrong_type}]})), 400)
+
+                    withdrawal = {'installation': batch['installation'], 'withdraw': True}
+                    self.assertEqual(post(json.dumps({**withdrawal, 'withdraw': 1})), 400)
+                    self.assertEqual(post(json.dumps(withdrawal)), 204)
+                    self.assertEqual(post(json.dumps(withdrawal)), 204)
                 finally:
                     server.shutdown()
                     thread.join()
             with closing(connect(path)) as db:
+                self.assertEqual(db.execute('SELECT installation FROM installation_withdrawal').fetchone()[0],
+                                 batch['installation'])
                 self.assertEqual(db.execute('SELECT count(*) FROM event').fetchone()[0], 1)
             csv_file = pathlib.Path(temp) / 'installs.csv'
             with csv_file.open('w', newline='') as target:

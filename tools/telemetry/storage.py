@@ -2,6 +2,7 @@
 import csv
 import re
 import sqlite3
+import time
 from datetime import date
 
 ID = re.compile(r'[0-9a-f]{32}')
@@ -46,6 +47,9 @@ def initialize(db):
             WHERE kind = 'first_login';
         CREATE INDEX IF NOT EXISTS event_visit ON event(installation, visit, at)
             WHERE visit IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS installation_withdrawal (
+            installation TEXT PRIMARY KEY, withdrawn_at INTEGER NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS store_install (
             day TEXT NOT NULL, distributor TEXT NOT NULL, platform TEXT NOT NULL,
             installs INTEGER NOT NULL, PRIMARY KEY(day, distributor, platform)
@@ -91,6 +95,19 @@ def ingest(db, batch):
             INSERT INTO event VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(installation, id) DO NOTHING
         """, rows)
+
+
+def withdraw_installation(db, request):
+    if request.keys() != {'installation', 'withdraw'} or request['withdraw'] is not True:
+        raise ValueError('Invalid withdrawal')
+    installation = request['installation']
+    if not matches(installation, ID):
+        raise ValueError('Invalid installation')
+    with db:
+        db.execute("""
+            INSERT INTO installation_withdrawal (installation, withdrawn_at) VALUES (?, ?)
+            ON CONFLICT(installation) DO NOTHING
+        """, (installation, time.time_ns() // 1_000_000))
 
 
 def import_installs(db, source):
