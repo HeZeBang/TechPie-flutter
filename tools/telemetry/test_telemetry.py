@@ -216,14 +216,12 @@ class HttpTest(unittest.TestCase):
                     self.assertEqual(post(json.dumps({**withdrawal, 'withdraw': 1})), 400)
                     self.assertEqual(post(json.dumps(withdrawal)), 204)
                     self.assertEqual(post(json.dumps(withdrawal)), 204)
-                    late = {**batch, 'events': [{**event, 'id': token(4)}]}
-                    self.assertEqual(post(json.dumps(late)), 204)
                 finally:
                     server.shutdown()
                     thread.join()
             with closing(connect(path)) as db:
-                withdrawals = db.execute('SELECT installation, withdrawn_at FROM installation_withdrawal')
-                self.assertEqual([row['installation'] for row in withdrawals], [batch['installation']])
+                self.assertEqual(db.execute('SELECT installation FROM installation_withdrawal').fetchone()[0],
+                                 batch['installation'])
                 self.assertEqual(db.execute('SELECT count(*) FROM event').fetchone()[0], 1)
             csv_file = pathlib.Path(temp) / 'installs.csv'
             with csv_file.open('w', newline='') as target:

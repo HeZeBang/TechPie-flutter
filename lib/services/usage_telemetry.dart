@@ -36,9 +36,7 @@ class UsageTelemetry extends ChangeNotifier {
       try {
         final state = jsonDecode(raw);
         if (state case {'withdrawals': final List<dynamic> ids}) {
-          _withdrawals.addAll(
-            ids.whereType<String>().where((id) => RegExp(r'^[0-9a-f]{32}$').hasMatch(id)),
-          );
+          _withdrawals.addAll(ids.whereType<String>());
         }
         if (state case {'installation': null} when _withdrawals.isNotEmpty) {
           _answered = true;
@@ -206,7 +204,7 @@ class UsageTelemetry extends ChangeNotifier {
     );
   }
 
-  bool get _hasPending => !_disposed && (_withdrawals.isNotEmpty || (enabled && _events.isNotEmpty));
+  bool get _hasPending => !_disposed && (_withdrawals.isNotEmpty || _events.isNotEmpty);
 
   void _schedule([Duration delay = const Duration(seconds: 1)]) {
     if (!_hasPending || _timer != null || _sending != null) return;

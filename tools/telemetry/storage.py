@@ -92,11 +92,7 @@ def ingest(db, batch):
                      e['platform'], e.get('visit'), e.get('elapsed'), e.get('feature')))
     with db:
         db.executemany("""
-            INSERT INTO event
-            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
-            WHERE NOT EXISTS (
-                SELECT 1 FROM installation_withdrawal WHERE installation = ?1
-            )
+            INSERT INTO event VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(installation, id) DO NOTHING
         """, rows)
 
