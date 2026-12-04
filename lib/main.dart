@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:desktop_webview_window/desktop_webview_window.dart'
@@ -79,11 +80,12 @@ void main(List<String> args) async {
 
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb) {
+    // Windows can leave a paused frame stale, and MDK can crash on WSLg
+    // when it probes hardware video decoders.
+    final useSoftwareDecoding = defaultTargetPlatform == TargetPlatform.windows ||
+        (isLinux() && Platform.environment.containsKey('WSL_DISTRO_NAME'));
     fvp.registerWith(
-      // The Windows hardware decoder can leave the texture stale after a paused seek.
-      options: defaultTargetPlatform == TargetPlatform.windows
-          ? {'video.decoders': ['FFmpeg']}
-          : null,
+      options: useSoftwareDecoding ? {'video.decoders': ['FFmpeg']} : null,
     );
   }
   StartupTrace.mark('binding');
