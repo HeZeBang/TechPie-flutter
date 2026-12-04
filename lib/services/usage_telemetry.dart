@@ -35,13 +35,18 @@ class UsageTelemetry extends ChangeNotifier {
     if (raw is String) {
       try {
         final state = jsonDecode(raw);
-        if (state
+        if (state case {'retiredInstallations': final List<dynamic> ids}) {
+          _retiredInstallations.addAll(ids.whereType<String>().where(_installationIdPattern.hasMatch));
+        }
+        if (state case {'installation': null} when _retiredInstallations.isNotEmpty) {
+          _answered = true;
+        } else if (state
             case {
               'installation': final String id,
               'logged': final bool logged,
               'events': final List<dynamic> events
             }
-            when RegExp(r'^[0-9a-f]{32}$').hasMatch(id) &&
+            when _installationIdPattern.hasMatch(id) &&
                 events.every((e) => e is Map<String, dynamic>)) {
           _answered = true;
           _installation = id;
@@ -51,13 +56,14 @@ class UsageTelemetry extends ChangeNotifier {
       } on FormatException {
         // Start with telemetry off if its stored consent record is unreadable.
       }
-      if (!enabled) unawaited(_prefs.remove(_stateKey));
+      if (!_answered) unawaited(_prefs.remove(_stateKey));
     }
     opened();
   }
 
   static const _seenKey = 'usage_launch_seen_v1';
   static const _stateKey = 'experience_plan_notice_tokyo_v2';
+  static final _installationIdPattern = RegExp(r'^[0-9a-f]{32}$');
   static final _random = Random.secure();
   static String _id() =>
       List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
@@ -67,6 +73,8 @@ class UsageTelemetry extends ChangeNotifier {
   final DateTime Function() _now;
   final http.Client Function() _clientFactory;
   final List<Map<String, dynamic>> _events = [];
+  final _retiredInstallations = <String>{};
+  List<String> get retiredInstallationIds => List.unmodifiable(_retiredInstallations);
   bool _answered = false;
   bool get hasDecision => _answered;
   late bool _firstSession;
@@ -83,6 +91,7 @@ class UsageTelemetry extends ChangeNotifier {
     if (_answered && enabled == value) return;
     _answered = true;
     if (!value) {
+      if (_installation case final id?) _retiredInstallations.add(id);
       _installation = null;
       _timer?.cancel();
       _timer = null;
@@ -93,7 +102,7 @@ class UsageTelemetry extends ChangeNotifier {
       _lastOpen = null;
       _firstSession = false;
       _retry = const Duration(seconds: 10);
-      final saved = _prefs.setBool(_stateKey, false);
+      final saved = _save();
       notifyListeners();
       await saved;
       return;
@@ -180,14 +189,21 @@ class UsageTelemetry extends ChangeNotifier {
     _schedule();
   }
 
-  Future<bool> _save() => _prefs.setString(
-        _stateKey,
-        jsonEncode({
-          'installation': _installation,
-          'logged': _logged,
-          'events': _events,
-        }),
-      );
+  Future<bool> _save() {
+    if (_installation == null && _retiredInstallations.isEmpty) {
+      return _prefs.setBool(_stateKey, false);
+    }
+    return _prefs.setString(
+      _stateKey,
+      jsonEncode({
+        'installation': _installation,
+        'logged': _logged,
+        'events': _events,
+        if (_retiredInstallations.isNotEmpty)
+          'retiredInstallations': _retiredInstallations.toList(growable: false),
+      }),
+    );
+  }
 
   void _schedule([Duration delay = const Duration(seconds: 1)]) {
     if (!enabled || _events.isEmpty || _timer != null || _sending != null) return;

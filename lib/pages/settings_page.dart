@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -28,6 +29,7 @@ import '../utils/product_version.dart';
 import '../utils/user_display_name.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_button.dart';
+import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_progress_indicator.dart';
@@ -599,6 +601,23 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                               onTap: () => changeExperiencePlan(context, metrics, !metrics.enabled),
                             ),
+                            if (metrics.retiredInstallationIds case final ids when ids.isNotEmpty)
+                              TpListRow(
+                                icon: TpIcons.copy,
+                                iconColor: colors.textSecondary,
+                                title: '复制历史上报编号',
+                                subtitle: '申请删除已发送的体验计划记录时使用',
+                                showDivider: true,
+                                onTap: () async {
+                                  await Clipboard.setData(ClipboardData(text: ids.join('\n')));
+                                  if (!context.mounted) return;
+                                  showAdaptiveFeedback(
+                                    context: context,
+                                    message: '已复制历史上报编号',
+                                    style: AdaptiveFeedbackStyle.success,
+                                  );
+                                },
+                              ),
                             TpListRow(
                               icon: TpIcons.info,
                               iconColor: colors.textSecondary,

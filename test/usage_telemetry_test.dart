@@ -163,17 +163,36 @@ void main() {
     await existing.setEnabled(true);
     await existing.flush();
     expect(batches.single['events'].single['kind'], 'app_open');
+    final firstId = batches.single['installation'];
     await existing.setEnabled(false);
+    await prefs.reload();
     existing.dispose();
 
     final next = create();
     addTearDown(next.dispose);
+    expect(next.hasDecision, isTrue);
+    expect(next.enabled, isFalse);
+    expect(next.retiredInstallationIds, [firstId]);
+    await next.flush();
+    expect(batches, hasLength(1));
+
     await next.setEnabled(true);
     now = now.add(const Duration(days: 1));
     next.opened();
     await next.flush();
     expect((batches.last['events'] as List).map((e) => e['kind']), ['app_open', 'app_open']);
-    expect(batches.first['installation'], isNot(batches.last['installation']));
+    final secondId = batches.last['installation'];
+    expect(secondId, isNot(firstId));
+    expect(next.retiredInstallationIds, [firstId]);
+    await next.setEnabled(false);
+    await prefs.reload();
+
+    final reopened = create();
+    addTearDown(reopened.dispose);
+    expect(reopened.retiredInstallationIds, [firstId, secondId]);
+    expect(reopened.enabled, isFalse);
+    await reopened.flush();
+    expect(batches, hasLength(2));
   });
 
   test('unacknowledged batches survive a restart with stable event IDs', () async {
@@ -211,7 +230,7 @@ void main() {
     final oldFlush = metrics.flush();
     await entered.future;
     await metrics.setEnabled(false);
-    expect(prefs.getKeys().where((key) => prefs.get(key) is String), isEmpty);
+    expect(metrics.retiredInstallationIds, [batches.first['installation']]);
     await metrics.setEnabled(true);
     oldForm.feedbackResult(true);
     metrics.featureOpened('schedule');
