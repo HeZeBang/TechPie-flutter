@@ -4,13 +4,3 @@ handle @announcementFeed {
         header_up -X-TechPie-Admin
     }
 }
-@announcementAdmin path /dashboard/announcements /dashboard/announcements/create /dashboard/announcements/withdraw
-handle @announcementAdmin {
-    request_body {
-        max_size 512KiB
-    }
-    reverse_proxy unix//run/techpie-announcements.sock {
-        header_up X-TechPie-Admin {http.auth.user.id}
-        header_up -Authorization
-    }
-}

@@ -20,7 +20,7 @@ Point a local desktop build at that listener with the Flutter build define below
 flutter run -d linux --dart-define=TECHPIE_TELEMETRY_URL=http://127.0.0.1:8787/api/telemetry
 ```
 
-Flutter builds default to `https://techpie.services.geekpie.club/api/telemetry`, and tests may override `TECHPIE_TELEMETRY_URL`. The team operates the collector on an Oracle Cloud Tokyo VM. Maintainers can view aggregate metrics at `https://techpie.services.geekpie.club/dashboard/` after signing in.
+Flutter builds default to `https://techpie.services.geekpie.club/api/telemetry`, and tests may override `TECHPIE_TELEMETRY_URL`. The team operates the collector on an Oracle Cloud Tokyo VM. Internal admin dashboards are not tracked in this repository and are only exposed on the server's loopback interface via an SSH tunnel.
 
 ```sh
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite import-installs store.csv
@@ -82,8 +82,6 @@ Reimporting replaces the count for the same day, distributor and platform. Repor
 
 ## Announcements
 
-Open `/dashboard/announcements` with the dashboard login to publish Markdown, add link buttons or withdraw a notice. A required notice specifies the minimum foreground reading time in seconds. The app also requires the reader to reach the end of the notice. Settings lists active announcements with the newest first.
-
 The app fetches `GET /api/announcements` when opened or resumed, checks the oldest unread notice first, and refreshes between notices. Signed-in clients use a GeekPie access token and acknowledge with `POST /api/announcements/{id}/read`. The service verifies the token against the GeekPie signing keys, issuer, audience, expiry and access-token type. A separate SQLite database stores each receipt under a server-keyed pseudonym. Guest receipts remain on the device. Announcement delivery is independent of usage analytics consent.
 
-The service uses Python 3 and PyJWT with cryptography. Install `announcement_server.py` and `announcement_admin.py` under `/opt/techpie-telemetry`. The [socket and service units](announcements-deploy/) run the service on a Unix socket accessible to Caddy. Configure the existing dashboard Basic authentication for both `/dashboard/announcements` and its child paths before importing `routes.caddy`. The proxy passes its verified admin identity on admin routes and removes incoming identity headers on public routes.
+The service uses Python 3 and PyJWT with cryptography. Install `announcement_server.py` under `/opt/techpie-telemetry`. The [socket and service units](announcements-deploy/) run the service on a Unix socket accessible to Caddy, and `routes.caddy` exposes only the public announcement feed and receipt endpoints on the external domain. Administrative panels are kept outside this repository and accessed privately through an SSH tunnel to the host loopback interface.
