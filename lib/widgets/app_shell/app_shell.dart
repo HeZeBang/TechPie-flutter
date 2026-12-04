@@ -109,6 +109,7 @@ class _AppShellState extends State<AppShell> {
   /// switching tabs preserves each tab's state, scroll offset, and subpage
   /// stack, while tapping the active tab pops to root and scrolls to top.
   final _tabNavigatorKeys = <int, GlobalKey<NavigatorState>>{};
+  final _desktopKeyboardFocus = FocusNode(debugLabel: 'Desktop workbench');
   final _tabHeroControllers = <int, HeroController>{};
   final _tabScrollControllers = <int, ScrollController>{};
   static const List<AppDestination> _destinations = [
@@ -194,6 +195,7 @@ class _AppShellState extends State<AppShell> {
   @override
   void dispose() {
     _homeRefresh.dispose();
+    _desktopKeyboardFocus.dispose();
     appShellPendingEcardEntry.removeListener(_showPendingEcardEntry);
     appShellPendingSchedule.removeListener(_showSchedule);
     appShellPendingDeadlines.removeListener(_showDeadlines);
@@ -295,6 +297,9 @@ class _AppShellState extends State<AppShell> {
         'tab.campus_services',
       ];
       _donateSpotlightCommandById(tabCommandIds[index]);
+    }
+    if (isDesktop() && _desktopKeyboardFocus.context != null) {
+      _desktopKeyboardFocus.requestFocus();
     }
     _previousSelectedIndex = _selectedIndex;
     setState(() => _selectedIndex = index);
@@ -862,6 +867,7 @@ class _AppShellState extends State<AppShell> {
     if (!isDesktop()) return shellWidget;
 
     return DesktopWorkbenchChrome(
+      focusNode: _desktopKeyboardFocus,
       onSelectTab: _onDesktopShortcutTab,
       onToggleCommandPalette: () =>
           _openCommandPalette(allowSidebarToggle: desktopShell && showSidebarToggle),
@@ -925,9 +931,12 @@ class _AppDestinationSwitcherState extends State<AppDestinationSwitcher> {
                 offstage: index != widget.selectedIndex,
                 child: TickerMode(
                   enabled: index == widget.selectedIndex,
-                  child: HeroMode(
-                    enabled: index == widget.selectedIndex,
-                    child: widget.pages[index],
+                  child: ExcludeFocus(
+                    excluding: index != widget.selectedIndex,
+                    child: HeroMode(
+                      enabled: index == widget.selectedIndex,
+                      child: widget.pages[index],
+                    ),
                   ),
                 ),
               ),

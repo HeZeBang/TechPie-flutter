@@ -68,7 +68,7 @@ class SwipeableCard extends StatefulWidget {
 }
 
 class _SwipeableCardState extends State<SwipeableCard>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, AutomaticKeepAliveClientMixin {
   static const _emphasizedAccelerate = Cubic(0.3, 0, 0.8, 0.15);
 
   late final AnimationController _move = AnimationController.unbounded(
@@ -88,6 +88,11 @@ class _SwipeableCardState extends State<SwipeableCard>
 
   double _width = 1;
   bool _crossedThreshold = false;
+  bool _dismissing = false;
+
+  // The user's swipe is committed before a lazy parent might recycle this row.
+  @override
+  bool get wantKeepAlive => _dismissing;
 
   @override
   void dispose() {
@@ -108,12 +113,13 @@ class _SwipeableCardState extends State<SwipeableCard>
   // Drag handlers ----------------------------------------------------
 
   void _onStart(DragStartDetails _) {
+    if (_dismissing) return;
     _move.stop();
     _crossedThreshold = false;
   }
 
   void _onUpdate(DragUpdateDetails details) {
-    if (!widget.enabled) return;
+    if (!widget.enabled || _dismissing) return;
     final dx = details.primaryDelta ?? 0;
     final next = _move.value + dx / _width;
     // 1:1 tracking through the commit zone, with smooth asymptotic rubber-band
@@ -144,6 +150,7 @@ class _SwipeableCardState extends State<SwipeableCard>
   }
 
   Future<void> _onEnd(DragEndDetails details) async {
+    if (_dismissing) return;
     final value = _move.value;
     final velocity = (details.primaryVelocity ?? 0) / _width;
     final magnitude = value.abs();
@@ -174,11 +181,21 @@ class _SwipeableCardState extends State<SwipeableCard>
   }
 
   Future<void> _dismissToEnd() async {
-    await _flyOff(-1);
-    if (!mounted) return;
-    await _collapseDown();
-    if (!mounted) return;
-    widget.onDismissed!.call();
+    final onDismissed = widget.onDismissed;
+    if (_dismissing || onDismissed == null) return;
+    _dismissing = true;
+    updateKeepAlive();
+    try {
+      await _flyOff(-1);
+      if (!mounted) return;
+      await _collapseDown();
+      if (mounted) onDismissed();
+    } finally {
+      if (mounted) {
+        _dismissing = false;
+        updateKeepAlive();
+      }
+    }
   }
 
   Future<void> _springBack({double velocity = 0}) {
@@ -223,6 +240,7 @@ class _SwipeableCardState extends State<SwipeableCard>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return AnimatedBuilder(
       animation: _collapse,
       builder: (context, child) {

@@ -7,6 +7,8 @@ import 'package:techpie/services/storage_service.dart';
 import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/theme/theme.dart';
 import 'package:techpie/utils/motion.dart';
+import 'package:techpie/widgets/app_shell/app_destination.dart';
+import 'package:techpie/widgets/app_shell/tg_bottom_nav_bar.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:techpie/widgets/desktop_popup.dart';
 import 'package:techpie/widgets/desktop_select_popover.dart';
@@ -24,6 +26,40 @@ void main() {
     expect(b, greaterThan(a));
     expect(c, greaterThan(b));
     expect(c, lessThan(0.26));
+  });
+
+  testWidgets('bottom tabs select immediately with reduced motion', (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: Scaffold(
+          bottomNavigationBar: StatefulBuilder(
+            builder: (context, setState) => TgBottomNavBar(
+              destinations: const [
+                AppDestination(icon: Icons.home_outlined, selectedIcon: Icons.home, sfSymbol: 'house', selectedSfSymbol: 'house.fill', label: 'Home', page: SizedBox()),
+                AppDestination(icon: Icons.event_outlined, selectedIcon: Icons.event, sfSymbol: 'calendar', selectedSfSymbol: 'calendar', label: 'Schedule', page: SizedBox()),
+              ],
+              selectedIndex: selected,
+              onDestinationSelected: (index) => setState(() => selected = index),
+            ),
+          ),
+        ),
+      ),
+    ),);
+    await tester.tap(find.text('Schedule'));
+    await tester.pump();
+    final selectedIcon = find.byIcon(Icons.event);
+    final opacity = find.ancestor(of: selectedIcon, matching: find.byType(Opacity));
+    expect(tester.widget<Opacity>(opacity).opacity, 1);
+    final drag = await tester.startGesture(tester.getCenter(find.text('Schedule')));
+    await tester.pump(const Duration(milliseconds: 500));
+    await drag.moveTo(tester.getCenter(find.text('Home')));
+    await drag.up();
+    await tester.pump();
+    expect(selected, 0);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await tester.pump(const Duration(milliseconds: 300)); // Finish the held-tab haptic.
   });
 
   testWidgets(
