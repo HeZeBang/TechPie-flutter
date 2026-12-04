@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:techpie/utils/platform.dart';
@@ -17,8 +18,7 @@ import '../theme/colors.dart';
 import '../theme/tokens.dart';
 
 abstract final class GeekPayAssets {
-  static const widgetBackground =
-      'assets/campus_card/images/widget-background.png';
+  static const widgetBackground = 'assets/campus_card/images/widget-background.png';
   static const cardFull = 'assets/campus_card/images/card-full.png';
   static const cardTop = 'assets/campus_card/images/card-top.png';
   static const cardBottom = 'assets/campus_card/images/card-bottom.png';
@@ -40,9 +40,8 @@ String formatMoneyFen(
         RegExp(r'\B(?=(\d{3})+(?!\d))'),
         (_) => ',',
       );
-  final number = fen == 0 && !fixedDecimals
-      ? grouped
-      : '$grouped.${fen.toString().padLeft(2, '0')}';
+  final number =
+      fen == 0 && !fixedDecimals ? grouped : '$grouped.${fen.toString().padLeft(2, '0')}';
   return '$sign${symbol ? '¥' : ''}$number';
 }
 
@@ -58,18 +57,15 @@ String formatTransactionAmount(TransactionRecord record) {
       '${formatMoneyFen(record.amount.value.abs(), fixedDecimals: true)}';
 }
 
-IconData transactionIcon(BuildContext context, TransactionRecord record) =>
-    switch (record.kind) {
+IconData transactionIcon(BuildContext context, TransactionRecord record) => switch (record.kind) {
       TransactionKind.recharge => GpPlatformIcons.recharge(context),
-      TransactionKind.creditReplenishment =>
-        GpPlatformIcons.creditReplenishment(context),
+      TransactionKind.creditReplenishment => GpPlatformIcons.creditReplenishment(context),
       TransactionKind.subsidy => GpPlatformIcons.gift(context),
       TransactionKind.transfer => GpPlatformIcons.transfer(context),
       TransactionKind.refund => GpPlatformIcons.refund(context),
       TransactionKind.adjustment => GpPlatformIcons.limits(context),
-      TransactionKind.consumption => record.isDining
-          ? GpPlatformIcons.dining(context)
-          : GpPlatformIcons.consumption(context),
+      TransactionKind.consumption =>
+        record.isDining ? GpPlatformIcons.dining(context) : GpPlatformIcons.consumption(context),
     };
 
 String cardTail(String masked) {
@@ -125,8 +121,7 @@ final class AppleWalletPage extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      ColoredBox(color: context.gpColors.bg, child: child);
+  Widget build(BuildContext context) => ColoredBox(color: context.gpColors.bg, child: child);
 }
 
 /// Pull-to-refresh control for touch platforms, positioned below the pinned
@@ -151,8 +146,7 @@ final class EcardSliverRefreshControl extends StatelessWidget {
         refreshTriggerPullDistance,
         refreshIndicatorExtent,
       ) {
-        final progress =
-            (pulledExtent / refreshTriggerPullDistance).clamp(0.0, 1.0);
+        final progress = (pulledExtent / refreshTriggerPullDistance).clamp(0.0, 1.0);
         return Center(
           child: Stack(
             clipBehavior: Clip.none,
@@ -180,8 +174,7 @@ final class EcardSliverRefreshControl extends StatelessWidget {
     const key = Key('ecard-pull-to-refresh-indicator');
     return switch (mode) {
       RefreshIndicatorMode.drag => Opacity(
-          opacity: const Interval(0, 0.35, curve: Curves.easeInOut)
-              .transform(progress),
+          opacity: const Interval(0, 0.35, curve: Curves.easeInOut).transform(progress),
           child: CupertinoActivityIndicator.partiallyRevealed(
             key: key,
             color: color,
@@ -326,8 +319,7 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
         ],
         // UIKit lays out trailing items from the trailing edge inward.
         trailingItems: [
-          for (final action in actions.reversed)
-            _nativeItem(action, 'trailing-main'),
+          for (final action in actions.reversed) _nativeItem(action, 'trailing-main'),
         ],
         onItemPressed: (id) {
           if (id == leading?.id) {
@@ -382,8 +374,7 @@ final class CampusWalletCard extends StatelessWidget {
     final radius = compact ? 10.0 : 20.0;
     final cardView = Hero(
       tag: heroTag,
-      createRectTween: (begin, end) =>
-          MaterialRectCenterArcTween(begin: begin, end: end),
+      createRectTween: (begin, end) => MaterialRectCenterArcTween(begin: begin, end: end),
       child: Material(
         color: GpTokens.cardCanvas,
         elevation: 0,
@@ -677,9 +668,8 @@ final class AppleListRow extends StatelessWidget {
                         child: Text(
                           value!,
                           maxLines: valueMaxLines,
-                          overflow: valueMaxLines == 1
-                              ? TextOverflow.ellipsis
-                              : TextOverflow.visible,
+                          overflow:
+                              valueMaxLines == 1 ? TextOverflow.ellipsis : TextOverflow.visible,
                           textAlign: TextAlign.right,
                           style: TextStyle(
                             color: c.textSecondary,
@@ -711,7 +701,7 @@ final class AppleListRow extends StatelessWidget {
 }
 
 /// A grouped transaction sliver that builds rows near the viewport only.
-final class TransactionList extends StatelessWidget {
+final class TransactionList extends StatefulWidget {
   const TransactionList({
     super.key,
     required this.items,
@@ -728,14 +718,55 @@ final class TransactionList extends StatelessWidget {
   final bool showAllRecords;
 
   @override
+  State<TransactionList> createState() => _TransactionListState();
+}
+
+final class _TransactionListState extends State<TransactionList> {
+  late List<TransactionRecord> _sorted;
+  late List<String> _dates;
+  late Map<String, int> _indices;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareRows();
+  }
+
+  @override
+  void didUpdateWidget(covariant TransactionList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showAllRecords != widget.showAllRecords ||
+        !listEquals(oldWidget.items, widget.items)) {
+      _prepareRows();
+    }
+  }
+
+  void _prepareRows() {
+    _sorted = widget.items
+        .where((record) => isTransactionVisible(
+              record,
+              showAllRecords: widget.showAllRecords,
+            ),)
+        .toList()
+      ..sort((a, b) {
+        if (a.hasValidDate != b.hasValidDate) return a.hasValidDate ? -1 : 1;
+        final time = b.occurredAt.compareTo(a.occurredAt);
+        return time != 0 ? time : a.id.compareTo(b.id);
+      });
+    final dateFormat = DateFormat('yyyy-MM-dd');
+    _dates = [
+      for (final item in _sorted)
+        if (item.hasValidDate) dateFormat.format(item.occurredAt.toLocal()) else '日期未知',
+    ];
+    _indices = {};
+    for (final (index, item) in _sorted.indexed) {
+      _indices.putIfAbsent(item.id, () => index);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final visibleItems = items
-        .where(
-          (record) =>
-              isTransactionVisible(record, showAllRecords: showAllRecords),
-        )
-        .toList();
-    if (visibleItems.isEmpty) {
+    if (_sorted.isEmpty) {
       return SliverToBoxAdapter(
         child: Container(
           width: double.infinity,
@@ -745,42 +776,31 @@ final class TransactionList extends StatelessWidget {
             borderRadius: BorderRadius.circular(24),
           ),
           child: Text(
-            emptyLabel ?? '这个时间范围内没有交易',
+            widget.emptyLabel ?? '这个时间范围内没有交易',
             textAlign: TextAlign.center,
             style: TextStyle(color: context.gpColors.textSecondary),
           ),
         ),
       );
     }
-    final sorted = List<TransactionRecord>.of(visibleItems)
-      ..sort((a, b) {
-        if (a.hasValidDate != b.hasValidDate) return a.hasValidDate ? -1 : 1;
-        final time = b.occurredAt.compareTo(a.occurredAt);
-        return time != 0 ? time : a.id.compareTo(b.id);
-      });
-    String day(TransactionRecord record) => record.hasValidDate
-        ? DateFormat('yyyy-MM-dd').format(record.occurredAt.toLocal())
-        : '日期未知';
     return SliverList.builder(
-      itemCount: sorted.length,
+      itemCount: _sorted.length,
       findChildIndexCallback: (key) {
         if (key is! ValueKey<String>) return null;
-        final index = sorted.indexWhere((record) => record.id == key.value);
-        return index < 0 ? null : index;
+        return _indices[key.value];
       },
       itemBuilder: (context, index) {
-        final record = sorted[index];
-        final date = day(record);
-        final first = index == 0 || date != day(sorted[index - 1]);
-        final last =
-            index == sorted.length - 1 || date != day(sorted[index + 1]);
+        final record = _sorted[index];
+        final date = _dates[index];
+        final first = index == 0 || date != _dates[index - 1];
+        final last = index == _sorted.length - 1 || date != _dates[index + 1];
         final row = ColoredBox(
           color: context.gpColors.surface,
           child: Column(
             children: [
               _TransactionRow(
-                record: aliases?.apply(record) ?? record,
-                onTap: onTap == null ? null : (_) => onTap!(record),
+                record: widget.aliases?.apply(record) ?? record,
+                onTap: widget.onTap == null ? null : (_) => widget.onTap!(record),
               ),
               if (!last)
                 Padding(
@@ -807,6 +827,7 @@ final class TransactionList extends StatelessWidget {
                 ),
               ),
             ClipRRect(
+              clipBehavior: first || last ? Clip.antiAlias : Clip.none,
               borderRadius: BorderRadius.vertical(
                 top: first ? const Radius.circular(24) : Radius.zero,
                 bottom: last ? const Radius.circular(24) : Radius.zero,
@@ -831,9 +852,8 @@ final class _TransactionRow extends StatelessWidget {
     final c = context.gpColors;
     final incoming = transactionIsIncoming(record);
     final amount = formatTransactionAmount(record);
-    final date = record.hasValidDate
-        ? DateFormat('HH:mm:ss').format(record.occurredAt.toLocal())
-        : '时间未知';
+    final date =
+        record.hasValidDate ? DateFormat('HH:mm:ss').format(record.occurredAt.toLocal()) : '时间未知';
     final icon = transactionIcon(context, record);
     return _ImmediatePressSurface(
       onTap: onTap == null ? null : () => onTap!(record),
@@ -978,9 +998,8 @@ class _AnimatedSuccessCheckState extends State<AnimatedSuccessCheck>
   @override
   void initState() {
     super.initState();
-    final duration = widget.reduceMotion
-        ? const Duration(milliseconds: 240)
-        : const Duration(milliseconds: 720);
+    final duration =
+        widget.reduceMotion ? const Duration(milliseconds: 240) : const Duration(milliseconds: 720);
     _controller = AnimationController(vsync: this, duration: duration);
     _circle = CurvedAnimation(
       parent: _controller,

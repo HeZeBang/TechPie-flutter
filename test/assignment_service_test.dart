@@ -232,6 +232,86 @@ void main() {
     });
   }
 
+  test('batch hides and restores visible deadlines with one update per action', () async {
+    final fixture = await _identityFixture((_, __) => http.Response('', 500));
+    final service = fixture.service;
+    final initial = service.visibleAssignments;
+    expect(service.visibleAssignments, same(initial));
+    final epoch = service.identityEpoch;
+    var notifications = 0;
+    service.addListener(() => notifications++);
+
+    await service.hideBatch(initial, epoch: epoch);
+    expect(service.visibleAssignments, isEmpty);
+    expect(notifications, 1);
+    expect(fixture.storage.loadAssignmentOverrides().scopedHidden, hasLength(1));
+    expect(fixture.storage.loadAssignmentOverrides().hidden, hasLength(1));
+    await service.unhideBatch(initial.map(AssignmentOverrides.keyFor), epoch: epoch);
+    expect(service.visibleAssignments, initial);
+    expect(notifications, 2);
+    expect(fixture.storage.loadAssignmentOverrides().scopedHidden, isEmpty);
+    expect(fixture.storage.loadAssignmentOverrides().hidden, isEmpty);
+  });
+
+  test('batch restore rejects an outdated workspace epoch', () async {
+    final fixture = await _identityFixture((_, __) => http.Response('', 500));
+    final service = fixture.service;
+    final assignment = service.visibleAssignments.first;
+    await service.hide(assignment);
+    final epoch = service.identityEpoch;
+    await service.clearCache();
+
+    await expectLater(
+      service.unhideBatch([AssignmentOverrides.keyFor(assignment)], epoch: epoch),
+      throwsStateError,
+    );
+    expect(service.isHidden(assignment), isTrue);
+  });
+
+  test('batch completion handles custom and imported deadlines', () async {
+    final fixture = await _identityFixture((_, __) => http.Response('', 500));
+    final service = fixture.service;
+    await service.saveCustomDeadline(
+      owner: service.customDeadlineOwner,
+      title: 'Custom deadline',
+      due: DateTime.utc(2027),
+    );
+    final targets = service.visibleAssignments;
+
+    await service.setCompletedBatch(targets, true, epoch: service.identityEpoch);
+
+    expect(service.visibleAssignments.every(service.isCompleted), isTrue);
+    service.loadCached();
+    expect(service.visibleAssignments.every(service.isCompleted), isTrue);
+  });
+
+  test('full refresh distinguishes unconfigured, failed and partial results', () async {
+    final unconfigured = await _identityFixture(
+      (_, __) => throw StateError('No requests expected'),
+      bound: false,
+    );
+    expect(await unconfigured.service.fetchAssignments(), AssignmentRefreshOutcome.noSources);
+
+    final failed = await _identityFixture((_, __) => http.Response('', 502));
+    expect(await failed.service.fetchAssignments(), AssignmentRefreshOutcome.failed);
+
+    final partial = await _identityFixture(
+      (url, _) => url.path.endsWith('/deadlines/gradescope')
+          ? http.Response('{"success":true,"data":[]}', 200)
+          : http.Response('', 502),
+      additionalAccounts: [
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.hydro,
+          account: 'hydro-user',
+          token: 'hydro-token',
+          hydroDomains: const ['test'],
+          boundAt: DateTime.utc(2026),
+        ),
+      ],
+    );
+    expect(await partial.service.fetchAssignments(), AssignmentRefreshOutcome.partiallySucceeded);
+  });
+
   test('a second full refresh shares the pending result', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();
@@ -252,6 +332,49 @@ void main() {
     response.complete(http.Response('{"success":true,"data":[]}', 200));
     await Future.wait([first, second]);
     expect(requests, 1);
+  });
+
+  test('a provider refresh shares that provider result from the full refresh', () async {
+    final response = Completer<http.Response>();
+    final requested = Completer<void>();
+    var requests = 0;
+    final fixture = await _identityFixture((_, __) {
+      requests++;
+      if (!requested.isCompleted) requested.complete();
+      return response.future;
+    });
+    final all = fixture.service.fetchAssignments();
+    await requested.future;
+    final provider = fixture.service.fetchPlatform('gradescope');
+    response.complete(http.Response('{"success":true,"data":[]}', 200));
+
+    expect(await provider, AssignmentRefreshOutcome.succeeded);
+    expect(await all, AssignmentRefreshOutcome.succeeded);
+    expect(requests, 1);
+  });
+
+  test('large snapshots retain the same persisted assignment format', () async {
+    final rows = List.generate(
+      30,
+      (index) => _assignmentJson(
+        id: 'gradescope-$index',
+        platform: 'Gradescope',
+        due: DateTime.utc(2027, 1, 1 + index),
+      ),
+    );
+    final fixture = await _identityFixture(
+      (_, __) => http.Response(jsonEncode({'success': true, 'data': rows}), 200),
+      cached: [],
+    );
+
+    expect(await fixture.service.fetchAssignments(), AssignmentRefreshOutcome.succeeded);
+    final stored = fixture.storage.loadCachedAssignments().map(Assignment.fromJson);
+    expect(stored.map((item) => item.id), rows.map((row) => row['id']));
+    fixture.service.loadCached();
+    expect(
+      fixture.service.visibleAssignments.map((item) => item.id),
+      stored.map((item) => item.id),
+    );
   });
 
   test('a new account refresh waits for fresh data after an old 401', () async {

@@ -49,6 +49,7 @@ class ScheduleService extends ChangeNotifier {
   String? _identityForSession;
   bool _identityResolved = false;
   Completer<void>? _fetchCompletion;
+  Completer<void>? _semesterSelection;
   int? _fetchRevision;
   bool _graduateIdentity = false;
   String? _identityLabel;
@@ -365,9 +366,8 @@ class ScheduleService extends ChangeNotifier {
 
   bool get _hasIdsBinding => _tpAuth.hasIdsBinding;
 
-  // ── Sessions the user entered by hand ──
-  // Read straight from storage, so no second copy can go stale on a semester
-  // change.
+  // Include the owner since a semester ID can be shared by several accounts.
+  final _customCourses = <(String?, String), List<CustomCourse>>{};
 
   List<CustomCourse> get customCourses => customCoursesFor(_selectedSemesterId);
 
@@ -398,8 +398,26 @@ class ScheduleService extends ChangeNotifier {
         : _storage.loadTermCalendar(semesterId);
   }
 
-  List<CustomCourse> customCoursesFor(String? semesterId) =>
-      semesterId == null ? const [] : _storage.loadCustomCourses(semesterId, owner: _campusAccount());
+  List<CustomCourse> customCoursesFor(String? semesterId) {
+    if (semesterId == null) return const [];
+    final owner = _campusAccount();
+    return _customCourses.putIfAbsent(
+      (owner, semesterId),
+      () => List.unmodifiable(_storage.loadCustomCourses(semesterId, owner: owner)),
+    );
+  }
+
+  Future<void> _saveCustomCourses(
+    String semesterId,
+    List<CustomCourse> courses,
+    String? owner,
+  ) async {
+    try {
+      await _storage.saveCustomCourses(semesterId, courses, owner: owner);
+    } finally {
+      _customCourses.remove((owner, semesterId));
+    }
+  }
 
   CustomCourse? findCustomCourse(String id) =>
       customCourses.where((course) => course.id == id).firstOrNull;
@@ -425,7 +443,7 @@ class ScheduleService extends ChangeNotifier {
     } else {
       courses[index] = stored;
     }
-    await _storage.saveCustomCourses(semesterId, courses, owner: owner);
+    await _saveCustomCourses(semesterId, courses, owner);
     if (previous.isNotEmpty && previous != semesterId) {
       await _removeCustomCourse(previous, course.id, owner);
     }
@@ -438,13 +456,13 @@ class ScheduleService extends ChangeNotifier {
   }
 
   Future<void> _removeCustomCourse(String semesterId, String id, String? owner) =>
-      _storage.saveCustomCourses(
+      _saveCustomCourses(
         semesterId,
         _storage
             .loadCustomCourses(semesterId, owner: owner)
             .where((course) => course.id != id)
             .toList(),
-        owner: owner,
+        owner,
       );
 
   Future<void> loadCachedData() async {
@@ -458,6 +476,7 @@ class ScheduleService extends ChangeNotifier {
   }
 
   void _clearSchedule() {
+    _customCourses.clear();
     _semesterInfo = null;
     _selectedSemesterId = null;
     _courseTable = null;
@@ -814,10 +833,10 @@ class ScheduleService extends ChangeNotifier {
     final courses = customCourses;
     if (courses.any((course) => course.usesPeriods)) {
       final periods = _courseTable!.periods.map((p) => p.toPeriod()).toList();
-      await _storage.saveCustomCourses(
+      await _saveCustomCourses(
         semester,
         courses.map((course) => course.withFixedTime(periods)).toList(),
-        owner: owner,
+        owner,
       );
       if (revision != _accountRevision || semester != _selectedSemesterId) return;
     }
@@ -979,64 +998,78 @@ class ScheduleService extends ChangeNotifier {
 
   Future<void> selectSemester(String semesterId) async {
     final revision = _accountRevision;
-    final active = _fetchCompletion;
-    if (active != null) await active.future;
-    if (revision != _accountRevision || _selectedSemesterId == semesterId) return;
-    _selectedSemesterId = semesterId;
-    await _storage.setSelectedSemester(semesterId);
-    if (revision != _accountRevision) return;
+    final previous = _semesterSelection;
+    final selection = _semesterSelection = Completer<void>();
+    bool isCurrent() => revision == _accountRevision && identical(selection, _semesterSelection);
 
-    // Load cached data for the new semester so the UI updates instantly.
-    _courseTable = _storage.loadCourseTable(semesterId, owner: _campusAccount());
-    _termCalendar = _storage.loadTermCalendar(semesterId);
-    _graduateTables = const {};
-    // Notify the cached-swap UI update. AssignmentService._onScheduleChanged
-    // sees the semester changed and would fire fetchAssignments here — but
-    // that would race our own fetchCourseTable below (both hit
-    // courseTableForStd.action on the same EAMS session, and concurrent
-    // access to EAMS's stateful Spring/Struts session returns a partially
-    // initialized page → "Failed to extract numeric ids"). We suppress the
-    // assignment refetch during our own fetch and fire it once at the end.
-    _suppressAssignmentRefetch = true;
-    notifyListeners();
-
-    if (!_hasIdsBinding) {
-      _suppressAssignmentRefetch = false;
-      return;
+    try {
+      // Keep writes and EAMS requests in order, including selections submitted
+      // while an earlier preference write is still pending.
+      if (previous != null) await previous.future;
+      while (isCurrent() && _fetchCompletion != null) {
+        await _fetchCompletion!.future;
+      }
+      if (!isCurrent() ||
+          (_selectedSemesterId == semesterId && _storage.selectedSemester == semesterId)) {
+        return;
+      }
+      await _applySemesterSelection(semesterId, revision, isCurrent);
+    } finally {
+      if (identical(selection, _semesterSelection)) _semesterSelection = null;
+      selection.complete();
     }
+  }
 
-    final graduate = semesterId.startsWith(graduateSemesterPrefix);
-    if (!graduate && scheduleSource == CampusScheduleSource.automatic && !_identityIsCurrent) {
-      await fetchAll();
-      _suppressAssignmentRefetch = false;
-      notifyListeners();
-      return;
-    }
-
+  Future<void> _applySemesterSelection(
+    String semesterId,
+    int revision,
+    bool Function() isCurrent,
+  ) async {
     final completion = _fetchCompletion = Completer<void>();
     _fetchRevision = revision;
     _loading = true;
-    _error = null;
-    notifyListeners();
-
+    // EAMS exams must wait until the course-table request has primed the session.
+    _suppressAssignmentRefetch = true;
+    var published = false;
+    var bootstrap = false;
     try {
+      if (_storage.selectedSemester != semesterId) {
+        await _storage.setSelectedSemester(semesterId);
+      }
+      if (!isCurrent() || _selectedSemesterId == semesterId) return;
+
+      _selectedSemesterId = semesterId;
+      _courseTable = _storage.loadCourseTable(semesterId, owner: _campusAccount());
+      _termCalendar = _storage.loadTermCalendar(semesterId);
+      _graduateTables = const {};
+      _error = null;
+      published = true;
+      if (!_hasIdsBinding) return;
+
+      final graduate = semesterId.startsWith(graduateSemesterPrefix);
+      bootstrap =
+          !graduate && scheduleSource == CampusScheduleSource.automatic && !_identityIsCurrent;
+      if (bootstrap) return;
+
+      notifyListeners();
       await Future.wait([
         fetchCourseTable(semesterId),
         if (!graduate) _fetchTermBeginForSemester(semesterId),
       ]);
-    } catch (e) {
-      if (revision == _accountRevision) _error = e.toString();
+    } catch (error) {
+      if (!published) rethrow;
+      if (revision == _accountRevision) _error = error.toString();
     } finally {
       _loading = false;
-      _suppressAssignmentRefetch = false;
       _fetchCompletion = null;
       _fetchRevision = null;
       completion.complete();
-      // This final notify fires _onScheduleChanged again. Because
-      // _suppressAssignmentRefetch is now false, AssignmentService will
-      // refetch (the EAMS session is primed by our fetchCourseTable above,
-      // so exam_table succeeds on the first try).
-      notifyListeners();
+      try {
+        if (bootstrap) await fetchAll();
+      } finally {
+        _suppressAssignmentRefetch = false;
+        if (published || revision != _accountRevision) notifyListeners();
+      }
     }
   }
 

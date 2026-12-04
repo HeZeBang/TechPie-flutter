@@ -1,11 +1,10 @@
 import 'dart:ui' show Brightness, ImageFilter;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart';
 
-/// Telegram's blur3 glass recipe, ported from
-/// `BlurredBackgroundProviderImpl.mainTabs()` and
-/// `DownscaleScrollableNoiseSuppressor` (study: ~/repos/Telegram/UI-STUDY,
-/// glass-main-tabs.md §5).
+/// Telegram's blur3 glass recipe (`BlurredBackgroundProviderImpl.mainTabs()`)
+/// combined with `telegram-macos`'s 32-stop quintic smootherstep edge fade
+/// (`EdgeEffectView.swift`: `1 - (6t^5 - 15t^4 + 10t^3)`).
 abstract final class TgGlass {
   /// Overlay alpha: liquid-glass mode uses 0.85, plain frosted mode 0.76.
   static const double overlayAlpha = 0.76;
@@ -33,9 +32,7 @@ abstract final class TgGlass {
   /// Inverse src-over solve (`solveSrcColor`, the heart of the recipe):
   /// given the color [behind] the glass and the [target] color the glass
   /// should *end up looking like*, return the translucent overlay to draw —
-  /// `src = (target - behind*(1-alpha)) / alpha` per channel. The designer
-  /// declares the final color; the overlay is derived, so the glass lands
-  /// exactly on the theme color instead of "background × opacity" luck.
+  /// `src = (target - behind*(1-alpha)) / alpha` per channel.
   static Color solveSrcColor(
     Color behind,
     Color target, {
@@ -51,12 +48,48 @@ abstract final class TgGlass {
   }
 
   /// Backdrop filter: gaussian blur then saturation ×3, matching the
-  /// original's RenderEffect chain (blur radius ≈40dp at 8× downsample —
-  /// a sigma in the low twenties at full resolution).
+  /// original's RenderEffect chain.
   static ImageFilter backdrop({double sigma = 24}) => ImageFilter.compose(
         outer: const ColorFilter.matrix(_saturation3),
         inner: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
       );
+
+  /// Precomputed 32-stop quintic smootherstep positions `[0.0 .. 1.0]`.
+  static final List<double> smootherstepStops32 = List<double>.unmodifiable([
+    for (var i = 0; i < 32; i++) i / 31.0,
+  ]);
+
+  /// Precomputed 32-stop quintic smootherstep weights `1 - (6t^5 - 15t^4 + 10t^3)`
+  /// ported directly from `EdgeEffectView.swift` to eliminate Mach-band seams
+  /// at scroll-under header and footer boundaries.
+  static final List<double> smootherstepWeights32 = List<double>.unmodifiable([
+    for (var i = 0; i < 32; i++) _quinticFadeOut(i / 31.0),
+  ]);
+
+  static double _quinticFadeOut(double t) {
+    final t3 = t * t * t;
+    final smooth = t3 * (t * (t * 6.0 - 15.0) + 10.0);
+    return (1.0 - smooth).clamp(0.0, 1.0);
+  }
+
+  /// Builds a 32-stop quintic smootherstep gradient fading [baseColor] from
+  /// [maxAlpha] down to 0 without linear gradient banding.
+  static LinearGradient edgeFadeGradient(
+    Color baseColor, {
+    double maxAlpha = 0.92,
+    AlignmentGeometry begin = Alignment.topCenter,
+    AlignmentGeometry end = Alignment.bottomCenter,
+  }) {
+    return LinearGradient(
+      begin: begin,
+      end: end,
+      stops: smootherstepStops32,
+      colors: [
+        for (final w in smootherstepWeights32)
+          baseColor.withValues(alpha: (maxAlpha * w).clamp(0.0, 1.0)),
+      ],
+    );
+  }
 
   // Luminance-weighted saturation matrix for s = 3:
   // sr = (1-s)*0.213, sg = (1-s)*0.715, sb = (1-s)*0.072.
@@ -66,4 +99,41 @@ abstract final class TgGlass {
     -0.426, -1.430, 2.856, 0, 0, //
     0, 0, 0, 1, 0,
   ];
+}
+
+/// Optical edge-fade strip (`EdgeEffectView.swift`) that softly feathers
+/// scrolling content into a translucent top or bottom chrome bar.
+class TgEdgeFadeStrip extends StatelessWidget {
+  const TgEdgeFadeStrip({
+    super.key,
+    required this.color,
+    this.height = 18,
+    this.maxAlpha = 0.85,
+    this.topToBottom = true,
+  });
+
+  final Color color;
+  final double height;
+  final double maxAlpha;
+  final bool topToBottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: TgGlass.edgeFadeGradient(
+              color,
+              maxAlpha: maxAlpha,
+              begin: topToBottom ? Alignment.topCenter : Alignment.bottomCenter,
+              end: topToBottom ? Alignment.bottomCenter : Alignment.topCenter,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

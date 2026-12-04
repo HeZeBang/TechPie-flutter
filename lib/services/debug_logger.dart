@@ -2,7 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../utils/reactive_projections.dart';
+
 class LogEntry {
+  static int _nextId = 0;
+
+  final int id;
   final DateTime timestamp;
   final String method;
   final String url;
@@ -29,10 +34,10 @@ class LogEntry {
     this.tag,
     this.durationMicros,
     this.prepMicros,
-  });
+  }) : id = _nextId++;
 }
 
-class DebugLogger extends ChangeNotifier {
+class DebugLogger extends ChangeNotifier with CoalescedChangeNotifier {
   static const int _maxEntries = 500;
   static const int _maxSummaryLength = 512;
 
@@ -46,9 +51,11 @@ class DebugLogger extends ChangeNotifier {
   );
 
   final List<LogEntry> _entries = [];
+  List<LogEntry>? _entrySnapshot;
   bool _enabled = false;
 
-  List<LogEntry> get entries => List.unmodifiable(_entries);
+  List<LogEntry> get entries => _entrySnapshot ??= List.unmodifiable(_entries);
+  int get entryCount => _entries.length;
   bool get enabled => _enabled;
 
   set enabled(bool value) {
@@ -95,7 +102,8 @@ class DebugLogger extends ChangeNotifier {
       prepMicros: prepMicros,
     );
     _entries.add(entry);
-    notifyListeners();
+    _entrySnapshot = null;
+    notifyListenersCoalesced();
     if (kDebugMode) {
       final took = entry.durationMicros == null
           ? ''
@@ -212,6 +220,7 @@ class DebugLogger extends ChangeNotifier {
 
   void clear() {
     _entries.clear();
+    _entrySnapshot = null;
     notifyListeners();
   }
 }

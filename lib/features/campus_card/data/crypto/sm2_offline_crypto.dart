@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
 
+import '../../../../utils/isolate_runner.dart';
+
 final class Sm2KeyPair {
   const Sm2KeyPair({
     required this.privateKeyHex,
@@ -19,7 +21,9 @@ final class Sm2KeyPair {
 }
 
 final class Sm2OfflineCrypto {
-  Sm2OfflineCrypto({Random? random}) : _random = random ?? Random.secure();
+  Sm2OfflineCrypto({Random? random})
+      : _usesCustomRandom = random != null,
+        _random = random ?? Random.secure();
 
   static final BigInt p = BigInt.parse(
     'FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF',
@@ -50,9 +54,17 @@ final class Sm2OfflineCrypto {
   static final _generator = _EcPoint(gx, gy);
   static final _sqrtExponent = (p + BigInt.one) >> 2;
 
+  final bool _usesCustomRandom;
   final Random _random;
   String? _cachedCompressedKey;
   _EcPoint? _cachedPublicKey;
+
+  Future<Sm2KeyPair> generateKeyPairAsync() {
+    if (_usesCustomRandom) {
+      return Future.value(generateKeyPair());
+    }
+    return runOffMainIsolate(() => Sm2OfflineCrypto().generateKeyPair());
+  }
 
   Sm2KeyPair generateKeyPair() {
     // d = n - 1 would make (1 + d)^-1 undefined during SM2 signing.
@@ -63,8 +75,7 @@ final class Sm2OfflineCrypto {
     final y = _hex(publicKey.y!);
     return Sm2KeyPair(
       privateKeyHex: _hex(privateKey).toUpperCase(),
-      publicKeyCompressed:
-          '${publicKey.y!.isOdd ? '03' : '02'}$x'.toUpperCase(),
+      publicKeyCompressed: '${publicKey.y!.isOdd ? '03' : '02'}$x'.toUpperCase(),
       publicKeyXHex: x.toUpperCase(),
       publicKeyYHex: y.toUpperCase(),
     );
@@ -188,6 +199,35 @@ final class Sm2OfflineCrypto {
         '${authorInfo.toUpperCase()}${buildTimeCrc(deviceCode: deviceCode, now: now)}';
     final message = _hexDecode(messageHex);
     return '$messageHex${sign(privateKeyHex: privateKeyHex, message: message, publicKeyCompressed: publicKeyCompressed)}';
+  }
+
+  Future<String> buildOfflineQrHexAsync({
+    required String authorInfo,
+    required String deviceCode,
+    required String privateKeyHex,
+    String? publicKeyCompressed,
+    required DateTime now,
+  }) {
+    if (_usesCustomRandom) {
+      return Future.value(
+        buildOfflineQrHex(
+          authorInfo: authorInfo,
+          deviceCode: deviceCode,
+          privateKeyHex: privateKeyHex,
+          publicKeyCompressed: publicKeyCompressed,
+          now: now,
+        ),
+      );
+    }
+    return runOffMainIsolate(
+      () => Sm2OfflineCrypto().buildOfflineQrHex(
+        authorInfo: authorInfo,
+        deviceCode: deviceCode,
+        privateKeyHex: privateKeyHex,
+        publicKeyCompressed: publicKeyCompressed,
+        now: now,
+      ),
+    );
   }
 
   BigInt _randomScalar({required BigInt maxExclusive}) {

@@ -44,6 +44,25 @@ void main() {
     await fixture.service.dispose();
   });
 
+  test('an account change while signing discards the offline QR', () async {
+    var revision = 0;
+    final fixture = await _fixture(
+      now: now,
+      accountRevisionReader: () => revision,
+      signingRandom: _SigningRandom(() => revision++),
+    );
+    addTearDown(fixture.service.dispose);
+
+    await expectLater(
+      fixture.service.generate('DEMO-CARD'),
+      throwsA(
+        isA<AppFailure>()
+            .having((failure) => failure.code, 'code', 'OFFLINE_CREDENTIAL_CHANGED'),
+      ),
+    );
+    expect(revision, 1);
+  });
+
   test('generating reserves the use before calculating the QR', () async {
     final fixture = await _fixture(now: now, authorInfo: 'NOT-HEX');
 
@@ -274,6 +293,8 @@ Future<_Fixture> _fixture({
   String authorInfo = '5638A1B2C3D4',
   int? totalUses = 20,
   _Remote? remote,
+  int Function()? accountRevisionReader,
+  Random? signingRandom,
   Duration transientRetryDelay = Duration.zero,
 }) async {
   final store = InMemorySecureCredentialStore();
@@ -306,12 +327,36 @@ Future<_Fixture> _fixture({
       credentials: credentials,
       remote: resolvedRemote,
       connectivity: connectivity,
-      crypto: crypto,
+      crypto: signingRandom == null ? crypto : Sm2OfflineCrypto(random: signingRandom),
+      accountRevisionReader: accountRevisionReader,
       deviceCodeReader: () async => 'DEMO-DEVICE-0001',
       clock: Clock.fixed(now),
       transientRetryDelay: transientRetryDelay,
     ),
   );
+}
+
+final class _SigningRandom implements Random {
+  _SigningRandom(this._onSign);
+
+  final void Function() _onSign;
+  final _delegate = Random(51);
+  bool _started = false;
+
+  @override
+  bool nextBool() => _delegate.nextBool();
+
+  @override
+  double nextDouble() => _delegate.nextDouble();
+
+  @override
+  int nextInt(int max) {
+    if (!_started) {
+      _started = true;
+      _onSign();
+    }
+    return _delegate.nextInt(max);
+  }
 }
 
 final class _DefaultExpiry {

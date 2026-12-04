@@ -24,6 +24,7 @@ import '../theme/theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/adaptive_motion.dart';
 import '../utils/haptics.dart';
+import '../utils/reactive_projections.dart';
 import '../utils/today_courses.dart';
 import '../utils/user_display_name.dart';
 import '../widgets/adaptive_button.dart';
@@ -78,8 +79,11 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   // Refresh every minute to update course now/past state and day changes.
   Timer? _refreshTimer;
+  final _windowActivity = WindowActivityTracker.instance;
   final _clockTick = ValueNotifier(0);
-  int _lastWeekday = DateTime.now().weekday;
+  var _lastClockDay = DateUtils.dateOnly(DateTime.now());
+  bool _tabActive = false;
+  bool _rebuildScheduled = false;
 
   // Debug time override (only active when debugMode is on).
   DateTime? _debugNow;
@@ -123,6 +127,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Subscribe here so tab changes update the clock and refresh coordinator.
+    // ignore: deprecated_member_use
+    _tabActive = TickerMode.of(context);
     final animationsEnabled = appAnimationsEnabled(context);
     if (_animationsEnabled != animationsEnabled) {
       _animationsEnabled = animationsEnabled;
@@ -146,22 +153,19 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       _desktopLayout = _storage.homeDesktopLayout;
       _homeRefresh.addListener(_onHomeRefreshChanged);
       _schedule.addListener(_rebuild);
-      _assignments.addListener(_onAssignmentsChanged);
+      _assignments.addListener(_rebuild);
       _auth.addListener(_onAuthChanged);
       _tpAuth.addListener(_onAuthChanged);
       _campusCard.addListener(_onAuthChanged);
       _storage.pinnedQuickFeaturesVersion.addListener(_onQuickShortcutsChanged);
       appShellPendingHomeEdit.addListener(_onPendingHomeEdit);
       HardwareKeyboard.instance.addHandler(_handleHardwareKey);
+      _windowActivity.ensureAttached();
+      _windowActivity.isActive.addListener(_syncRefreshTimer);
       _doRebuild();
-      _refreshTimer = Timer.periodic(
-        const Duration(minutes: 1),
-        (_) => _onTimerTick(),
-      );
-      _consumePendingHomeEdit();
-    } else {
-      _consumePendingHomeEdit();
     }
+    _syncRefreshTimer();
+    _consumePendingHomeEdit();
   }
 
   @override
@@ -175,10 +179,11 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       _homeRefresh.unregister(id, this);
     }
     if (widget.refreshCoordinator == null) _homeRefresh.dispose();
+    _windowActivity.isActive.removeListener(_syncRefreshTimer);
     _refreshTimer?.cancel();
     _clockTick.dispose();
     _schedule.removeListener(_rebuild);
-    _assignments.removeListener(_onAssignmentsChanged);
+    _assignments.removeListener(_rebuild);
     _auth.removeListener(_onAuthChanged);
     _tpAuth.removeListener(_onAuthChanged);
     _campusCard.removeListener(_onAuthChanged);
@@ -451,24 +456,35 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     if (mounted) setState(() {});
   }
 
-  void _onAssignmentsChanged() {
-    _rebuild();
-  }
-
   void _rebuild() {
-    if (!mounted) return;
+    if (!mounted || _rebuildScheduled) return;
+    _rebuildScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _doRebuild();
+      _rebuildScheduled = false;
+      if (mounted) _doRebuild();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  void _onTimerTick() {
-    if (!mounted) return;
-    if (_debugNow != null) return; // paused in debug mode
-    final now = DateTime.now().weekday;
-    if (now != _lastWeekday) {
-      _lastWeekday = now;
+  void _syncRefreshTimer() {
+    if (!_tabActive || !_windowActivity.value || _debugNow != null) {
+      _refreshTimer?.cancel();
+      _refreshTimer = null;
+      return;
+    }
+    if (_refreshTimer != null) return;
+    final timer = Timer.periodic(const Duration(minutes: 1), _onTimerTick);
+    _refreshTimer = timer;
+    // Recompute immediately when the window or tab becomes visible again.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onTimerTick(timer));
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _onTimerTick(Timer timer) {
+    if (!mounted || _refreshTimer != timer) return;
+    final today = DateUtils.dateOnly(DateTime.now());
+    if (today != _lastClockDay) {
+      _lastClockDay = today;
       _doRebuild();
     } else if (_homeActive) {
       _clockTick.value++;
@@ -628,6 +644,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         minuteOfDay.toInt() % 60,
       );
     });
+    _syncRefreshTimer();
   }
 
   void _debugShiftDay(int delta) {
@@ -635,8 +652,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final newDay = base.add(Duration(days: delta));
     setState(() {
       _debugNow = newDay;
-      _lastWeekday = newDay.weekday;
     });
+    _syncRefreshTimer();
     _doRebuild();
   }
 
@@ -644,8 +661,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     setState(() {
       _debugNow = null;
       _debugPanelExpanded = false;
-      _lastWeekday = DateTime.now().weekday;
+      _lastClockDay = DateUtils.dateOnly(DateTime.now());
     });
+    _syncRefreshTimer();
     _doRebuild();
   }
 
@@ -759,10 +777,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    // Subscribe to TickerMode so switching back to Home after toggling
-    // privacy blur or debug mode in Settings immediately refreshes the view.
-    // ignore: deprecated_member_use
-    final active = TickerMode.of(context);
     final colors = context.tpColors;
     final sp = ServiceProvider.of(context);
     final auth = sp.authService;
@@ -771,7 +785,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final campusCard = sp.campusCardService;
     final isDebug = storage.debugMode;
     final isBento = MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
-    _scheduleHomeRefreshSync(isBento: isBento, active: active);
+    _scheduleHomeRefreshSync(isBento: isBento, active: _tabActive);
     final horizontalPadding =
         isBento ? TpTokens.pageHorizontalPaddingWide : TpTokens.pageHorizontalPadding;
 

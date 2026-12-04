@@ -55,8 +55,7 @@ class _DesktopPopoverMotionState extends State<DesktopPopoverMotion>
   bool _entered = false;
   bool _closing = false;
 
-  bool get _reduceMotion =>
-      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  bool get _reduceMotion => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   @override
   void initState() {
@@ -93,8 +92,8 @@ class _DesktopPopoverMotionState extends State<DesktopPopoverMotion>
     unawaited(
       _t
           .animateWith(
-            SpringSimulation(TgMotion.snappySpring, 0, 1, 0),
-          )
+        SpringSimulation(TgMotion.snappySpring, 0, 1, 0),
+      )
           .whenComplete(() {
         if (mounted && !_closing) _t.value = 1;
       }),
@@ -134,9 +133,7 @@ class _DesktopPopoverMotionState extends State<DesktopPopoverMotion>
         builder: (context, child) {
           final value = widget.visible ? _t.value : 0.0;
           final settled = widget.visible && (value - 1.0).abs() < 1e-4;
-          final opacity = !widget.visible
-              ? 0.0
-              : (settled ? 1.0 : value.clamp(0.0, 1.0));
+          final opacity = !widget.visible ? 0.0 : (settled ? 1.0 : value.clamp(0.0, 1.0));
           final scale = !widget.visible || settled ? 1.0 : 0.92 + 0.08 * value;
           return Opacity(
             opacity: opacity,
@@ -173,48 +170,32 @@ void showDesktopPopover({
   final anchorBox = anchorContext.findRenderObject() as RenderBox?;
   if (anchorBox == null || !anchorBox.attached) return;
 
-  final anchorOffset = anchorBox.localToGlobal(Offset.zero);
-  final anchorSize = anchorBox.size;
-  final screenSize = MediaQuery.sizeOf(anchorContext);
   final theme = Theme.of(anchorContext);
-
-  // MobileShell's floating bottom nav bar sits above the screen edge, and a
-  // popover must not cover it. Read its height from the shell when the anchor
-  // lives inside one; otherwise fall back to the safe-area inset alone.
-  final metrics = anchorContext
-      .getElementForInheritedWidgetOfExactType<AppShellMetrics>()
-      ?.widget as AppShellMetrics?;
-  final bottomObstruction = metrics?.bottomObstruction ??
-      MediaQuery.viewPaddingOf(anchorContext).bottom;
-
   const margin = 16.0;
-  // Lowest y a popover's top edge may take so its content stays above the bar.
-  final bottomLimit = screenSize.height - bottomObstruction - margin;
-  final maxContentHeight = math.max(
-    margin,
-    screenSize.height - bottomObstruction - margin * 2,
-  );
 
   /// Where a popover of [size] belongs: the requested placement, flipped to
   /// the other side of the anchor when it does not fit there, and clamped as
   /// a last resort so it never leaves the screen.
-  ({Offset position, Alignment alignment}) positionFor(Size size) {
+  ({Offset position, Alignment alignment}) positionFor({
+    required Size size,
+    required Size screenSize,
+    required double bottomLimit,
+  }) {
+    final anchorOffset = anchorBox.localToGlobal(Offset.zero);
+    final anchorSize = anchorBox.size;
     var left = switch (placement) {
-      DesktopPopoverPlacement.rightTop =>
-        anchorOffset.dx + anchorSize.width + offset.dx,
+      DesktopPopoverPlacement.rightTop => anchorOffset.dx + anchorSize.width + offset.dx,
       DesktopPopoverPlacement.belowEnd =>
-        anchorOffset.dx + anchorSize.width - width + offset.dx,
+        anchorOffset.dx + anchorSize.width - size.width + offset.dx,
     };
     var top = switch (placement) {
       DesktopPopoverPlacement.rightTop => anchorOffset.dy + offset.dy,
-      DesktopPopoverPlacement.belowEnd =>
-        anchorOffset.dy + anchorSize.height + offset.dy,
+      DesktopPopoverPlacement.belowEnd => anchorOffset.dy + anchorSize.height + offset.dy,
     };
 
     var flippedAbove = false;
     // Open above the anchor when there is no room below it.
-    if (placement == DesktopPopoverPlacement.belowEnd &&
-        top + size.height > bottomLimit) {
+    if (placement == DesktopPopoverPlacement.belowEnd && top + size.height > bottomLimit) {
       final above = anchorOffset.dy - size.height - offset.dy;
       if (above >= margin || above > top) {
         top = above;
@@ -237,9 +218,7 @@ void showDesktopPopover({
 
     final Alignment alignment;
     if (placement == DesktopPopoverPlacement.rightTop) {
-      alignment = left >= anchorOffset.dx
-          ? Alignment.topLeft
-          : Alignment.topRight;
+      alignment = left >= anchorOffset.dx ? Alignment.topLeft : Alignment.topRight;
     } else {
       alignment = flippedAbove ? Alignment.bottomRight : Alignment.topRight;
     }
@@ -252,6 +231,7 @@ void showDesktopPopover({
   final contentKey = GlobalKey();
   final motionController = DesktopPopoverMotionController();
   Size? measuredSize;
+  Size? lastScreenSize;
 
   OverlayEntry? entry;
   KeyEventCallback? keyHandler;
@@ -284,8 +264,7 @@ void showDesktopPopover({
   }
 
   bool handleKey(KeyEvent event) {
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.escape) {
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
       close();
       return true;
     }
@@ -295,11 +274,45 @@ void showDesktopPopover({
   keyHandler = handleKey;
   HardwareKeyboard.instance.addHandler(handleKey);
 
+  void measureAfterLayout() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final current = entry;
+      if (current == null || closing) return;
+      if (!anchorContext.mounted || !anchorBox.attached) {
+        removeNow();
+        return;
+      }
+      final box = contentKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      measuredSize = box.size;
+      current.markNeedsBuild();
+    });
+  }
+
   entry = OverlayEntry(
     builder: (context) {
-      final resolved = measuredSize == null
+      final screenSize = MediaQuery.sizeOf(context);
+      if (lastScreenSize != screenSize) {
+        lastScreenSize = screenSize;
+        measureAfterLayout();
+      }
+      final metrics = anchorContext.mounted
+          ? anchorContext.getElementForInheritedWidgetOfExactType<AppShellMetrics>()?.widget
+              as AppShellMetrics?
+          : null;
+      final bottomObstruction =
+          metrics?.bottomObstruction ?? MediaQuery.viewPaddingOf(context).bottom;
+      final bottomLimit = screenSize.height - bottomObstruction - margin;
+      final maxContentHeight = math.max(margin, bottomLimit - margin);
+      final menuWidth = math.min(width, math.max(0.0, screenSize.width - margin * 2));
+      final measured = measuredSize;
+      final resolved = measured == null || !anchorBox.attached
           ? (position: const Offset(margin, margin), alignment: Alignment.topRight)
-          : positionFor(measuredSize!);
+          : positionFor(
+              size: Size(menuWidth, measured.height),
+              screenSize: screenSize,
+              bottomLimit: bottomLimit,
+            );
       return Stack(
         children: [
           Positioned.fill(
@@ -312,11 +325,10 @@ void showDesktopPopover({
           Positioned(
             left: resolved.position.dx,
             top: resolved.position.dy,
-            width: width,
+            width: menuWidth,
             child: ConstrainedBox(
-              constraints: scrollable
-                  ? BoxConstraints(maxHeight: maxContentHeight)
-                  : const BoxConstraints(),
+              constraints:
+                  scrollable ? BoxConstraints(maxHeight: maxContentHeight) : const BoxConstraints(),
               child: KeyedSubtree(
                 key: contentKey,
                 child: DesktopPopoverMotion(
@@ -328,9 +340,7 @@ void showDesktopPopover({
                     child: Builder(
                       builder: (context) {
                         final content = builder(context, close);
-                        return scrollable
-                            ? SingleChildScrollView(child: content)
-                            : content;
+                        return scrollable ? SingleChildScrollView(child: content) : content;
                       },
                     ),
                   ),
@@ -345,14 +355,6 @@ void showDesktopPopover({
 
   overlay.insert(entry!);
   _popoverCounts[overlay] = (_popoverCounts[overlay] ?? 0) + 1;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    final currentEntry = entry;
-    if (currentEntry == null) return; // Closed before the first frame finished.
-    final box = contentKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return;
-    measuredSize = box.size;
-    currentEntry.markNeedsBuild();
-  });
 }
 
 /// Frosted TgGlass popover container with high-contrast overlay alpha (~0.84
@@ -374,9 +376,7 @@ class DesktopPopoverSurface extends StatelessWidget {
     final overlayColor = colors.surface.withValues(
       alpha: colors.isDark ? 0.86 : 0.84,
     );
-    final borderColor = colors.isDark
-        ? colors.border
-        : Colors.black.withValues(alpha: 0.08);
+    final borderColor = colors.isDark ? colors.border : Colors.black.withValues(alpha: 0.08);
 
     return DecoratedBox(
       decoration: BoxDecoration(

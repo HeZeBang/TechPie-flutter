@@ -31,6 +31,14 @@ class DebugLogPage extends StatefulWidget {
 
 class _DebugLogPageState extends State<DebugLogPage> {
   bool _exporting = false;
+  String _filter = '';
+  final _expandedIds = <int>{};
+
+  bool _matchesFilter(LogEntry entry) =>
+      entry.method.toLowerCase().contains(_filter) ||
+      entry.url.toLowerCase().contains(_filter) ||
+      (entry.tag?.toLowerCase().contains(_filter) ?? false) ||
+      (entry.statusCode?.toString().contains(_filter) ?? false);
 
   Future<String> _buildExportText(DebugLogger logger) async {
     var version = '';
@@ -47,19 +55,19 @@ class _DebugLogPageState extends State<DebugLogPage> {
   }
 
   Future<void> _copyLogs(DebugLogger logger) async {
-    if (logger.entries.isEmpty) return;
+    if (logger.entryCount == 0) return;
     final text = await _buildExportText(logger);
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
     showAdaptiveFeedback(
       context: context,
-      message: '已复制 ${logger.entries.length} 条脱敏诊断日志',
+      message: '已复制 ${logger.entryCount} 条脱敏诊断日志',
       style: AdaptiveFeedbackStyle.success,
     );
   }
 
   Future<void> _exportLogs(DebugLogger logger) async {
-    if (_exporting || logger.entries.isEmpty) return;
+    if (_exporting || logger.entryCount == 0) return;
     setState(() => _exporting = true);
     try {
       final text = await _buildExportText(logger);
@@ -81,8 +89,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
         CampusFileOpenStatus.opened ||
         CampusFileOpenStatus.downloaded =>
           '诊断日志已导出',
-        CampusFileOpenStatus.savedOnly =>
-          '日志已保存至 ${result.path ?? '临时目录'}',
+        CampusFileOpenStatus.savedOnly => '日志已保存至 ${result.path ?? '临时目录'}',
       };
       showAdaptiveFeedback(
         context: context,
@@ -102,7 +109,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
   }
 
   Future<void> _confirmClearLogs(DebugLogger logger) async {
-    if (logger.entries.isEmpty) return;
+    if (logger.entryCount == 0) return;
     final confirmed = await showAdaptiveAlertDialog<bool>(
       context: context,
       title: '清空所有诊断日志？',
@@ -146,8 +153,23 @@ class _DebugLogPageState extends State<DebugLogPage> {
     return ListenableBuilder(
       listenable: logger,
       builder: (context, _) {
-        final entries = logger.entries.reversed.toList();
-        final hasEntries = entries.isNotEmpty;
+        final snapshot = logger.entries;
+        final hasEntries = snapshot.isNotEmpty;
+        if (hasEntries) {
+          final oldestId = snapshot.first.id;
+          _expandedIds.removeWhere((id) => id < oldestId);
+        } else {
+          _expandedIds.clear();
+          _filter = '';
+        }
+        final entries = (_filter.isEmpty
+                ? snapshot.reversed
+                : snapshot.reversed.where(_matchesFilter))
+            .toList();
+        final indicesById = {
+          for (var index = 0; index < entries.length; index++)
+            entries[index].id: index + 1,
+        };
 
         return Scaffold(
           backgroundColor: colors.canvas,
@@ -208,7 +230,8 @@ class _DebugLogPageState extends State<DebugLogPage> {
                 IconButton(
                   key: const ValueKey('diagnostics.copy'),
                   icon: const Icon(TpIcons.copy),
-                  onPressed: hasEntries ? () => unawaited(_copyLogs(logger)) : null,
+                  onPressed:
+                      hasEntries ? () => unawaited(_copyLogs(logger)) : null,
                   tooltip: '复制日志',
                 ),
                 IconButton(
@@ -222,68 +245,119 @@ class _DebugLogPageState extends State<DebugLogPage> {
                 IconButton(
                   key: const ValueKey('diagnostics.clear'),
                   icon: const Icon(TpIcons.delete),
-                  onPressed:
-                      hasEntries ? () => unawaited(_confirmClearLogs(logger)) : null,
+                  onPressed: hasEntries
+                      ? () => unawaited(_confirmClearLogs(logger))
+                      : null,
                   tooltip: '清空日志',
                 ),
               ],
             ),
           ),
-          body: ListView(
+          body: ListView.custom(
             padding: EdgeInsets.fromLTRB(
               TpTokens.pageHorizontalPadding,
               topInset,
               TpTokens.pageHorizontalPadding,
               AppShellMetrics.bottomContentPaddingOf(context) + TpTokens.space4,
             ),
-            children: [
-              TpPageBody(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TpCard(
-                      child: TpListRow(
-                        key: const ValueKey('diagnostics.toggle'),
-                        icon: TpIcons.bug,
-                        iconColor: colors.textSecondary,
-                        title: '记录脱敏诊断日志',
-                        subtitle: '仅在内存保留最近 500 条请求域名、状态码与耗时，不含密码、Cookie 与个人内容',
-                        trailing: AdaptiveSwitch(
-                          value: logger.enabled,
-                          onChanged: (value) =>
-                              unawaited(_toggleLogging(storage, logger, value)),
+            childrenDelegate: SliverChildBuilderDelegate(
+              (context, index) {
+                if (index == 0) {
+                  return TpPageBody(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TpCard(
+                          child: TpListRow(
+                            key: const ValueKey('diagnostics.toggle'),
+                            icon: TpIcons.bug,
+                            iconColor: colors.textSecondary,
+                            title: '记录脱敏诊断日志',
+                            subtitle:
+                                '仅在内存保留最近 500 条请求域名、状态码与耗时，不含密码、Cookie 与个人内容',
+                            trailing: AdaptiveSwitch(
+                              value: logger.enabled,
+                              onChanged: (value) => unawaited(
+                                _toggleLogging(storage, logger, value),
+                              ),
+                            ),
+                            onTap: () => unawaited(
+                              _toggleLogging(storage, logger, !logger.enabled),
+                            ),
+                          ),
                         ),
-                        onTap: () => unawaited(
-                          _toggleLogging(storage, logger, !logger.enabled),
+                        const SizedBox(height: TpTokens.sectionGap),
+                        if (!hasEntries)
+                          TpStateCard.empty(
+                            icon: TpIcons.document,
+                            title: logger.enabled ? '暂无诊断记录' : '诊断记录未开启',
+                            message: logger.enabled
+                                ? '触发一次刷新或操作后，请求状态与耗时将显示在此处。'
+                                : '遇到网络或同步异常时可临时开启，复现问题后导出或复制给开发者排查。',
+                          ),
+                        if (hasEntries) ...[
+                          TextField(
+                            key: const ValueKey('diagnostics.filter'),
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(TpIcons.search),
+                              labelText: '搜索诊断日志',
+                              hintText: '域名、请求方法、标记或状态码',
+                            ),
+                            onChanged: (text) => setState(
+                              () => _filter = text.trim().toLowerCase(),
+                            ),
+                          ),
+                          const SizedBox(height: TpTokens.space3),
+                          if (entries.isEmpty)
+                            const TpStateCard.empty(
+                              icon: TpIcons.search,
+                              title: '没有匹配的诊断日志',
+                              message: '请修改搜索内容。',
+                            )
+                          else
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: TpTokens.space2,
+                              ),
+                              child: Text(
+                                '最近记录（${entries.length}）',
+                                style: TpTypography.cardTitle(colors),
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  );
+                }
+
+                final entry = entries[index - 1];
+                return TpPageBody(
+                  key: ValueKey(entry.id),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: TpTokens.space1),
+                      child: TpCard(
+                        child: _LogTile(
+                          entry: entry,
+                          expanded: _expandedIds.contains(entry.id),
+                          onExpansionChanged: (expanded) {
+                            if (expanded) {
+                              _expandedIds.add(entry.id);
+                            } else {
+                              _expandedIds.remove(entry.id);
+                            }
+                          },
                         ),
                       ),
                     ),
-                    const SizedBox(height: TpTokens.sectionGap),
-                    if (entries.isEmpty)
-                      TpStateCard.empty(
-                        icon: TpIcons.document,
-                        title: logger.enabled ? '暂无诊断记录' : '诊断记录未开启',
-                        message: logger.enabled
-                            ? '触发一次刷新或操作后，请求状态与耗时将显示在此处。'
-                            : '遇到网络或同步异常时可临时开启，复现问题后导出或复制给开发者排查。',
-                      )
-                    else
-                      TpCard(
-                        title: '最近记录（${entries.length}）',
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < entries.length; i++)
-                              _LogTile(
-                                entry: entries[i],
-                                showDivider: i < entries.length - 1,
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+                  ),
+                );
+              },
+              childCount: entries.length + 1,
+              findChildIndexCallback: (key) =>
+                  key is ValueKey<int> ? indicesById[key.value] : null,
+            ),
           ),
         );
       },
@@ -292,10 +366,15 @@ class _DebugLogPageState extends State<DebugLogPage> {
 }
 
 class _LogTile extends StatelessWidget {
-  const _LogTile({required this.entry, required this.showDivider});
+  const _LogTile({
+    required this.entry,
+    required this.expanded,
+    required this.onExpansionChanged,
+  });
 
   final LogEntry entry;
-  final bool showDivider;
+  final bool expanded;
+  final ValueChanged<bool> onExpansionChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -318,81 +397,70 @@ class _LogTile extends StatelessWidget {
         : '${(entry.durationMicros! / 1000).round()}ms'
             '${entry.prepMicros == null ? '' : ' (准备 ${(entry.prepMicros! / 1000).round()}ms)'}';
 
-    final hasDetails = entry.requestBody != null ||
-        entry.responseBody != null ||
-        hasError;
+    final hasDetails =
+        entry.requestBody != null || entry.responseBody != null || hasError;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Theme(
-          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            tilePadding: const EdgeInsets.symmetric(
-              horizontal: TpTokens.cardPaddingHorizontal,
-              vertical: 2,
-            ),
-            title: Row(
-              children: [
-                TpBadge(label: entry.method, tone: tone),
-                const SizedBox(width: TpTokens.space2),
-                Expanded(
-                  child: Text(
-                    entry.url,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
-                  ),
-                ),
-              ],
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Wrap(
-                spacing: TpTokens.space2,
-                runSpacing: 2,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (entry.statusCode != null)
-                    Text(
-                      'HTTP ${entry.statusCode}',
-                      style: TpTypography.itemMeta(colors).copyWith(
-                        color: hasError
-                            ? colors.dangerRed
-                            : ok
-                                ? colors.successGreen
-                                : colors.textSecondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  if (entry.tag != null && entry.tag!.isNotEmpty)
-                    Text(entry.tag!, style: TpTypography.itemMeta(colors)),
-                  if (durationStr != null)
-                    Text(durationStr, style: TpTypography.itemMeta(colors)),
-                  Text(timeStr, style: TpTypography.itemMeta(colors)),
-                ],
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        initiallyExpanded: expanded,
+        onExpansionChanged: onExpansionChanged,
+        tilePadding: const EdgeInsets.symmetric(
+          horizontal: TpTokens.cardPaddingHorizontal,
+          vertical: 2,
+        ),
+        title: Row(
+          children: [
+            TpBadge(label: entry.method, tone: tone),
+            const SizedBox(width: TpTokens.space2),
+            Expanded(
+              child: Text(
+                entry.url,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
               ),
             ),
-            children: hasDetails
-                ? [
-                    if (entry.requestBody != null)
-                      _DetailSection(title: '请求摘要', content: entry.requestBody!),
-                    if (entry.responseBody != null)
-                      _DetailSection(title: '响应摘要', content: entry.responseBody!),
-                    if (hasError)
-                      _DetailSection(title: '错误信息', content: entry.error!),
-                  ]
-                : const [],
+          ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Wrap(
+            spacing: TpTokens.space2,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (entry.statusCode != null)
+                Text(
+                  'HTTP ${entry.statusCode}',
+                  style: TpTypography.itemMeta(colors).copyWith(
+                    color: hasError
+                        ? colors.dangerRed
+                        : ok
+                            ? colors.successGreen
+                            : colors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              if (entry.tag != null && entry.tag!.isNotEmpty)
+                Text(entry.tag!, style: TpTypography.itemMeta(colors)),
+              if (durationStr != null)
+                Text(durationStr, style: TpTypography.itemMeta(colors)),
+              Text(timeStr, style: TpTypography.itemMeta(colors)),
+            ],
           ),
         ),
-        if (showDivider)
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: TpTokens.cardPaddingHorizontal,
-            ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
-          ),
-      ],
+        children: hasDetails
+            ? [
+                if (entry.requestBody != null)
+                  _DetailSection(title: '请求摘要', content: entry.requestBody!),
+                if (entry.responseBody != null)
+                  _DetailSection(title: '响应摘要', content: entry.responseBody!),
+                if (hasError)
+                  _DetailSection(title: '错误信息', content: entry.error!),
+              ]
+            : const [],
+      ),
     );
   }
 }

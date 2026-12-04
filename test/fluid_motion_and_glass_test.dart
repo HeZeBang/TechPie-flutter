@@ -50,8 +50,12 @@ void main() {
     await tester.tap(find.text('Schedule'));
     await tester.pump();
     final selectedIcon = find.byIcon(Icons.event);
-    final opacity = find.ancestor(of: selectedIcon, matching: find.byType(Opacity));
-    expect(tester.widget<Opacity>(opacity).opacity, 1);
+    expect(tester.widget<Icon>(selectedIcon).color?.a, 1);
+    expect(find.byIcon(Icons.event_outlined), findsNothing);
+    expect(
+      find.ancestor(of: selectedIcon, matching: find.byType(Opacity)),
+      findsNothing,
+    );
     final drag = await tester.startGesture(tester.getCenter(find.text('Schedule')));
     await tester.pump(const Duration(milliseconds: 500));
     await drag.moveTo(tester.getCenter(find.text('Home')));

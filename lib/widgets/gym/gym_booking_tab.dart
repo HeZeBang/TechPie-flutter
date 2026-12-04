@@ -25,7 +25,7 @@ class _GymBookingTabState extends State<GymBookingTab>
   final Set<OaSport> _sports = {OaSport.badminton};
   final Map<String, Set<int>> _selectedCourts = {};
   DateTime _date = DateTime.now();
-  RangeValues _timeRange = const RangeValues(18, 20);
+  final _timeRange = ValueNotifier(const RangeValues(18, 20));
   List<OaAvailability> _availability = [];
   bool _checking = false;
   bool _submitting = false;
@@ -36,8 +36,8 @@ class _GymBookingTabState extends State<GymBookingTab>
   bool _initialized = false;
 
   String get _dateString => gymFormatDate(_date);
-  int get _startHour => _timeRange.start.round();
-  int get _endHour => _timeRange.end.round();
+  int get _startHour => _timeRange.value.start.round();
+  int get _endHour => _timeRange.value.end.round();
   List<int> get _selectedSlots =>
       oaSlotIdsForEndpointRange(_startHour, _endHour);
 
@@ -48,6 +48,24 @@ class _GymBookingTabState extends State<GymBookingTab>
       _initialized = true;
       unawaited(_refreshAvailability());
     }
+  }
+
+  @override
+  void dispose() {
+    _timeRange.dispose();
+    super.dispose();
+  }
+
+  void _onTimeRangeChanged(RangeValues value) {
+    if (_timeRange.value == value) return;
+    _timeRange.value = value;
+    if (!_checking && _availability.isEmpty && _selectedCourts.isEmpty) return;
+    setState(() {
+      _availabilityRequest++;
+      _checking = false;
+      _availability = [];
+      _selectedCourts.clear();
+    });
   }
 
   Future<void> _pickDate() async {
@@ -367,53 +385,58 @@ class _GymBookingTabState extends State<GymBookingTab>
                     ),
                     Divider(height: 1, thickness: 0.5, color: colors.divider),
                     const SizedBox(height: TpTokens.space3),
-                    Wrap(
-                      spacing: TpTokens.space2,
-                      runSpacing: TpTokens.space1,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          '时间段',
-                          style: TpTypography.itemTitle(colors)
-                              .copyWith(fontSize: 14),
-                        ),
-                        Text(
-                          oaEndpointRangeLabel(_startHour, _endHour),
-                          style: TpTypography.itemMeta(colors),
-                        ),
-                      ],
-                    ),
-                    if (_selectedSlots.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: TpTokens.space1),
-                        child: Text(
-                          '左右端点不能重合。请至少选择 1 小时时段。',
-                          style: TpTypography.itemMeta(colors).copyWith(
-                            color: colors.dangerRed,
-                          ),
-                        ),
-                      ),
-                    RangeSlider(
-                      values: _timeRange,
-                      min: oaTimeEndpointStart.toDouble(),
-                      max: oaTimeEndpointEnd.toDouble(),
-                      divisions: oaTimeEndpointEnd - oaTimeEndpointStart,
-                      labels: RangeLabels(
-                        '${_startHour.toString().padLeft(2, '0')}:00',
-                        '${_endHour.toString().padLeft(2, '0')}:00',
-                      ),
-                      onChanged: _submitting
-                          ? null
-                          : (value) {
-                              setState(() {
-                                _availabilityRequest++;
-                                _checking = false;
-                                _timeRange = value;
-                                _availability = [];
-                                _selectedCourts.clear();
-                              });
-                            },
-                      onChangeEnd: (_) => unawaited(_refreshAvailability()),
+                    ValueListenableBuilder<RangeValues>(
+                      valueListenable: _timeRange,
+                      builder: (context, value, _) {
+                        final start = value.start.round();
+                        final end = value.end.round();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: TpTokens.space2,
+                              runSpacing: TpTokens.space1,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '时间段',
+                                  style: TpTypography.itemTitle(colors)
+                                      .copyWith(fontSize: 14),
+                                ),
+                                Text(
+                                  oaEndpointRangeLabel(start, end),
+                                  style: TpTypography.itemMeta(colors),
+                                ),
+                              ],
+                            ),
+                            if (start == end)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(top: TpTokens.space1),
+                                child: Text(
+                                  '左右端点不能重合。请至少选择 1 小时时段。',
+                                  style: TpTypography.itemMeta(colors).copyWith(
+                                    color: colors.dangerRed,
+                                  ),
+                                ),
+                              ),
+                            RangeSlider(
+                              values: value,
+                              min: oaTimeEndpointStart.toDouble(),
+                              max: oaTimeEndpointEnd.toDouble(),
+                              divisions: oaTimeEndpointEnd - oaTimeEndpointStart,
+                              labels: RangeLabels(
+                                '${start.toString().padLeft(2, '0')}:00',
+                                '${end.toString().padLeft(2, '0')}:00',
+                              ),
+                              onChanged:
+                                  _submitting ? null : _onTimeRangeChanged,
+                              onChangeEnd: (_) =>
+                                  unawaited(_refreshAvailability()),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                     Align(
                       alignment: Alignment.centerRight,
