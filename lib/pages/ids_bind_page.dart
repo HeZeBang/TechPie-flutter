@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInput;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/third_party_account.dart';
 import '../services/ids/ids_client.dart' show IdsCaptchaRefresh, IdsVerificationAnswer;
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
+import '../utils/platform.dart' show isAndroid;
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/credential_autofill_group.dart';
@@ -163,6 +165,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
   Future<void> _bind() async {
     if (_busy) return;
     final upgrading = _canUpgrade;
+    final finishAndroidAutofill = isAndroid() && !upgrading;
     final account = upgrading ? widget.legacyAccount!.account : _account.text.trim();
     final password = upgrading ? widget.legacyAccount!.password! : _password.text;
     if (account.isEmpty || password.isEmpty) {
@@ -182,6 +185,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
             promptCaptcha: _prompt,
           );
       if (!mounted) return;
+      if (finishAndroidAutofill) TextInput.finishAutofillContext();
       setState(() {
         _connected = connected;
         _password.clear();
@@ -189,6 +193,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
       });
     } catch (error) {
       if (!mounted) return;
+      if (finishAndroidAutofill) TextInput.finishAutofillContext(shouldSave: false);
       setState(() {
         _manual = true;
         _retry = true;
@@ -344,24 +349,22 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
       );
     } else {
       details.add(
-        CredentialAutofillGroup(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _field(
-                text('IDS account', 'IDS 账号'),
-                _account,
-                text('Student ID or phone number', '学号或手机号'),
-              ),
-              const SizedBox(height: TpTokens.space4),
-              _field(
-                text('IDS password', 'IDS 密码'),
-                _password,
-                text('Enter your password', '输入密码'),
-                loginField: LoginField.password,
-              ),
-            ],
-          ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _field(
+              text('IDS account', 'IDS 账号'),
+              _account,
+              text('Student ID or phone number', '学号或手机号'),
+            ),
+            const SizedBox(height: TpTokens.space4),
+            _field(
+              text('IDS password', 'IDS 密码'),
+              _password,
+              text('Enter your password', '输入密码'),
+              loginField: LoginField.password,
+            ),
+          ],
         ),
       );
       details.add(
@@ -380,7 +383,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
         ),
       );
     }
-    return _IdsWizardLayout(
+    final page = _IdsWizardLayout(
       title: title,
       description: description,
       icon: connected != null
@@ -417,6 +420,7 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
           : null,
       children: details,
     );
+    return CredentialAutofillGroup(child: page);
   }
 }
 
