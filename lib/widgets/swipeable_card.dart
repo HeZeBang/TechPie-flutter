@@ -7,6 +7,7 @@ import 'package:flutter/semantics.dart';
 import '../utils/haptics.dart';
 import '../utils/motion.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 
 class SwipeAction {
   final IconData icon;
@@ -71,20 +72,14 @@ class _SwipeableCardState extends State<SwipeableCard>
     with TickerProviderStateMixin, AutomaticKeepAliveClientMixin {
   static const _emphasizedAccelerate = Cubic(0.3, 0, 0.8, 0.15);
 
-  late final AnimationController _move = AnimationController.unbounded(
-    vsync: this,
-    value: 0,
-  )..addListener(_onMove);
+  AnimationController? _movement;
+  AnimationController? _collapse;
+  AnimationController? _revealBounce;
+  final _contentKey = GlobalKey();
+  bool _collapsedWithoutAnimation = false;
 
-  late final AnimationController _collapse = AnimationController(
-    vsync: this,
-    duration: TgMotion.medium,
-  );
-
-  late final AnimationController _revealBounce = AnimationController.unbounded(
-    vsync: this,
-    value: 1,
-  )..addListener(_onMove);
+  AnimationController get _move =>
+      _movement ??= AnimationController.unbounded(vsync: this)..addListener(_onMove);
 
   double _width = 1;
   bool _crossedThreshold = false;
@@ -96,13 +91,9 @@ class _SwipeableCardState extends State<SwipeableCard>
 
   @override
   void dispose() {
-    _move
-      ..removeListener(_onMove)
-      ..dispose();
-    _revealBounce
-      ..removeListener(_onMove)
-      ..dispose();
-    _collapse.dispose();
+    _movement?.dispose();
+    _revealBounce?.dispose();
+    _collapse?.dispose();
     super.dispose();
   }
 
@@ -114,7 +105,7 @@ class _SwipeableCardState extends State<SwipeableCard>
 
   void _onStart(DragStartDetails _) {
     if (_dismissing) return;
-    _move.stop();
+    _movement?.stop();
     _crossedThreshold = false;
   }
 
@@ -122,25 +113,25 @@ class _SwipeableCardState extends State<SwipeableCard>
     if (!widget.enabled || _dismissing) return;
     final dx = details.primaryDelta ?? 0;
     final next = _move.value + dx / _width;
-    // 1:1 tracking through the commit zone, with smooth asymptotic rubber-band
-    // resistance beyond 0.85 so overscrolling feels elastic like Telegram iOS.
+    // Preserve direct tracking until the card reaches the resistance region.
     final absNext = next.abs();
-    final damped = absNext <= 0.85
-        ? next
-        : next.sign * (0.85 + TgMotion.rubberBand(absNext - 0.85));
+    final damped =
+        absNext <= 0.85 ? next : next.sign * (0.85 + TgMotion.rubberBand(absNext - 0.85));
     _move.value = damped;
 
-    final hasAction = (damped > 0 && widget.startAction != null) ||
-        (damped < 0 && widget.endAction != null);
+    final hasAction =
+        (damped > 0 && widget.startAction != null) || (damped < 0 && widget.endAction != null);
     final crossed = hasAction && damped.abs() >= widget.threshold;
     if (crossed != _crossedThreshold) {
       _crossedThreshold = crossed;
       if (crossed) {
         unawaited(AppHaptics.play(AppHaptics.selection));
         if (!_reduceMotion) {
-          _revealBounce.value = 1.18;
+          final pulse = _revealBounce ??= AnimationController.unbounded(vsync: this, value: 1)
+            ..addListener(_onMove);
+          pulse.value = 1.18;
           unawaited(
-            _revealBounce.animateWith(
+            pulse.animateWith(
               SpringSimulation(TgMotion.tactileSpring, 1.18, 1.0, 0),
             ),
           );
@@ -198,19 +189,27 @@ class _SwipeableCardState extends State<SwipeableCard>
     }
   }
 
-  Future<void> _springBack({double velocity = 0}) {
+  Future<void> _springBack({double velocity = 0}) async {
+    final movement = _move;
     if (_reduceMotion) {
-      _move.value = 0;
-      return Future<void>.value();
+      movement.value = 0;
+      return;
     }
-    return _move.animateWith(
-      SpringSimulation(
-        TgMotion.snappySpring,
-        _move.value,
-        0,
-        velocity.clamp(-4.0, 4.0),
-      ),
-    );
+    try {
+      await movement
+          .animateWith(
+            SpringSimulation(
+              TgSprings.revealSnap,
+              movement.value,
+              0,
+              velocity.clamp(-4.0, 4.0),
+            ),
+          )
+          .orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    movement.value = 0;
   }
 
   Future<void> _flyOff(int sign) {
@@ -227,85 +226,89 @@ class _SwipeableCardState extends State<SwipeableCard>
 
   Future<void> _collapseDown() {
     if (_reduceMotion) {
-      _collapse.value = 1;
+      setState(() => _collapsedWithoutAnimation = true);
       return Future<void>.value();
     }
-    return _collapse.forward();
+    final collapse = _collapse ??= AnimationController(vsync: this, duration: TgMotion.medium)
+      ..addListener(_onMove);
+    return collapse.forward();
   }
 
-  bool get _reduceMotion =>
-      MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+  bool get _reduceMotion => MediaQuery.maybeOf(context)?.disableAnimations ?? false;
 
   // ------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return AnimatedBuilder(
-      animation: _collapse,
-      builder: (context, child) {
-        final t = _collapse.value;
-        final eased = TgMotion.easeOutQuint.transform(t);
-        return ClipRect(
-          child: Align(
-            heightFactor: (1 - eased).clamp(0.0, 1.0),
-            alignment: Alignment.topCenter,
-            child: Opacity(
-              opacity: (1 - eased).clamp(0.0, 1.0),
-              child: child,
-            ),
-          ),
-        );
-      },
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          _width = constraints.maxWidth <= 0 ? 1 : constraints.maxWidth;
-          final value = _move.value.clamp(-1.15, 1.15);
-          final progress = value.abs().clamp(0.0, 1.0).toDouble();
-          final showStart = value > 0 && widget.startAction != null;
-          final showEnd = value < 0 && widget.endAction != null;
-          final action = showStart
-              ? widget.startAction
-              : showEnd
-                  ? widget.endAction
-                  : null;
-
-          return Padding(
-            padding: EdgeInsets.only(bottom: widget.bottomMargin),
-            child: Stack(
-              children: [
-                if (action != null)
-                  Positioned.fill(
-                    child: _SwipeReveal(
-                      action: action,
-                      progress: progress,
-                      iconPulse: _revealBounce.value,
-                      alignToEnd: showEnd,
-                      borderRadius: widget.borderRadius,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _width =
+            constraints.maxWidth.isFinite && constraints.maxWidth > 0 ? constraints.maxWidth : 1;
+        final value = (_movement?.value ?? 0).clamp(-1.15, 1.15);
+        final action = value > 0 ? widget.startAction : widget.endAction;
+        final progress = value.abs().clamp(0.0, 1.0);
+        final content = KeyedSubtree(key: _contentKey, child: widget.child);
+        final positioned = value == 0
+            ? content
+            : Stack(
+                children: [
+                  if (action != null)
+                    Positioned.fill(
+                      child: _SwipeReveal(
+                        action: action,
+                        progress: progress,
+                        iconPulse: _revealBounce?.value ?? 1,
+                        alignToEnd: value < 0,
+                        borderRadius: widget.borderRadius,
+                      ),
+                    ),
+                  Transform.translate(
+                    offset: Offset(value * _width * 0.92, 0),
+                    child: Transform.scale(
+                      scale: isIos() ? 1 : 1 - progress * 0.04,
+                      child: content,
                     ),
                   ),
-                Transform.translate(
-                  offset: Offset(value * _width * 0.92, 0),
-                  child: Transform.scale(
-                    scale: isIos() ? 1 : 1 - progress * 0.04,
-                    alignment: Alignment.center,
-                    child: Semantics(
-                      customSemanticsActions: _semanticActions,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onHorizontalDragStart: _onStart,
-                        onHorizontalDragUpdate: _onUpdate,
-                        onHorizontalDragEnd: _onEnd,
-                        child: widget.child,
+                ],
+              );
+        final collapseProgress = _collapsedWithoutAnimation ? 1.0 : (_collapse?.value ?? 0);
+        final visible = 1 - TgMotion.easeOutQuint.transform(collapseProgress);
+        return Semantics(
+          customSemanticsActions: _semanticActions,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: widget.enabled ? _onStart : null,
+            onHorizontalDragUpdate: widget.enabled ? _onUpdate : null,
+            onHorizontalDragEnd: widget.enabled ? _onEnd : null,
+            onHorizontalDragCancel: widget.enabled
+                ? () {
+                    if (!_dismissing && _movement != null) {
+                      unawaited(_springBack());
+                    }
+                  }
+                : null,
+            child: collapseProgress == 0
+                ? Padding(
+                    padding: EdgeInsets.only(bottom: widget.bottomMargin),
+                    child: positioned,
+                  )
+                : ClipRect(
+                    child: Align(
+                      heightFactor: visible,
+                      alignment: Alignment.topCenter,
+                      child: Opacity(
+                        opacity: visible,
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: widget.bottomMargin),
+                          child: positioned,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -313,8 +316,7 @@ class _SwipeableCardState extends State<SwipeableCard>
     if (!widget.enabled) return null;
     final actions = <CustomSemanticsAction, VoidCallback>{};
     if (widget.startAction != null && widget.onStartSwipe != null) {
-      actions[CustomSemanticsAction(label: widget.startAction!.label)] =
-          widget.onStartSwipe!;
+      actions[CustomSemanticsAction(label: widget.startAction!.label)] = widget.onStartSwipe!;
     }
     if (widget.endAction != null && widget.onDismissed != null) {
       actions[CustomSemanticsAction(label: widget.endAction!.label)] =
@@ -361,6 +363,9 @@ class _CardEnterAnimationState extends State<CardEnterAnimation>
     duration: widget.duration,
   );
   bool _started = false;
+  bool _didAnimate = false;
+  bool _finished = false;
+  final _contentKey = GlobalKey();
 
   @override
   bool get wantKeepAlive => true;
@@ -370,23 +375,28 @@ class _CardEnterAnimationState extends State<CardEnterAnimation>
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    if (!(MediaQuery.maybeOf(context)?.disableAnimations ?? false)) {
-      unawaited(_ctrl.forward());
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _finished = true;
+    } else {
+      _didAnimate = true;
+      unawaited(_ctrl.forward().whenComplete(() {
+        if (mounted) setState(() => _finished = true);
+      }),);
     }
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    if (_started && _didAnimate) _ctrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final reduceMotion =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    if (reduceMotion) return widget.child;
+    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final content = KeyedSubtree(key: _contentKey, child: widget.child);
+    if (reduceMotion || _finished) return content;
 
     return AnimatedBuilder(
       animation: _ctrl,
@@ -406,7 +416,7 @@ class _CardEnterAnimationState extends State<CardEnterAnimation>
           ),
         );
       },
-      child: widget.child,
+      child: content,
     );
   }
 }

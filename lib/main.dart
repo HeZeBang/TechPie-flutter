@@ -16,6 +16,7 @@ import 'features/campus_card/app/app_providers.dart';
 import 'island_background_refresh.dart';
 import 'models/assignment.dart';
 import 'models/third_party_account.dart';
+import 'pages/campus_card_page.dart';
 import 'services/academic_certificate_service.dart';
 import 'services/announcement_service.dart';
 import 'services/assignment_service.dart';
@@ -60,6 +61,7 @@ import 'services/wear/android_wear_transport.dart';
 import 'services/wear/techpie_wear_data_source.dart';
 import 'services/wear/wear_engine_service.dart';
 import 'services/wear/wear_protocol.dart';
+import 'services/window_service.dart';
 import 'spending_background_refresh.dart';
 import 'widgets/adaptive_feedback.dart';
 import 'widgets/announcement_host.dart';
@@ -84,6 +86,7 @@ void main(List<String> args) async {
   StartupTrace.mark('binding');
   await initializePlatformCapabilities();
   StartupTrace.mark('platform_capabilities');
+  WindowService.instance.ensureInitialized();
   if (isAndroid()) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
@@ -113,10 +116,15 @@ void main(List<String> args) async {
 Future<void> _realMain(SharedPreferences prefs) async {
   StartupTrace.mark('real_main');
   final storageService = StorageService(prefs);
-  await storageService.migrateLegacyDefaultColorScheme();
-  StartupTrace.mark('color_scheme_migration');
-  final package = await PackageInfo.fromPlatform();
-  StartupTrace.mark('package_info');
+  final (package, _) = await (
+    PackageInfo.fromPlatform().then((info) {
+      StartupTrace.mark('package_info');
+      return info;
+    }),
+    storageService.migrateLegacyDefaultColorScheme().then((_) {
+      StartupTrace.mark('color_scheme_migration');
+    }),
+  ).wait;
   const collector = String.fromEnvironment(
     'TECHPIE_TELEMETRY_URL',
     defaultValue: 'https://techpie.services.geekpie.club/api/telemetry',
@@ -315,9 +323,12 @@ Future<void> _realMain(SharedPreferences prefs) async {
   // -- Boot critical path: local I/O only --
   // Hydrate everything from caches so the first frame paints with data.
   thirdPartyAuthService.armDeferredHydration();
-  await authService.loadSession();
-  StartupTrace.mark('auth_session');
-  await thirdPartyAuthService.initializeCritical();
+  final primarySession = authService.loadSession().then((_) {
+    StartupTrace.mark('auth_session');
+  });
+  // Read independent keys together; notify about IDS after the primary
+  // identity is in place so identity-scoped listeners see the right owner.
+  await thirdPartyAuthService.initializeCritical(publishAfter: primarySession);
   StartupTrace.mark('third_party_critical');
   // Identity ordering: webview pages may read the owner as soon as they are
   // reachable, so attach before runApp. This only registers listeners and
@@ -455,8 +466,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
         tracedFrames++;
         StartupTrace.mark(
           'frame_$tracedFrames '
-          'build=${timing.buildDuration.inMilliseconds}ms '
-          'raster=${timing.rasterDuration.inMilliseconds}ms',
+          'build=${timing.buildDuration.inMicroseconds / 1000}ms '
+          'raster=${timing.rasterDuration.inMicroseconds / 1000}ms',
         );
       }
     }
@@ -1012,16 +1023,27 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
-    // The plugin has no implementation on iOS, web or OHOS, where asking for
-    // the palette throws a MissingPluginException the builder does not catch.
-    if (!supportsSystemDynamicColor()) return _buildApp();
+  Widget build(BuildContext context) => CampusCardProviders(
+        key: ObjectKey(widget.campusCardService),
+        loadRuntime: () => widget.campusCardService.runtime,
+        homeWidgetPort: widget.ecardWidgetService,
+        spendingAlertPort: widget.spendingAlertService,
+        child: _buildApp(),
+      );
+
+  Widget _withSystemPalette(Widget child) {
+    if (!supportsSystemDynamicColor()) return child;
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          widget.themeService.updateSystemSchemes(lightDynamic, darkDynamic);
-        });
-        return _buildApp();
+        // The palette plugin reports null while its platform lookup is pending.
+        if (lightDynamic != null || darkDynamic != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              widget.themeService.updateSystemSchemes(lightDynamic, darkDynamic);
+            }
+          });
+        }
+        return child;
       },
     );
   }
@@ -1075,7 +1097,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
               key: adaptiveFeedbackHostKey,
               child: child ?? const SizedBox.shrink(),
             );
-            if (!isAndroid()) return host;
+            if (!isAndroid()) return _withSystemPalette(host);
             final isDark = Theme.of(context).brightness == Brightness.dark;
             final iconBrightness = isDark ? Brightness.light : Brightness.dark;
             return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -1089,7 +1111,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
                 systemNavigationBarIconBrightness: iconBrightness,
                 systemNavigationBarContrastEnforced: false,
               ),
-              child: host,
+              child: _withSystemPalette(host),
             );
           },
           title: 'TechPie',

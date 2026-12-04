@@ -446,18 +446,18 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
                           children: [
                             // Outline→filled crossfade stands in for the original's
                             // Lottie morph between icon variants.
-                            Opacity(
-                              opacity: 1 - t,
-                              child: Icon(destination.icon, size: 24, color: tint),
-                            ),
-                            Opacity(
-                              opacity: t,
-                              child: Icon(
+                            if (t < 1)
+                              Icon(
+                                destination.icon,
+                                size: 24,
+                                color: tint.withValues(alpha: tint.a * (1 - t)),
+                              ),
+                            if (t > 0)
+                              Icon(
                                 destination.selectedIcon,
                                 size: 24,
-                                color: tint,
+                                color: tint.withValues(alpha: tint.a * t),
                               ),
-                            ),
                           ],
                         ),
                 ),

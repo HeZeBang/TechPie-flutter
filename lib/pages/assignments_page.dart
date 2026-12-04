@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/assignment.dart';
 import '../models/assignment_overrides.dart';
@@ -20,6 +21,7 @@ import '../utils/adaptive_motion.dart';
 import '../utils/haptics.dart';
 import '../utils/motion.dart';
 import '../utils/platform.dart';
+import '../utils/reactive_projections.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
@@ -33,6 +35,7 @@ import '../widgets/desktop_popup.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/swipeable_card.dart';
+import '../widgets/tg_context_menu.dart';
 import 'deadline_detail_sheet.dart';
 import 'deadline_editor_page.dart';
 import 'generic_webview_page.dart';
@@ -70,6 +73,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   int? _manageSelectionEpoch;
   int? _reminderSelectionEpoch;
   bool _savingReminders = false;
+  bool _savingManageSelection = false;
   bool _showAssignments = true;
   bool _showExams = true;
   bool _filterPrefsLoaded = false;
@@ -81,6 +85,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   final Set<String> _selected = {};
   final Set<String> _initialReminderKeys = {};
   Timer? _countdownTimer;
+  bool _pageVisible = false;
+  final _windowActivity = WindowActivityTracker.instance;
   final _rowTime = ValueNotifier(DateTime.now());
   DateTime? _nextListChange;
   _DeadlineItems? _items;
@@ -97,12 +103,14 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   bool get _loadingReminders =>
       _selectingReminders && _reminderSelectionEpoch == null;
   bool get _remindersBusy => _loadingReminders || _savingReminders;
+  bool get _selectionBusy => _remindersBusy || _savingManageSelection;
   bool get _hasSearchQuery => _searchController.text.trim().isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    _windowActivity.isActive.addListener(_syncCountdownTimer);
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -138,7 +146,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       return false;
     }
     if (_selectionMode) {
-      if (_remindersBusy) return false;
+      if (_selectionBusy) return false;
       _exitSelection();
       return true;
     }
@@ -153,9 +161,14 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     return false;
   }
 
-  void _startCountdownTimer() {
-    _updateClock();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 30), (_) => _updateClock());
+  void _syncCountdownTimer() {
+    if (!_pageVisible || !_windowActivity.value) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+    } else if (_countdownTimer == null) {
+      _updateClock();
+      _countdownTimer = Timer.periodic(const Duration(seconds: 30), (_) => _updateClock());
+    }
   }
 
   void _updateClock() {
@@ -205,22 +218,16 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       if (_selectionPurpose == _SelectionPurpose.manage) _clearSelection();
     }
     // ignore: deprecated_member_use
-    final isVisible = TickerMode.of(context);
-    if (isVisible) {
-      if (_countdownTimer == null || !_countdownTimer!.isActive) {
-        _startCountdownTimer();
-      }
-    } else {
-      _searchFocus.unfocus();
-      _countdownTimer?.cancel();
-      _countdownTimer = null;
-    }
+    _pageVisible = TickerMode.of(context);
+    if (!_pageVisible) _searchFocus.unfocus();
+    _syncCountdownTimer();
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _assignmentService?.removeListener(_onAssignmentServiceChanged);
+    _windowActivity.isActive.removeListener(_syncCountdownTimer);
     _countdownTimer?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
@@ -269,6 +276,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void _clearSelection() {
     _selectionPurpose = null;
     _manageSelectionEpoch = null;
+    _savingManageSelection = false;
     _selected.clear();
     _initialReminderKeys.clear();
     _reminderSelectionEpoch = null;
@@ -317,7 +325,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   void _toggleSelection(String key) {
-    if (_remindersBusy) return;
+    if (_selectionBusy) return;
     setState(() {
       if (_selected.remove(key)) return;
       _selected.add(key);
@@ -325,7 +333,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   void _selectAll(Set<String> allKeys) {
-    if (_remindersBusy || allKeys.isEmpty) return;
+    if (_selectionBusy || allKeys.isEmpty) return;
     setState(() {
       if (allKeys.every(_selected.contains)) {
         _selected.clear();
@@ -338,6 +346,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   void _invertSelection(List<Assignment> all) {
+    if (_selectionBusy) return;
     setState(() {
       final allKeys = all.map(AssignmentOverrides.keyFor).toSet();
       final next = allKeys.difference(_selected);
@@ -347,11 +356,86 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     });
   }
 
+  Future<void> _updateSelected(
+    AssignmentService service,
+    List<Assignment> visible,
+    int epoch, {
+    required bool hide,
+  }) async {
+    bool selectionIsCurrent() =>
+        identical(_assignmentService, service) &&
+        epoch == _manageSelectionEpoch &&
+        epoch == service.identityEpoch;
+    if (!mounted || !selectionIsCurrent() || _selectionBusy) return;
+    final targets = visible
+        .where(
+          (item) => _selected.contains(AssignmentOverrides.keyFor(item)),
+        )
+        .toList();
+    if (targets.isEmpty) return;
+    const undoWindow = Duration(seconds: 4);
+    setState(() => _savingManageSelection = true);
+    try {
+      if (hide) {
+        await service.hideBatch(targets, epoch: epoch, reminderUndoWindow: undoWindow);
+      } else {
+        await service.setCompletedBatch(targets, true, epoch: epoch);
+      }
+    } catch (_) {
+      if (!mounted || !selectionIsCurrent()) return;
+      setState(() => _savingManageSelection = false);
+      showAdaptiveFeedback(
+        context: context,
+        message: hide ? '无法忽略所选事项，请重试' : '无法完成所选事项，请重试',
+        style: AdaptiveFeedbackStyle.error,
+      );
+      return;
+    }
+    if (!mounted || !selectionIsCurrent()) return;
+    _exitSelection();
+    if (hide) {
+      final keys = targets.map(AssignmentOverrides.keyFor).toList();
+      showAdaptiveFeedback(
+        context: context,
+        message: '已忽略 ${keys.length} 项',
+        style: AdaptiveFeedbackStyle.info,
+        duration: undoWindow,
+        actionLabel: '撤销',
+        onAction: () => unawaited(_restoreAfterHide(service, keys, epoch)),
+      );
+    } else {
+      showAdaptiveFeedback(
+        context: context,
+        message: '已将 ${targets.length} 项标记为完成',
+        style: AdaptiveFeedbackStyle.success,
+      );
+    }
+  }
+
+  Future<void> _restoreAfterHide(
+    AssignmentService service,
+    List<String> keys,
+    int epoch,
+  ) async {
+    if (service.identityEpoch != epoch) return;
+    try {
+      await service.unhideBatch(keys, epoch: epoch);
+    } catch (_) {
+      if (!mounted || service.identityEpoch != epoch) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: '无法恢复所选事项，请重试',
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
+  }
+
   Future<void> _resetSelected(AssignmentService service, int? epoch) async {
     if (_selectionPurpose != _SelectionPurpose.manage ||
         !identical(_assignmentService, service) ||
         _manageSelectionEpoch != epoch ||
         service.identityEpoch != epoch ||
+        _selectionBusy ||
         _selected.isEmpty) {
       return;
     }
@@ -435,21 +519,21 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   Future<void> _refresh(AssignmentService service) async {
-    if (widget.platformFilter != null && !service.loading) {
-      await service.fetchPlatform(widget.platformFilter!);
-    } else {
-      await service.fetchAssignments();
-    }
-    if (!mounted) return;
-    final hasError = service.error != null ||
-        (widget.platformFilter != null &&
-            service.platformErrors.containsKey(widget.platformFilter));
+    final platform = widget.platformFilter;
+    final epoch = service.identityEpoch;
+    final outcome =
+        platform == null ? await service.fetchAssignments() : await service.fetchPlatform(platform);
+    if (!mounted || service.identityEpoch != epoch) return;
+    final (message, style) = switch (outcome) {
+      AssignmentRefreshOutcome.succeeded => ('已刷新', AdaptiveFeedbackStyle.success),
+      AssignmentRefreshOutcome.partiallySucceeded => ('部分来源刷新失败', AdaptiveFeedbackStyle.error),
+      AssignmentRefreshOutcome.failed => ('刷新失败', AdaptiveFeedbackStyle.error),
+      AssignmentRefreshOutcome.noSources => ('没有可刷新的待办来源', AdaptiveFeedbackStyle.info),
+    };
     showAdaptiveFeedback(
       context: context,
-      message: hasError ? '刷新失败' : '已刷新',
-      style: hasError
-          ? AdaptiveFeedbackStyle.error
-          : AdaptiveFeedbackStyle.success,
+      message: message,
+      style: style,
       duration: const Duration(seconds: 2),
     );
   }
@@ -496,7 +580,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             interceptOnIos: _selectionMode,
             onPopBlocked: () {
               if (_selectionMode) {
-                _exitSelection();
+                if (!_selectionBusy) _exitSelection();
               } else if (_showSearch) {
                 _toggleSearch();
               }
@@ -940,6 +1024,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             ? () => unawaited(_saveReminderSelection(reminders, visibleKeys))
             : null;
     final saveLabel = _savingReminders ? '保存中…' : '保存';
+    final canUpdate = manageEpoch != null && selectedCount > 0 && !_selectionBusy;
+    final complete = canUpdate
+        ? () => unawaited(_updateSelected(service, visible, manageEpoch, hide: false))
+        : null;
+    final hide = canUpdate
+        ? () => unawaited(_updateSelected(service, visible, manageEpoch, hide: true))
+        : null;
 
     return AdaptiveNavigationScaffold.adaptiveBar(
       ios: () => IosNativeNavigationBar(
@@ -952,14 +1043,14 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             title: '取消',
             accessibilityLabel: '退出多选',
             placementGroup: 'leading-main',
-            enabled: !_remindersBusy,
+            enabled: !_selectionBusy,
           ),
         ],
         trailingItems: [
           IosNativeNavigationBarItem(
             id: 'toggleSelectAll',
             title: allSelected ? '全不选' : '全选',
-            enabled: visibleKeys.isNotEmpty && !_remindersBusy,
+            enabled: visibleKeys.isNotEmpty && !_selectionBusy,
             accessibilityLabel: allSelected ? '全不选' : '全选',
             placementGroup: 'selection-actions',
           ),
@@ -977,6 +1068,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               id: 'selectionMore',
               sfSymbol: 'ellipsis.circle',
               accessibilityLabel: '更多选择操作',
+              enabled: !_selectionBusy,
               placementGroup: 'selection-actions',
               menuItems: [
                 const IosNativeNavigationBarMenuItem(
@@ -984,13 +1076,25 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   title: '反选',
                   sfSymbol: 'arrow.triangle.2.circlepath',
                 ),
-                if (_selected.isNotEmpty)
+                if (canUpdate) ...[
+                  const IosNativeNavigationBarMenuItem(
+                    value: 'completeSelected',
+                    title: '标记完成',
+                    sfSymbol: 'checkmark.circle',
+                  ),
+                  const IosNativeNavigationBarMenuItem(
+                    value: 'hideSelected',
+                    title: '忽略所选事项',
+                    sfSymbol: 'eye.slash',
+                    destructive: true,
+                  ),
                   const IosNativeNavigationBarMenuItem(
                     value: 'resetSelected',
                     title: '重置状态',
                     sfSymbol: 'arrow.counterclockwise',
                     destructive: true,
                   ),
+                ],
               ],
             ),
         ],
@@ -1008,6 +1112,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           switch (value) {
             case 'invertSelection':
               _invertSelection(visible);
+            case 'completeSelected':
+              complete?.call();
+            case 'hideSelected':
+              hide?.call();
             case 'resetSelected':
               unawaited(_resetSelected(service, manageEpoch));
           }
@@ -1016,7 +1124,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       material: () => BlurredAppBar(
         leading: IconButton(
           icon: const Icon(TpIcons.close),
-          onPressed: _remindersBusy ? null : _exitSelection,
+          onPressed: _selectionBusy ? null : _exitSelection,
           tooltip: '退出多选',
         ),
         title: Text(selectionStatus),
@@ -1024,9 +1132,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           IconButton(
             icon: Icon(allSelected ? TpIcons.deselect : TpIcons.selectAll),
             tooltip: allSelected ? '全不选' : '全选',
-            onPressed: _remindersBusy || visibleKeys.isEmpty
-                ? null
-                : () => _selectAll(visibleKeys),
+            onPressed: _selectionBusy || visibleKeys.isEmpty ? null : () => _selectAll(visibleKeys),
           ),
           if (_selectingReminders)
             TextButton(onPressed: save, child: Text(saveLabel))
@@ -1034,14 +1140,22 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             IconButton(
               icon: const Icon(TpIcons.invertSelection),
               tooltip: '反选',
-              onPressed: () => _invertSelection(visible),
+              onPressed: _selectionBusy ? null : () => _invertSelection(visible),
+            ),
+            IconButton(
+              icon: const Icon(TpIcons.check),
+              tooltip: '标记完成',
+              onPressed: complete,
+            ),
+            IconButton(
+              icon: const Icon(TpIcons.eyeOff),
+              tooltip: '忽略所选事项',
+              onPressed: hide,
             ),
             IconButton(
               icon: const Icon(TpIcons.refresh),
               tooltip: '重置状态',
-              onPressed: _selected.isEmpty
-                  ? null
-                  : () => unawaited(_resetSelected(service, manageEpoch)),
+              onPressed: canUpdate ? () => unawaited(_resetSelected(service, manageEpoch)) : null,
             ),
           ],
         ],
@@ -1833,7 +1947,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           ? () => unawaited(_toggleCompleted(context, service, a))
           : null,
       onQuickHide: isDesktop() && !_selectionMode
-          ? () => _onDismiss(context, service, a, key)
+          ? () => unawaited(_onDismiss(context, service, a, key))
           : null,
     );
 
@@ -1860,21 +1974,117 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             ),
             onStartSwipe: () => unawaited(_toggleCompleted(context, service, a)),
             onDismissed: () {
-              if (service.identityEpoch == epoch) _onDismiss(context, service, a, key);
+              if (service.identityEpoch == epoch) {
+                unawaited(_onDismiss(context, service, a, key));
+              }
             },
             child: row,
           );
 
-    return Semantics(selected: showInPane ? previewed : null, child: inner);
+    return Semantics(
+      selected: showInPane ? previewed : null,
+      child: isDesktop() && !_selectionMode
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onSecondaryTapUp: (details) => _showItemContextMenu(
+                context,
+                service,
+                a,
+                key,
+                epoch,
+                details.globalPosition,
+              ),
+              child: inner,
+            )
+          : inner,
+    );
+  }
+
+  void _showItemContextMenu(
+    BuildContext context,
+    AssignmentService service,
+    Assignment assignment,
+    String key,
+    int epoch,
+    Offset position,
+  ) {
+    bool isCurrent() =>
+        mounted &&
+        context.mounted &&
+        identical(_assignmentService, service) &&
+        service.identityEpoch == epoch;
+    if (!isCurrent()) return;
+    final completed = service.isCompleted(assignment);
+    final uri = Uri.tryParse(assignment.url ?? '');
+    unawaited(
+      showTgContextMenu(
+        context: context,
+        globalPosition: position,
+        items: [
+          if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http'))
+            TgContextMenuItem(
+              label: '在浏览器中打开',
+              icon: TpIcons.externalLink,
+              onSelected: () {
+                if (isCurrent()) unawaited(_openInBrowser(uri));
+              },
+            ),
+          TgContextMenuItem(
+            label: completed ? '取消完成' : '标记完成',
+            icon: completed ? TpIcons.refresh : TpIcons.checkCircle,
+            onSelected: () {
+              if (isCurrent()) {
+              unawaited(_toggleCompleted(context, service, assignment, completed: !completed));
+            }
+            },
+          ),
+          TgContextMenuItem(
+            label: '选择此事项',
+            icon: TpIcons.selectAll,
+            onSelected: () => _enterManageSelection(service, epoch, key: key),
+          ),
+          const TgContextMenuItem.divider(),
+          TgContextMenuItem(
+            label: '忽略此事项',
+            icon: TpIcons.eyeOff,
+            isDestructive: true,
+            onSelected: () {
+              if (isCurrent()) {
+                unawaited(_onDismiss(context, service, assignment, key));
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openInBrowser(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Display the same feedback when the platform has no browser handler.
+    }
+    if (!mounted) return;
+    showAdaptiveFeedback(
+      context: context,
+      message: '无法打开原网页，请重试',
+      style: AdaptiveFeedbackStyle.error,
+    );
   }
 
   Future<void> _toggleCompleted(
     BuildContext context,
     AssignmentService service,
-    Assignment assignment,
-  ) async {
+    Assignment assignment, {
+    bool? completed,
+  }) async {
     try {
-      await service.toggleCompleted(assignment);
+      if (completed == null) {
+        await service.toggleCompleted(assignment);
+      } else {
+        await service.setCompleted(assignment, completed);
+      }
     } catch (_) {
       if (!context.mounted) return;
       showAdaptiveFeedback(
@@ -1885,25 +2095,33 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     }
   }
 
-  void _onDismiss(
+  Future<void> _onDismiss(
     BuildContext context,
     AssignmentService service,
     Assignment a,
     String key,
-  ) {
+  ) async {
     const undoWindow = Duration(seconds: 4);
     final epoch = service.identityEpoch;
-    unawaited(service.hide(a, reminderUndoWindow: undoWindow));
-
+    try {
+      await service.hideBatch([a], epoch: epoch, reminderUndoWindow: undoWindow);
+    } catch (_) {
+      if (!context.mounted || service.identityEpoch != epoch) return;
+      showAdaptiveFeedback(
+        context: context,
+        message: '无法忽略此事项，请重试',
+        style: AdaptiveFeedbackStyle.error,
+      );
+      return;
+    }
+    if (!context.mounted || service.identityEpoch != epoch) return;
     showAdaptiveFeedback(
       context: context,
       message: '已忽略「${a.title}」',
       style: AdaptiveFeedbackStyle.info,
       duration: undoWindow,
       actionLabel: '撤销',
-      onAction: () {
-        if (epoch == service.identityEpoch) unawaited(service.unhide(key));
-      },
+      onAction: () => unawaited(_restoreAfterHide(service, [key], epoch)),
     );
   }
 }
@@ -2050,7 +2268,8 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                       const SizedBox(width: TpTokens.space2),
                       Expanded(
                         child: Text(
-                          '${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}: ${entry.value}',
+                          '${_formatPlatformLabel(entry.key)}：${entry.value}'
+                          '${widget.service.hasCachedItemsFor(entry.key) ? '。正在显示上次同步的事项' : ''}',
                           style: TpTypography.itemMeta(colors).copyWith(
                             color: colors.dangerRed,
                             fontWeight: FontWeight.w500,
@@ -2065,7 +2284,8 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                                 color: colors.dangerRed,
                               )
                             : const Icon(TpIcons.refresh, size: TpTokens.iconS),
-                        onPressed: _retrying.contains(entry.key)
+                        onPressed: _retrying.contains(entry.key) ||
+                                !widget.service.canRefreshPlatform(entry.key)
                             ? null
                             : () => unawaited(_retryPlatform(entry.key)),
                         color: colors.dangerRed,

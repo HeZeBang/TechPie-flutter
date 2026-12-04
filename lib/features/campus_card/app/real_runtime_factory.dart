@@ -113,6 +113,7 @@ AppRuntime buildRealRuntime(
     connectivity: connectivity,
     crypto: Sm2OfflineCrypto(),
     deviceCodeReader: sessionStore.readOpenId,
+    accountRevisionReader: () => auth.accountRevision,
   );
   final cards = EcardCardRepository(
     client,

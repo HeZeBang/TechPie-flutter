@@ -25,7 +25,7 @@ class _GymSearchTabState extends State<GymSearchTab>
     with AutomaticKeepAliveClientMixin {
   DateTime _startDate = DateTime.now();
   DateTime _endDate = DateTime.now();
-  RangeValues _timeRange = const RangeValues(18, 20);
+  final _timeRange = ValueNotifier(const RangeValues(18, 20));
   late final Set<OaSport> _sports = {
     if (widget.initialSport case final sport?) sport,
   };
@@ -46,6 +46,20 @@ class _GymSearchTabState extends State<GymSearchTab>
     _hasSearched = false;
     _results = [];
     _error = null;
+  }
+
+  @override
+  void dispose() {
+    _timeRange.dispose();
+    super.dispose();
+  }
+
+  void _onTimeRangeChanged(RangeValues value) {
+    if (_timeRange.value == value) return;
+    _timeRange.value = value;
+    if (_loading || _hasSearched || _results.isNotEmpty || _error != null) {
+      setState(_invalidateSearch);
+    }
   }
 
   Future<void> _ensureMetadata() async {
@@ -103,8 +117,8 @@ class _GymSearchTabState extends State<GymSearchTab>
   Future<void> _search() async {
     final request = ++_searchRequest;
     final selectedSlots = oaSlotIdsForEndpointRange(
-      _timeRange.start.round(),
-      _timeRange.end.round(),
+      _timeRange.value.start.round(),
+      _timeRange.value.end.round(),
     );
     if (selectedSlots.isEmpty) {
       setState(() => _error = '请选择有效时间段，例如 18:00 到 19:00');
@@ -312,30 +326,40 @@ class _GymSearchTabState extends State<GymSearchTab>
                         const SizedBox(height: TpTokens.space2),
                       ],
                     const SizedBox(height: TpTokens.space2),
-                    Text(
-                      '时间段 ${oaEndpointRangeLabel(_timeRange.start.round(), _timeRange.end.round())}',
-                      style: TpTypography.itemTitle(colors)
-                          .copyWith(fontSize: 14),
-                    ),
-                    if (_timeRange.start.round() == _timeRange.end.round())
-                      Padding(
-                        padding: const EdgeInsets.only(top: TpTokens.space1),
-                        child: Text(
-                          '左右端点不能重合。请至少选择 1 小时时段。',
-                          style: TpTypography.itemMeta(colors).copyWith(
-                            color: colors.dangerRed,
-                          ),
-                        ),
-                      ),
-                    RangeSlider(
-                      values: _timeRange,
-                      min: oaTimeEndpointStart.toDouble(),
-                      max: oaTimeEndpointEnd.toDouble(),
-                      divisions: oaTimeEndpointEnd - oaTimeEndpointStart,
-                      onChanged: (value) => setState(() {
-                        _invalidateSearch();
-                        _timeRange = value;
-                      }),
+                    ValueListenableBuilder<RangeValues>(
+                      valueListenable: _timeRange,
+                      builder: (context, value, _) {
+                        final start = value.start.round();
+                        final end = value.end.round();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '时间段 ${oaEndpointRangeLabel(start, end)}',
+                              style: TpTypography.itemTitle(colors)
+                                  .copyWith(fontSize: 14),
+                            ),
+                            if (start == end)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.only(top: TpTokens.space1),
+                                child: Text(
+                                  '左右端点不能重合。请至少选择 1 小时时段。',
+                                  style: TpTypography.itemMeta(colors).copyWith(
+                                    color: colors.dangerRed,
+                                  ),
+                                ),
+                              ),
+                            RangeSlider(
+                              values: value,
+                              min: oaTimeEndpointStart.toDouble(),
+                              max: oaTimeEndpointEnd.toDouble(),
+                              divisions: oaTimeEndpointEnd - oaTimeEndpointStart,
+                              onChanged: _onTimeRangeChanged,
+                            ),
+                          ],
+                        );
+                      },
                     ),
                     if (_sports.isNotEmpty && _venues.isNotEmpty) ...[
                       Text(

@@ -4,11 +4,14 @@ import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 
 import '../../features/campus_card/app/app_providers.dart';
+import '../../models/assignment_overrides.dart';
+import '../../models/course_table.dart';
 import '../../models/feature.dart';
 import '../../pages/assignments_page.dart';
 import '../../pages/campus_card_page.dart';
 import '../../pages/campus_feature_navigation.dart';
 import '../../pages/campus_services_page.dart';
+import '../../pages/deadline_detail_sheet.dart';
 import '../../pages/home_page.dart';
 import '../../pages/schedule_page.dart';
 import '../../pages/settings_page.dart';
@@ -19,9 +22,11 @@ import '../../theme/tp_icons.dart';
 import '../../utils/adaptive_layout.dart';
 import '../../utils/motion.dart';
 import '../../utils/platform.dart';
+import '../../utils/tg_springs.dart';
 import '../../utils/user_display_name.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_page_navigation.dart';
+import '../../widgets/course_detail_panel.dart';
 import '../../widgets/home/home_refresh_coordinator.dart';
 import 'app_destination.dart';
 import 'desktop/desktop_command_palette.dart';
@@ -404,6 +409,7 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _onDesktopShortcutTab(int index) {
+    closeDesktopCommandPaletteIfOpen();
     if (index == AppShell.campusServicesTabIndex &&
         !(_desktopShellEnabled && usesDesktopSidebarShell(context))) {
       _openCampusServices();
@@ -656,6 +662,90 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  Iterable<DesktopCommandItem> _privatePaletteItems() sync* {
+    final services = context.getInheritedWidgetOfExactType<ServiceProvider>();
+    if (services == null || !services.authService.isLoggedIn) return;
+
+    final service = services.assignmentService;
+    final epoch = service.identityEpoch;
+    for (final assignment in service.visibleAssignments) {
+      final id = 'deadline.${AssignmentOverrides.keyFor(assignment)}';
+      final completed = service.isCompleted(assignment);
+      yield DesktopCommandItem(
+        id: id,
+        title: assignment.title,
+        subtitle: assignment.course,
+        group: '待办',
+        icon: TpIcons.deadlines,
+        requiresQuery: true,
+        onExecute: () {
+          if (!mounted || epoch != service.identityEpoch) return;
+          unawaited(openDeadlineDetails(context, assignment));
+        },
+        alternatives: [
+          DesktopCommandItem(
+            id: '$id.complete',
+            title: completed ? '标记为未完成' : '标记为完成',
+            group: '待办操作',
+            icon: TpIcons.deadlines,
+            onExecute: () {
+              if (!mounted || epoch != service.identityEpoch) return;
+              unawaited(service.setCompletedBatch([assignment], !completed, epoch: epoch));
+            },
+          ),
+          DesktopCommandItem(
+            id: '$id.hide',
+            title: '忽略待办',
+            group: '待办操作',
+            icon: TpIcons.close,
+            onExecute: () {
+              if (!mounted || epoch != service.identityEpoch) return;
+              unawaited(service.hideBatch([assignment], epoch: epoch));
+            },
+          ),
+        ],
+      );
+    }
+    final schedule = services.scheduleService;
+    final table = schedule.fullCourseTable;
+    if (table == null) return;
+    final user = services.authService.session?.userId;
+    final campusOwner = services.thirdPartyAuthService.campusWebSession.owner;
+    final visited = <(String, String)>{};
+    for (final course in eamsToDisplayCourses(
+      table.courses,
+      null,
+      timetablePeriods: table.periods.map((period) => period.toPeriod()).toList(),
+    )) {
+      if (!visited.add((course.name, course.location))) continue;
+      yield DesktopCommandItem(
+        id: 'course.${visited.length}',
+        title: course.name,
+        subtitle: course.location,
+        group: '课程',
+        icon: TpIcons.schedule,
+        requiresQuery: true,
+        keywords: [if (course.teachers case final String teachers) teachers],
+        onExecute: () {
+          if (!mounted ||
+              user != services.authService.session?.userId ||
+              campusOwner != services.thirdPartyAuthService.campusWebSession.owner) {
+            return;
+          }
+          unawaited(showTgMorphDialog<void>(
+            context: context,
+            builder: (context) => Dialog(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: SingleChildScrollView(child: CourseDetailContent(course: course)),
+              ),
+            ),
+          ),);
+        },
+      );
+    }
+  }
+
   void _openCommandPalette({required bool allowSidebarToggle}) {
     if (closeDesktopCommandPaletteIfOpen()) return;
     final items = _buildCommandPaletteItems(
@@ -676,7 +766,34 @@ class _AppShellState extends State<AppShell> {
         },
       );
     }).toList(growable: false);
-    unawaited(showDesktopCommandPalette(context: context, items: items));
+    unawaited(_showCommandPalette([...items, ..._privatePaletteItems()]));
+  }
+
+  Future<void> _showCommandPalette(List<DesktopCommandItem> items) async {
+    final services = context.getInheritedWidgetOfExactType<ServiceProvider>();
+    final assignment = services?.assignmentService;
+    final schedule = services?.scheduleService;
+    final auth = services?.authService;
+    final owner = (
+      user: auth?.session?.userId,
+      deadlines: assignment?.identityEpoch,
+      courses: schedule?.campusAccountRevision,
+    );
+    final identitySources = Listenable.merge([auth, assignment, schedule]);
+    void closeOnOwnerChange() {
+      if (owner.user != auth?.session?.userId ||
+          owner.deadlines != assignment?.identityEpoch ||
+          owner.courses != schedule?.campusAccountRevision) {
+        closeDesktopCommandPaletteIfOpen();
+      }
+    }
+
+    identitySources.addListener(closeOnOwnerChange);
+    try {
+      await showDesktopCommandPalette(context: context, items: items);
+    } finally {
+      identitySources.removeListener(closeOnOwnerChange);
+    }
   }
 
   DesktopSidebarAccountSummary? _buildAccountSummary(ServiceProvider? services) {

@@ -19,6 +19,17 @@ void main() {
       Period(number: 2, startTime: '10:15', endTime: '11:00'),
     ];
 
+    test('current time uses period rows and the boundary between them', () {
+      expect(timetableGridPositionForTime(periods, DateTime(2026, 9, 7, 9, 19)), isNull);
+      expect(
+        timetableGridPositionForTime(periods, DateTime(2026, 9, 7, 9, 35)),
+        closeTo(1 / 3, 1e-8),
+      );
+      expect(timetableGridPositionForTime(periods, DateTime(2026, 9, 7, 10, 10)), 1);
+      expect(timetableGridPositionForTime(periods, DateTime(2026, 9, 7, 11)), 2);
+      expect(timetableGridPositionForTime(periods, DateTime(2026, 9, 7, 11, 1)), isNull);
+    });
+
     test('period time occupies complete rows', () {
       const time = PeriodCourseTime(startPeriod: 1, endPeriod: 2);
 

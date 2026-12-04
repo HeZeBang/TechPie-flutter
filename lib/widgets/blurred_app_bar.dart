@@ -1,13 +1,12 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:techpie/utils/glass.dart';
 import 'package:techpie/utils/platform.dart';
 
-/// AppBar with a fixed elevation and a Gaussian blur backdrop where supported.
-///
-/// Replaces Material 3's scroll-triggered elevation lift with a constant
-/// surface. On iOS versions before Liquid Glass, this intentionally falls back
-/// to an opaque title bar so controls don't float over content.
+/// AppBar with a fixed elevation, RepaintBoundary-isolated Gaussian blur
+/// backdrop, and a subtle optical hairline separator inspired by Telegram's
+/// chrome bars.
 class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
   const BlurredAppBar({
     super.key,
@@ -21,7 +20,7 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.leadingWidth,
     this.elevation = 0,
     this.blurSigma = 24,
-    this.backgroundOpacity = 0.50,
+    this.backgroundOpacity = 0.68,
     this.foregroundColor,
   });
 
@@ -69,25 +68,37 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
       );
     }
 
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: AppBar(
-          leading: leading,
-          automaticallyImplyLeading: automaticallyImplyLeading,
-          title: title,
-          actions: actions,
-          bottom: bottom,
-          centerTitle: centerTitle,
-          titleSpacing: titleSpacing,
-          leadingWidth: leadingWidth,
-          toolbarHeight: adaptiveTopBarHeight(),
-          backgroundColor: baseColor.withValues(alpha: backgroundOpacity),
-          foregroundColor: foregroundColor,
-          surfaceTintColor: Colors.transparent,
-          elevation: elevation,
-          scrolledUnderElevation: elevation,
-          shadowColor: theme.colorScheme.shadow,
+    return RepaintBoundary(
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: TgGlass.strokeBottom(theme.brightness),
+                  width: 0.5,
+                ),
+              ),
+            ),
+            child: AppBar(
+              leading: leading,
+              automaticallyImplyLeading: automaticallyImplyLeading,
+              title: title,
+              actions: actions,
+              bottom: bottom,
+              centerTitle: centerTitle,
+              titleSpacing: titleSpacing,
+              leadingWidth: leadingWidth,
+              toolbarHeight: adaptiveTopBarHeight(),
+              backgroundColor: baseColor.withValues(alpha: backgroundOpacity),
+              foregroundColor: foregroundColor,
+              surfaceTintColor: Colors.transparent,
+              elevation: elevation,
+              scrolledUnderElevation: elevation,
+              shadowColor: theme.colorScheme.shadow,
+            ),
+          ),
         ),
       ),
     );
