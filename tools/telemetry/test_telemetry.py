@@ -178,6 +178,58 @@ class MetricsTest(unittest.TestCase):
 
 
 class HttpTest(unittest.TestCase):
+    def test_withdrawal_marks_one_installation_and_blocks_late_events(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / 'events.sqlite'
+            owner = token(1)
+            other = token(2)
+            with closing(connect(path)) as db:
+                initialize(db)
+            with CollectorServer(('127.0.0.1', 0), Collector) as server:
+                server.db_path = path
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    def post(payload):
+                        with closing(http.client.HTTPConnection(*server.server_address)) as client:
+                            client.request('POST', '/api/telemetry', json.dumps(payload),
+                                           {'Content-Type': 'application/json'})
+                            return client.getresponse().status
+
+                    def event_batch(installation, event_id):
+                        event = dict(id=token(event_id), kind='app_open', at=MONDAY,
+                                     version='1.1.1+36', platform='ios')
+                        return {'installation': installation, 'events': [event]}
+
+                    def manage(*args):
+                        return json.loads(subprocess.check_output(
+                            [sys.executable, CLI, '--db', path, *args],
+                        ))
+
+                    self.assertEqual(post(event_batch(owner, 3)), 204)
+                    self.assertEqual(post(event_batch(other, 4)), 204)
+                    withdrawal = {'installation': owner, 'withdraw': True}
+                    self.assertEqual(post({**withdrawal, 'withdraw': 1}), 400)
+                    self.assertEqual(post({**withdrawal, 'installation': 'invalid'}), 400)
+                    self.assertEqual(post({**withdrawal, 'events': []}), 400)
+                    self.assertEqual(manage('list-withdrawals'), [])
+                    self.assertEqual(post(withdrawal), 204)
+                    pending = manage('list-withdrawals')
+                    self.assertEqual([row['installation'] for row in pending], [owner])
+                    self.assertGreater(pending[0]['withdrawn_at'], 0)
+                    self.assertEqual(post(withdrawal), 204)
+                    self.assertEqual(manage('list-withdrawals'), pending)
+                    self.assertEqual(post(event_batch(owner, 5)), 204)
+                    self.assertEqual(manage('delete-installation', owner), {'deleted_events': 1})
+                    self.assertEqual(post(event_batch(owner, 6)), 204)
+                    self.assertEqual(manage('list-withdrawals'), [])
+                finally:
+                    server.shutdown()
+                    thread.join()
+            with closing(connect(path)) as db:
+                self.assertEqual([row['installation'] for row in
+                                  db.execute('SELECT installation FROM event')], [other])
+
     def test_collector_persists_retries_and_reports_via_cli(self):
         with tempfile.TemporaryDirectory() as temp:
             path = pathlib.Path(temp) / 'events.sqlite'

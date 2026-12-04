@@ -35,10 +35,10 @@ class UsageTelemetry extends ChangeNotifier {
     if (raw is String) {
       try {
         final state = jsonDecode(raw);
-        if (state case {'retiredInstallations': final List<dynamic> ids}) {
-          _retiredInstallations.addAll(ids.whereType<String>().where(_installationIdPattern.hasMatch));
+        if (state case {'withdrawals': final List<dynamic> ids}) {
+          _withdrawals.addAll(ids.whereType<String>().where(_installationIdPattern.hasMatch));
         }
-        if (state case {'installation': null} when _retiredInstallations.isNotEmpty) {
+        if (state case {'installation': null} when _withdrawals.isNotEmpty) {
           _answered = true;
         } else if (state
             case {
@@ -59,6 +59,7 @@ class UsageTelemetry extends ChangeNotifier {
       if (!_answered) unawaited(_prefs.remove(_stateKey));
     }
     opened();
+    _schedule();
   }
 
   static const _seenKey = 'usage_launch_seen_v1';
@@ -73,8 +74,7 @@ class UsageTelemetry extends ChangeNotifier {
   final DateTime Function() _now;
   final http.Client Function() _clientFactory;
   final List<Map<String, dynamic>> _events = [];
-  final _retiredInstallations = <String>{};
-  List<String> get retiredInstallationIds => List.unmodifiable(_retiredInstallations);
+  final _withdrawals = <String>{};
   bool _answered = false;
   bool get hasDecision => _answered;
   late bool _firstSession;
@@ -91,7 +91,7 @@ class UsageTelemetry extends ChangeNotifier {
     if (_answered && enabled == value) return;
     _answered = true;
     if (!value) {
-      if (_installation case final id?) _retiredInstallations.add(id);
+      if (_installation case final id?) _withdrawals.add(id);
       _installation = null;
       _timer?.cancel();
       _timer = null;
@@ -105,6 +105,7 @@ class UsageTelemetry extends ChangeNotifier {
       final saved = _save();
       notifyListeners();
       await saved;
+      await flush();
       return;
     }
     _installation = _id();
@@ -190,7 +191,7 @@ class UsageTelemetry extends ChangeNotifier {
   }
 
   Future<bool> _save() {
-    if (_installation == null && _retiredInstallations.isEmpty) {
+    if (_installation == null && _withdrawals.isEmpty) {
       return _prefs.setBool(_stateKey, false);
     }
     return _prefs.setString(
@@ -199,14 +200,15 @@ class UsageTelemetry extends ChangeNotifier {
         'installation': _installation,
         'logged': _logged,
         'events': _events,
-        if (_retiredInstallations.isNotEmpty)
-          'retiredInstallations': _retiredInstallations.toList(growable: false),
+        if (_withdrawals.isNotEmpty) 'withdrawals': _withdrawals.toList(growable: false),
       }),
     );
   }
 
+  bool get _hasPending => !_disposed && (_withdrawals.isNotEmpty || (enabled && _events.isNotEmpty));
+
   void _schedule([Duration delay = const Duration(seconds: 1)]) {
-    if (!enabled || _events.isEmpty || _timer != null || _sending != null) return;
+    if (!_hasPending || _timer != null || _sending != null) return;
     _timer = Timer(delay, () {
       _timer = null;
       unawaited(flush());
@@ -216,9 +218,10 @@ class UsageTelemetry extends ChangeNotifier {
   Future<void> flush() async {
     _timer?.cancel();
     _timer = null;
-    if (!enabled || _events.isEmpty || _sending != null) return;
-    final owner = _installation!;
-    final batch = _events.take(60).toList();
+    if (!_hasPending || _sending != null) return;
+    final withdrawal = _withdrawals.isEmpty ? null : _withdrawals.first;
+    final owner = withdrawal ?? _installation!;
+    final batch = withdrawal == null ? _events.take(60).toList() : null;
     final client = _clientFactory();
     _sending = client;
     var accepted = false;
@@ -227,13 +230,18 @@ class UsageTelemetry extends ChangeNotifier {
       final request = http.Request('POST', endpoint)
         ..followRedirects = false
         ..headers['Content-Type'] = 'application/json'
-        ..body = jsonEncode({'installation': owner, 'events': batch});
+        ..body = jsonEncode({
+          'installation': owner,
+          if (batch == null) 'withdraw': true else 'events': batch,
+        });
       final response = await client.send(request).timeout(const Duration(seconds: 8));
       await response.stream.drain<void>().timeout(const Duration(seconds: 8));
       final status = response.statusCode;
       accepted = status == 204;
-      permanentlyRejected = status >= 400 && status < 500 && status != 408 && status != 429;
-      if ((accepted || permanentlyRejected) && _installation == owner) {
+      permanentlyRejected = batch != null && status >= 400 && status < 500 && status != 408 && status != 429;
+      if (batch == null) {
+        if (accepted && _withdrawals.remove(owner)) await _save();
+      } else if ((accepted || permanentlyRejected) && _installation == owner) {
         final ids = batch.map((e) => e['id']).toSet();
         _events.removeWhere((e) => ids.contains(e['id']));
         await _save();

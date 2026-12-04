@@ -4,7 +4,7 @@ The collector writes opt-in app events to SQLite. Its command-line report combin
 
 ## User consent
 
-The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal clears the installation identifier and the local queue. Withdrawal affects the device. Operators can run `serve --retention-days <N>` or `prune --before <ISO-8601>` to enforce retention windows and `delete-installation <id>` to fulfill deletion requests.
+The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal stops recording, clears the local event queue and automatically submits a deletion request for that installation. The app retries after reconnecting. Operators can run `serve --retention-days <N>` or `prune --before <ISO-8601>` to enforce retention windows and `list-withdrawals` to find pending deletion requests. Run `delete-installation <id>` with the listed installation identifier to fulfill each request.
 
 ## Run locally
 
@@ -26,6 +26,7 @@ Flutter builds default to `https://techpie.services.geekpie.club/api/telemetry`,
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite import-installs store.csv
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite report --as-of 2026-11-25T00:00:00Z
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite prune --before 2026-09-01T00:00:00Z
+python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite list-withdrawals
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite delete-installation a70438eaf24e43d0bebe449ab18bde1b
 python3 -m unittest discover -s tools/telemetry -v
 flutter test --no-pub test/telemetry_client_contract_test.dart
@@ -61,6 +62,8 @@ Generate independent random 32-character lowercase hexadecimal identifiers for e
 | `recording_ready`, `recording_error`, `recording_exit` | `visit` and `elapsed` in milliseconds since the feature opened |
 
 The collector rejects unknown fields and validates the entire batch before writing. HTTP 204 confirms the database commit. Retry a batch with the same event IDs so an interrupted response cannot count events twice.
+
+The app sends `{"installation":"<id>","withdraw":true}` to the same endpoint when the user opts out. The server records the first request's time in `withdrawn_at` and ignores subsequent event uploads for that identifier. HTTP 204 confirms that the request was recorded. The marker stays after an operator deletes the events so late uploads cannot restore them. Deploy the collector before rolling out an app that sends withdrawal requests.
 
 ## Import store counts
 
