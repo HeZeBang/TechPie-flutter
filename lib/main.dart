@@ -80,13 +80,19 @@ void main(List<String> args) async {
 
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb) {
-    // Windows can leave a paused frame stale, and MDK can crash on WSLg
-    // when it probes hardware video decoders.
-    final useSoftwareDecoding = defaultTargetPlatform == TargetPlatform.windows ||
-        (isLinux() && Platform.environment.containsKey('WSL_DISTRO_NAME'));
-    fvp.registerWith(
-      options: useSoftwareDecoding ? {'video.decoders': ['FFmpeg']} : null,
-    );
+    final options = switch (defaultTargetPlatform) {
+      // Synchronize the GPU copy so paused seeks and camera changes render
+      // the new frame while keeping the default hardware decoder priority.
+      TargetPlatform.windows => {
+          'global': {'d3d11.copy': 1, 'd3d11.sync.kmt': 0},
+        },
+      // MDK can crash on WSLg when probing hardware decoders.
+      _ when isLinux() && Platform.environment.containsKey('WSL_DISTRO_NAME') => {
+          'video.decoders': ['FFmpeg']
+        },
+      _ => null,
+    };
+    fvp.registerWith(options: options);
   }
   StartupTrace.mark('binding');
   await initializePlatformCapabilities();
