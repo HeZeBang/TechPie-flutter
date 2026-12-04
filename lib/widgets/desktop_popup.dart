@@ -153,6 +153,14 @@ class _DesktopPopoverMotionState extends State<DesktopPopoverMotion>
   }
 }
 
+final _popoverCounts = Expando<int>();
+
+/// Overlay popovers cover the page without adding a route to its navigator.
+bool hasDesktopPopover(BuildContext context) {
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  return overlay != null && (_popoverCounts[overlay] ?? 0) > 0;
+}
+
 void showDesktopPopover({
   required BuildContext anchorContext,
   required DesktopPopoverBuilder builder,
@@ -254,8 +262,11 @@ void showDesktopPopover({
       HardwareKeyboard.instance.removeHandler(keyHandler!);
       keyHandler = null;
     }
-    entry?.remove();
-    entry = null;
+    if (entry case final current?) {
+      current.remove();
+      _popoverCounts[overlay] = (_popoverCounts[overlay] ?? 1) - 1;
+      entry = null;
+    }
   }
 
   void close() {
@@ -333,6 +344,7 @@ void showDesktopPopover({
   );
 
   overlay.insert(entry!);
+  _popoverCounts[overlay] = (_popoverCounts[overlay] ?? 0) + 1;
   WidgetsBinding.instance.addPostFrameCallback((_) {
     final currentEntry = entry;
     if (currentEntry == null) return; // Closed before the first frame finished.

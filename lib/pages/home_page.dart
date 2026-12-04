@@ -78,6 +78,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   // Refresh every minute to update course now/past state and day changes.
   Timer? _refreshTimer;
+  final _clockTick = ValueNotifier(0);
   int _lastWeekday = DateTime.now().weekday;
 
   // Debug time override (only active when debugMode is on).
@@ -175,6 +176,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     }
     if (widget.refreshCoordinator == null) _homeRefresh.dispose();
     _refreshTimer?.cancel();
+    _clockTick.dispose();
     _schedule.removeListener(_rebuild);
     _assignments.removeListener(_onAssignmentsChanged);
     _auth.removeListener(_onAuthChanged);
@@ -468,8 +470,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     if (now != _lastWeekday) {
       _lastWeekday = now;
       _doRebuild();
-    } else {
-      setState(() {});
+    } else if (_homeActive) {
+      _clockTick.value++;
     }
   }
 
@@ -768,11 +770,6 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final storage = sp.storageService;
     final campusCard = sp.campusCardService;
     final isDebug = storage.debugMode;
-    final now = _now;
-    final week = _resolvedWeek(now);
-    final dateSubtitle = '${now.month}月${now.day}日 星期${_dayLabels[now.weekday - 1]}'
-        '${week > 0 ? ' · 第 $week 周' : ''}';
-
     final isBento = MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
     _scheduleHomeRefreshSync(isBento: isBento, active: active);
     final horizontalPadding =
@@ -781,64 +778,77 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final showHeaderAvatar = !(usesDesktopSidebarShell(context) &&
         context.findAncestorWidgetOfExactType<DesktopShell>() != null);
 
-    final header = TpPageHeader(
-      key: const ValueKey('home.greeting-header'),
-      subtitle: dateSubtitle,
-      subtitleWidget: showHeaderAvatar
-          ? Row(
-              key: const ValueKey('home.brand-bar'),
-              children: [
-                const TpBrandMark(size: 15),
-                const SizedBox(width: 5),
-                Text(
-                  'TechPie',
-                  style: TpTypography.pageSubtitle(colors).copyWith(
-                    fontFamily: TpBrandWordmark.brandFontFamily,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.35,
-                    color: colors.textPrimary,
+    Widget buildHeader() {
+      final now = _now;
+      final week = _resolvedWeek(now);
+      final dateSubtitle = '${now.month}月${now.day}日 星期${_dayLabels[now.weekday - 1]}'
+          '${week > 0 ? ' · 第 $week 周' : ''}';
+      return TpPageHeader(
+        key: const ValueKey('home.greeting-header'),
+        subtitle: dateSubtitle,
+        subtitleWidget: showHeaderAvatar
+            ? Row(
+                key: const ValueKey('home.brand-bar'),
+                children: [
+                  const TpBrandMark(size: 15),
+                  const SizedBox(width: 5),
+                  Text(
+                    'TechPie',
+                    style: TpTypography.pageSubtitle(colors).copyWith(
+                      fontFamily: TpBrandWordmark.brandFontFamily,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.35,
+                      color: colors.textPrimary,
+                    ),
                   ),
-                ),
-                Flexible(
-                  child: Text(
-                    ' · $dateSubtitle',
-                    style: TpTypography.pageSubtitle(colors),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            )
-          : null,
-      title: _greetingTitle(now, auth, tpAuth, campusCard),
-      trailing: _isEditing
-          ? null
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _HomeHeaderEditButton(
-                  key: const ValueKey('home.edit-toggle'),
-                  onPressed: () => _enterEditMode(isBento),
-                ),
-                if (showHeaderAvatar) ...[
-                  const SizedBox(width: TpTokens.space1),
-                  TpAvatarBadge(
-                    key: const ValueKey('home.avatar'),
-                    text: _avatarLabel(auth, tpAuth, campusCard),
-                    tooltip: auth.isLoggedIn ? '我的' : '登录',
-                    onTap: () {
-                      if (auth.isLoggedIn) {
-                        appShellPendingTab.value = 3;
-                      } else {
-                        unawaited(startUniAuthLogin(context));
-                      }
-                    },
+                  Flexible(
+                    child: Text(
+                      ' · $dateSubtitle',
+                      style: TpTypography.pageSubtitle(colors),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
-              ],
-            ),
+              )
+            : null,
+        title: _greetingTitle(now, auth, tpAuth, campusCard),
+        trailing: _isEditing
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _HomeHeaderEditButton(
+                    key: const ValueKey('home.edit-toggle'),
+                    onPressed: () => _enterEditMode(isBento),
+                  ),
+                  if (showHeaderAvatar) ...[
+                    const SizedBox(width: TpTokens.space1),
+                    TpAvatarBadge(
+                      key: const ValueKey('home.avatar'),
+                      text: _avatarLabel(auth, tpAuth, campusCard),
+                      tooltip: auth.isLoggedIn ? '我的' : '登录',
+                      onTap: () {
+                        if (auth.isLoggedIn) {
+                          appShellPendingTab.value = 3;
+                        } else {
+                          unawaited(startUniAuthLogin(context));
+                        }
+                      },
+                    ),
+                  ],
+                ],
+              ),
+      );
+    }
+
+    Widget timeSensitive(Widget Function() builder) => ListenableBuilder(
+      listenable: _clockTick,
+      builder: (context, _) => builder(),
     );
+
+    final header = timeSensitive(buildHeader);
     final effectiveCardStyle =
         isBento ? _desktopLayout.campusCardStyle : _mobileLayout.campusCardStyle;
 
@@ -851,8 +861,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               storage,
               expandedCard: effectiveCardStyle == HomeCampusCardStyle.full,
             ),
-          HomeWidgetId.todayCourses => _buildTodayClasses(colors, auth.isLoggedIn, sizeOf(id)),
-          HomeWidgetId.deadlines => _buildPendingAssignments(colors, sizeOf(id)),
+          HomeWidgetId.todayCourses =>
+            timeSensitive(() => _buildTodayClasses(colors, auth.isLoggedIn, sizeOf(id))),
+          HomeWidgetId.deadlines =>
+            timeSensitive(() => _buildPendingAssignments(colors, sizeOf(id))),
           HomeWidgetId.quickActions => _buildQuickActions(sizeOf(id)),
           _ => buildCampusServiceHomeWidget(
               context,
@@ -861,7 +873,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             ),
         };
 
-    final debugPanel = isDebug ? _buildDebugPanel(colors) : null;
+    final debugPanel = isDebug ? timeSensitive(() => _buildDebugPanel(colors)) : null;
     final maxBodyWidth = isBento ? 1120.0 : TpTokens.singleColumnMaxWidth;
     final isLayoutEmpty = isBento ? _desktopLayout.isEmpty : _mobileLayout.isEmpty;
 

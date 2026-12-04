@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -118,6 +119,13 @@ class _SchedulePageState extends State<SchedulePage> {
   bool _agendaAwayFromToday = false;
   bool _agendaTodayIsAbove = false;
 
+  CourseTable? _displayTable;
+  List<CustomCourse> _displayCustomCourses = const [];
+  List<ExamAssignment> _semesterExams = const [];
+  bool _assignmentsLoading = false;
+  final _weekCourses = <(int, bool), List<Course>>{};
+  final _agendaDays = <(int, bool), Map<int, List<Course>>>{};
+
   // Settings (persisted via StorageService; null weekend override uses
   // smart auto-visibility based on whether the active semester has classes
   // or exams on that day).
@@ -139,7 +147,7 @@ class _SchedulePageState extends State<SchedulePage> {
         }
       }
     }
-    for (final custom in _schedule.customCourses) {
+    for (final custom in _displayCustomCourses) {
       if (custom.effectiveWeekdays.contains(dayOfWeek)) return true;
     }
     for (final exam in _semesterExams) {
@@ -209,7 +217,13 @@ class _SchedulePageState extends State<SchedulePage> {
   }
 
   void _onAssignmentsChanged() {
-    _rebuildCourses();
+    final exams = _readSemesterExams();
+    final loading = _assignments.loading;
+    if (!listEquals(exams, _semesterExams)) {
+      _rebuildCourses(exams: exams);
+    } else if (loading != _assignmentsLoading && mounted) {
+      setState(() => _assignmentsLoading = loading);
+    }
   }
 
   void _loadData() {
@@ -233,8 +247,13 @@ class _SchedulePageState extends State<SchedulePage> {
 
   /// The fetched timetable with the user's own sessions folded in, through the
   /// same week filter and ghost toggle as any other course.
-  List<Course> _coursesForWeek(int week) {
-    final table = _schedule.fullCourseTable;
+  List<Course> _coursesForWeek(int week) => _weekCourses.putIfAbsent(
+    (week, _showGhostCourses),
+    () => _prepareWeekCourses(week),
+  );
+
+  List<Course> _prepareWeekCourses(int week) {
+    final table = _displayTable;
     final fetched = table == null
         ? const <Course>[]
         : eamsToDisplayCourses(
@@ -246,7 +265,7 @@ class _SchedulePageState extends State<SchedulePage> {
           );
     final withCustom = withCustomCourses(
       fetched,
-      _schedule.customCourses,
+      _displayCustomCourses,
       week,
       _schedule.termBegin,
       includeGhosts: _showGhostCourses,
@@ -262,14 +281,36 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
-  List<ExamAssignment> get _semesterExams => examsForSemester(
+  Map<int, List<Course>> _agendaDaysForWeek(int week) => _agendaDays.putIfAbsent(
+    (week, _showGhostCourses),
+    () {
+      final days = <int, List<Course>>{};
+      for (final course in _coursesForWeek(week)) {
+        (days[course.dayOfWeek] ??= []).add(course);
+      }
+      for (final courses in days.values) {
+        courses.sort((a, b) => a.gridStart.compareTo(b.gridStart));
+      }
+      return days;
+    },
+  );
+
+  List<ExamAssignment> _readSemesterExams() => examsForSemester(
         _assignments.visibleAssignments,
         _schedule.selectedSemesterId,
       );
 
-  void _rebuildCourses() {
+  void _rebuildCourses({List<ExamAssignment>? exams}) {
     if (!mounted) return;
     setState(() {
+      if (exams == null) {
+        _displayTable = _schedule.fullCourseTable ?? _schedule.courseTable;
+        _displayCustomCourses = _schedule.customCourses;
+      }
+      _semesterExams = exams ?? _readSemesterExams();
+      _assignmentsLoading = _assignments.loading;
+      _weekCourses.clear();
+      _agendaDays.clear();
       final sameSemester = _hasBuiltCourses && _displayedSemesterId == _schedule.selectedSemesterId;
       final sameCalendar = sameSemester && _displayedTermBegin == _schedule.termBegin;
       final preserveWeek =
@@ -284,10 +325,10 @@ class _SchedulePageState extends State<SchedulePage> {
       _hasBuiltCourses = true;
       _displayedSemesterId = _schedule.selectedSemesterId;
       _displayedTermBegin = _schedule.termBegin;
-      final table = _schedule.fullCourseTable ?? _schedule.courseTable;
-      if (table != null && table.periods.isNotEmpty) {
-        _periods = table.periods.map((p) => p.toPeriod()).toList();
-      }
+      final table = _displayTable;
+      _periods = table != null && table.periods.isNotEmpty
+          ? table.periods.map((p) => p.toPeriod()).toList()
+          : defaultPeriods.toList();
       _courses = _coursesForWeek(_currentWeek);
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1272,14 +1313,12 @@ class _SchedulePageState extends State<SchedulePage> {
     for (final week in weeks) {
       final start = _agendaWeekStarts.putIfAbsent(week, GlobalKey.new);
       final weekStart = _weekStartForWeek(week);
-      final courses = week == _currentWeek ? _courses : _coursesForWeek(week);
-      final dayCards = <int, Widget>{};
-      for (final day in visibleDays) {
-        final dayCourses = courses.where((course) => course.dayOfWeek == day).toList()
-          ..sort((a, b) => a.gridStart.compareTo(b.gridStart));
-        if (dayCourses.isEmpty) continue;
-        dayCards[day] = _buildAgendaDay(weekStart, today, day, dayCourses);
-      }
+      final coursesByDay = _agendaDaysForWeek(week);
+      final dayCards = <int, Widget>{
+        for (final day in visibleDays)
+          if (coursesByDay[day] case final courses?)
+            day: _buildAgendaDay(weekStart, today, day, courses),
+      };
       final isTodayWeek = week == _agendaTodayWeek;
       final exams = <Widget>[
         if (week == (_agendaTodayWeek ?? anchorWeek) && upcomingExams.isNotEmpty)

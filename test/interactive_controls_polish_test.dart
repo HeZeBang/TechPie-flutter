@@ -513,7 +513,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Upcoming items share one card.
-      expect(find.byType(TpCard), findsOneWidget);
+      expect(find.byType(DecoratedSliver), findsOneWidget);
       expect(find.text('即将截止'), findsOneWidget);
       expect(find.text('3 项'), findsOneWidget);
       // Clean metadata casing & no redundant Open/No Submission noise.
@@ -524,7 +524,15 @@ void main() {
 
       // Geometry guard: slim row height (<96dp) and trailing controls pinned
       // flush to the card's right edge (never floating in the middle).
-      final cardRect = tester.getRect(find.byType(TpCard));
+      final header = find.byKey(const ValueKey('deadlines.upcoming-header'));
+      Rect cardContentRect() => Rect.fromPoints(
+        tester.getTopLeft(header),
+        Offset(
+          tester.getRect(header).right,
+          tester.getBottomRight(find.byType(TpProgressBar).last).dy,
+        ),
+      );
+      final cardRect = cardContentRect();
       final firstRowSwipe = find
           .ancestor(
             of: find.text(firstTitle),
@@ -546,7 +554,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已选择 1 个'), findsOneWidget);
       expect(tester.getSize(find.text(firstTitle)), firstTitleSize);
-      expect(tester.getRect(find.byType(TpCard)), cardRect);
+      expect(cardContentRect(), cardRect);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('Deadlines'), findsOneWidget);
@@ -558,7 +566,7 @@ void main() {
       expect(find.text('Deadlines'), findsNothing);
       expect(find.text('选择截止事项'), findsOneWidget);
       expect(find.byIcon(TpIcons.circle), findsNWidgets(3));
-      expect(tester.getRect(find.byType(TpCard)), cardRect);
+      expect(cardContentRect(), cardRect);
 
       await tester.tap(find.byTooltip('全选'));
       await tester.pumpAndSettle();

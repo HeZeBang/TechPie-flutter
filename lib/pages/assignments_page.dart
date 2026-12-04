@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -49,6 +51,14 @@ class AssignmentsPage extends StatefulWidget {
 
 enum _SelectionPurpose { manage, reminders }
 
+typedef _DeadlineItems = ({
+  List<Assignment> all,
+  List<Assignment> filtered,
+  List<Assignment> upcoming,
+  List<Assignment> overdue,
+  List<Assignment> completed,
+});
+
 class _AssignmentsPageState extends State<AssignmentsPage> {
   static const _ecourseWebLabel = '打开 E 云课堂网页';
   static final _searchWhitespace = RegExp(r'\s+');
@@ -71,6 +81,15 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   final Set<String> _selected = {};
   final Set<String> _initialReminderKeys = {};
   Timer? _countdownTimer;
+  final _rowTime = ValueNotifier(DateTime.now());
+  DateTime? _nextListChange;
+  _DeadlineItems? _items;
+  (String?, bool, bool, String)? _itemFilters;
+  final _rowStates = <String, _AssignmentRowState>{};
+  final _listFocus = FocusNode(debugLabel: 'Deadline list');
+  ({String key, int epoch})? _preview;
+  List<String> _previousRowOrder = const [];
+  String? _previousQuery;
 
   bool get _selectionMode => _selectionPurpose != null;
   bool get _selectingReminders =>
@@ -84,23 +103,47 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
-    _startCountdownTimer();
   }
 
   bool _handleKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.escape) {
-      return false;
-    }
-    if (!mounted ||
+        !mounted ||
         // ignore: deprecated_member_use
         !TickerMode.of(context) ||
         !(ModalRoute.isCurrentOf(context) ?? true)) {
       return false;
     }
+    if (hasDesktopPopover(context)) return false;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (isMacOs() && focusContext != null && ModalRoute.of(focusContext) is PopupRoute) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (isMacOs() &&
+        event.logicalKey == LogicalKeyboardKey.keyF &&
+        keyboard.isMetaPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isControlPressed &&
+        !keyboard.isShiftPressed &&
+        !_selectionMode) {
+      if (!_showSearch) {
+        _toggleSearch();
+      } else {
+        _searchFocus.requestFocus();
+      }
+      return true;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.escape) return false;
+    if (_searchFocus.hasFocus && !_searchController.value.composing.isCollapsed) {
+      return false;
+    }
     if (_selectionMode) {
       if (_remindersBusy) return false;
       _exitSelection();
+      return true;
+    }
+    if (_preview != null) {
+      _closePreview();
       return true;
     }
     if (_showSearch) {
@@ -111,12 +154,34 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   void _startCountdownTimer() {
-    _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) {
-        setState(() {});
+    _updateClock();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 30), (_) => _updateClock());
+  }
+
+  void _updateClock() {
+    final now = DateTime.now();
+    _rowTime.value = now;
+    if (_nextListChange case final next? when !now.isBefore(next)) {
+      setState(() => _items = null);
+    }
+  }
+
+  void _trackListBoundaries(List<Assignment> items, DateTime now) {
+    var next = DateTime(now.year, now.month, now.day + 1);
+    void consider(DateTime boundary) {
+      if (boundary.isAfter(now) && boundary.isBefore(next)) next = boundary;
+    }
+
+    for (final item in items) {
+      if (item is ExamAssignment) {
+        consider(item.endTime);
+      } else {
+        const after = Duration(microseconds: 1);
+        consider(item.due.add(after));
+        consider(item.effectiveDue.add(after));
       }
-    });
+    }
+    _nextListChange = next;
   }
 
   @override
@@ -134,6 +199,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     }
     final service = sp.assignmentService;
     if (!identical(_assignmentService, service)) {
+      _items = null;
       _assignmentService?.removeListener(_onAssignmentServiceChanged);
       _assignmentService = service..addListener(_onAssignmentServiceChanged);
       if (_selectionPurpose == _SelectionPurpose.manage) _clearSelection();
@@ -158,6 +224,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     _countdownTimer?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
+    _listFocus.dispose();
+    _rowTime.dispose();
     _searchListController.dispose();
     super.dispose();
   }
@@ -186,6 +254,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   void _onAssignmentServiceChanged() {
+    _items = null;
     if (_selectionPurpose == _SelectionPurpose.manage &&
         _manageSelectionEpoch != _assignmentService?.identityEpoch) {
       setState(_clearSelection);
@@ -408,16 +477,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     return ListenableBuilder(
       listenable: assignmentService,
       builder: (context, _) {
-        final now = DateTime.now();
-        final platformFilter = widget.platformFilter;
-        final allVisible = assignmentService.visibleAssignments
-            .where(
-              (a) =>
-                  !a.isExpiredAt(now) &&
-                  (platformFilter == null || a.platform == platformFilter),
-            )
-            .toList();
-        final visible = _filterAssignments(allVisible);
+        final items = _deadlineItems(assignmentService);
+        final visible = items.filtered;
         return AdaptiveNavigationScaffold(
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -428,7 +489,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   assignmentService,
                   reminders,
                   visible,
-                  hasItems: allVisible.isNotEmpty,
+                  hasItems: items.all.isNotEmpty,
                 ),
           body: AdaptivePagePopScope<void>(
             canPop: !_selectionMode && !_showSearch,
@@ -443,8 +504,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             child: _buildBody(
               context,
               assignmentService,
-              allVisible,
-              visible,
+              items,
               topInset,
             ),
           ),
@@ -992,8 +1052,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   Widget _buildBody(
     BuildContext context,
     AssignmentService service,
-    List<Assignment> allVisible,
-    List<Assignment> filtered,
+    _DeadlineItems items,
     double topInset,
   ) {
     final colors = context.tpColors;
@@ -1038,7 +1097,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           )
         : null;
 
-    if (allVisible.isEmpty && (!_hasSearchQuery || _selectionMode)) {
+    if (items.all.isEmpty && (!_hasSearchQuery || _selectionMode)) {
+      final preview = _preview;
+      if (preview != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _preview == preview) _closePreview(restoreFocus: false);
+        });
+      }
       final inheritPrimary = PrimaryScrollController.shouldInherit(
         context,
         Axis.vertical,
@@ -1117,7 +1182,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               ),
             ),
           ),
-        Expanded(child: _buildList(context, service, filtered)),
+        Expanded(child: _buildList(context, service, items)),
       ],
     );
   }
@@ -1230,43 +1295,56 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     );
   }
 
+  _DeadlineItems _deadlineItems(AssignmentService service) {
+    final now = DateTime.now();
+    final platform = widget.platformFilter;
+    final filters = (platform, _showAssignments, _showExams, _searchController.text);
+    if (_items case final items? when filters == _itemFilters &&
+        now.isBefore(_nextListChange!)) {
+      return items;
+    }
+    _itemFilters = filters;
+    final all = service.visibleAssignments
+        .where((item) => (platform == null || item.platform == platform) && !item.isExpiredAt(now))
+        .toList();
+    _trackListBoundaries(all, now);
+    final filtered = _filterAssignments(all);
+    final upcoming = <Assignment>[];
+    final overdue = <Assignment>[];
+    final completed = <Assignment>[];
+    for (final item in filtered) {
+      if (service.isCompleted(item)) {
+        completed.add(item);
+      } else if (item.canBeOverdue && item.effectiveDue.isBefore(now)) {
+        overdue.add(item);
+      } else {
+        upcoming.add(item);
+      }
+    }
+    DateTime urgencyDate(Assignment item) =>
+        item.due.isBefore(now) ? item.effectiveDue : item.due;
+    upcoming.sort((a, b) => urgencyDate(a).compareTo(urgencyDate(b)));
+    overdue.sort((a, b) => a.effectiveDue.compareTo(b.effectiveDue));
+    completed.sort((a, b) => b.effectiveDue.compareTo(a.effectiveDue));
+    return _items = (
+      all: all,
+      filtered: filtered,
+      upcoming: upcoming,
+      overdue: overdue,
+      completed: completed,
+    );
+  }
+
   Widget _buildList(
     BuildContext context,
     AssignmentService service,
-    List<Assignment> sorted,
+    _DeadlineItems items,
   ) {
     final colors = context.tpColors;
+    final (:upcoming, :overdue, :completed, all: _, filtered: _) = items;
     final now = DateTime.now();
-
-    final uncompleted = sorted
-        .where((a) => !service.isCompleted(a) && !a.isExpiredAt(now))
-        .toList();
-    final completed = sorted
-        .where((a) => service.isCompleted(a) && !a.isExpiredAt(now))
-        .toList()
-      ..sort((a, b) => b.effectiveDue.compareTo(a.effectiveDue));
-
-    final overdue = uncompleted
-        .where((a) => a.canBeOverdue && a.effectiveDue.isBefore(now))
-        .toList()
-      ..sort((a, b) => a.effectiveDue.compareTo(b.effectiveDue));
-    final upcoming = uncompleted
-        .where((a) => !a.canBeOverdue || !a.effectiveDue.isBefore(now))
-        .toList()
-      ..sort((a, b) {
-        final targetA = (a.effectiveLateDue != null && a.due.isBefore(now))
-            ? a.effectiveLateDue!
-            : a.due;
-        final targetB = (b.effectiveLateDue != null && b.due.isBefore(now))
-            ? b.effectiveLateDue!
-            : b.due;
-        return targetA.compareTo(targetB);
-      });
-
     final todayShort = DateFormat('M/d').format(now);
-    final itemLabel = sorted.any((item) => item is CustomDeadline)
-        ? 'ddl'
-        : _filteredItemLabel;
+    final itemLabel = items.filtered.any((item) => item is CustomDeadline) ? 'ddl' : _filteredItemLabel;
     final upcomingTitle = (!_showAssignments && !_showExams)
         ? '即将截止 · 已隐藏全部'
         : (_showAssignments && !_showExams)
@@ -1274,44 +1352,138 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             : (!_showAssignments && _showExams)
                 ? '即将截止 · 仅考试'
                 : '即将截止';
-    final searchChildren = _hasSearchQuery
+
+    final searching = _hasSearchQuery;
+    final groups = searching
         ? [
-            _buildSearchResults(context, service, [
-              ...upcoming,
-              ...overdue,
-              ...completed,
-            ]),
+            [...upcoming, ...overdue, ...completed],
           ]
-        : null;
+        : [
+            upcoming,
+            if (!_pastCollapsed) overdue,
+            if (!_completedCollapsed) completed,
+          ];
+    final rowOrder = [
+      for (final group in groups)
+        for (final item in group) AssignmentOverrides.keyFor(item),
+    ];
+    _rememberReadingPosition(rowOrder);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final inheritPrimary = PrimaryScrollController.shouldInherit(
-          context,
-          Axis.vertical,
-        );
+        final inheritPrimary = PrimaryScrollController.shouldInherit(context, Axis.vertical);
+        final preview = _preview;
+        Assignment? detail;
+        if (preview != null) {
+          if (isMacOs() &&
+              !_selectionMode &&
+              constraints.maxWidth >= 920 &&
+              service.identityEpoch == preview.epoch) {
+            detail = groups
+                .expand((group) => group)
+                .where((item) => AssignmentOverrides.keyFor(item) == preview.key)
+                .firstOrNull;
+          }
+          if (detail == null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _preview == preview) {
+                _closePreview(restoreFocus: !_searchFocus.hasFocus && !_selectionMode);
+              }
+            });
+          }
+        }
+        final supportsPane =
+            isMacOs() && widget.platformFilter == null && constraints.maxWidth >= 920;
         final horizontalPadding = math.max(
           TpTokens.pageHorizontalPadding,
-          (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
+          ((constraints.maxWidth - (detail == null ? 0 : 360)) - TpTokens.singleColumnMaxWidth) / 2,
         );
 
-        return PageRefreshIndicator(
-          key: _listKey,
-          onRefresh: () async => _refresh(service),
-          child: ListView(
-            controller: inheritPrimary ? null : _searchListController,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
-              TpTokens.space3,
-              horizontalPadding,
-              AppShellMetrics.bottomContentPaddingOf(context),
+        Widget rows(List<Assignment> group, {bool roundTop = false}) {
+          final indexes = {
+            for (var i = 0; i < group.length; i++)
+              ValueKey((service.identityEpoch, AssignmentOverrides.keyFor(group[i]))): i,
+          };
+          return SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final item = group[index];
+                final key = AssignmentOverrides.keyFor(item);
+                return _DeadlineCardEdge(
+                  key: ValueKey((service.identityEpoch, key)),
+                  top: roundTop && index == 0,
+                  bottom: index == group.length - 1,
+                  child: _buildItem(
+                    context,
+                    service,
+                    item,
+                    isLast: index == group.length - 1,
+                    showInPane: supportsPane,
+                  ),
+                );
+              },
+              childCount: group.length,
+              findChildIndexCallback: (key) => indexes[key],
             ),
-            children: searchChildren ?? [
-              // Hero grouped card mirroring TechPie website Deadlines view.
-              TpCard(
+          );
+        }
+
+        Widget groupCard(List<Widget> slivers) => DecoratedSliver(
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(TpTokens.radiusM),
+                border: colors.border == Colors.transparent
+                    ? null
+                    : Border.all(color: colors.border, width: 0.75),
+              ),
+              sliver: SliverMainAxisGroup(slivers: slivers),
+            );
+
+        Widget collapsedGroup({
+          required List<Assignment> group,
+          required bool collapsed,
+          required IconData icon,
+          required Color color,
+          required String label,
+          required VoidCallback toggle,
+          Color? actionColor,
+        }) =>
+            groupCard([
+              SliverToBoxAdapter(
+                child: _DeadlineCardEdge(
+                  top: true,
+                  bottom: collapsed,
+                  child: _SectionToggleRow(
+                    collapsed: collapsed,
+                    leadingIcon: icon,
+                    leadingColor: color,
+                    actionColor: actionColor,
+                    label: '$label (${group.length})',
+                    onTap: () {
+                      unawaited(AppHaptics.play(AppHaptics.selection));
+                      toggle();
+                    },
+                  ),
+                ),
+              ),
+              if (!collapsed) ...[
+                SliverToBoxAdapter(
+                  child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+                ),
+                rows(group),
+              ],
+            ]);
+
+        final slivers = <Widget>[
+          if (searching)
+            groups.single.isEmpty
+                ? SliverToBoxAdapter(child: _buildEmptySearch())
+                : groupCard([rows(groups.single, roundTop: true)])
+          else ...[
+            groupCard([
+              SliverToBoxAdapter(
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                  key: const ValueKey('deadlines.upcoming-header'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
@@ -1335,14 +1507,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                                   ),
                                 ),
                                 const SizedBox(width: TpTokens.space2),
-                                Flexible(
-                                  flex: 0,
-                                  child: TpBadge(
-                                    label: '${upcoming.length} 项',
-                                    tone: upcoming.isEmpty
-                                        ? TpBadgeTone.muted
-                                        : TpBadgeTone.brand,
-                                  ),
+                                TpBadge(
+                                  label: '${upcoming.length} 项',
+                                  tone: upcoming.isEmpty ? TpBadgeTone.muted : TpBadgeTone.brand,
                                 ),
                               ],
                             ),
@@ -1379,185 +1546,243 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                             if (!_showAssignments && !_showExams) ...[
                               const SizedBox(height: TpTokens.space2),
                               TextButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _showAssignments = true;
-                                    _showExams = true;
-                                  });
-                                  if (widget.platformFilter == null) {
-                                    final storage =
-                                        ServiceProvider.of(context).storageService;
-                                    unawaited(
-                                      storage.setDeadlinesShowAssignments(true),
-                                    );
-                                    unawaited(storage.setDeadlinesShowExams(true));
-                                  }
-                                },
+                                onPressed: _restoreAllVisibility,
                                 child: const Text('恢复显示全部'),
                               ),
                             ],
                           ],
                         ),
-                      )
-                    else
-                      for (var i = 0; i < upcoming.length; i++)
-                        _buildItem(
-                          context,
-                          service,
-                          upcoming[i],
-                          isLast: i == upcoming.length - 1,
-                        ),
+                      ),
                   ],
                 ),
               ),
-              if (overdue.isNotEmpty) ...[
-                const SizedBox(height: TpTokens.sectionGap),
-                TpCard(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _SectionToggleRow(
-                        collapsed: _pastCollapsed,
-                        leadingIcon: TpIcons.deadlines,
-                        leadingColor: colors.dangerRed,
-                        actionColor: colors.dangerRed,
-                        label: '已逾期 (${overdue.length})',
-                        onTap: () {
-                          unawaited(AppHaptics.play(AppHaptics.selection));
-                          setState(() => _pastCollapsed = !_pastCollapsed);
-                        },
-                      ),
-                      AnimatedSize(
-                        duration: appAnimationDuration(
-                          context,
-                          TgMotion.medium,
-                        ),
-                        curve: TgMotion.easeOutQuint,
-                        alignment: Alignment.topCenter,
-                        clipBehavior: Clip.hardEdge,
-                        child: _pastCollapsed
-                            ? const SizedBox.shrink()
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Divider(
-                                    height: 1,
-                                    thickness: 0.5,
-                                    color: colors.divider,
-                                  ),
-                                  for (var i = 0; i < overdue.length; i++)
-                                    _buildItem(
-                                      context,
-                                      service,
-                                      overdue[i],
-                                      isLast: i == overdue.length - 1,
-                                    ),
-                                ],
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              if (completed.isNotEmpty) ...[
-                const SizedBox(height: TpTokens.sectionGap),
-                TpCard(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _SectionToggleRow(
-                        collapsed: _completedCollapsed,
-                        leadingIcon: TpIcons.checkCircle,
-                        leadingColor: colors.successGreen,
-                        label: '已完成 (${completed.length})',
-                        onTap: () {
-                          unawaited(AppHaptics.play(AppHaptics.selection));
-                          setState(
-                            () => _completedCollapsed = !_completedCollapsed,
-                          );
-                        },
-                      ),
-                      AnimatedSize(
-                        duration: appAnimationDuration(
-                          context,
-                          TgMotion.medium,
-                        ),
-                        curve: TgMotion.easeOutQuint,
-                        alignment: Alignment.topCenter,
-                        clipBehavior: Clip.hardEdge,
-                        child: _completedCollapsed
-                            ? const SizedBox.shrink()
-                            : Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Divider(
-                                    height: 1,
-                                    thickness: 0.5,
-                                    color: colors.divider,
-                                  ),
-                                  for (var i = 0; i < completed.length; i++)
-                                    _buildItem(
-                                      context,
-                                      service,
-                                      completed[i],
-                                      isLast: i == completed.length - 1,
-                                    ),
-                                ],
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              if (upcoming.isNotEmpty) rows(upcoming),
+            ]),
+            if (overdue.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: TpTokens.sectionGap)),
+              collapsedGroup(
+                group: overdue,
+                collapsed: _pastCollapsed,
+                icon: TpIcons.deadlines,
+                color: colors.dangerRed,
+                actionColor: colors.dangerRed,
+                label: '已逾期',
+                toggle: () => setState(() => _pastCollapsed = !_pastCollapsed),
+              ),
             ],
-          ),
+            if (completed.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: TpTokens.sectionGap)),
+              collapsedGroup(
+                group: completed,
+                collapsed: _completedCollapsed,
+                icon: TpIcons.checkCircle,
+                color: colors.successGreen,
+                label: '已完成',
+                toggle: () => setState(() => _completedCollapsed = !_completedCollapsed),
+              ),
+            ],
+          ],
+        ];
+        return Row(
+          children: [
+            Expanded(
+              child: Focus(
+                focusNode: _listFocus,
+                canRequestFocus: isMacOs(),
+                skipTraversal: true,
+                onKeyEvent: (_, event) => _handleListKey(event, rowOrder),
+                child: PageRefreshIndicator(
+                  key: _listKey,
+                  onRefresh: () => _refresh(service),
+                  child: CustomScrollView(
+                    controller: inheritPrimary ? null : _searchListController,
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          horizontalPadding,
+                          TpTokens.space3,
+                          horizontalPadding,
+                          AppShellMetrics.bottomContentPaddingOf(context),
+                        ),
+                        sliver: SliverMainAxisGroup(slivers: slivers),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (detail != null)
+              _DeadlineDetailPane(
+                assignment: detail,
+                identityEpoch: preview!.epoch,
+                onClose: _closePreview,
+              ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildSearchResults(
-    BuildContext context,
-    AssignmentService service,
-    List<Assignment> matches,
-  ) {
-    if (matches.isEmpty) {
-      final hasHiddenKind =
-          widget.platformFilter == null && (!_showAssignments || !_showExams);
-      final hiddenHint = !hasHiddenKind
-          ? null
-          : (!_showAssignments && !_showExams)
-              ? '当前已隐藏全部作业和考试。'
-              : !_showExams
-                  ? '当前仅显示作业，已隐藏考试。'
-                  : '当前仅显示考试，已隐藏作业。';
-      return TpStateCard.empty(
-        icon: TpIcons.search,
-        title: '没有匹配的截止事项',
-        message: hiddenHint,
-        primaryActionLabel: hasHiddenKind ? '恢复显示全部' : null,
-        onPrimaryAction: hasHiddenKind ? _restoreAllVisibility : null,
-        compact: true,
-      );
-    }
-    return TpCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < matches.length; i++)
-            _buildItem(
-              context,
-              service,
-              matches[i],
-              isLast: i == matches.length - 1,
-            ),
-        ],
-      ),
+  Widget _buildEmptySearch() {
+    final hasHiddenKind = widget.platformFilter == null && (!_showAssignments || !_showExams);
+    final hiddenHint = !hasHiddenKind
+        ? null
+        : (!_showAssignments && !_showExams)
+            ? '当前已隐藏全部作业和考试。'
+            : !_showExams
+                ? '当前仅显示作业，已隐藏考试。'
+                : '当前仅显示考试，已隐藏作业。';
+    return TpStateCard.empty(
+      icon: TpIcons.search,
+      title: '没有匹配的截止事项',
+      message: hiddenHint,
+      primaryActionLabel: hasHiddenKind ? '恢复显示全部' : null,
+      onPrimaryAction: hasHiddenKind ? _restoreAllVisibility : null,
+      compact: true,
     );
+  }
+
+  void _closePreview({bool restoreFocus = true}) {
+    final key = _preview?.key;
+    if (key == null) return;
+    setState(() => _preview = null);
+    if (!restoreFocus) return;
+    final row = _rowStates[key];
+    if (row != null) {
+      row.focus.requestFocus();
+    } else if (_listFocus.context != null) {
+      _listFocus.requestFocus();
+    }
+  }
+
+  double? _rowOffset(_AssignmentRowState row) {
+    final box = row.context.findRenderObject();
+    if (box == null || !box.attached || box is! RenderBox || !box.hasSize) {
+      return null;
+    }
+    return RenderAbstractViewport.maybeOf(box)?.getOffsetToReveal(box, 0).offset;
+  }
+
+  ({String key, double offset})? _firstVisibleRow(ScrollPosition position) {
+    ({String key, double offset})? first;
+    for (final entry in _rowStates.entries) {
+      final offset = _rowOffset(entry.value);
+      final box = entry.value.context.findRenderObject();
+      if (offset == null ||
+          box is! RenderBox ||
+          offset + box.size.height <= position.pixels ||
+          offset >= position.pixels + position.viewportDimension) {
+        continue;
+      }
+      if (first == null || offset < first.offset) {
+        first = (key: entry.key, offset: offset);
+      }
+    }
+    return first;
+  }
+
+  ScrollPosition? get _listPosition {
+    final context = _listKey.currentContext;
+    final controller =
+        context != null && PrimaryScrollController.shouldInherit(context, Axis.vertical)
+            ? PrimaryScrollController.maybeOf(context)
+            : _searchListController;
+    return controller?.positions.lastOrNull;
+  }
+
+  void _rememberReadingPosition(List<String> order) {
+    final query = _searchController.text.trim();
+    final sameQuery = query == _previousQuery;
+    _previousQuery = query;
+    final previousOrder = _previousRowOrder;
+    _previousRowOrder = order;
+    if (!sameQuery || listEquals(previousOrder, order)) return;
+
+    final position = _listPosition;
+    if (position == null ||
+        !position.hasContentDimensions ||
+        position.isScrollingNotifier.value ||
+        position.pixels <= position.minScrollExtent) {
+      return;
+    }
+    final anchor = _firstVisibleRow(position);
+    if (anchor == null || !order.contains(anchor.key)) return;
+    final oldPixels = position.pixels;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _previousRowOrder != order ||
+          _listPosition != position ||
+          position.isScrollingNotifier.value ||
+          position.pixels != oldPixels) {
+        return;
+      }
+      final row = _rowStates[anchor.key];
+      if (row == null) return;
+      final offset = _rowOffset(row);
+      if (offset == null) return;
+      final delta = offset - anchor.offset;
+      if (delta.abs() > 0.5) {
+        position.jumpTo((oldPixels + delta)
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble(),);
+      }
+    });
+  }
+
+  KeyEventResult _handleListKey(KeyEvent event, List<String> order) {
+    if (!isMacOs() ||
+        _selectionMode ||
+        order.isEmpty ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
+    final direction = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown => 1,
+      LogicalKeyboardKey.arrowUp => -1,
+      _ => 0,
+    };
+    if (direction == 0) return KeyEventResult.ignored;
+    final focusedKey =
+        _rowStates.entries.where((entry) => entry.value.focus.hasPrimaryFocus).firstOrNull?.key;
+    if (focusedKey == null && !_listFocus.hasPrimaryFocus) {
+      return KeyEventResult.ignored;
+    }
+    final position = _listPosition;
+    final current = order
+        .indexOf(focusedKey ?? (position == null ? '' : _firstVisibleRow(position)?.key ?? ''));
+    final next = focusedKey == null
+        ? math.max(0, current)
+        : (current + direction).clamp(0, order.length - 1);
+    _focusRow(order[next], direction);
+    return KeyEventResult.handled;
+  }
+
+  void _focusRow(String key, int direction, {bool reveal = true}) {
+    final row = _rowStates[key];
+    if (row != null) {
+      row.focus.requestFocus();
+      if (reveal) {
+        unawaited(Scrollable.ensureVisible(
+          row.context,
+          alignmentPolicy: direction > 0
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+              : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ),);
+      }
+      return;
+    }
+    final position = _listPosition;
+    if (!reveal || position == null || !position.hasContentDimensions) return;
+    final next = (position.pixels + direction * position.viewportDimension / 2)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (next == position.pixels) return;
+    position.jumpTo(next);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _listFocus.hasFocus) _focusRow(key, direction, reveal: false);
+    });
   }
 
   Widget _buildItem(
@@ -1565,16 +1790,23 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     AssignmentService service,
     Assignment a, {
     required bool isLast,
+    required bool showInPane,
   }) {
     final key = AssignmentOverrides.keyFor(a);
     final epoch = service.identityEpoch;
     final selectionKey = _selectingReminders ? service.reminderKeyFor(a) : key;
     final selected = _selected.contains(selectionKey);
+    final preview = (key: key, epoch: epoch);
+    final previewed = showInPane && _preview == preview;
     final completed = service.isCompleted(a);
     final colors = context.tpColors;
 
     final row = _AssignmentRow(
+      key: ValueKey(key),
       assignment: a,
+      time: _rowTime,
+      rowStates: _rowStates,
+      previewed: previewed,
       completed: completed,
       showCompletionOverride: completed != a.submitted,
       selected: selected,
@@ -1582,15 +1814,21 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       showDivider: !isLast,
       onTap: _selectionMode
           ? () => _toggleSelection(selectionKey)
-          : a is CustomDeadline
-              ? null
-              : () => unawaited(openDeadlineDetails(context, a)),
-      onLongPress: _selectionMode
-          ? null
-          : () => _enterManageSelection(service, epoch, key: key),
-      editAction: !_selectionMode && a.kind != DeadlineKind.exam
-          ? DeadlineEditButton(assignment: a)
-          : null,
+          : showInPane
+              ? () {
+                  _rowStates[key]?.focus.requestFocus();
+                  setState(() => _preview = preview);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || _preview != preview || !_listFocus.hasFocus) return;
+                    _focusRow(key, 1);
+                  });
+                }
+              : a is CustomDeadline && !isMacOs()
+                  ? null
+                  : () => unawaited(openDeadlineDetails(context, a)),
+      onLongPress: _selectionMode ? null : () => _enterManageSelection(service, epoch, key: key),
+      editAction:
+          !_selectionMode && a.kind != DeadlineKind.exam ? DeadlineEditButton(assignment: a) : null,
       onQuickToggleComplete: isDesktop() && !_selectionMode
           ? () => unawaited(_toggleCompleted(context, service, a))
           : null,
@@ -1621,13 +1859,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               foreground: colors.dangerRed,
             ),
             onStartSwipe: () => unawaited(_toggleCompleted(context, service, a)),
-            onDismissed: () => _onDismiss(context, service, a, key),
+            onDismissed: () {
+              if (service.identityEpoch == epoch) _onDismiss(context, service, a, key);
+            },
             child: row,
           );
 
-    // Stable key by override-key so swapping selection mode keeps the
-    // entry animation from re-triggering.
-    return CardEnterAnimation(key: ValueKey(key), child: inner);
+    return Semantics(selected: showInPane ? previewed : null, child: inner);
   }
 
   Future<void> _toggleCompleted(
@@ -1911,8 +2149,92 @@ String _formatOverdueLabel(DateTime due, DateTime now) {
   return '已逾期';
 }
 
+class _DeadlineCardEdge extends StatelessWidget {
+  const _DeadlineCardEdge({
+    super.key,
+    required this.top,
+    required this.bottom,
+    required this.child,
+  });
+
+  final bool top;
+  final bool bottom;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!top && !bottom) return child;
+    const radius = Radius.circular(TpTokens.radiusM);
+    return ClipRRect(
+      borderRadius: BorderRadius.vertical(
+        top: top ? radius : Radius.zero,
+        bottom: bottom ? radius : Radius.zero,
+      ),
+      child: child,
+    );
+  }
+}
+
+class _DeadlineDetailPane extends StatelessWidget {
+  const _DeadlineDetailPane({
+    required this.assignment,
+    required this.identityEpoch,
+    required this.onClose,
+  });
+
+  final Assignment assignment;
+  final int identityEpoch;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return SizedBox(
+      key: const ValueKey('deadlines.detail-pane'),
+      width: 360,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          border: Border(left: BorderSide(color: colors.divider)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                end: TpTokens.space3,
+                top: TpTokens.space2,
+              ),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: IconButton(
+                  tooltip: '关闭详情',
+                  onPressed: onClose,
+                  icon: const Icon(TpIcons.close),
+                ),
+              ),
+            ),
+            Expanded(
+              child: DeadlineDetailsContent(
+                key: ValueKey(AssignmentOverrides.keyFor(assignment)),
+                assignment: assignment,
+                identityEpoch: identityEpoch,
+                padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                stackActions: true,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AssignmentRow extends StatefulWidget {
   final Assignment assignment;
+  final ValueListenable<DateTime> time;
+  final Map<String, _AssignmentRowState> rowStates;
+  final bool previewed;
   final bool completed;
   final bool showCompletionOverride;
   final bool selected;
@@ -1925,7 +2247,11 @@ class _AssignmentRow extends StatefulWidget {
   final VoidCallback? onQuickHide;
 
   const _AssignmentRow({
+    super.key,
     required this.assignment,
+    required this.time,
+    required this.rowStates,
+    required this.previewed,
     required this.completed,
     required this.showCompletionOverride,
     required this.selected,
@@ -1955,14 +2281,34 @@ class _AssignmentRowState extends State<_AssignmentRow> {
   );
 
   bool _hovered = false;
+  final focus = FocusNode(debugLabel: 'Deadline row');
 
   @override
-  Widget build(BuildContext context) {
+  void initState() {
+    super.initState();
+    widget.rowStates[AssignmentOverrides.keyFor(widget.assignment)] = this;
+  }
+
+  @override
+  void dispose() {
+    final key = AssignmentOverrides.keyFor(widget.assignment);
+    if (identical(widget.rowStates[key], this)) widget.rowStates.remove(key);
+    focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<DateTime>(
+        valueListenable: widget.time,
+        builder: (context, now, _) => _buildRow(context, now),
+      );
+
+  Widget _buildRow(BuildContext context, DateTime now) {
     final assignment = widget.assignment;
     final completed = widget.completed;
     final selected = widget.selected;
+    final highlighted = selected || widget.previewed;
     final colors = context.tpColors;
-    final now = DateTime.now();
     final exam = assignment is ExamAssignment ? assignment : null;
     final isExamInProgress = exam != null && exam.isInProgressAt(now);
     final lateDue = assignment.effectiveLateDue;
@@ -2114,8 +2460,10 @@ class _AssignmentRowState extends State<_AssignmentRow> {
         if (_hovered) setState(() => _hovered = false);
       },
       child: Material(
-        color: selected ? colors.opaqueBrandContainer : colors.surface,
+        color: highlighted ? colors.opaqueBrandContainer : colors.surface,
         child: InkWell(
+          focusNode: focus,
+          focusColor: colors.brandSoft,
           onTap: widget.onTap,
           onLongPress: widget.onLongPress,
           hoverColor: colors.textPrimary.withValues(
@@ -2124,7 +2472,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
           splashColor: colors.brandSoft,
           highlightColor: colors.surfacePressed.withValues(alpha: 0.35),
           child: DecoratedBox(
-            decoration: selected
+            decoration: highlighted
                 ? BoxDecoration(
                     border: Border(
                       left: BorderSide(color: colors.brand, width: 3),
