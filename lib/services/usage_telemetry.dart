@@ -36,7 +36,9 @@ class UsageTelemetry extends ChangeNotifier {
       try {
         final state = jsonDecode(raw);
         if (state case {'withdrawals': final List<dynamic> ids}) {
-          _withdrawals.addAll(ids.whereType<String>().where(_installationIdPattern.hasMatch));
+          _withdrawals.addAll(
+            ids.whereType<String>().where((id) => RegExp(r'^[0-9a-f]{32}$').hasMatch(id)),
+          );
         }
         if (state case {'installation': null} when _withdrawals.isNotEmpty) {
           _answered = true;
@@ -46,7 +48,7 @@ class UsageTelemetry extends ChangeNotifier {
               'logged': final bool logged,
               'events': final List<dynamic> events
             }
-            when _installationIdPattern.hasMatch(id) &&
+            when RegExp(r'^[0-9a-f]{32}$').hasMatch(id) &&
                 events.every((e) => e is Map<String, dynamic>)) {
           _answered = true;
           _installation = id;
@@ -64,7 +66,6 @@ class UsageTelemetry extends ChangeNotifier {
 
   static const _seenKey = 'usage_launch_seen_v1';
   static const _stateKey = 'experience_plan_notice_tokyo_v2';
-  static final _installationIdPattern = RegExp(r'^[0-9a-f]{32}$');
   static final _random = Random.secure();
   static String _id() =>
       List.generate(16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();

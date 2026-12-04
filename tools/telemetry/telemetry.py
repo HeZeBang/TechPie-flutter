@@ -146,7 +146,6 @@ def main():
     importer.add_argument('csv_file')
     prune = commands.add_parser('prune')
     prune.add_argument('--before', required=True, type=as_of, help='Delete events strictly before this ISO 8601 UTC timestamp')
-    commands.add_parser('list-withdrawals', help='List withdrawal requests with events left to delete')
     erase = commands.add_parser('delete-installation')
     erase.add_argument('installation', type=installation_id, help='Delete all events for one installation ID')
     args = parser.parse_args()
@@ -169,14 +168,6 @@ def main():
             return
         if args.command == 'prune':
             print(json.dumps({'deleted_events': prune_events(db, args.before)}))
-            return
-        if args.command == 'list-withdrawals':
-            requests = db.execute("""
-                SELECT w.installation, w.withdrawn_at FROM installation_withdrawal w
-                WHERE EXISTS (SELECT 1 FROM event e WHERE e.installation = w.installation)
-                ORDER BY w.withdrawn_at, w.installation
-            """)
-            print(json.dumps([dict(row) for row in requests]))
             return
         if args.command == 'delete-installation':
             print(json.dumps({'deleted_events': delete_installation(db, args.installation)}))

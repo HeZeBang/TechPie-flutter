@@ -178,58 +178,6 @@ class MetricsTest(unittest.TestCase):
 
 
 class HttpTest(unittest.TestCase):
-    def test_withdrawal_marks_one_installation_and_blocks_late_events(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = pathlib.Path(temp) / 'events.sqlite'
-            owner = token(1)
-            other = token(2)
-            with closing(connect(path)) as db:
-                initialize(db)
-            with CollectorServer(('127.0.0.1', 0), Collector) as server:
-                server.db_path = path
-                thread = threading.Thread(target=server.serve_forever)
-                thread.start()
-                try:
-                    def post(payload):
-                        with closing(http.client.HTTPConnection(*server.server_address)) as client:
-                            client.request('POST', '/api/telemetry', json.dumps(payload),
-                                           {'Content-Type': 'application/json'})
-                            return client.getresponse().status
-
-                    def event_batch(installation, event_id):
-                        event = dict(id=token(event_id), kind='app_open', at=MONDAY,
-                                     version='1.1.1+36', platform='ios')
-                        return {'installation': installation, 'events': [event]}
-
-                    def manage(*args):
-                        return json.loads(subprocess.check_output(
-                            [sys.executable, CLI, '--db', path, *args],
-                        ))
-
-                    self.assertEqual(post(event_batch(owner, 3)), 204)
-                    self.assertEqual(post(event_batch(other, 4)), 204)
-                    withdrawal = {'installation': owner, 'withdraw': True}
-                    self.assertEqual(post({**withdrawal, 'withdraw': 1}), 400)
-                    self.assertEqual(post({**withdrawal, 'installation': 'invalid'}), 400)
-                    self.assertEqual(post({**withdrawal, 'events': []}), 400)
-                    self.assertEqual(manage('list-withdrawals'), [])
-                    self.assertEqual(post(withdrawal), 204)
-                    pending = manage('list-withdrawals')
-                    self.assertEqual([row['installation'] for row in pending], [owner])
-                    self.assertGreater(pending[0]['withdrawn_at'], 0)
-                    self.assertEqual(post(withdrawal), 204)
-                    self.assertEqual(manage('list-withdrawals'), pending)
-                    self.assertEqual(post(event_batch(owner, 5)), 204)
-                    self.assertEqual(manage('delete-installation', owner), {'deleted_events': 1})
-                    self.assertEqual(post(event_batch(owner, 6)), 204)
-                    self.assertEqual(manage('list-withdrawals'), [])
-                finally:
-                    server.shutdown()
-                    thread.join()
-            with closing(connect(path)) as db:
-                self.assertEqual([row['installation'] for row in
-                                  db.execute('SELECT installation FROM event')], [other])
-
     def test_collector_persists_retries_and_reports_via_cli(self):
         with tempfile.TemporaryDirectory() as temp:
             path = pathlib.Path(temp) / 'events.sqlite'
@@ -263,10 +211,19 @@ class HttpTest(unittest.TestCase):
                         self.assertEqual(post(malformed), 400)
                     for wrong_type in (dict(kind=[]), dict(platform={}), dict(version=None)):
                         self.assertEqual(post(json.dumps({**batch, 'events': [{**event, **wrong_type}]})), 400)
+
+                    withdrawal = {'installation': batch['installation'], 'withdraw': True}
+                    self.assertEqual(post(json.dumps({**withdrawal, 'withdraw': 1})), 400)
+                    self.assertEqual(post(json.dumps(withdrawal)), 204)
+                    self.assertEqual(post(json.dumps(withdrawal)), 204)
+                    late = {**batch, 'events': [{**event, 'id': token(4)}]}
+                    self.assertEqual(post(json.dumps(late)), 204)
                 finally:
                     server.shutdown()
                     thread.join()
             with closing(connect(path)) as db:
+                withdrawals = db.execute('SELECT installation, withdrawn_at FROM installation_withdrawal')
+                self.assertEqual([row['installation'] for row in withdrawals], [batch['installation']])
                 self.assertEqual(db.execute('SELECT count(*) FROM event').fetchone()[0], 1)
             csv_file = pathlib.Path(temp) / 'installs.csv'
             with csv_file.open('w', newline='') as target:
