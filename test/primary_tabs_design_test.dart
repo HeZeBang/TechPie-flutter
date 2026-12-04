@@ -239,21 +239,25 @@ void main() {
           ? '${directory.path}/campus_files/library_calendar'
           : directory.path;
       final file = File('$destination/library_reservation_102.ics');
+      bool exportFinished() => switch (defaultTargetPlatform) {
+        TargetPlatform.iOS => shareCall != null,
+        TargetPlatform.android => openedPath != null,
+        _ => find.text('打开文件').evaluate().isNotEmpty,
+      };
+
       await tester.runAsync(() async {
         await tester.tap(export);
+        // A complete file can be visible while the real I/O future still
+        // awaits flush or close. Keep pumping until the export UI finishes.
         for (var attempt = 0; attempt < 100; attempt++) {
-          final dispatched = switch (defaultTargetPlatform) {
-            TargetPlatform.iOS => shareCall != null,
-            TargetPlatform.android => openedPath != null,
-            _ => true,
-          };
-          if (file.existsSync() &&
-              file.readAsStringSync().contains('END:VCALENDAR') &&
-              dispatched) {
+          await tester.pump();
+          if (exportFinished() && file.existsSync() &&
+              file.readAsStringSync().contains('END:VCALENDAR')) {
             break;
           }
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
+        expect(exportFinished(), isTrue);
         expect(file.existsSync(), isTrue);
         expect(
           file.readAsStringSync(),
