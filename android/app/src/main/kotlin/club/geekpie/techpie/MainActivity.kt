@@ -81,6 +81,7 @@ class MainActivity : FlutterActivity() {
     private var deadlineWidgets: DeadlineWidgetsBridge? = null
     private var homeWidgets: HomeWidgetsBridge? = null
     private var ecardFeedback: EcardFeedback? = null
+    private var bandBridge: BandBridge? = null
     private var wearEngine: WearEngineBridge? = null
     private var islandBridge: IslandBridge? = null
     private var spendingAlerts: SpendingNotificationBridge? = null
@@ -100,6 +101,8 @@ class MainActivity : FlutterActivity() {
             it.capture(intent, notifyFlutter = false)
         }
         ecardFeedback = EcardFeedback(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Register channels only; the Xiaomi SDK is first touched when its page opens.
+        bandBridge = BandBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         wearEngine = WearEngineBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         islandBridge = IslandBridge(
             this, flutterEngine.dartExecutor.binaryMessenger,
@@ -174,6 +177,8 @@ class MainActivity : FlutterActivity() {
         homeWidgets = null
         ecardFeedback?.dispose()
         ecardFeedback = null
+        bandBridge?.dispose()
+        bandBridge = null
         wearEngine?.dispose()
         wearEngine = null
         islandBridge?.dispose()
