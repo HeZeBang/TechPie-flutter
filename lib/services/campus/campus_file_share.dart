@@ -37,8 +37,10 @@ class CampusFileShare {
     return trimmed;
   }
 
-  @visibleForTesting
-  static String sanitizeFilename(String filename) {
+  static String sanitizeFilename(
+    String filename, {
+    String fallback = 'file.bin',
+  }) {
     var base = filename.split(RegExp(r'[/\\]')).last.trim();
     base = base.replaceAll(RegExp(r'[\x00-\x1f\x7f<>:"|?*]'), '_');
     while (base.startsWith('.')) {
@@ -46,7 +48,7 @@ class CampusFileShare {
     }
     base = base.replaceAll('..', '_');
     if (base.isEmpty || base == '.' || base == '..') {
-      return 'file.bin';
+      return fallback;
     }
     if (base.length > 120) {
       final dot = base.lastIndexOf('.');

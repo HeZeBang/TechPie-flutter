@@ -1,0 +1,6 @@
+@announcementFeed path /api/announcements /api/announcements/*/read
+handle @announcementFeed {
+    reverse_proxy unix//run/techpie-announcements.sock {
+        header_up -X-TechPie-Admin
+    }
+}

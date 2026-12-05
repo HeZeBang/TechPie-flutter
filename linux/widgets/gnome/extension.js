@@ -7,7 +7,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {decodeSnapshot, upcoming, remaining, MAX_BYTES} from './snapshot.mjs';
+import {decodeSnapshot, upcoming, remaining, urgency, MAX_BYTES} from './snapshot.mjs';
 import {readBounded} from './reader.mjs';
 import {DesktopCard} from './desktopCard.js';
 
@@ -114,9 +114,13 @@ export default class TechPieDeadlines extends Extension {
         if (!this._alive) return;
         const menu = this._button.menu;
         menu.removeAll();
-        const items = this._snapshot ? upcoming(this._snapshot) : [];
+        const now = Date.now() / 1000;
+        const items = this._snapshot ? upcoming(this._snapshot, now) : [];
         this._desktop.update(this._snapshot, this._state);
-        this._label.text = items.length ? remaining(items[0].dueAt) : 'TechPie';
+        this._label.text = items.length ? remaining(items[0].dueAt, now) : 'TechPie';
+        const topLevel = items.length ? urgency(items[0].dueAt, now) : 'normal';
+        this._label.style_class = topLevel === 'normal'
+            ? '' : `techpie-deadline-time-${topLevel}`;
         if (!this._snapshot || !items.length) {
             const message = this._state === 'unavailable' ? 'Deadline data is unavailable' :
                 this._snapshot ? 'No upcoming deadlines' : 'Enable Deadline widgets in TechPie Settings';
@@ -126,12 +130,36 @@ export default class TechPieDeadlines extends Extension {
             const row = new PopupMenu.PopupMenuItem('');
             const direction = 'orientation' in St.BoxLayout.prototype
                 ? {orientation: Clutter.Orientation.VERTICAL} : {vertical: true};
-            const box = new St.BoxLayout({...direction, style_class: 'techpie-deadline-row'});
-            box.add_child(new St.Label({text: `${item.kind === 'exam' ? '◷' : '•'} ${item.title}  ·  ${remaining(item.dueAt)}`}));
+            const level = urgency(item.dueAt, now);
+            const isExam = item.kind === 'exam';
+            const barKind = level === 'urgent' ? 'urgent'
+                : level === 'soon' ? 'soon'
+                : isExam ? 'exam' : 'assignment';
+            const container = new St.BoxLayout({
+                x_expand: true,
+                style_class: `techpie-deadline-row techpie-deadline-card-${level}`,
+            });
+            container.add_child(new St.Widget({
+                style_class: `techpie-accent-bar techpie-accent-bar-${barKind}`,
+                y_expand: true,
+            }));
+            const box = new St.BoxLayout({...direction, x_expand: true, style_class: 'techpie-deadline-text-col'});
+            const heading = new St.BoxLayout({style_class: 'techpie-deadline-heading', x_expand: true});
+            heading.add_child(new St.Label({text: item.title,
+                style_class: 'techpie-deadline-title',
+                y_align: Clutter.ActorAlign.CENTER,
+                x_expand: true}));
+            heading.add_child(new St.Label({text: remaining(item.dueAt, now),
+                y_align: Clutter.ActorAlign.CENTER,
+                style_class: `techpie-deadline-time techpie-deadline-time-${level}`}));
+            box.add_child(heading);
             const dueText = new Date(item.dueAt * 1000).toLocaleString();
-            box.add_child(new St.Label({text: item.course ? `${item.course}  ·  ${dueText}` : dueText,
-                style_class: 'techpie-deadline-detail'}));
-            row.add_child(box);
+            box.add_child(new St.Label({
+                text: [isExam ? '考试' : '作业', item.course, dueText].filter(Boolean).join(' · '),
+                style_class: 'techpie-deadline-detail',
+            }));
+            container.add_child(box);
+            row.add_child(container);
             row.connect('activate', () => this._open());
             menu.addMenuItem(row);
         }

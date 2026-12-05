@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.1+33
+version: 1.1.1+35
 
 environment:
   sdk: ">=3.6.2 <4.0.0"
@@ -47,7 +47,10 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_inappwebview: 6.1.5
+  flutter_localizations:
+    sdk: flutter
   flutter_lucide: ^1.77.0
+  flutter_markdown_plus: ^1.0.12
   flutter_riverpod: 2.6.1
   flutter_secure_storage: ^9.2.4
   flutter_secure_storage_ohos: # HarmonyOS 安全存储
@@ -105,11 +108,16 @@ dependencies:
   webview_core: 1.1.0
   webview_flutter:
     # HeZeBang/br_webview_flutter_ohos: the OHOS fork, plus document-start
-    # user-script injection on every platform. Keep the WebKit package at
-    # the same revision as the fork's relative dependency.
+    # user-script injection on every platform. Keep the platform packages at
+    # the same revision as the fork's relative dependencies.
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
       path: webview_flutter
+      ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
+  webview_flutter_android:
+    git:
+      url: https://github.com/HeZeBang/br_webview_flutter_ohos.git
+      path: webview_flutter_android
       ref: 5be2544d8502cecf63ebb86b8f79407f79b27833
   webview_flutter_platform_interface: ^2.13.1
   webview_flutter_wkwebview:

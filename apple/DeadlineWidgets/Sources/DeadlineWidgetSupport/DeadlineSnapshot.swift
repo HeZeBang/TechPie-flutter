@@ -9,18 +9,26 @@ public struct DeadlineItem: Codable, Equatable, Identifiable {
   /// an exam (whose title already names the course). May be empty.
   public let subtitle: String
   public let dueAt: Double
+  public let lateDueAt: Double?
   public var due: Date { Date(timeIntervalSince1970: dueAt) }
 
-  public init(id: String, kind: Kind, title: String, subtitle: String, dueAt: Double) {
+  public init(id: String, kind: Kind, title: String, subtitle: String,
+              dueAt: Double, lateDueAt: Double? = nil) {
     self.id = id
     self.kind = kind
     self.title = title
     self.subtitle = subtitle
     self.dueAt = dueAt
+    self.lateDueAt = lateDueAt
+  }
+
+  fileprivate func displayed(at now: Date) -> DeadlineItem {
+    guard now >= due, let lateDueAt else { return self }
+    return DeadlineItem(id: id, kind: kind, title: title, subtitle: subtitle, dueAt: lateDueAt)
   }
 
   public func urgency(at now: Date) -> DeadlineUrgency {
-    let remaining = due.timeIntervalSince(now)
+    let remaining = displayed(at: now).due.timeIntervalSince(now)
     if remaining <= 0 { return .overdue }
     if remaining <= 24 * 3600 { return .urgent }
     if remaining <= 72 * 3600 { return .soon }
@@ -48,7 +56,10 @@ public struct DeadlineSnapshot: Codable, Equatable {
     guard snapshot.schemaVersion == 1,
       validTimestamp(snapshot.writtenAt),
       Set(snapshot.items.map(\.id)).count == snapshot.items.count,
-      snapshot.items.allSatisfy({ !$0.id.isEmpty && validTimestamp($0.dueAt) })
+      snapshot.items.allSatisfy({ item in
+        !item.id.isEmpty && validTimestamp(item.dueAt) &&
+        (item.lateDueAt.map { validTimestamp($0) && $0 > item.dueAt } ?? true)
+      })
     else { throw SnapshotError.invalidData }
     return snapshot
   }
@@ -58,9 +69,11 @@ public struct DeadlineSnapshot: Codable, Equatable {
   }
 
   public func upcoming(at date: Date, limit: Int) -> [DeadlineItem] {
-    Array(items.filter { $0.due > date }.sorted {
+    let displayed = items.map { $0.displayed(at: date) }
+    let sorted = displayed.filter { $0.due > date }.sorted {
       $0.dueAt == $1.dueAt ? $0.id < $1.id : $0.dueAt < $1.dueAt
-    }.prefix(max(0, limit)))
+    }
+    return Array(sorted.prefix(max(0, limit)))
   }
 
   public func timelineDates(after now: Date, calendar: Calendar = .current) -> [Date] {
@@ -70,19 +83,26 @@ public struct DeadlineSnapshot: Codable, Equatable {
       midnight > now && midnight < end { dates.insert(midnight) }
     for item in items {
       // Full-hour labels change just after a boundary; expiry remains exact.
-      guard let hours = Self.remainingHours(item, at: now) else { continue }
-      let firstBoundary = item.due.addingTimeInterval(-Double(hours) * 3600 + 1)
-      for offset in 0..<24 {
-        let date = firstBoundary.addingTimeInterval(Double(offset) * 3600)
-        if date > now && date < end && date < item.due { dates.insert(date) }
+      var deadlines = [item.due]
+      if let lateDueAt = item.lateDueAt {
+        deadlines.append(Date(timeIntervalSince1970: lateDueAt))
       }
-      if item.due > now && item.due < end { dates.insert(item.due) }
+      for due in deadlines where due > now {
+        let hours = Int(due.timeIntervalSince(now) / 3600)
+        let firstBoundary = due.addingTimeInterval(-Double(hours) * 3600 + 1)
+        for offset in 0..<24 {
+          let date = firstBoundary.addingTimeInterval(Double(offset) * 3600)
+          if date > now && date < end && date < due &&
+              (due == item.due || date >= item.due) { dates.insert(date) }
+        }
+        if due < end { dates.insert(due) }
+      }
     }
     return dates.sorted()
   }
 
   public static func remainingHours(_ item: DeadlineItem, at date: Date) -> Int? {
-    let remaining = item.due.timeIntervalSince(date)
+    let remaining = item.displayed(at: date).due.timeIntervalSince(date)
     guard remaining > 0 else { return nil }
     return Int(remaining / 3600)
   }

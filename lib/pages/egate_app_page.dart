@@ -174,7 +174,9 @@ class _EgateAppPageState extends State<_AccountActivities> {
       showAdaptiveFeedback(
         context: context,
         message: result,
-        style: AdaptiveFeedbackStyle.success,
+        style: EgateAppService.actionConfirmed(result)
+            ? AdaptiveFeedbackStyle.success
+            : AdaptiveFeedbackStyle.info,
       );
       unawaited(_refresh(service));
     } catch (e) {

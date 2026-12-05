@@ -27,6 +27,7 @@ enum HomeWidgetId {
   campusElrcRecordings('campus_elrc_recordings'),
   campusEcourse('campus_ecourse'),
   campusCourseCatalog('campus_course_catalog'),
+  campusCourseBench('campus_coursebench'),
   campusCertificates('campus_certificates'),
   campusOaGym('campus_oa_gym'),
   campusStudentLeave('campus_student_leave'),
@@ -34,6 +35,7 @@ enum HomeWidgetId {
   campusCounseling('campus_counseling'),
   campusLibrary('campus_library'),
   campusActivities('campus_egate_xshd'),
+  campusActivityVenues('campus_egate_activity_venues'),
   campusJobs('campus_jobs'),
   campusStudentAllowance('campus_student_allowance'),
   campusPnpMinor('campus_pnp_minor');
@@ -223,6 +225,15 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
     featureId: 'course_catalog',
     keywords: ['课程目录', '选课', 'catalog', '搜课', 'kecheng'],
   ),
+  HomeWidgetId.campusCourseBench: HomeWidgetMeta(
+    id: HomeWidgetId.campusCourseBench,
+    title: 'CourseBench 评教',
+    subtitle: '查看已缓存的热门课程评分与最新评教',
+    defaultDesktopColumn: HomeBentoColumn.secondary,
+    group: HomeWidgetGroup.academics,
+    featureId: 'coursebench',
+    keywords: ['coursebench', '评教', '课程评价', '评分', 'pingjiao'],
+  ),
   HomeWidgetId.campusCertificates: HomeWidgetMeta(
     id: HomeWidgetId.campusCertificates,
     title: '成绩单与证明',
@@ -285,6 +296,15 @@ const Map<HomeWidgetId, HomeWidgetMeta> homeWidgetCatalog = {
     group: HomeWidgetGroup.activities,
     featureId: 'egate_xshd',
     keywords: ['egate', 'huodong', '活动报名', '签到'],
+  ),
+  HomeWidgetId.campusActivityVenues: HomeWidgetMeta(
+    id: HomeWidgetId.campusActivityVenues,
+    title: '活动场馆',
+    subtitle: '按日期查看时段并填写场馆预约申请',
+    defaultDesktopColumn: HomeBentoColumn.secondary,
+    group: HomeWidgetGroup.activities,
+    featureId: 'egate_activity_venues',
+    keywords: ['场馆预约', '场馆借用', '琴房', '活动中心', 'venue'],
   ),
   HomeWidgetId.campusJobs: HomeWidgetMeta(
     id: HomeWidgetId.campusJobs,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/oa_gym.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
+import '../utils/reactive_projections.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
@@ -31,28 +32,19 @@ class OaGymPage extends StatefulWidget {
 class _OaGymPageState extends State<OaGymPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  late int _selectedTab;
 
   @override
   void initState() {
     super.initState();
-    _selectedTab = widget.initialSearchSport == null ? 0 : 1;
     _tabController = TabController(
       length: 3,
-      initialIndex: _selectedTab,
+      initialIndex: widget.initialSearchSport == null ? 0 : 1,
       vsync: this,
     );
-    _tabController.addListener(_onTabChanged);
-  }
-
-  void _onTabChanged() {
-    if (_selectedTab == _tabController.index || !mounted) return;
-    setState(() => _selectedTab = _tabController.index);
   }
 
   @override
   void dispose() {
-    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     super.dispose();
   }
@@ -194,10 +186,14 @@ class _OaGymPageState extends State<OaGymPage>
                   0,
                 ),
                 child: TpPageBody(
-                  child: AdaptiveSegmentedControl(
-                    value: _selectedTab,
-                    segments: const ['预约', '查询', '个人信息'],
-                    onChanged: _tabController.animateTo,
+                  child: SelectListenableBuilder<TabController, int>(
+                    listenable: _tabController,
+                    selector: (controller) => controller.index,
+                    builder: (context, selected, _) => AdaptiveSegmentedControl(
+                      value: selected,
+                      segments: const ['预约', '查询', '个人信息'],
+                      onChanged: _tabController.animateTo,
+                    ),
                   ),
                 ),
               ),

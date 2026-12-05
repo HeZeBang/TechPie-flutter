@@ -153,6 +153,31 @@ Future<void> _sendChord(
 
 void main() {
   testWidgets(
+    'macOS native destination actions dismiss an open command palette',
+    (tester) async {
+      await _pumpWorkbenchApp(tester);
+      await tester.tap(find.byKey(const ValueKey('desktop.command-palette-trigger')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('desktop.command-palette')), findsOneWidget);
+
+      final bar = tester.widget<PlatformMenuBar>(find.byType(PlatformMenuBar));
+      final navigation = bar.menus.whereType<PlatformMenu>().singleWhere(
+        (menu) => menu.label == '前往',
+      );
+      final courseTab = navigation.menus
+          .whereType<PlatformMenuItemGroup>()
+          .expand((group) => group.members)
+          .singleWhere((item) => item.label == '课表');
+      courseTab.onSelected!();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SchedulePage), findsOneWidget);
+      expect(find.byKey(const ValueKey('desktop.command-palette')), findsNothing);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
+
+  testWidgets(
     'desktop medium width (600-959dp) auto-collapses sidebar rail while mobile stays on MobileShell',
     (tester) async {
       await _pumpWorkbenchApp(tester, windowSize: const Size(760, 800));

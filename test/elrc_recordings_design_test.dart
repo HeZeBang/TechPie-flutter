@@ -28,6 +28,7 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
+import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:video_player/video_player.dart' show VideoPlayer;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:webview_core/webview_core.dart' as desktop;
@@ -43,8 +44,7 @@ void main() {
       const channel = MethodChannel('com.infradise.webview_core');
       const sessionChannel = MethodChannel('techpie/elrc_media');
       const loginChannel = MethodChannel('techpie/uni_auth');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       late Map<Object?, Object?> creation;
       final logins = <String>[];
       late Completer<String> login;
@@ -155,8 +155,7 @@ void main() {
       const webViewChannel = MethodChannel('com.infradise.webview_core');
       const sessionChannel = MethodChannel('techpie/elrc_media');
       const loginChannel = MethodChannel('techpie/uni_auth');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final sessionCalls = <MethodCall>[];
       final loginCalls = <MethodCall>[];
       final creations = <Map<Object?, Object?>>[];
@@ -293,8 +292,8 @@ void main() {
       final view = browser.view;
       final controller = _WindowsMediaController();
       final write = Completer<void>();
-      controller.onDevToolsCall = (method, _) =>
-          method == 'Network.setCookies' ? write.future : Future.value();
+      controller.onDevToolsCall =
+          (method, _) => method == 'Network.setCookies' ? write.future : Future.value();
       view.params.onWebViewCreated!(
         view.controllerFromPlatform<windows.InAppWebViewController>(controller),
       );
@@ -361,7 +360,6 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
-
 
   testWidgets(
     'recordings play, pause, seek and preserve position when changing cameras',
@@ -445,6 +443,72 @@ void main() {
     expect(player.sources, hasLength(2));
     expect(player.disposed, [0]);
   });
+
+  testWidgets(
+    'the courses and lessons build visible rows and keep search and drill-in working',
+    (tester) async {
+      const courseCount = 40;
+      const lessonCount = 80;
+      final browser = _Browser(
+        responseData: (uri) {
+          if (uri.path == '/learn/v1/course/video/review/1') {
+            return {
+              'page': 1,
+              'total': courseCount,
+              'size': 50,
+              'results': [
+                for (var i = 1; i <= courseCount; i++)
+                  {'courseId': '$i', 'courseName': 'Course $i', 'courseNumber': 'CODE$i'},
+              ],
+            };
+          }
+          expect(uri.path, '/learn/v1/course/recording/video/info');
+          expect(uri.queryParameters['courseId'], '40');
+          return {
+            'courseId': '40',
+            'courseNo': 'CODE40',
+            'recordingVideoInfoShows': [
+              for (var i = 1; i <= lessonCount; i++)
+                {
+                  'week': '$i',
+                  'recordInfoDetailList': [
+                    {
+                      'weekDay': '星期一',
+                      'section': '1',
+                      'courseLiveInfo': {'scheduleId': '$i'},
+                      'videoInfoList': <Object?>[],
+                    },
+                  ],
+                },
+            ],
+          };
+        },
+      );
+      WebViewPlatform.instance = browser;
+      await _pumpRecordingsPage(tester);
+      await tester.pump();
+      browser.delegate.pageStarted!(_portal);
+      browser.delegate.pageFinished!(_portal);
+      await tester.pumpAndSettle();
+
+      expect(find.text('课程列表'), findsOneWidget);
+      expect(find.byType(TpListRow).evaluate().length, lessThan(courseCount));
+      expect(find.text('Course 40'), findsNothing);
+      await tester.enterText(find.byType(TextField), 'CODE40');
+      await tester.pumpAndSettle();
+      expect(find.byType(TpListRow), findsOneWidget);
+
+      await tester.tap(find.text('Course 40'));
+      await tester.pumpAndSettle();
+      expect(find.text('录播课次'), findsOneWidget);
+      expect(find.byType(TpAccentRow).evaluate().length, lessThan(lessonCount));
+      final lastLesson = find.text('第80周 星期一 · 1节');
+      expect(lastLesson, findsNothing);
+      await tester.scrollUntilVisible(lastLesson, 300);
+      expect(lastLesson, findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
 
 Future<ThirdPartyAuthService> _pumpRecordingsPage(
@@ -546,8 +610,7 @@ class _VideoPlayer extends VideoPlayerPlatform {
   }
 
   @override
-  Widget buildViewWithOptions(VideoViewOptions options) =>
-      const SizedBox.expand();
+  Widget buildViewWithOptions(VideoViewOptions options) => const SizedBox.expand();
 
   @override
   Future<void> dispose(int playerId) async {
@@ -556,10 +619,14 @@ class _VideoPlayer extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> play(int playerId) async { played.add(playerId); }
+  Future<void> play(int playerId) async {
+    played.add(playerId);
+  }
 
   @override
-  Future<void> pause(int playerId) async { paused.add(playerId); }
+  Future<void> pause(int playerId) async {
+    paused.add(playerId);
+  }
 
   @override
   Future<void> seekTo(int playerId, Duration position) async {
@@ -567,8 +634,7 @@ class _VideoPlayer extends VideoPlayerPlatform {
   }
 
   @override
-  Future<Duration> getPosition(int playerId) async =>
-      positions[playerId] ?? Duration.zero;
+  Future<Duration> getPosition(int playerId) async => positions[playerId] ?? Duration.zero;
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
@@ -598,7 +664,8 @@ class _WindowsBrowser extends windows.InAppWebViewPlatform {
   @override
   windows.PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
     windows.PlatformInAppWebViewWidgetCreationParams params,
-  ) => view = _WindowsMediaWidget(params);
+  ) =>
+      view = _WindowsMediaWidget(params);
 }
 
 class _WindowsMediaWidget extends windows.PlatformInAppWebViewWidget {
@@ -617,7 +684,7 @@ class _WindowsMediaWidget extends windows.PlatformInAppWebViewWidget {
 
 class _WindowsMediaController extends windows.PlatformInAppWebViewController {
   _WindowsMediaController()
-    : super.implementation(const windows.PlatformInAppWebViewControllerCreationParams(id: 1));
+      : super.implementation(const windows.PlatformInAppWebViewControllerCreationParams(id: 1));
 
   late windows.URLRequest request;
   bool hasRequest = false;
@@ -648,18 +715,20 @@ class _WindowsMediaController extends windows.PlatformInAppWebViewController {
   void addJavaScriptHandler({
     required String handlerName,
     required windows.JavaScriptHandlerCallback callback,
-  }) {
-
-  }
+  }) {}
 
   @override
   Future<Object?> evaluateJavascript({
     required String source,
     windows.ContentWorld? contentWorld,
-  }) async => null;
+  }) async =>
+      null;
 }
 
 class _Browser extends WebViewPlatform {
+  _Browser({this.responseData});
+
+  final Map<String, Object?> Function(Uri)? responseData;
   late _Controller controller;
   late _Delegate delegate;
 
@@ -667,7 +736,7 @@ class _Browser extends WebViewPlatform {
   PlatformWebViewController createPlatformWebViewController(
     PlatformWebViewControllerCreationParams params,
   ) =>
-      controller = _Controller(params);
+      controller = _Controller(params, responseData);
 
   @override
   PlatformNavigationDelegate createPlatformNavigationDelegate(
@@ -689,8 +758,10 @@ class _Browser extends WebViewPlatform {
 }
 
 class _Controller extends PlatformWebViewController {
-  _Controller(super.params) : super.implementation();
+  _Controller(super.params, this.responseData) : super.implementation();
 
+  final Map<String, Object?> Function(Uri)? responseData;
+  JavaScriptChannelParams? _channel;
   final loads = <LoadRequestParams>[];
 
   @override
@@ -698,11 +769,25 @@ class _Controller extends PlatformWebViewController {
   @override
   Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) async {}
   @override
-  Future<void> addJavaScriptChannel(JavaScriptChannelParams params) async {}
+  Future<void> addJavaScriptChannel(JavaScriptChannelParams params) async => _channel = params;
   @override
   Future<void> clearLocalStorage() async {}
   @override
-  Future<void> runJavaScript(String javaScript) async {}
+  Future<void> runJavaScript(String javaScript) async {
+    if (responseData == null || !javaScript.contains('TechPieElrc.postMessage')) return;
+    final id = RegExp(r'const id = (\d+);').firstMatch(javaScript)!.group(1)!;
+    final url = RegExp(r'fetch\("([^"]+)"').firstMatch(javaScript)!.group(1)!;
+    _channel!.onMessageReceived(
+      JavaScriptMessage(
+        message: jsonEncode({
+          'id': int.parse(id),
+          'status': 200,
+          'body': jsonEncode({'status': 0, 'data': responseData!(Uri.parse(url))}),
+        }),
+      ),
+    );
+  }
+
   @override
   Future<void> loadRequest(LoadRequestParams params) async => loads.add(params);
 }
@@ -711,6 +796,7 @@ class _Delegate extends PlatformNavigationDelegate {
   _Delegate(super.params) : super.implementation();
 
   PageEventCallback? pageStarted;
+  PageEventCallback? pageFinished;
   WebResourceErrorCallback? resourceError;
 
   @override
@@ -718,7 +804,7 @@ class _Delegate extends PlatformNavigationDelegate {
   @override
   Future<void> setOnPageStarted(PageEventCallback callback) async => pageStarted = callback;
   @override
-  Future<void> setOnPageFinished(PageEventCallback callback) async {}
+  Future<void> setOnPageFinished(PageEventCallback callback) async => pageFinished = callback;
   @override
   Future<void> setOnUrlChange(UrlChangeCallback callback) async {}
   @override

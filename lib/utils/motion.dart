@@ -1,6 +1,7 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/animation.dart';
+import 'package:flutter/scheduler.dart';
 
 /// Motion constants distilled from the Telegram Android & iOS clients
 /// (see ~/repos/Telegram/UI-STUDY for the full study).
@@ -87,6 +88,8 @@ class AnimatedFloat {
   double _target = 0;
   double _startValue = 0;
   int _startMs = 0;
+  Duration? _startFrame;
+  double _lastProgress = 0;
   bool _firstSet = true;
 
   bool get isInProgress => _value != _target;
@@ -103,25 +106,46 @@ class AnimatedFloat {
       _startValue = _value;
       _target = target;
       _startMs = _clock.elapsedMilliseconds;
+      _startFrame = _currentFrame();
+      _lastProgress = 0;
     }
     return _advance();
   }
 
   /// Boolean convenience: `set(active)` in Telegram code.
-  double setBool(bool target, {bool force = false}) =>
-      set(target ? 1 : 0, force: force);
+  double setBool(bool target, {bool force = false}) => set(target ? 1 : 0, force: force);
 
   /// Current value, advanced against the clock (also requests a frame while
   /// unsettled). Prefer [set]; use this only where the target cannot change.
   double get value => _advance();
 
+  static Duration? _currentFrame() {
+    final binding = SchedulerBinding.instance;
+    return switch (binding.schedulerPhase) {
+      SchedulerPhase.transientCallbacks ||
+      SchedulerPhase.midFrameMicrotasks ||
+      SchedulerPhase.persistentCallbacks =>
+        binding.currentFrameTimeStamp,
+      _ => null,
+    };
+  }
+
   double _advance() {
     if (_value != _target) {
-      final ms = duration.inMilliseconds;
-      final t = ((_clock.elapsedMilliseconds - _startMs) / ms).clamp(0.0, 1.0);
-      _value = t >= 1
-          ? _target
-          : lerpDouble(_startValue, _target, curve.transform(t))!;
+      final frame = _currentFrame();
+      final ms = duration.inMicroseconds / 1000;
+      final double elapsedMs;
+      if (frame != null) {
+        // Scheduler timestamps already include the framework's time dilation.
+        _startFrame ??=
+            frame - Duration(microseconds: (_lastProgress * duration.inMicroseconds).round());
+        elapsedMs = (frame - _startFrame!).inMicroseconds / 1000;
+      } else {
+        elapsedMs = (_clock.elapsedMilliseconds - _startMs) / timeDilation;
+      }
+      final t = (elapsedMs / ms).clamp(_lastProgress, 1.0);
+      _lastProgress = t;
+      _value = t >= 1 ? _target : lerpDouble(_startValue, _target, curve.transform(t))!;
       if (_value != _target) _invalidate();
     }
     return _value;

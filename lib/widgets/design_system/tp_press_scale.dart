@@ -4,7 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
-import '../../utils/motion.dart';
+import '../../utils/tg_springs.dart';
 
 /// Tactile press-down micro-scale with spring rebound, inspired by Telegram
 /// iOS's responsive touch feel.
@@ -29,21 +29,23 @@ class TpPressScale extends StatefulWidget {
   State<TpPressScale> createState() => _TpPressScaleState();
 }
 
-class _TpPressScaleState extends State<TpPressScale>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _scale;
+class _TpPressScaleState extends State<TpPressScale> with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+  final _scale = ValueNotifier(1.0);
+
+  AnimationController _scaleController() {
+    final existing = _controller;
+    if (existing != null) return existing;
+    final controller = AnimationController.unbounded(vsync: this, value: 1.0);
+    controller.addListener(() => _scale.value = controller.value);
+    return _controller = controller;
+  }
+
   int? _activePointer;
   Offset? _downPosition;
   bool _pressed = false;
 
-  bool get _reduceMotion =>
-      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-
-  @override
-  void initState() {
-    super.initState();
-    _scale = AnimationController.unbounded(vsync: this, value: 1.0);
-  }
+  bool get _reduceMotion => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
   @override
   void didUpdateWidget(covariant TpPressScale oldWidget) {
@@ -55,6 +57,7 @@ class _TpPressScaleState extends State<TpPressScale>
 
   @override
   void dispose() {
+    _controller?.dispose();
     _scale.dispose();
     super.dispose();
   }
@@ -62,20 +65,16 @@ class _TpPressScaleState extends State<TpPressScale>
   void _onPointerDown(PointerDownEvent event) {
     if (!widget.enabled || _reduceMotion || _activePointer != null) return;
     // Ignore secondary/right mouse clicks.
-    if (event.kind == PointerDeviceKind.mouse &&
-        event.buttons != kPrimaryMouseButton) {
+    if (event.kind == PointerDeviceKind.mouse && event.buttons != kPrimaryMouseButton) {
       return;
     }
     _activePointer = event.pointer;
     _downPosition = event.position;
     _pressed = true;
-    unawaited(
-      _scale.animateTo(
-        widget.pressedScale,
-        duration: const Duration(milliseconds: 80),
-        curve: Curves.easeOutCubic,
-      ),
-    );
+    final scale = _scaleController();
+    unawaited(scale.animateWith(
+      SpringSimulation(TgSprings.glassLiftOn, scale.value, widget.pressedScale, scale.velocity),
+    ),);
   }
 
   void _onPointerMove(PointerMoveEvent event) {
@@ -98,17 +97,18 @@ class _TpPressScaleState extends State<TpPressScale>
     if (!_pressed) return;
     _pressed = false;
     if (!mounted) return;
+    final scale = _scaleController();
     if (_reduceMotion) {
-      _scale.value = 1.0;
+      scale.value = 1.0;
       return;
     }
     unawaited(
-      _scale
+      scale
           .animateWith(
-            SpringSimulation(TgMotion.tactileSpring, _scale.value, 1.0, 0),
-          )
+        SpringSimulation(TgSprings.glassLiftOff, scale.value, 1.0, scale.velocity),
+      )
           .whenComplete(() {
-        if (mounted && !_pressed) _scale.value = 1.0;
+        if (mounted && !_pressed) scale.value = 1.0;
       }),
     );
   }
@@ -124,10 +124,9 @@ class _TpPressScaleState extends State<TpPressScale>
       onPointerMove: _onPointerMove,
       onPointerUp: _onPointerEnd,
       onPointerCancel: _onPointerEnd,
-      child: AnimatedBuilder(
-        animation: _scale,
-        builder: (context, child) {
-          final value = _scale.value;
+      child: ValueListenableBuilder<double>(
+        valueListenable: _scale,
+        builder: (context, value, child) {
           final scale = (value - 1.0).abs() < 1e-4 ? 1.0 : value;
           return Transform.scale(
             scale: scale,

@@ -30,10 +30,11 @@ Future<T?> showAdaptiveAlertDialog<T>({
   required List<AdaptiveAlertAction<T>> actions,
   bool useRootNavigator = true,
   bool centerContent = false,
+  bool useNativeDialog = true,
 }) {
   final normalizedActions = _normalizeActions(actions);
 
-  if (usesMacOsNativeUiModals()) {
+  if (useNativeDialog && usesMacOsNativeUiModals()) {
     return _showNativeMacOsAlert<T>(
       context: context,
       title: title,
@@ -44,7 +45,7 @@ Future<T?> showAdaptiveAlertDialog<T>({
     );
   }
 
-  final usesIosDialog = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  final usesIosDialog = useNativeDialog && !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   if (usesIosDialog) {
     return _showNativeIosAlert<T>(
       title: title,

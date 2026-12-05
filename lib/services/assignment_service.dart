@@ -12,6 +12,7 @@ import '../models/assignment_overrides.dart';
 import '../models/campus_identity.dart';
 import '../models/graduate_schedule.dart';
 import '../models/third_party_account.dart';
+import '../utils/isolate_runner.dart';
 import 'api_base_url.dart';
 import 'auth_service.dart';
 import 'campus/eams_schedule_parser.dart';
@@ -34,6 +35,13 @@ typedef _ExamResult = ({
   List<Assignment> items,
 });
 
+enum AssignmentRefreshOutcome {
+  succeeded,
+  partiallySucceeded,
+  failed,
+  noSources,
+}
+
 class AssignmentService extends ChangeNotifier {
   final StorageService _storage;
   final LoggingHttpClient _http;
@@ -49,11 +57,15 @@ class AssignmentService extends ChangeNotifier {
   Map<String, CustomDeadline>? _customDeadlines;
   Map<String, DeadlineReminderChange> _customReminderChanges = {};
   late final _writes = AsyncMutex();
+  late final _snapshotWrites = AsyncMutex();
+  List<Assignment>? _visibleAssignments;
+  int _pendingHides = 0;
   AssignmentOverrides _overrides = AssignmentOverrides();
   int _reminderChangesRevision = 0;
   bool _loading = false;
-  Completer<void>? _refreshCompletion;
-  bool _refreshingAll = false;
+  Completer<Map<String, AssignmentRefreshOutcome>>? _refreshCompletion;
+  String? _refreshPlatform;
+  bool _examRefetchPending = false;
   int? _refreshEpoch;
   int _identityEpoch = 0;
   int _gradescopeRefresh = 0;
@@ -64,6 +76,7 @@ class AssignmentService extends ChangeNotifier {
   bool _disposed = false;
   String? _primaryIdentity;
   Map<String, String> _sourceIdentities = {};
+  Map<String, String> _hiddenSourceIdentities = {};
   String? _error;
   // Per-platform error messages (keyed by lowercase platform id).
   final Map<String, String> _platformErrors = {};
@@ -75,8 +88,9 @@ class AssignmentService extends ChangeNotifier {
   /// Same list as [assignments] but with locally hidden ids filtered out.
   /// Use this in UI; use [assignments] only for places that need the raw
   /// (e.g. the hidden-list screen).
-  List<Assignment> get visibleAssignments =>
-      _assignments.where((a) => !_overrides.isHidden(a)).toList();
+  List<Assignment> get visibleAssignments => _visibleAssignments ??= List.unmodifiable(
+        _assignments.where((assignment) => !isHidden(assignment)),
+      );
 
   AssignmentOverrides get overrides => _overrides;
 
@@ -95,7 +109,63 @@ class AssignmentService extends ChangeNotifier {
       _overrides.effectiveCompleted(a, reminderKey: reminderKeyFor(a));
   bool hasCompletionOverride(Assignment a) =>
       _overrides.hasCompletionOverride(a, reminderKey: reminderKeyFor(a));
-  bool isHidden(Assignment a) => _overrides.isHidden(a);
+  bool isHidden(Assignment a) {
+    final key = AssignmentOverrides.keyFor(a);
+    final scoped = _overrides.scopedHidden;
+    return _overrides.hidden.contains(key) ||
+        (scoped.isNotEmpty &&
+            (scoped.contains(_scopedHiddenKey(key)) ||
+                (a.hydroDomain != null &&
+                    scoped.contains(_scopedHiddenKey(_hiddenAssignmentKey(a))))));
+  }
+
+  Set<String> get hiddenKeys {
+    final currentHydroKeys = {
+      for (final item in _assignments)
+        if (item.hydroDomain != null)
+          _hiddenAssignmentKey(item): AssignmentOverrides.keyFor(item),
+    };
+    return {
+      ..._overrides.hidden,
+      for (final key in _activeScopedHiddenKeys()) currentHydroKeys[key] ?? key,
+    };
+  }
+
+  Iterable<String> _activeScopedHiddenKeys() sync* {
+    for (final stored in _overrides.scopedHidden) {
+      final separator = stored.indexOf(':');
+      if (separator < 0) continue;
+      final key = stored.substring(separator + 1);
+      if (stored == _scopedHiddenKey(key)) yield key;
+    }
+  }
+
+  String _hiddenAssignmentKey(Assignment item) {
+    final domain = item.hydroDomain;
+    if (domain == null) return AssignmentOverrides.keyFor(item);
+    // A Hydro row can acquire a domain prefix when another domain uses the
+    // same ID. The hide should follow the course domain and original ID.
+    final prefix = '$domain:';
+    final rawId =
+        item.id.startsWith(prefix) ? item.id.substring(prefix.length) : item.id;
+    return '${item.platform}:$domain:$rawId';
+  }
+
+  String _hiddenSource(String key) => _sourcePlatform(key.split(':').first.toLowerCase());
+
+  String _hiddenKeyFor(String key, String? primary, Map<String, String> sources) {
+    final source = _hiddenSource(key);
+    final scope = _hash(jsonEncode([primary, source, sources[source]]));
+    return '$scope:$key';
+  }
+
+  String _scopedHiddenKey(String key) =>
+      _hiddenKeyFor(key, _primaryIdentity, _hiddenSourceIdentities);
+
+  bool _canScopeHidden(String key, Map<String, String> sources) {
+    final source = _hiddenSource(key);
+    return source == 'custom' || sources.containsKey(source);
+  }
 
   CustomDeadline? findCustomDeadline(String id) => _customDeadlines?[id];
 
@@ -117,6 +187,7 @@ class AssignmentService extends ChangeNotifier {
   }
 
   void _rebuildAssignments() {
+    _visibleAssignments = null;
     _assignments = List.unmodifiable(
       <Assignment>[
         for (final source in _remoteAssignments)
@@ -248,6 +319,7 @@ class AssignmentService extends ChangeNotifier {
         _now = now {
     _primaryIdentity = _auth.session?.userId;
     _sourceIdentities = _currentSources();
+    _hiddenSourceIdentities = _currentHiddenSources();
     // Refetch when bindings or auth change *after* initial app boot.
     // The initial fetch is kicked off explicitly from main.dart so we
     // don't double-fire during service initialization.
@@ -277,28 +349,42 @@ class AssignmentService extends ChangeNotifier {
     };
     if (primaryChanged || changed.isNotEmpty) {
       final wasSignedIn = _primaryIdentity != null;
+      final previousHiddenSources = _hiddenSourceIdentities;
       _primaryIdentity = primary;
       _sourceIdentities = sources;
+      _hiddenSourceIdentities = _currentHiddenSources();
       if (_cacheHydrated) {
+        _queueHiddenMigration(
+          guestSources: !wasSignedIn && primary != null ? previousHiddenSources : null,
+        );
         _identityEpoch++;
         if (primaryChanged) {
           _signedOut = wasSignedIn && primary == null;
         }
         if (primary != null) _signedOut = false;
-        _remoteAssignments = primaryChanged
-            ? const []
-            : _remoteAssignments
-                .where((a) => !changed.contains(_sourcePlatform(a.platform.toLowerCase())))
-                .toList();
+        if (primaryChanged) {
+          _remoteAssignments = const [];
+        } else {
+          final hydro = _tpAuth.account(ThirdPartyPlatform.hydro);
+          final retainedHydroDomains = hydro != null &&
+                  previousHiddenSources['hydro'] == _hiddenSourceIdentities['hydro']
+              ? hydro.hydroDomains ?? const <String>[]
+              : const <String>[];
+          _remoteAssignments = _remoteAssignments.where((assignment) {
+            final source = _sourcePlatform(assignment.platform.toLowerCase());
+            return !changed.contains(source) ||
+                (source == 'hydro' && retainedHydroDomains.contains(assignment.hydroDomain));
+          }).toList();
+        }
         if (primaryChanged) {
           _loadCustomDeadlines();
           _hasCachedData = false;
-          unawaited(_storage.clearCachedAssignments());
+          unawaited(_snapshotWrites.protect(_storage.clearCachedAssignments));
         } else if (_hasCachedData) {
           unawaited(
-            _storage.saveCachedAssignments(
-              _remoteAssignments.map((a) => a.toJson()).toList(),
-            ),
+            _saveSnapshot(_remoteAssignments, epoch: _identityEpoch).catchError((Object error) {
+              debugPrint('Could not save deadline cache: ${error.runtimeType}');
+            }),
           );
         }
         _rebuildAssignments();
@@ -327,6 +413,18 @@ class AssignmentService extends ChangeNotifier {
           ]),
       };
 
+  // A Hydro account can subscribe to different course domains over time.
+  // The account and its server identify the owner of its hidden deadlines.
+  Map<String, String> _currentHiddenSources() => {
+        for (final account in _tpAuth.accounts)
+          account.platform.id: jsonEncode([
+            account.account,
+            if (account.platform == ThirdPartyPlatform.hydro)
+              (account.hydroOrigin ?? 'https://acm.shanghaitech.edu.cn')
+                  .replaceAll(RegExp(r'/+$'), ''),
+          ]),
+      };
+
   /// Wait for the timetable switch to finish priming EAMS before fetching
   /// exams for the new selection.
   void _onScheduleChanged() {
@@ -335,11 +433,12 @@ class AssignmentService extends ChangeNotifier {
     final selection = _examSelection;
     if (selection == _lastRefetchedExamSelection) return;
     _lastRefetchedExamSelection = selection;
+    if (_signedOut || !_tpAuth.hasIdsBinding) return;
     if (_loading) {
-      _refetchPending = true;
+      _examRefetchPending = true;
       return;
     }
-    unawaited(fetchAssignments());
+    unawaited(fetchPlatform('exam'));
   }
 
   @override
@@ -359,9 +458,27 @@ class AssignmentService extends ChangeNotifier {
     _rebuildAssignments();
     _platformErrors.clear();
     _error = null;
-    await _storage.clearCachedAssignments();
-    notifyListeners();
+    await _snapshotWrites.protect(_storage.clearCachedAssignments);
+    if (!_disposed) notifyListeners();
   }
+
+  Future<void> _saveSnapshot(List<Assignment> items, {required int epoch}) =>
+      _snapshotWrites.protect(() async {
+        if (!_hasRefreshIdentity(epoch)) return;
+        if (items.length < 20) {
+          await _storage.saveCachedAssignments(
+            items.map((item) => item.toJson()).toList(),
+          );
+          return;
+        }
+        final encoded = await _encodeSnapshot(items);
+        if (_hasRefreshIdentity(epoch)) {
+          await _storage.saveCachedAssignmentsJson(encoded);
+        }
+      });
+
+  static Future<String> _encodeSnapshot(List<Assignment> items) =>
+      runOffMainIsolate(() => jsonEncode(items.map((item) => item.toJson()).toList()));
 
   /// Hydrate from local cache so the UI doesn't flash empty on app start
   /// or tab switch. Safe to call before login. Also loads overrides.
@@ -369,6 +486,7 @@ class AssignmentService extends ChangeNotifier {
     _cacheHydrated = true;
     _hasCachedData = _storage.hasCachedAssignments;
     _overrides = _storage.loadAssignmentOverrides();
+    _queueHiddenMigration();
     _migrateLegacyReminderCompletions();
     _remoteAssignments = _storage
         .loadCachedAssignments()
@@ -377,6 +495,60 @@ class AssignmentService extends ChangeNotifier {
     _loadCustomDeadlines();
     _rebuildAssignments();
     notifyListeners();
+  }
+
+  bool _moveGuestHidden(
+    Map<String, String> previous,
+    Map<String, String> current,
+    String primary,
+  ) {
+    var changed = false;
+    final hidden = _overrides.scopedHidden;
+    for (final stored in hidden.toList()) {
+      final separator = stored.indexOf(':');
+      if (separator < 0) continue;
+      final key = stored.substring(separator + 1);
+      final source = _hiddenSource(key);
+      if (previous[source] == null ||
+          previous[source] != current[source] ||
+          stored != _hiddenKeyFor(key, null, previous)) {
+        continue;
+      }
+      hidden.remove(stored);
+      hidden.add(_hiddenKeyFor(key, primary, current));
+      changed = true;
+    }
+    return changed;
+  }
+
+  void _queueHiddenMigration({Map<String, String>? guestSources}) {
+    final primary = _primaryIdentity;
+    final sources = _hiddenSourceIdentities;
+    final hasLegacy = _overrides.hidden.any((key) => _canScopeHidden(key, sources));
+    final mayHaveGuestHides = guestSources != null && _overrides.scopedHidden.isNotEmpty;
+    // A hide already saving can add an entry before this migration runs.
+    if (!hasLegacy && !mayHaveGuestHides && _pendingHides == 0) return;
+
+    unawaited(
+      _writes.protect(() async {
+        if (_disposed) return;
+        final guestMoved = guestSources != null &&
+            primary != null &&
+            _moveGuestHidden(guestSources, sources, primary);
+        // Bindings may be restored by cloud sync after the cache is hydrated.
+        final known = _overrides.hidden.where((key) => _canScopeHidden(key, sources)).toList();
+        if (known.isEmpty && !guestMoved) return;
+        _overrides.scopedHidden.addAll(known.map((key) => _hiddenKeyFor(key, primary, sources)));
+        _overrides.hidden.removeAll(known);
+        _visibleAssignments = null;
+        try {
+          await _storage.saveAssignmentOverrides(_overrides);
+        } catch (error) {
+          debugPrint('Could not migrate legacy hidden deadlines: ${error.runtimeType}');
+        }
+        if (!_disposed) notifyListeners();
+      }),
+    );
   }
 
   void _migrateLegacyReminderCompletions() {
@@ -474,10 +646,13 @@ class AssignmentService extends ChangeNotifier {
     bool Function(
       Map<String, CustomDeadline>,
       Map<String, DeadlineReminderChange>,
-    ) apply,
-  ) =>
+    ) apply, {
+    int? expectedEpoch,
+  }) =>
       _writes.protect(() async {
-        if (_disposed || owner != _primaryIdentity) {
+        if (_disposed ||
+            owner != _primaryIdentity ||
+            (expectedEpoch != null && expectedEpoch != _identityEpoch)) {
           throw StateError('Deadline workspace changed');
         }
         final updated = {...?_customDeadlines};
@@ -496,19 +671,28 @@ class AssignmentService extends ChangeNotifier {
         notifyListeners();
       });
 
-  Future<void> _setCustomCompletion(String id, {bool? completed}) =>
-      _mutateCustomDeadlines(_primaryIdentity, (deadlines, changes) {
-        final deadline = deadlines[id];
-        if (deadline == null) return false;
-        final next = completed ?? !deadline.completed;
-        if (deadline.completed == next) return false;
-        deadlines[id] = deadline.withCompletion(
-          next,
-          reminderCompletedAt: deadline.reminderCompletedAt,
-        );
-        _recordReminderCompletion(changes, deadline, next);
-        return true;
-      });
+  Future<void> _setCustomCompletion(String id, {bool? completed}) => _mutateCustomDeadlines(
+        _primaryIdentity,
+        (deadlines, changes) => _applyCustomCompletion(deadlines, changes, id, completed),
+      );
+
+  bool _applyCustomCompletion(
+    Map<String, CustomDeadline> deadlines,
+    Map<String, DeadlineReminderChange> changes,
+    String id,
+    bool? completed,
+  ) {
+    final deadline = deadlines[id];
+    if (deadline == null) return false;
+    final next = completed ?? !deadline.completed;
+    if (deadline.completed == next) return false;
+    deadlines[id] = deadline.withCompletion(
+      next,
+      reminderCompletedAt: deadline.reminderCompletedAt,
+    );
+    _recordReminderCompletion(changes, deadline, next);
+    return true;
+  }
 
   // -- Override mutators --
 
@@ -639,6 +823,7 @@ class AssignmentService extends ChangeNotifier {
     int? expectedEpoch,
   }) {
     final epoch = _identityEpoch;
+    final primary = _primaryIdentity;
     return _writes.protect(() async {
       if (_disposed ||
           epoch != _identityEpoch ||
@@ -655,18 +840,28 @@ class AssignmentService extends ChangeNotifier {
           !mapEquals(_overrides.reminderRemovals, updated.reminderRemovals)) {
         _reminderChangesRevision++;
       }
+      final hidden = _overrides.hidden;
+      final scopedHidden = _overrides.scopedHidden;
       _overrides = epoch == _identityEpoch
           ? updated
           : AssignmentOverrides(
               completed: _overrides.completed,
-              hidden: _overrides.hidden,
+              hidden: primary == null || primary == _primaryIdentity
+                  ? updated.hidden
+                  : _overrides.hidden,
+              scopedHidden: updated.scopedHidden,
               scopedCompleted: updated.scopedCompleted,
               reminderCompletions: updated.reminderCompletions,
               reminderChanges: updated.reminderChanges,
               reminderRemovals: updated.reminderRemovals,
               edits: updated.edits,
             );
-      if (editsChanged) _rebuildAssignments();
+      if (editsChanged) {
+        _rebuildAssignments();
+      } else if (!setEquals(hidden, _overrides.hidden) ||
+          !setEquals(scopedHidden, _overrides.scopedHidden)) {
+        _visibleAssignments = null;
+      }
       notifyListeners();
     });
   }
@@ -693,19 +888,65 @@ class AssignmentService extends ChangeNotifier {
     return _setOverrideCompletion(a, completed: completed);
   }
 
+  Future<void> setCompletedBatch(
+    Iterable<Assignment> items,
+    bool completed, {
+    int? epoch,
+  }) async {
+    final expectedEpoch = epoch ?? _identityEpoch;
+    final current = items.toList();
+    final custom = current.whereType<CustomDeadline>().toList();
+    final imported = current.where((item) => item is! CustomDeadline).toList();
+    await Future.wait([
+      if (custom.isNotEmpty)
+        _mutateCustomDeadlines(
+          _primaryIdentity,
+          (deadlines, changes) {
+            var changed = false;
+            for (final item in custom) {
+              if (_applyCustomCompletion(deadlines, changes, item.id, completed)) {
+                changed = true;
+              }
+            }
+            return changed;
+          },
+          expectedEpoch: expectedEpoch,
+        ),
+      if (imported.isNotEmpty)
+        _mutateOverrides(
+          (overrides) {
+            var changed = false;
+            for (final item in imported) {
+              if (_applyOverrideCompletion(overrides, item, completed)) {
+                changed = true;
+              }
+            }
+            return changed;
+          },
+          expectedEpoch: expectedEpoch,
+        ),
+    ]);
+  }
+
   Future<void> _setOverrideCompletion(Assignment a, {bool? completed}) =>
-      _mutateOverrides((overrides) {
-        final key = reminderKeyFor(a);
-        final previous = overrides.effectiveCompleted(a, reminderKey: key);
-        final next = completed ?? !previous;
-        if (overrides.scopedCompleted[key] == next) return false;
-        overrides.scopedCompleted[key] = next;
-        overrides.completed.remove(AssignmentOverrides.keyFor(a));
-        if (previous != next) {
-          _recordReminderCompletion(overrides.reminderChanges, a, next);
-        }
-        return true;
-      });
+      _mutateOverrides((overrides) => _applyOverrideCompletion(overrides, a, completed));
+
+  bool _applyOverrideCompletion(
+    AssignmentOverrides overrides,
+    Assignment assignment,
+    bool? completed,
+  ) {
+    final key = reminderKeyFor(assignment);
+    final previous = overrides.effectiveCompleted(assignment, reminderKey: key);
+    final next = completed ?? !previous;
+    if (overrides.scopedCompleted[key] == next) return false;
+    overrides.scopedCompleted[key] = next;
+    overrides.completed.remove(AssignmentOverrides.keyFor(assignment));
+    if (previous != next) {
+      _recordReminderCompletion(overrides.reminderChanges, assignment, next);
+    }
+    return true;
+  }
 
   Future<void> acknowledgeReminderChanges(
     Map<String, DeadlineReminderChange> sent, {
@@ -882,28 +1123,76 @@ class AssignmentService extends ChangeNotifier {
       });
 
   Future<void> hide(Assignment a, {Duration? reminderUndoWindow}) =>
-      _mutateOverrides((overrides) {
-        final key = AssignmentOverrides.keyFor(a);
-        if (!overrides.hidden.add(key)) return false;
-        if (_syncReminders && reminderUndoWindow != null) {
-          overrides.reminderRemovals[_overrideReminderKey(a, reminderKeyFor(a))] = (
-            assignmentKey: key,
-            after: _now().add(reminderUndoWindow).millisecondsSinceEpoch,
-          );
-        }
-        return true;
-      });
+      hideBatch([a], reminderUndoWindow: reminderUndoWindow);
 
-  Future<void> unhide(String key) => _mutateOverrides((overrides) {
-        if (!overrides.hidden.remove(key)) return false;
-        _cancelReminderRemovals(overrides, {key});
+  Future<void> hideBatch(
+    Iterable<Assignment> items, {
+    Duration? reminderUndoWindow,
+    int? epoch,
+  }) async {
+    final targets = items.toList();
+    if (targets.isEmpty) return;
+    _pendingHides++;
+    try {
+      await _mutateOverrides(
+        (overrides) {
+          final removeAfter = reminderUndoWindow == null
+              ? null
+              : _now().add(reminderUndoWindow).millisecondsSinceEpoch;
+          var changed = false;
+          for (final item in targets) {
+            final key = AssignmentOverrides.keyFor(item);
+            final added = _canScopeHidden(key, _hiddenSourceIdentities)
+                ? overrides.scopedHidden.add(_scopedHiddenKey(_hiddenAssignmentKey(item)))
+                : overrides.hidden.add(key);
+            if (!added) continue;
+            changed = true;
+            if (_syncReminders && removeAfter != null) {
+              overrides.reminderRemovals[_overrideReminderKey(item, reminderKeyFor(item))] = (
+                assignmentKey: key,
+                after: removeAfter,
+              );
+            }
+          }
+          return changed;
+        },
+        expectedEpoch: epoch,
+      );
+    } finally {
+      _pendingHides--;
+    }
+  }
+
+  Future<void> unhide(String key, {int? epoch}) => unhideBatch([key], epoch: epoch);
+
+  Future<void> unhideBatch(Iterable<String> keys, {int? epoch}) {
+    final targets = keys.toSet();
+    return _mutateOverrides(
+      (overrides) {
+        final previousCount = overrides.hidden.length + overrides.scopedHidden.length;
+        overrides.hidden.removeAll(targets);
+        overrides.scopedHidden.removeAll({
+          ...targets.map(_scopedHiddenKey),
+          for (final item in _assignments)
+            if (item.hydroDomain != null && targets.contains(AssignmentOverrides.keyFor(item)))
+              _scopedHiddenKey(_hiddenAssignmentKey(item)),
+        });
+        if (previousCount == overrides.hidden.length + overrides.scopedHidden.length) {
+          return false;
+        }
+        _cancelReminderRemovals(overrides, targets);
         return true;
-      });
+      },
+      expectedEpoch: epoch,
+    );
+  }
 
   Future<void> unhideAll() => _mutateOverrides((overrides) {
-        if (overrides.hidden.isEmpty) return false;
-        _cancelReminderRemovals(overrides, overrides.hidden);
+        final keys = hiddenKeys;
+        if (keys.isEmpty) return false;
+        _cancelReminderRemovals(overrides, keys);
         overrides.hidden.clear();
+        overrides.scopedHidden.removeAll(_activeScopedHiddenKeys().map(_scopedHiddenKey));
         return true;
       });
 
@@ -941,6 +1230,7 @@ class AssignmentService extends ChangeNotifier {
           _reminderChangesRevision++;
         }
         _overrides = reset;
+        _visibleAssignments = null;
         if (hadEdits) _rebuildAssignments();
         notifyListeners();
       });
@@ -949,99 +1239,142 @@ class AssignmentService extends ChangeNotifier {
         'Content-Type': 'application/json; charset=UTF-8',
       };
 
-  Future<void> fetchAssignments() async {
-    if (_signedOut || _disposed) return;
+  Set<String> get _configuredSources => {
+        if (_tpAuth.hasIdsBinding) ...['blackboard', EcourseClient.platform, 'exam'],
+        for (final account in _tpAuth.accounts)
+          if (account.platform != ThirdPartyPlatform.ids) account.platform.id,
+      };
+
+  bool canRefreshPlatform(String platform) => _configuredSources.contains(platform);
+
+  bool hasCachedItemsFor(String platform) => _remoteAssignments.any(
+        (item) =>
+            item.platform.toLowerCase() == platform &&
+            (item is! ExamAssignment || item.semesterId == _examSelection.semesterId),
+      );
+
+  Future<AssignmentRefreshOutcome> fetchAssignments() => _requestRefresh();
+
+  Future<AssignmentRefreshOutcome> fetchPlatform(String platformId) =>
+      _requestRefresh(platformId.toLowerCase());
+
+  Future<AssignmentRefreshOutcome> _requestRefresh([String? platform]) async {
+    if (_signedOut || _disposed) return AssignmentRefreshOutcome.noSources;
     final epoch = _identityEpoch;
-    if (_loading) {
-      final coversCurrentAccount = _refreshingAll && _refreshEpoch == epoch;
-      await _refreshCompletion?.future;
-      if (!coversCurrentAccount && _hasRefreshIdentity(epoch)) {
-        await fetchAssignments();
-      }
-      return;
+    final pending = _refreshCompletion;
+    if (pending != null) {
+      final coversRequest =
+          _refreshEpoch == epoch && (_refreshPlatform == null || _refreshPlatform == platform);
+      final outcomes = await pending.future;
+      if (!_hasRefreshIdentity(epoch)) return AssignmentRefreshOutcome.noSources;
+      return coversRequest ? _summarizeRefresh(outcomes, platform) : _requestRefresh(platform);
     }
-    final completion = _refreshCompletion = Completer<void>();
+
+    final sources = _configuredSources;
+    if (platform != null) sources.retainAll([platform]);
+    final completion = _refreshCompletion = Completer<Map<String, AssignmentRefreshOutcome>>();
     _refreshEpoch = epoch;
-    _refreshingAll = true;
+    _refreshPlatform = platform;
     _loading = true;
     _error = null;
-    _platformErrors.clear();
+    if (platform == null) {
+      _platformErrors.clear();
+    } else {
+      _platformErrors.remove(platform);
+    }
     notifyListeners();
 
     final successfulResults = <String, List<Assignment>>{};
+    final outcomes = <String, AssignmentRefreshOutcome>{};
     _ExamResult? exams;
-
-    final futures = <Future<void>>[];
-
-    if (_tpAuth.hasIdsBinding) {
-      futures.add(
-        _fetchBlackboard().then((items) {
-          if (items != null) successfulResults['blackboard'] = items;
-        }),
-      );
-      futures.add(
-        _fetchEcourse(epoch).then((items) {
-          if (items != null) successfulResults[EcourseClient.platform] = items;
-        }),
-      );
-      futures.add(
-        _fetchExamTable().then((result) {
-          exams = result;
-        }),
-      );
-    }
-
-    for (final acc in _tpAuth.accounts) {
-      switch (acc.platform) {
-        case ThirdPartyPlatform.gradescope:
-          futures.add(
-            _fetchGradescope(completion.future).then((items) {
-              if (items != null) successfulResults[acc.platform.id] = items;
-            }),
-          );
-          break;
-        case ThirdPartyPlatform.hydro:
-          futures.add(
-            _fetchHydro(acc).then((items) {
-              if (items != null) successfulResults[acc.platform.id] = items;
-            }),
-          );
-          break;
-        case ThirdPartyPlatform.ids:
-          // ids provides the IDS session, not deadline data — skip.
-          break;
-      }
-    }
-
+    final accounts = {for (final account in _tpAuth.accounts) account.platform.id: account};
     try {
-      await Future.wait(futures);
-      if (_disposed || epoch != _identityEpoch) return;
+      await Future.wait(
+        sources.map((id) async {
+          final items = switch (id) {
+            'blackboard' => await _fetchBlackboard(),
+            EcourseClient.platform => await _fetchEcourse(epoch),
+            'gradescope' => await _fetchGradescope(completion.future.then<void>((_) {})),
+            'hydro' => await _fetchHydro(accounts[id]!),
+            _ => null,
+          };
+          if (id == 'exam') exams = await _fetchExamTable();
+          if (items != null) successfulResults[id] = items;
+        }),
+      );
+      if (!_hasRefreshIdentity(epoch)) return AssignmentRefreshOutcome.noSources;
+      final examSelection = _examSelection;
       final merged = _mergeAssignments(
         successfulResults: successfulResults,
         exams: exams,
       );
+      for (final id in sources) {
+        outcomes[id] =
+            switch ((successfulResults.containsKey(id), _platformErrors.containsKey(id))) {
+          (true, true) => AssignmentRefreshOutcome.partiallySucceeded,
+          (_, true) => AssignmentRefreshOutcome.failed,
+          _ when id == 'exam' && (examSelection.unsupported || examSelection.semesterId == null) =>
+            AssignmentRefreshOutcome.noSources,
+          (true, false) => AssignmentRefreshOutcome.succeeded,
+          _ => AssignmentRefreshOutcome.failed,
+        };
+      }
 
-      _remoteAssignments = merged;
-      _rebuildAssignments();
-      _hasCachedData = _hasCachedData || successfulResults.isNotEmpty;
-      if (!_hasCachedData) return;
-      await _storage.saveCachedAssignments(
-        merged.map((a) => a.toJson()).toList(),
-      );
-    } catch (e) {
-      if (epoch == _identityEpoch) _error = '同步失败，请检查网络或稍后重试';
+      // A failed fetch keeps the cached data without re-serializing it.
+      if (successfulResults.isNotEmpty) {
+        _remoteAssignments = merged;
+        _rebuildAssignments();
+        _hasCachedData = true;
+        await _saveSnapshot(merged, epoch: epoch);
+      }
+    } catch (_) {
+      if (_hasRefreshIdentity(epoch)) {
+        _error = '同步失败，请检查网络或稍后重试';
+        for (final id in sources) {
+          outcomes[id] = AssignmentRefreshOutcome.failed;
+        }
+      }
     } finally {
       _loading = false;
-      _refreshingAll = false;
       _refreshCompletion = null;
+      _refreshPlatform = null;
       _refreshEpoch = null;
-      completion.complete();
-      if (!_disposed) notifyListeners();
-      if (_refetchPending && !_disposed) {
+      if (!_hasRefreshIdentity(epoch)) outcomes.clear();
+      completion.complete(outcomes);
+      if (!_disposed) {
+        notifyListeners();
+        final refreshAll = _refetchPending;
+        final refreshExams = _examRefetchPending;
         _refetchPending = false;
-        unawaited(fetchAssignments());
+        _examRefetchPending = false;
+        if (refreshAll) {
+          unawaited(fetchAssignments());
+        } else if (refreshExams) {
+          unawaited(fetchPlatform('exam'));
+        }
       }
     }
+    return _summarizeRefresh(outcomes, platform);
+  }
+
+  AssignmentRefreshOutcome _summarizeRefresh(
+    Map<String, AssignmentRefreshOutcome> outcomes,
+    String? platform,
+  ) {
+    if (platform != null) return outcomes[platform] ?? AssignmentRefreshOutcome.noSources;
+    final values = outcomes.values;
+    if (values.contains(AssignmentRefreshOutcome.partiallySucceeded)) {
+      return AssignmentRefreshOutcome.partiallySucceeded;
+    }
+    return switch ((
+      values.contains(AssignmentRefreshOutcome.succeeded),
+      values.contains(AssignmentRefreshOutcome.failed)
+    )) {
+      (true, true) => AssignmentRefreshOutcome.partiallySucceeded,
+      (true, false) => AssignmentRefreshOutcome.succeeded,
+      (false, true) => AssignmentRefreshOutcome.failed,
+      (false, false) => AssignmentRefreshOutcome.noSources,
+    };
   }
 
   List<Assignment> _mergeAssignments({
@@ -1055,7 +1388,12 @@ class AssignmentService extends ChangeNotifier {
         successfulResults['exam'] = const [];
       }
     } else if (exams != null && exams.selection == selection && exams.idsSession == _idsSession) {
-      successfulResults['exam'] = exams.items;
+      successfulResults['exam'] = [
+        for (final exam in _remoteAssignments.whereType<ExamAssignment>())
+          if (exam.semesterId.isNotEmpty && exam.semesterId != selection.semesterId)
+            exam,
+        ...exams.items,
+      ];
     }
     final successfulPlatforms =
         successfulResults.keys.map((p) => p.toLowerCase()).toSet();
@@ -1065,81 +1403,6 @@ class AssignmentService extends ChangeNotifier {
         if (!successfulPlatforms.contains(a.platform.toLowerCase())) a,
       ...successfulResults.values.expand((items) => items),
     ];
-  }
-
-  Future<void> fetchPlatform(String platformId) async {
-    if (_loading || _signedOut || _disposed) return;
-    final epoch = _identityEpoch;
-    final completion = _refreshCompletion = Completer<void>();
-    _refreshEpoch = epoch;
-    _loading = true;
-    _error = null;
-    _platformErrors.remove(platformId);
-    notifyListeners();
-
-    final successfulResults = <String, List<Assignment>>{};
-    _ExamResult? exams;
-    Future<void>? future;
-
-    if (platformId == 'blackboard' && _tpAuth.hasIdsBinding) {
-      future = _fetchBlackboard().then((items) {
-        if (items != null) successfulResults['blackboard'] = items;
-      });
-    } else if (platformId == EcourseClient.platform && _tpAuth.hasIdsBinding) {
-      future = _fetchEcourse(epoch).then((items) {
-        if (items != null) successfulResults[platformId] = items;
-      });
-    } else if (platformId == 'exam' && _tpAuth.hasIdsBinding) {
-      future = _fetchExamTable().then((result) {
-        exams = result;
-      });
-    } else {
-      for (final acc in _tpAuth.accounts) {
-        if (acc.platform.id == platformId) {
-          if (acc.platform == ThirdPartyPlatform.gradescope) {
-            future = _fetchGradescope(completion.future).then((items) {
-              if (items != null) successfulResults[platformId] = items;
-            });
-          } else if (acc.platform == ThirdPartyPlatform.hydro) {
-            future = _fetchHydro(acc).then((items) {
-              if (items != null) successfulResults[platformId] = items;
-            });
-          }
-          break;
-        }
-      }
-    }
-
-    try {
-      if (future != null) {
-        await future;
-        if (_disposed || epoch != _identityEpoch) return;
-        final merged = _mergeAssignments(
-          successfulResults: successfulResults,
-          exams: exams,
-        );
-
-        _remoteAssignments = merged;
-        _rebuildAssignments();
-        _hasCachedData = _hasCachedData || successfulResults.isNotEmpty;
-        if (!_hasCachedData) return;
-        await _storage.saveCachedAssignments(
-          merged.map((a) => a.toJson()).toList(),
-        );
-      }
-    } catch (e) {
-      if (epoch == _identityEpoch) _error = e.toString();
-    } finally {
-      _loading = false;
-      _refreshCompletion = null;
-      _refreshEpoch = null;
-      completion.complete();
-      if (!_disposed) notifyListeners();
-      if (_refetchPending && !_disposed) {
-        _refetchPending = false;
-        unawaited(fetchAssignments());
-      }
-    }
   }
 
   Future<List<Assignment>?> _fetchEcourse(int epoch) async {
@@ -1398,9 +1661,7 @@ class AssignmentService extends ChangeNotifier {
     _remoteAssignments = updated;
     _rebuildAssignments();
     try {
-      await _storage.saveCachedAssignments(
-        updated.map((a) => a.toJson()).toList(),
-      );
+      await _saveSnapshot(updated, epoch: epoch);
     } on Exception {
       // Keep fresh grades visible if the local cache could not be updated.
     }
@@ -1441,8 +1702,8 @@ class AssignmentService extends ChangeNotifier {
             return CookieAction(r, expired: _hasRefreshIdentity(epoch) && r.statusCode == 401);
           },
         );
-        if (resp == null || !_hasRefreshIdentity(epoch)) return null;
-        if (resp.statusCode == 401) {
+        if (!_hasRefreshIdentity(epoch)) return null;
+        if (resp == null || resp.statusCode == 401) {
           _platformErrors['hydro'] = 'token 已失效，请重新绑定';
           hadError = true;
           break;
@@ -1460,49 +1721,68 @@ class AssignmentService extends ChangeNotifier {
       }
     }
 
-    final rawIdDomains = <String, Set<String>>{};
-    for (final (domain, items) in byDomain) {
-      for (final item in items) {
-        rawIdDomains.putIfAbsent(item.id, () => <String>{}).add(domain);
-      }
+    final previous = _remoteAssignments
+        .where((assignment) => assignment.platform.toLowerCase() == 'hydro');
+    String? domainOf(Assignment item) =>
+        item.hydroDomain ??
+        domains.where((domain) => item.id.startsWith('$domain:')).firstOrNull;
+    if (byDomain.isEmpty || (hadError && previous.any((item) => domainOf(item) == null))) {
+      // A legacy row with no identifiable domain may belong to the failed
+      // request. Wait for a complete refresh before replacing those rows.
+      return null;
     }
-    final existingHydroIds = {
-      for (final a in _remoteAssignments)
-        if (a.platform.toLowerCase() == 'hydro') a.id,
+
+    String rawId(String id, String domain) =>
+        id.startsWith('$domain:') ? id.substring(domain.length + 1) : id;
+
+    final successfulDomains = byDomain.map((result) => result.$1).toSet();
+    final retained = [
+      for (final item in previous)
+        if (domainOf(item) case final domain?
+            when domains.contains(domain) && !successfulDomains.contains(domain))
+          item,
+    ];
+    final previousIds = {
+      for (final item in previous)
+        if (domainOf(item) case final domain?)
+          (domain, rawId(item.id, domain)): item.id,
     };
-
-    final all = <Assignment>[];
-    for (final (domain, items) in byDomain) {
+    final occupiedIds = {
+      for (final item in retained) item.id,
+      for (final (domain, items) in byDomain)
+        for (final item in items)
+          if (previousIds[(domain, rawId(item.id, domain))] case final id?) id,
+    };
+    final newIdCounts = <String, int>{};
+    for (final (_, items) in byDomain) {
       for (final item in items) {
-        final prefixedId = '$domain:${item.id}';
-        final needsPrefix = !item.id.startsWith('$domain:') &&
-            ((rawIdDomains[item.id]?.length ?? 0) > 1 ||
-                existingHydroIds.contains(prefixedId));
-        if (!needsPrefix) {
-          all.add(item);
-        } else {
-          all.add(
-            Assignment(
-              id: prefixedId,
-              platform: item.platform,
-              kind: item.kind,
-              title: item.title,
-              course: item.course,
-              notes: item.notes,
-              due: item.due,
-              lateDue: item.lateDue,
-              status: item.status,
-              score: item.score,
-              url: item.url,
-              blackboardContent: item.blackboardContent,
-            ),
-          );
-        }
+        newIdCounts.update(item.id, (count) => count + 1, ifAbsent: () => 1);
       }
     }
 
-    if (hadError && all.isEmpty) return null;
-    return all;
+    return [
+      ...retained,
+      for (final (domain, items) in byDomain)
+        for (final item in items)
+          Assignment(
+            id: previousIds[(domain, rawId(item.id, domain))] ??
+                (occupiedIds.contains(item.id) || newIdCounts[item.id]! > 1
+                    ? '$domain:${rawId(item.id, domain)}'
+                    : item.id),
+            platform: item.platform,
+            kind: item.kind,
+            title: item.title,
+            course: item.course,
+            notes: item.notes,
+            due: item.due,
+            lateDue: item.lateDue,
+            status: item.status,
+            score: item.score,
+            url: item.url,
+            blackboardContent: item.blackboardContent,
+            hydroDomain: domain,
+          ),
+    ];
   }
 
   List<Assignment>? _parseDeadlinesResponse(

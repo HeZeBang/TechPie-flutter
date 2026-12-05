@@ -632,8 +632,11 @@ void main() {
       final cancel = ios
           ? find.bySemanticsLabel('退出多选')
           : find.byTooltip('退出多选');
-      final upcomingCard = find.byType(TpCard);
-      final cardRect = tester.getRect(upcomingCard);
+      Rect upcomingContentRect() => Rect.fromPoints(
+        tester.getTopLeft(find.text('即将截止')),
+        tester.getBottomRight(find.byType(TpProgressBar).last),
+      );
+      final contentRect = upcomingContentRect();
 
       Future<void> openSelection() async {
         await tester.tap(more);
@@ -646,26 +649,26 @@ void main() {
 
       expect(find.text('Deadlines'), findsNothing);
       expect(find.text('选择截止事项'), findsWidgets);
-      expect(tester.getRect(upcomingCard), cardRect);
+      expect(upcomingContentRect(), contentRect);
       expect(find.byIcon(TpIcons.circle), findsNWidgets(2));
       await tester.tap(find.byIcon(TpIcons.circle).first);
       await tester.pumpAndSettle();
       expect(find.byIcon(TpIcons.checkCircle), findsOneWidget);
       expect(find.text('已选择 1 个'), findsWidgets);
-      expect(tester.getRect(upcomingCard), cardRect);
+      expect(upcomingContentRect(), contentRect);
 
       await tester.tap(find.byIcon(TpIcons.checkCircle));
       await tester.pumpAndSettle();
       expect(cancel, findsOneWidget);
       expect(find.text('选择截止事项'), findsWidgets);
       expect(find.byIcon(TpIcons.circle), findsNWidgets(2));
-      expect(tester.getRect(upcomingCard), cardRect);
+      expect(upcomingContentRect(), contentRect);
 
       await tester.tap(cancel);
       await tester.pumpAndSettle();
       expect(find.text('Deadlines').hitTestable(), findsWidgets);
       expect(more, findsOneWidget);
-      expect(tester.getRect(upcomingCard), cardRect);
+      expect(upcomingContentRect(), contentRect);
 
       if (ios) {
         final scroll = tester.state<NestedScrollViewState>(
@@ -674,15 +677,15 @@ void main() {
         final outer = scroll.outerController;
         outer.jumpTo(outer.position.maxScrollExtent);
         await tester.pumpAndSettle();
-        final collapsedCardRect = tester.getRect(upcomingCard);
-        expect(collapsedCardRect.top, lessThan(cardRect.top));
+        final collapsedCardRect = upcomingContentRect();
+        expect(collapsedCardRect.top, lessThan(contentRect.top));
 
         await openSelection();
         expect(find.text('选择截止事项').hitTestable(), findsOneWidget);
-        expect(tester.getRect(upcomingCard), collapsedCardRect);
+        expect(upcomingContentRect(), collapsedCardRect);
         await tester.tap(cancel);
         await tester.pumpAndSettle();
-        expect(tester.getRect(upcomingCard), collapsedCardRect);
+        expect(upcomingContentRect(), collapsedCardRect);
       }
     },
     variant: const TargetPlatformVariant({
@@ -1010,7 +1013,7 @@ void main() {
 
       Future<void> openSelection() async {
         if (isIos) {
-          final more = bar().trailingItems.single;
+          final more = bar().trailingItems.singleWhere((item) => item.id == 'more');
           expect(
             more.menuItems.expand((item) => item.children).map((item) => item.title),
             contains('添加到提醒事项'),

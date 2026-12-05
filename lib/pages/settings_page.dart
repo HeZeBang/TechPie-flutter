@@ -12,6 +12,7 @@ import '../services/api_base_url.dart';
 import '../services/auth_service.dart';
 import '../services/class_reminder_service.dart';
 import '../services/deadline_widget_service.dart';
+import '../services/debug_logger.dart';
 import '../services/feedback_service.dart';
 import '../services/http_client.dart';
 import '../services/island_service.dart';
@@ -25,6 +26,7 @@ import '../theme/theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/platform.dart';
 import '../utils/product_version.dart';
+import '../utils/reactive_projections.dart';
 import '../utils/user_display_name.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_button.dart';
@@ -43,6 +45,8 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/uni_auth_login.dart';
 import '../widgets/update_dialogs.dart';
 import 'account_deletion_page.dart';
+import 'announcement_history_page.dart';
+import 'contributors_page.dart';
 import 'debug_log_page.dart';
 import 'developer_options_page.dart';
 import 'feedback_page.dart';
@@ -243,7 +247,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
         child: ListenableBuilder(
           listenable: Listenable.merge([
             auth,
-            logger,
             themeService,
             tpAuth,
             campusCard,
@@ -417,6 +420,16 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       onTap: () =>
                           unawaited(libraryReminders.setEnabled(!libraryReminders.enabled)),
                     ),
+              if (libraryReminders != null && libraryReminders.needsNotificationPermission)
+                (showDivider) => TpListRow(
+                      title: '在系统设置中允许通知',
+                      subtitle: 'TechPie 需要通知权限才能发送图书馆签到提醒。',
+                      icon: TpIcons.bell,
+                      iconColor: colors.textSecondary,
+                      showChevron: true,
+                      showDivider: showDivider,
+                      onTap: () => unawaited(libraryReminders.openNotificationSettings()),
+                    ),
               if (libraryReminders != null && libraryReminders.needsExactAlarmPermission)
                 (showDivider) => TpListRow(
                       title: '允许图书馆准时提醒',
@@ -522,6 +535,19 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       TpSectionCard(
                         title: '支持与关于',
                         children: [
+                          if (sp.announcements case final announcements?)
+                            TpListRow(
+                              icon: TpIcons.bell,
+                              iconColor: colors.textSecondary,
+                              title: '历史公告',
+                              showChevron: true,
+                              onTap: () => unawaited(
+                                pushAdaptivePage<void>(
+                                  context,
+                                  builder: (_) => AnnouncementHistoryPage(service: announcements),
+                                ),
+                              ),
+                            ),
                           TpListRow(
                             icon: TpIcons.feedback,
                             iconColor: colors.textSecondary,
@@ -541,23 +567,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                             ),
                           ),
-                          TpListRow(
-                            key: const ValueKey('settings.diagnostics-logs'),
-                            icon: TpIcons.document,
-                            iconColor: colors.textSecondary,
-                            title: '诊断日志',
-                            subtitle: logger.enabled
-                                ? '已开启脱敏记录 · ${logger.entries.length} 条'
-                                : '按需记录脱敏请求耗时，用于排查网络异常',
-                            showChevron: true,
-                            showDivider: true,
-                            onTap: () => unawaited(
-                              pushAdaptivePage<void>(
-                                context,
-                                builder: (_) => const DebugLogPage(),
-                              ),
-                            ),
-                          ),
+                          _SettingsLogRow(logger: logger),
                           if (sp.telemetry case final metrics?) ...[
                             TpListRow(
                               key: const ValueKey('settings.usage-statistics'),
@@ -604,6 +614,20 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             ),
                           ),
                           TpListRow(
+                            key: const ValueKey('settings.contributors'),
+                            icon: TpIcons.gitBranch,
+                            iconColor: colors.textSecondary,
+                            title: '贡献者',
+                            showChevron: true,
+                            showDivider: true,
+                            onTap: () => unawaited(
+                              pushAdaptivePage<void>(
+                                context,
+                                builder: (_) => const ContributorsPage(),
+                              ),
+                            ),
+                          ),
+                          TpListRow(
                             key: const ValueKey('settings.check-update'),
                             icon: TpIcons.refresh,
                             iconColor: colors.textSecondary,
@@ -623,7 +647,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             showChevron: !_checkingUpdate,
                             onTap: _appVersion.isEmpty || _checkingUpdate
                                 ? null
-                                : () => unawaited(_checkForUpdate()),
+                                : () => unawaited(
+                                    sp.announcements?.duringUpdatePrompt(_checkForUpdate) ?? _checkForUpdate(),
+                                  ),
                           ),
                         ],
                       ),
@@ -666,22 +692,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         TpSectionCard(
                           title: '开发者',
                           children: [
-                            TpListRow(
-                              key: const ValueKey('settings.developer-options'),
-                              icon: TpIcons.code,
-                              iconColor: colors.textSecondary,
-                              title: '开发者选项',
-                              subtitle: logger.enabled
-                                  ? '调试日志已开启 · ${logger.entries.length} 条记录'
-                                  : '调试开关、本地服务与诊断工具',
-                              showChevron: true,
-                              onTap: () => unawaited(
-                                pushAdaptivePage<void>(
-                                  context,
-                                  builder: (_) => const DeveloperOptionsPage(),
-                                ),
-                              ),
-                            ),
+                            _SettingsLogRow(logger: logger, developer: true),
                           ],
                         ),
                       ],
@@ -1398,6 +1409,50 @@ class _ProxySettingsDialogState extends State<_ProxySettingsDialog> {
           child: const Text('保存'),
         ),
       ],
+    );
+  }
+}
+
+class _SettingsLogRow extends StatelessWidget {
+  const _SettingsLogRow({required this.logger, this.developer = false});
+
+  final DebugLogger logger;
+  final bool developer;
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectListenableBuilder<DebugLogger, (bool, int)>(
+      listenable: logger,
+      selector: (logger) =>
+          (logger.enabled, logger.enabled ? logger.entryCount : 0),
+      builder: (context, value, _) {
+        final (enabled, count) = value;
+        return TpListRow(
+          key: ValueKey(
+            developer ? 'settings.developer-options' : 'settings.diagnostics-logs',
+          ),
+          icon: developer ? TpIcons.code : TpIcons.document,
+          iconColor: context.tpColors.textSecondary,
+          title: developer ? '开发者选项' : '诊断日志',
+          subtitle: developer
+              ? enabled
+                  ? '调试日志已开启 · $count 条记录'
+                  : '调试开关、本地服务与诊断工具'
+              : enabled
+                  ? '已开启脱敏记录 · $count 条'
+                  : '按需记录脱敏请求耗时，用于排查网络异常',
+          showChevron: true,
+          showDivider: !developer,
+          onTap: () => unawaited(
+            pushAdaptivePage<void>(
+              context,
+              builder: (_) => developer
+                  ? const DeveloperOptionsPage()
+                  : const DebugLogPage(),
+            ),
+          ),
+        );
+      },
     );
   }
 }

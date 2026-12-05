@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../theme/theme.dart';
 import '../utils/platform.dart';
@@ -25,11 +26,20 @@ Future<DateTime?> showAdaptiveDatePicker({
   required DateTime firstDate,
   required DateTime lastDate,
   String title = '选择日期',
+  Locale? locale,
 }) {
   final firstDay = DateUtils.dateOnly(firstDate);
   final rawLastDay = DateUtils.dateOnly(lastDate);
   final lastDay = rawLastDay.isBefore(firstDay) ? firstDay : rawLastDay;
   final initialDay = _clampDay(initialDate, firstDay, lastDay);
+  Widget localized(BuildContext context, Widget child) => locale == null
+      ? child
+      : Localizations.override(
+          context: context,
+          locale: locale,
+          delegates: GlobalMaterialLocalizations.delegates,
+          child: child,
+        );
 
   if (usesMacOsNativeControls()) {
     var selected = initialDay;
@@ -60,12 +70,18 @@ Future<DateTime?> showAdaptiveDatePicker({
                     child: Text(title, style: TpTypography.cardTitle(colors)),
                   ),
                   Divider(height: 1, color: colors.divider),
-                  CalendarDatePicker(
-                    initialDate: selected,
-                    firstDate: firstDay,
-                    lastDate: lastDay,
-                    onDateChanged: (value) =>
-                        setDialogState(() => selected = value),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: localized(
+                        context,
+                        CalendarDatePicker(
+                          initialDate: selected,
+                          firstDate: firstDay,
+                          lastDate: lastDay,
+                          onDateChanged: (value) => setDialogState(() => selected = value),
+                        ),
+                      ),
+                    ),
                   ),
                   Divider(height: 1, color: colors.divider),
                   Padding(
@@ -105,6 +121,7 @@ Future<DateTime?> showAdaptiveDatePicker({
       firstDate: firstDay,
       lastDate: lastDay,
       helpText: title,
+      builder: locale == null ? null : (context, child) => localized(context, child!),
     );
   }
 
@@ -115,14 +132,17 @@ Future<DateTime?> showAdaptiveDatePicker({
     context: context,
     title: title,
     selection: () => selected,
-    builder: (_) => SizedBox(
+    builder: (context) => SizedBox(
       height: 216,
-      child: CupertinoDatePicker(
-        mode: CupertinoDatePickerMode.date,
-        initialDateTime: selected,
-        minimumDate: firstDay,
-        maximumDate: lastDay,
-        onDateTimeChanged: (value) => selected = value,
+      child: localized(
+        context,
+        CupertinoDatePicker(
+          mode: CupertinoDatePickerMode.date,
+          initialDateTime: selected,
+          minimumDate: firstDay,
+          maximumDate: lastDay,
+          onDateTimeChanged: (value) => selected = value,
+        ),
       ),
     ),
   );

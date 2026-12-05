@@ -58,6 +58,10 @@ All snapshots are written atomically inside the shared App Group container (`Com
 }
 ```
 
+An assignment that accepts late submissions may include `lateDueAt`. Android
+and Apple widgets switch to that deadline when the regular deadline passes.
+Linux widgets display the final submission deadline in the existing `dueAt` field.
+
 ### 2. `schedule-widget-v1.json` (channel: `techpie/home_widgets`)
 
 Covers a rolling 7-day window computed via `coursesOnDay()` (undergraduate, graduate, custom courses, and exam entries):

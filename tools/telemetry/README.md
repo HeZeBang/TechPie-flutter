@@ -20,7 +20,7 @@ Point a local desktop build at that listener with the Flutter build define below
 flutter run -d linux --dart-define=TECHPIE_TELEMETRY_URL=http://127.0.0.1:8787/api/telemetry
 ```
 
-Flutter builds default to `https://techpie.services.geekpie.club/api/telemetry`, and tests may override `TECHPIE_TELEMETRY_URL`. The team operates the collector on an Oracle Cloud Tokyo VM. Maintainers can view aggregate metrics at `https://techpie.services.geekpie.club/dashboard/` after signing in.
+Flutter builds default to `https://techpie.services.geekpie.club/api/telemetry`, and tests may override `TECHPIE_TELEMETRY_URL`. The team operates the collector on an Oracle Cloud Tokyo VM. Internal admin dashboards are not tracked in this repository and are only exposed on the server's loopback interface via an SSH tunnel.
 
 ```sh
 python3 tools/telemetry/telemetry.py --db /tmp/techpie.sqlite import-installs store.csv
@@ -79,3 +79,9 @@ Reimporting replaces the count for the same day, distributor and platform. Repor
 - **Daily feature usage.** Each installation counts once per feature per UTC day.
 - **Feedback.** Opened and delivered counts refer to distinct forms. Each reported submission error counts separately. The app records an attempt before the request and success after acknowledgement. A request timeout leaves the attempt unconfirmed. For forms at least 24 hours old, the report counts deliveries within 24 hours, forms with no attempt by then, and forms with a failed or unconfirmed attempt by then. A later success contributes once to eventual deliveries and preserves the form's status at 24 hours.
 - **Lecture recordings.** Error and exit percentages use all opened visits in their group. Early errors include the first 10 seconds and count affected installations once. A usable recording list is the first nonempty course list. Leaving the recording route or moving the app to the background ends the visit. Resuming on the recording route starts another visit. Early exits include the first 30 seconds and distinguish a usable list, an error, both or neither before exit. Open-window counts identify visits still young enough to change those rates. Each version and platform group also shows its overall error rate and the median and linearly interpolated 95th percentile of first usable list times in milliseconds. An empty timing sample yields `null`.
+
+## Announcements
+
+The app fetches `GET /api/announcements` when opened or resumed, checks the oldest unread notice first, and refreshes between notices. Signed-in clients use a GeekPie access token and acknowledge with `POST /api/announcements/{id}/read`. The service verifies the token against the GeekPie signing keys, issuer, audience, expiry and access-token type. A separate SQLite database stores each receipt under a server-keyed pseudonym. Guest receipts remain on the device. Announcement delivery is independent of usage analytics consent.
+
+The service uses Python 3 and PyJWT with cryptography. Install `announcement_server.py` under `/opt/techpie-telemetry`. The [socket and service units](announcements-deploy/) run the service on a Unix socket accessible to Caddy, and `routes.caddy` exposes only the public announcement feed and receipt endpoints on the external domain. Administrative panels are kept outside this repository and accessed privately through an SSH tunnel to the host loopback interface.

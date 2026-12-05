@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -847,17 +849,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       }
 
       final meta = _courseSubtitle(selectedCourse);
-      return PageRefreshIndicator(
+      return _recordingsList(
         onRefresh: () => _refreshLessons(selectedCourse),
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            TpTokens.pageHorizontalPadding,
-            TpTokens.space3,
-            TpTokens.pageHorizontalPadding,
-            AppShellMetrics.bottomContentPaddingOf(context),
-          ),
-          children: [
-          TpPageBody(
+        slivers: [
+          SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -871,15 +866,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                           Expanded(
                             child: Text(
                               selectedCourse.name,
-                              style: TpTypography.cardTitle(colors)
-                                  .copyWith(fontSize: 17),
+                              style: TpTypography.cardTitle(colors).copyWith(fontSize: 17),
                             ),
                           ),
                           const SizedBox(width: TpTokens.space2),
-                          TpBadge(
-                            label: '${lessons.length} 节录播',
-                            tone: TpBadgeTone.brand,
-                          ),
+                          TpBadge(label: '${lessons.length} 节录播', tone: TpBadgeTone.brand),
                         ],
                       ),
                       if (meta.isNotEmpty) ...[
@@ -894,49 +885,48 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                   _errorCard(colors, () => _retryLessons(selectedCourse)),
                 ],
                 const SizedBox(height: TpTokens.sectionGap),
-                if (lessons.isEmpty)
-                  TpCard(
-                    padding: const EdgeInsets.all(TpTokens.space5),
-                    child: Center(
-                      child: Text(
-                        '该课程暂无可观看录播',
-                        style: TpTypography.itemMeta(colors),
-                      ),
-                    ),
-                  )
-                else
-                  TpCard(
-                    leadingIcon: TpIcons.recordings,
-                    title: '录播课次',
-                    trailing: Text('共 ${lessons.length} 节'),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < lessons.length; i++)
-                          TpAccentRow(
-                            accentColor: colors.brand,
-                            title: lessons[i].title,
-                            subtitle: lessons[i].weekDate.isEmpty
-                                ? null
-                                : lessons[i].weekDate,
-                            showDivider: i < lessons.length - 1,
-                            trailing: const TpBadge(
-                              label: '播放',
-                              icon: TpIcons.recordings,
-                              tone: TpBadgeTone.brand,
-                            ),
-                            onTap: _busy
-                                ? null
-                                : () => unawaited(_openLesson(lessons[i])),
-                          ),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
+          if (lessons.isEmpty)
+            SliverToBoxAdapter(
+              child: TpCard(
+                padding: const EdgeInsets.all(TpTokens.space5),
+                child: Center(
+                  child: Text('该课程暂无可观看录播', style: TpTypography.itemMeta(colors)),
+                ),
+              ),
+            )
+          else
+            _recordingGroup(
+              colors: colors,
+              title: '录播课次',
+              countLabel: '共 ${lessons.length} 节',
+              rows: lessons,
+              keyFor: (lesson) => ValueKey(
+                (
+                  lesson.courseId,
+                  lesson.courseNo,
+                  lesson.week,
+                  lesson.weekDay,
+                  lesson.section,
+                  jsonEncode(lesson.scheduleIds),
+                ),
+              ),
+              buildRow: (lesson, isLast) => TpAccentRow(
+                accentColor: colors.brand,
+                title: lesson.title,
+                subtitle: lesson.weekDate.isEmpty ? null : lesson.weekDate,
+                showDivider: !isLast,
+                trailing: const TpBadge(
+                  label: '播放',
+                  icon: TpIcons.recordings,
+                  tone: TpBadgeTone.brand,
+                ),
+                onTap: _busy ? null : () => unawaited(_openLesson(lesson)),
+              ),
+            ),
         ],
-      ),
       );
     }
 
@@ -1000,27 +990,16 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                 (course.courseNo?.toLowerCase().contains(q) ?? false);
           }).toList();
 
-    return PageRefreshIndicator(
+    return _recordingsList(
       onRefresh: _refreshCourses,
-      child: ListView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(
-          TpTokens.pageHorizontalPadding,
-          TpTokens.space3,
-          TpTokens.pageHorizontalPadding,
-          AppShellMetrics.bottomContentPaddingOf(context),
-        ),
-        children: [
-        TpPageBody(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverToBoxAdapter(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Search Bar Card
               TpCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: TpTokens.space3,
-                  vertical: 2,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: TpTokens.space3, vertical: 2),
                 child: TextField(
                   controller: _searchCtrl,
                   textAlignVertical: TextAlignVertical.center,
@@ -1030,18 +1009,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                     filled: false,
                     isDense: true,
                     border: InputBorder.none,
-                    prefixIcon: Icon(
-                      TpIcons.search,
-                      size: TpTokens.iconS,
-                      color: colors.textMuted,
-                    ),
+                    prefixIcon: Icon(TpIcons.search, size: TpTokens.iconS, color: colors.textMuted),
                     suffixIcon: _searchQuery.isEmpty
                         ? null
                         : IconButton(
-                            icon: const Icon(
-                              TpIcons.close,
-                              size: TpTokens.iconS,
-                            ),
+                            icon: const Icon(TpIcons.close, size: TpTokens.iconS),
                             tooltip: '清除搜索',
                             onPressed: () {
                               _searchCtrl.clear();
@@ -1056,46 +1028,130 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                 _errorCard(colors, _retryCourses),
               ],
               const SizedBox(height: TpTokens.sectionGap),
-              if (filtered.isEmpty)
-                TpCard(
-                  padding: const EdgeInsets.all(TpTokens.space5),
-                  child: Center(
-                    child: Text(
-                      '没有匹配「$_searchQuery」的课程',
-                      style: TpTypography.itemMeta(colors),
-                    ),
-                  ),
-                )
-              else
-                TpCard(
-                  leadingIcon: TpIcons.recordings,
-                  title: '课程列表',
-                  trailing: Text('${filtered.length} 门'),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < filtered.length; i++)
-                        TpListRow(
-                          icon: TpIcons.recordings,
-                          iconColor: colors.brandInk,
-                          title: filtered[i].name,
-                          subtitle: _courseSubtitle(filtered[i]).isEmpty
-                              ? null
-                              : _courseSubtitle(filtered[i]),
-                          showChevron: true,
-                          showDivider: i < filtered.length - 1,
-                          onTap: _busy
-                              ? null
-                              : () => unawaited(_loadLessons(filtered[i])),
-                        ),
-                    ],
-                  ),
-                ),
             ],
           ),
         ),
+        if (filtered.isEmpty)
+          SliverToBoxAdapter(
+            child: TpCard(
+              padding: const EdgeInsets.all(TpTokens.space5),
+              child: Center(
+                child: Text('没有匹配「$_searchQuery」的课程', style: TpTypography.itemMeta(colors)),
+              ),
+            ),
+          )
+        else
+          _recordingGroup(
+            colors: colors,
+            title: '课程列表',
+            countLabel: '${filtered.length} 门',
+            rows: filtered,
+            keyFor: (course) => ValueKey(
+              (course.courseId, course.reviewId, course.schoolYear, course.semester),
+            ),
+            buildRow: (course, isLast) {
+              final subtitle = _courseSubtitle(course);
+              return TpListRow(
+                icon: TpIcons.recordings,
+                iconColor: colors.brandInk,
+                title: course.name,
+                subtitle: subtitle.isEmpty ? null : subtitle,
+                showChevron: true,
+                showDivider: !isLast,
+                onTap: _busy ? null : () => unawaited(_loadLessons(course)),
+              );
+            },
+          ),
       ],
-    ),
+    );
+  }
+
+  Widget _recordingsList({
+    required Future<void> Function() onRefresh,
+    required List<Widget> slivers,
+    ScrollViewKeyboardDismissBehavior keyboardDismissBehavior =
+        ScrollViewKeyboardDismissBehavior.manual,
+  }) =>
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final horizontalPadding = math.max(
+            TpTokens.pageHorizontalPadding,
+            (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
+          );
+          return PageRefreshIndicator(
+            onRefresh: onRefresh,
+            child: CustomScrollView(
+              keyboardDismissBehavior: keyboardDismissBehavior,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPadding,
+                    TpTokens.space3,
+                    horizontalPadding,
+                    AppShellMetrics.bottomContentPaddingOf(context),
+                  ),
+                  sliver: SliverMainAxisGroup(slivers: slivers),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+  Widget _recordingGroup<T>({
+    required TpColors colors,
+    required String title,
+    required String countLabel,
+    required List<T> rows,
+    required Key Function(T) keyFor,
+    required Widget Function(T, bool isLast) buildRow,
+  }) {
+    final keys = rows.map(keyFor).toList(growable: false);
+    final indexes = {for (var i = 0; i < keys.length; i++) keys[i]: i};
+    return DecoratedSliver(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(TpTokens.radiusM),
+        border: colors.border == Colors.transparent
+            ? null
+            : Border.all(color: colors.border, width: 0.75),
+      ),
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: TpCard(
+              color: Colors.transparent,
+              borderColor: Colors.transparent,
+              leadingIcon: TpIcons.recordings,
+              title: title,
+              trailing: Text(countLabel),
+              child: const SizedBox.shrink(),
+            ),
+          ),
+          SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final isLast = index == rows.length - 1;
+                return Material(
+                  key: keys[index],
+                  type: MaterialType.transparency,
+                  shape: isLast
+                      ? const RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.vertical(bottom: Radius.circular(TpTokens.radiusM)),
+                        )
+                      : null,
+                  clipBehavior: isLast ? Clip.antiAlias : Clip.none,
+                  child: buildRow(rows[index], isLast),
+                );
+              },
+              childCount: rows.length,
+              findChildIndexCallback: (key) => indexes[key],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

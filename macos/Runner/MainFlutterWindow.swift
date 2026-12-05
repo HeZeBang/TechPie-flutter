@@ -4,6 +4,9 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private let deadlineReminderBridge = DeadlineReminderBridge()
   private var windowChromeChannel: FlutterMethodChannel?
+  private var windowObservers: [NSObjectProtocol] = []
+  private let mainWindowFrameKey = "TechPie.MainWindow.v1"
+  private let fullscreenPreference = "techpie.window.fullscreen.v1"
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -16,6 +19,7 @@ class MainFlutterWindow: NSWindow {
     self.titlebarAppearsTransparent = true
     self.isMovableByWindowBackground = false
     self.minSize = NSSize(width: 520, height: 600)
+    restoreWindowFrame()
 
     let chromeChannel = FlutterMethodChannel(
       name: "techpie/window_chrome",
@@ -27,6 +31,8 @@ class MainFlutterWindow: NSWindow {
         return
       }
       switch call.method {
+      case "windowState":
+        result(self.windowState)
       case "startDrag":
         if let event = NSApp.currentEvent {
           self.performDrag(with: event)
@@ -40,6 +46,7 @@ class MainFlutterWindow: NSWindow {
       }
     }
     self.windowChromeChannel = chromeChannel
+    observeWindowState()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     MacosNativeControlsPlugin.register(
@@ -57,5 +64,66 @@ class MainFlutterWindow: NSWindow {
     deadlineReminderBridge.configure(messenger: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
+
+    if UserDefaults.standard.bool(forKey: fullscreenPreference) {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, !self.styleMask.contains(.fullScreen) else { return }
+        self.toggleFullScreen(nil)
+      }
+    }
+  }
+
+  private var windowState: [String: Bool] {
+    ["isKey": isKeyWindow, "isVisible": occlusionState.contains(.visible)]
+  }
+
+  private func restoreWindowFrame() {
+    let didRestore = setFrameUsingName(mainWindowFrameKey)
+    let visibleOnAnyScreen = NSScreen.screens.contains {
+      $0.visibleFrame.intersects(self.frame.insetBy(dx: 48, dy: 48))
+    }
+    if !didRestore || !visibleOnAnyScreen {
+      let visibleSize = (screen ?? NSScreen.main)?.visibleFrame.size
+      let preferred = NSSize(
+        width: min(1080, visibleSize?.width ?? 1080),
+        height: min(720, visibleSize?.height ?? 720)
+      )
+      setContentSize(preferred)
+      center()
+    }
+    setFrameAutosaveName(mainWindowFrameKey)
+  }
+
+  private func observeWindowState() {
+    let center = NotificationCenter.default
+    for name in [
+      NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification,
+      NSWindow.didChangeOcclusionStateNotification,
+      NSWindow.didMiniaturizeNotification,
+      NSWindow.didDeminiaturizeNotification,
+    ] {
+      windowObservers.append(center.addObserver(forName: name, object: self, queue: .main) {
+        [weak self] _ in
+        guard let self else { return }
+        self.windowChromeChannel?.invokeMethod("windowStateChanged", arguments: self.windowState)
+      })
+    }
+    for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+      windowObservers.append(center.addObserver(forName: name, object: self, queue: .main) {
+        [weak self] notification in
+        guard let self else { return }
+        UserDefaults.standard.set(
+          notification.name == NSWindow.didEnterFullScreenNotification,
+          forKey: self.fullscreenPreference
+        )
+      })
+    }
+  }
+
+  deinit {
+    for observer in windowObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
   }
 }

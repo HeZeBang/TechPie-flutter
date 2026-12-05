@@ -97,6 +97,7 @@ void main() {
       SharedPreferences.setMockInitialValues({if (optIn) 'privacy_accepted_v1': true});
       final prefs = await SharedPreferences.getInstance();
       final opened = <String>[];
+      final withdrawals = <String>[];
       final metrics = UsageTelemetry(
         prefs,
         endpoint: Uri.parse('http://localhost/api/telemetry'),
@@ -104,7 +105,12 @@ void main() {
         platform: 'linux',
         existingInstall: optIn,
         clientFactory: () => MockClient((request) async {
-          final events = jsonDecode(request.body)['events'] as List<dynamic>;
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          if (payload['withdraw'] == true) {
+            withdrawals.add(payload['installation'] as String);
+            return Response('', 204);
+          }
+          final events = payload['events'] as List<dynamic>;
           opened.addAll(events.where((e) => e['kind'] == 'feature_open').map((e) => e['feature'] as String));
           return Response('', 204);
         }),
@@ -196,6 +202,7 @@ void main() {
       await tester.pumpAndSettle();
       await metrics.flush();
       expect(opened.where((id) => id == feature.id), hasLength(optIn ? 1 : 0));
+      expect(withdrawals, hasLength(optIn ? 1 : 0));
       await tester.pumpWidget(const SizedBox());
       metrics.dispose();
     });

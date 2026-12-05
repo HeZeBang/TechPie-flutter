@@ -3,10 +3,12 @@ import 'dart:math' as math;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -43,6 +45,8 @@ import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_text_input_dialog.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
+import '../widgets/app_shell/desktop/desktop_shell.dart';
+import '../widgets/app_shell/desktop/desktop_workbench_chrome.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/course_block_label.dart';
 import '../widgets/course_detail_panel.dart';
@@ -52,6 +56,7 @@ import '../widgets/desktop_select_popover.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/schedule_picker_sheet.dart';
+import '../widgets/tg_context_menu.dart';
 import '../widgets/uni_auth_login.dart';
 import 'custom_course_editor_page.dart';
 import 'deadline_detail_sheet.dart';
@@ -106,6 +111,7 @@ class _SchedulePageState extends State<SchedulePage> {
   bool _initialized = false;
   bool _exportingCalendar = false;
   bool _hasBuiltCourses = false;
+  bool _userChangedWeek = false;
   String? _displayedSemesterId;
   DateTime? _displayedTermBegin;
   _ScheduleViewMode _viewMode = _ScheduleViewMode.week;
@@ -117,6 +123,13 @@ class _SchedulePageState extends State<SchedulePage> {
   bool _agendaUpdateScheduled = false;
   bool _agendaAwayFromToday = false;
   bool _agendaTodayIsAbove = false;
+
+  CourseTable? _displayTable;
+  List<CustomCourse> _displayCustomCourses = const [];
+  List<ExamAssignment> _semesterExams = const [];
+  bool _assignmentsLoading = false;
+  final _weekCourses = <(int, bool), List<Course>>{};
+  final _agendaDays = <(int, bool), Map<int, List<Course>>>{};
 
   // Settings (persisted via StorageService; null weekend override uses
   // smart auto-visibility based on whether the active semester has classes
@@ -139,7 +152,7 @@ class _SchedulePageState extends State<SchedulePage> {
         }
       }
     }
-    for (final custom in _schedule.customCourses) {
+    for (final custom in _displayCustomCourses) {
       if (custom.effectiveWeekdays.contains(dayOfWeek)) return true;
     }
     for (final exam in _semesterExams) {
@@ -162,6 +175,10 @@ class _SchedulePageState extends State<SchedulePage> {
   /// [_onWeekPageChanged].
   int? _pagerTargetWeek;
   final GlobalKey _viewSettingsAnchorKey = GlobalKey();
+  final _shortcutFocus = FocusNode(debugLabel: 'Schedule shortcuts');
+  final _clock = ValueNotifier(DateTime.now());
+  Timer? _clockTimer;
+  bool _tabActive = false;
 
   @override
   void didChangeDependencies() {
@@ -187,10 +204,42 @@ class _SchedulePageState extends State<SchedulePage> {
       _loadData();
       _weekPageController = PageController(initialPage: _currentWeek - 1);
     }
+    final tabActive = TickerMode.valuesOf(context).enabled;
+    if (tabActive != _tabActive) {
+      _tabActive = tabActive;
+      if (tabActive) {
+        _updateClock();
+        if (isDesktop()) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _tabActive && (ModalRoute.of(context)?.isCurrent ?? true)) {
+              _shortcutFocus.requestFocus();
+            }
+          });
+        }
+      } else {
+        _clockTimer?.cancel();
+      }
+    }
+  }
+
+  void _updateClock() {
+    final now = DateTime.now();
+    _clock.value = now;
+    final untilNextMinute = Duration(
+      milliseconds: 60000 - now.second * 1000 - now.millisecond,
+    );
+    _clockTimer = Timer(untilNextMinute, () {
+      final previous = _clock.value;
+      _updateClock();
+      if (!DateUtils.isSameDay(previous, _clock.value)) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _clockTimer?.cancel();
+    _clock.dispose();
+    _shortcutFocus.dispose();
     _weekPageController.dispose();
     _agendaController.dispose();
     _schedule.removeListener(_onScheduleChanged);
@@ -209,7 +258,13 @@ class _SchedulePageState extends State<SchedulePage> {
   }
 
   void _onAssignmentsChanged() {
-    _rebuildCourses();
+    final exams = _readSemesterExams();
+    final loading = _assignments.loading;
+    if (!listEquals(exams, _semesterExams)) {
+      _rebuildCourses(exams: exams);
+    } else if (loading != _assignmentsLoading && mounted) {
+      setState(() => _assignmentsLoading = loading);
+    }
   }
 
   void _loadData() {
@@ -233,8 +288,13 @@ class _SchedulePageState extends State<SchedulePage> {
 
   /// The fetched timetable with the user's own sessions folded in, through the
   /// same week filter and ghost toggle as any other course.
-  List<Course> _coursesForWeek(int week) {
-    final table = _schedule.fullCourseTable;
+  List<Course> _coursesForWeek(int week) => _weekCourses.putIfAbsent(
+    (week, _showGhostCourses),
+    () => _prepareWeekCourses(week),
+  );
+
+  List<Course> _prepareWeekCourses(int week) {
+    final table = _displayTable;
     final fetched = table == null
         ? const <Course>[]
         : eamsToDisplayCourses(
@@ -246,7 +306,7 @@ class _SchedulePageState extends State<SchedulePage> {
           );
     final withCustom = withCustomCourses(
       fetched,
-      _schedule.customCourses,
+      _displayCustomCourses,
       week,
       _schedule.termBegin,
       includeGhosts: _showGhostCourses,
@@ -262,18 +322,41 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
-  List<ExamAssignment> get _semesterExams => examsForSemester(
+  Map<int, List<Course>> _agendaDaysForWeek(int week) => _agendaDays.putIfAbsent(
+    (week, _showGhostCourses),
+    () {
+      final days = <int, List<Course>>{};
+      for (final course in _coursesForWeek(week)) {
+        (days[course.dayOfWeek] ??= []).add(course);
+      }
+      for (final courses in days.values) {
+        courses.sort((a, b) => a.gridStart.compareTo(b.gridStart));
+      }
+      return days;
+    },
+  );
+
+  List<ExamAssignment> _readSemesterExams() => examsForSemester(
         _assignments.visibleAssignments,
         _schedule.selectedSemesterId,
       );
 
-  void _rebuildCourses() {
+  void _rebuildCourses({List<ExamAssignment>? exams}) {
     if (!mounted) return;
+    final previousWeek = _currentWeek;
     setState(() {
+      if (exams == null) {
+        _displayTable = _schedule.fullCourseTable ?? _schedule.courseTable;
+        _displayCustomCourses = _schedule.customCourses;
+      }
+      _semesterExams = exams ?? _readSemesterExams();
+      _assignmentsLoading = _assignments.loading;
+      _weekCourses.clear();
+      _agendaDays.clear();
       final sameSemester = _hasBuiltCourses && _displayedSemesterId == _schedule.selectedSemesterId;
-      final sameCalendar = sameSemester && _displayedTermBegin == _schedule.termBegin;
+      if (!sameSemester) _userChangedWeek = false;
       final preserveWeek =
-          _viewMode == _ScheduleViewMode.agenda ? sameCalendar : isDesktop() && sameCalendar;
+          sameSemester && (_userChangedWeek || _displayedTermBegin == _schedule.termBegin);
       final initialWeek = !_schedule.isTodayInTerm ? 1 : _schedule.currentWeek();
       _currentWeek =
           (preserveWeek ? _currentWeek : initialWeek).clamp(1, _schedule.totalWeeks).toInt();
@@ -284,16 +367,21 @@ class _SchedulePageState extends State<SchedulePage> {
       _hasBuiltCourses = true;
       _displayedSemesterId = _schedule.selectedSemesterId;
       _displayedTermBegin = _schedule.termBegin;
-      final table = _schedule.fullCourseTable ?? _schedule.courseTable;
-      if (table != null && table.periods.isNotEmpty) {
-        _periods = table.periods.map((p) => p.toPeriod()).toList();
-      }
+      final table = _displayTable;
+      _periods = table != null && table.periods.isNotEmpty
+          ? table.periods.map((p) => p.toPeriod()).toList()
+          : defaultPeriods.toList();
       _courses = _coursesForWeek(_currentWeek);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_weekPageController.hasClients) return;
-      _weekPageController.jumpToPage(_currentWeek - 1);
-    });
+    if (_currentWeek != previousWeek) {
+      final targetPage = _currentWeek - 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_weekPageController.hasClients || _currentWeek - 1 != targetPage) {
+          return;
+        }
+        if (_weekPageController.page != targetPage) _weekPageController.jumpToPage(targetPage);
+      });
+    }
   }
 
   void _previousWeek() {
@@ -308,16 +396,18 @@ class _SchedulePageState extends State<SchedulePage> {
     final computedWeek = _schedule.currentWeek().clamp(1, _schedule.totalWeeks).toInt();
 
     _setWeek(computedWeek);
+    _userChangedWeek = false;
   }
 
   void _setWeek(int week) {
+    final target = week.clamp(1, _schedule.totalWeeks).toInt();
+    if (target != _currentWeek) _userChangedWeek = true;
     if (_viewMode == _ScheduleViewMode.agenda) {
-      _jumpToAgendaWeek(week.clamp(1, _schedule.totalWeeks).toInt());
+      _jumpToAgendaWeek(target);
       return;
     }
-    _setCurrentWeek(week);
+    _setCurrentWeek(target);
     if (!_weekPageController.hasClients) return;
-    final target = _currentWeek;
     _pagerTargetWeek = target;
     unawaited(
       _weekPageController
@@ -346,6 +436,7 @@ class _SchedulePageState extends State<SchedulePage> {
     final target = _pagerTargetWeek;
     if (target != null && index + 1 != target) return;
     if (index + 1 == _currentWeek) return;
+    _userChangedWeek = true;
     _setCurrentWeek(index + 1);
   }
 
@@ -665,7 +756,7 @@ class _SchedulePageState extends State<SchedulePage> {
           if (!mounted) return;
           showAdaptiveFeedback(
             context: context,
-            message: imported > 0 ? '已导入 $imported 个日程到“$calendarName”$exportNote' : '没有可导入的日程',
+            message: imported > 0 ? '日历“$calendarName”已包含 $imported 个日程$exportNote' : '没有可导入的日程',
             style: imported > 0 ? AdaptiveFeedbackStyle.success : AdaptiveFeedbackStyle.info,
           );
           return;
@@ -762,13 +853,53 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
+  KeyEventResult _handleWeekShortcut(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        !_auth.isLoggedIn ||
+        !_tpAuth.hasIdsBinding ||
+        hasDesktopPopover(context) ||
+        DesktopWorkbenchChrome.isTextInputFocused()) {
+      return KeyEventResult.ignored;
+    }
+
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed || keyboard.isShiftPressed) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (!keyboard.isMetaPressed && !keyboard.isControlPressed) {
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        _previousWeek();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        _nextWeek();
+        return KeyEventResult.handled;
+      }
+    }
+    final returnModifier = isMacOs()
+        ? keyboard.isMetaPressed && !keyboard.isControlPressed
+        : keyboard.isControlPressed && !keyboard.isMetaPressed;
+    if (returnModifier && key == LogicalKeyboardKey.keyT && _schedule.isTodayInTerm) {
+      _goToCurrentWeek();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
-  Widget build(BuildContext context) => _buildPage(context);
+  Widget build(BuildContext context) {
+    final page = _buildPage(context);
+    if (!isDesktop()) return page;
+    return Focus(
+      focusNode: _shortcutFocus,
+      onKeyEvent: _handleWeekShortcut,
+      child: page,
+    );
+  }
 
   Widget _buildPage(BuildContext context) {
     final theme = Theme.of(context);
     final colors = context.tpColors;
-    final today = DateTime.now();
+    final today = _clock.value;
     final sp = ServiceProvider.of(context);
     final auth = sp.authService;
     final tpAuth = sp.thirdPartyAuthService;
@@ -945,6 +1076,7 @@ class _SchedulePageState extends State<SchedulePage> {
               )
             else
               AdaptivePopupMenuButton<String>(
+                key: _viewSettingsAnchorKey,
                 icon: TpIcons.more,
                 sfSymbol: 'ellipsis',
                 tooltip: '视图设置',
@@ -1272,14 +1404,12 @@ class _SchedulePageState extends State<SchedulePage> {
     for (final week in weeks) {
       final start = _agendaWeekStarts.putIfAbsent(week, GlobalKey.new);
       final weekStart = _weekStartForWeek(week);
-      final courses = week == _currentWeek ? _courses : _coursesForWeek(week);
-      final dayCards = <int, Widget>{};
-      for (final day in visibleDays) {
-        final dayCourses = courses.where((course) => course.dayOfWeek == day).toList()
-          ..sort((a, b) => a.gridStart.compareTo(b.gridStart));
-        if (dayCourses.isEmpty) continue;
-        dayCards[day] = _buildAgendaDay(weekStart, today, day, dayCourses);
-      }
+      final coursesByDay = _agendaDaysForWeek(week);
+      final dayCards = <int, Widget>{
+        for (final day in visibleDays)
+          if (coursesByDay[day] case final courses?)
+            day: _buildAgendaDay(weekStart, today, day, courses),
+      };
       final isTodayWeek = week == _agendaTodayWeek;
       final exams = <Widget>[
         if (week == (_agendaTodayWeek ?? anchorWeek) && upcomingExams.isNotEmpty)
@@ -1621,7 +1751,7 @@ class _SchedulePageState extends State<SchedulePage> {
             courses: courses,
             periods: _periods,
             weekStart: _weekStartForWeek(week),
-            today: today,
+            clock: _clock,
             visibleDays: visibleDays,
             onEditCustomCourse: _editCustomCourse,
           );
@@ -1806,7 +1936,11 @@ class _SchedulePageState extends State<SchedulePage> {
       case 'currentWeek':
         _goToCurrentWeek();
       case 'semester':
-        _showSemesterPicker();
+        if (isDesktop()) {
+          _showDesktopSemesterPopover();
+        } else {
+          _showSemesterPicker();
+        }
       case 'source':
         unawaited(_showScheduleSource());
       case 'saturday':
@@ -1859,60 +1993,89 @@ class _SchedulePageState extends State<SchedulePage> {
     );
   }
 
-  void _showDesktopSemesterWheelPopover() {
+  void _showDesktopSemesterPopover() {
     final anchorContext = _viewSettingsAnchorKey.currentContext;
     final info = _schedule.semesterInfo;
     if (anchorContext == null || info == null || info.semesters.isEmpty) {
       return;
     }
 
-    var pendingSemesterId = _schedule.selectedSemesterId;
+    final years = info.semesters.keys.where((year) => info.semesters[year]!.isNotEmpty).toList()
+      ..sort((a, b) => b.compareTo(a));
+    final entries = <({String id, String label})>[];
+    for (final year in years) {
+      final terms = info.semesters[year]!.entries.toList()
+        ..sort(
+          (a, b) => semesterTermRank(b.key).compareTo(semesterTermRank(a.key)),
+        );
+      for (final term in terms) {
+        entries.add((id: term.value, label: '$year ${semesterTermDisplayName(term.key)}学期'));
+      }
+    }
+    if (entries.isEmpty) return;
+
+    final currentId = _schedule.selectedSemesterId;
 
     showDesktopPopover(
       anchorContext: anchorContext,
-      width: 280,
+      width: 240,
       placement: DesktopPopoverPlacement.belowEnd,
       offset: const Offset(-12, 8),
       builder: (context, close) {
         final theme = Theme.of(context);
+        final maxVisible = math.min(entries.length, 8);
         return DesktopPopoverSurface(
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                child: Text('选择学期', style: theme.textTheme.titleSmall),
-              ),
-              SemesterWheelPicker(
-                info: info,
-                initialSemesterId: _schedule.selectedSemesterId,
-                onSelectionChanged: (semesterId) {
-                  pendingSemesterId = semesterId;
-                },
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: context.tpColors.textSecondary,
-                    ),
-                    onPressed: close,
-                    child: const Text('取消'),
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+                child: Text(
+                  '切换学期',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const SizedBox(width: TpTokens.space2),
-                  FilledButton(
-                    onPressed: () {
-                      close();
-                      final value = pendingSemesterId;
-                      if (value != null) {
-                        unawaited(_schedule.selectSemester(value));
-                      }
-                    },
-                    child: const Text('确定'),
-                  ),
-                ],
+                ),
+              ),
+              const Divider(height: 1),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxVisible * 44.0 + 8),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) {
+                    final item = entries[index];
+                    final selected = item.id == currentId;
+                    return DesktopMenuRow(
+                      selected: selected,
+                      leading: selected
+                          ? Icon(
+                              TpIcons.check,
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            )
+                          : const SizedBox(width: 18),
+                      title: Text(
+                        item.label,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                          color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
+                        ),
+                      ),
+                      onTap: () {
+                        close();
+                        if (!selected) {
+                          unawaited(_schedule.selectSemester(item.id));
+                        }
+                      },
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -1953,7 +2116,7 @@ class _SchedulePageState extends State<SchedulePage> {
                     hasSemesters: _schedule.semesterInfo?.semesters.isNotEmpty ?? false,
                     onTap: () {
                       close();
-                      _showDesktopSemesterWheelPopover();
+                      _showDesktopSemesterPopover();
                     },
                   ),
                   DesktopMenuRow(
@@ -2377,7 +2540,7 @@ class _DayHeader extends StatelessWidget {
         child: Row(
           children: [
             SizedBox(
-              width: 48,
+              width: _kPeriodLabelWidth,
               child: Center(
                 child: AnimatedSwitcher(
                   duration: appAnimationDuration(
@@ -2398,7 +2561,11 @@ class _DayHeader extends StatelessWidget {
                 ),
               ),
             ),
-            VerticalDivider(width: 1, thickness: 0.5, color: colors.divider),
+            VerticalDivider(
+              width: _kTimetableLeadingDividerWidth,
+              thickness: 0.5,
+              color: colors.divider,
+            ),
             for (final day in visibleDays)
               Expanded(
                 child: _DayHeaderCell(
@@ -2480,7 +2647,7 @@ class _TimetableGrid extends StatelessWidget {
   final List<Course> courses;
   final List<Period> periods;
   final DateTime? weekStart;
-  final DateTime today;
+  final ValueNotifier<DateTime> clock;
   final List<int> visibleDays;
   final ValueChanged<Course> onEditCustomCourse;
 
@@ -2489,14 +2656,27 @@ class _TimetableGrid extends StatelessWidget {
     required this.courses,
     required this.periods,
     required this.weekStart,
-    required this.today,
+    required this.clock,
     required this.visibleDays,
     required this.onEditCustomCourse,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = context.tpColors;
+    final today = clock.value;
+    final todayColumn = visibleDays.indexWhere(
+      (day) => DateUtils.isSameDay(weekStart?.add(Duration(days: day - 1)), today),
+    );
+    final todayTint = colors.brand.withValues(alpha: colors.isDark ? 0.07 : 0.04);
+    final todayBackdrop = Color.alphaBlend(todayTint, colors.canvas);
+    final byDay = <int, List<Course>>{};
+    for (final course in courses) {
+      (byDay[course.dayOfWeek] ??= []).add(course);
+    }
+    final placements = [
+      for (final day in visibleDays) _layoutOverlappingCourses(byDay[day] ?? const []),
+    ];
 
     return SingleChildScrollView(
       padding: EdgeInsets.only(
@@ -2508,34 +2688,185 @@ class _TimetableGrid extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
-              width: 48,
+              width: _kPeriodLabelWidth + _kTimetableLeadingDividerWidth,
               child: Column(
                 children: [
                   for (final period in periods) _PeriodLabel(period: period),
                 ],
               ),
             ),
-            const VerticalDivider(width: 1),
-            for (int i = 0; i < visibleDays.length; i++)
-              Expanded(
-                child: _DayColumn(
-                  dayOfWeek: visibleDays[i],
-                  courses: courses.where((c) => c.dayOfWeek == visibleDays[i]).toList(),
-                  periods: periods,
-                  isToday: DateUtils.isSameDay(
-                    weekStart?.add(Duration(days: visibleDays[i] - 1)),
-                    today,
-                  ),
-                  isLastColumn: i == visibleDays.length - 1,
-                  theme: theme,
-                  onEditCustomCourse: onEditCustomCourse,
-                ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final columnWidth = constraints.maxWidth / visibleDays.length;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _TimetableGridPainter(
+                            periodCount: periods.length,
+                            dayCount: visibleDays.length,
+                            todayColumn: todayColumn,
+                            divider: colors.divider,
+                            todayTint: todayTint,
+                          ),
+                        ),
+                      ),
+                      for (var column = 0; column < placements.length; column++)
+                        for (final course in placements[column])
+                          _positionedCourse(
+                            course,
+                            column * columnWidth,
+                            columnWidth,
+                            column == todayColumn ? todayBackdrop : colors.canvas,
+                          ),
+                      if (todayColumn >= 0)
+                        Positioned(
+                          left: todayColumn * columnWidth,
+                          width: columnWidth,
+                          top: 0,
+                          bottom: 0,
+                          child: IgnorePointer(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _NowIndicatorPainter(
+                                  periods: periods,
+                                  clock: clock,
+                                  date: today,
+                                  color: colors.brand,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
+            ),
           ],
         ),
       ),
     );
   }
+
+  Widget _positionedCourse(
+    _PlacedDayCourse placed,
+    double columnLeft,
+    double columnWidth,
+    Color backdrop,
+  ) {
+    final inset = math.min(2.0, columnWidth / 2);
+    final usableWidth = columnWidth - 2 * inset;
+    final gap = math.min(2.0, usableWidth / (2 * placed.laneCount));
+    final width = (usableWidth - gap * (placed.laneCount - 1)) / placed.laneCount;
+
+    return Positioned(
+      top: placed.top,
+      left: columnLeft + inset + placed.lane * (width + gap),
+      width: width,
+      height: placed.height,
+      child: _CourseBlock(
+        course: placed.course,
+        backdrop: backdrop,
+        onEditCustomCourse: onEditCustomCourse,
+      ),
+    );
+  }
+}
+
+class _TimetableGridPainter extends CustomPainter {
+  const _TimetableGridPainter({
+    required this.periodCount,
+    required this.dayCount,
+    required this.todayColumn,
+    required this.divider,
+    required this.todayTint,
+  });
+
+  final int periodCount;
+  final int dayCount;
+  final int todayColumn;
+  final Color divider;
+  final Color todayTint;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final columnWidth = size.width / dayCount;
+    if (todayColumn >= 0) {
+      canvas.drawRect(
+        Rect.fromLTWH(todayColumn * columnWidth, 0, columnWidth, size.height),
+        Paint()..color = todayTint,
+      );
+    }
+
+    final path = Path();
+    for (var column = 0; column < dayCount; column++) {
+      final x = columnWidth * column;
+      path
+        ..moveTo(x, 0)
+        ..lineTo(x, size.height);
+    }
+    for (var row = 1; row <= periodCount; row++) {
+      final y = row * _kPeriodHeight - 0.25;
+      path
+        ..moveTo(0, y)
+        ..lineTo(size.width, y);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = divider
+        ..strokeWidth = 0.5
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimetableGridPainter oldDelegate) =>
+      periodCount != oldDelegate.periodCount ||
+      dayCount != oldDelegate.dayCount ||
+      todayColumn != oldDelegate.todayColumn ||
+      divider != oldDelegate.divider ||
+      todayTint != oldDelegate.todayTint;
+}
+
+class _NowIndicatorPainter extends CustomPainter {
+  _NowIndicatorPainter({
+    required this.periods,
+    required this.clock,
+    required this.date,
+    required this.color,
+  }) : super(repaint: clock);
+
+  final List<Period> periods;
+  final ValueNotifier<DateTime> clock;
+  final DateTime date;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final now = clock.value;
+    if (!DateUtils.isSameDay(now, date) || size.width < 8 || size.height < 8) return;
+    final row = timetableGridPositionForTime(periods, now);
+    if (row == null) return;
+    final y = (row * _kPeriodHeight).clamp(4.0, size.height - 4);
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    final start = Offset(4, y);
+    canvas.drawCircle(start, 3, paint);
+    canvas.drawLine(start, Offset(size.width - 1, y), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NowIndicatorPainter oldDelegate) =>
+      periods != oldDelegate.periods ||
+      clock != oldDelegate.clock ||
+      date != oldDelegate.date ||
+      color != oldDelegate.color;
 }
 
 class _PeriodLabel extends StatelessWidget {
@@ -2580,185 +2911,87 @@ class _PeriodLabel extends StatelessWidget {
 }
 
 const double _kPeriodHeight = 100.0;
+const double _kPeriodLabelWidth = 48.0;
+const double _kTimetableLeadingDividerWidth = 1.0;
 
-class _DayColumn extends StatelessWidget {
-  final int dayOfWeek;
-  final List<Course> courses;
-  final List<Period> periods;
-  final bool isToday;
-  final bool isLastColumn;
-  final ThemeData theme;
-  final ValueChanged<Course> onEditCustomCourse;
-
-  const _DayColumn({
-    required this.dayOfWeek,
-    required this.courses,
-    required this.periods,
-    required this.isToday,
-    required this.isLastColumn,
-    required this.theme,
-    required this.onEditCustomCourse,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final placements = _layoutOverlappingCourses(courses);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columnWidth = constraints.maxWidth;
-        return Stack(
-          children: [
-            Column(
-              children: [
-                for (int i = 0; i < periods.length; i++)
-                  Container(
-                    height: _kPeriodHeight,
-                    decoration: BoxDecoration(
-                      color: isToday
-                          ? colors.brand
-                              .withValues(alpha: colors.isDark ? 0.07 : 0.04)
-                          : null,
-                      border: Border(
-                        bottom: BorderSide(
-                          color: colors.divider,
-                          width: 0.5,
-                        ),
-                        right: isLastColumn
-                            ? BorderSide.none
-                            : BorderSide(
-                                color: colors.divider,
-                                width: 0.5,
-                              ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            for (final placed in placements)
-              _positionedCourse(placed, columnWidth),
-          ],
+List<_PlacedDayCourse> _layoutOverlappingCourses(
+  List<Course> courses,
+) {
+  if (courses.isEmpty) return const [];
+  final entries = <({Course course, double top, double height, double bottom})>[
+    for (final course in courses)
+      () {
+        final exactHeight = (course.gridEnd - course.gridStart) * _kPeriodHeight - 4;
+        final minimumHeight = course.usesCustomTime ? 36.0 : 12.0;
+        final height = exactHeight < minimumHeight ? minimumHeight : exactHeight;
+        final top = course.gridStart * _kPeriodHeight + 2;
+        return (
+          course: course,
+          top: top,
+          height: height,
+          bottom: top + height,
         );
-      },
-    );
-  }
-
-  static List<_PlacedDayCourse> _layoutOverlappingCourses(
-    List<Course> courses,
-  ) {
-    if (courses.isEmpty) return const [];
-    final entries = <({Course course, double top, double height, double bottom})>[
-      for (final course in courses)
-        () {
-          final exactHeight =
-              (course.gridEnd - course.gridStart) * _kPeriodHeight - 4;
-          final minimumHeight = course.usesCustomTime ? 36.0 : 12.0;
-          final height =
-              exactHeight < minimumHeight ? minimumHeight : exactHeight;
-          final top = course.gridStart * _kPeriodHeight + 2;
-          return (
-            course: course,
-            top: top,
-            height: height,
-            bottom: top + height,
-          );
-        }(),
-    ]..sort((a, b) {
-        final byTop = a.top.compareTo(b.top);
-        if (byTop != 0) return byTop;
-        if (a.course.isGhost != b.course.isGhost) {
-          return a.course.isGhost ? 1 : -1;
-        }
-        return b.height.compareTo(a.height);
-      });
-
-    final placed = <_PlacedDayCourse>[];
-    var i = 0;
-    while (i < entries.length) {
-      var clusterEnd = entries[i].bottom;
-      var j = i + 1;
-      while (j < entries.length && entries[j].top < clusterEnd - 0.5) {
-        clusterEnd = math.max(clusterEnd, entries[j].bottom);
-        j++;
-      }
-      final laneEnds = <double>[];
-      final clusterLanes = <int>[];
-      for (var k = i; k < j; k++) {
-        final item = entries[k];
-        var assigned = -1;
-        for (var lane = 0; lane < laneEnds.length; lane++) {
-          if (laneEnds[lane] <= item.top + 0.5) {
-            assigned = lane;
-            laneEnds[lane] = item.bottom;
-            break;
-          }
-        }
-        if (assigned < 0) {
-          assigned = laneEnds.length;
-          laneEnds.add(item.bottom);
-        }
-        clusterLanes.add(assigned);
-      }
-      final laneCount = laneEnds.length;
-      for (var k = i; k < j; k++) {
-        final item = entries[k];
-        placed.add(
-          _PlacedDayCourse(
-            course: item.course,
-            top: item.top,
-            height: item.height,
-            lane: clusterLanes[k - i],
-            laneCount: laneCount,
-          ),
-        );
-      }
-      i = j;
-    }
-
-    // Paint ghosts behind active blocks while keeping side-by-side lanes.
-    placed.sort((a, b) {
+      }(),
+  ]..sort((a, b) {
+      final byTop = a.top.compareTo(b.top);
+      if (byTop != 0) return byTop;
       if (a.course.isGhost != b.course.isGhost) {
-        return a.course.isGhost ? -1 : 1;
+        return a.course.isGhost ? 1 : -1;
       }
-      return a.lane.compareTo(b.lane);
+      return b.height.compareTo(a.height);
     });
-    return placed;
-  }
 
-  Widget _positionedCourse(_PlacedDayCourse placed, double columnWidth) {
-    const outerInset = 2.0;
-    const laneGap = 2.0;
-    final double left;
-    final double? right;
-    final double? width;
-    if (!columnWidth.isFinite || placed.laneCount <= 1) {
-      left = outerInset;
-      right = outerInset;
-      width = null;
-    } else {
-      final usable = math.max(
-        0.0,
-        columnWidth - outerInset * 2 - laneGap * (placed.laneCount - 1),
-      );
-      final slotWidth = usable / placed.laneCount;
-      left = outerInset + placed.lane * (slotWidth + laneGap);
-      right = null;
-      width = slotWidth;
+  final placed = <_PlacedDayCourse>[];
+  var i = 0;
+  while (i < entries.length) {
+    var clusterEnd = entries[i].bottom;
+    var j = i + 1;
+    while (j < entries.length && entries[j].top < clusterEnd - 0.5) {
+      clusterEnd = math.max(clusterEnd, entries[j].bottom);
+      j++;
     }
-
-    return Positioned(
-      top: placed.top,
-      left: left,
-      right: right,
-      width: width,
-      height: placed.height,
-      child: _CourseBlock(
-        course: placed.course,
-        onEditCustomCourse: onEditCustomCourse,
-      ),
-    );
+    final laneEnds = <double>[];
+    final clusterLanes = <int>[];
+    for (var k = i; k < j; k++) {
+      final item = entries[k];
+      var assigned = -1;
+      for (var lane = 0; lane < laneEnds.length; lane++) {
+        if (laneEnds[lane] <= item.top + 0.5) {
+          assigned = lane;
+          laneEnds[lane] = item.bottom;
+          break;
+        }
+      }
+      if (assigned < 0) {
+        assigned = laneEnds.length;
+        laneEnds.add(item.bottom);
+      }
+      clusterLanes.add(assigned);
+    }
+    final laneCount = laneEnds.length;
+    for (var k = i; k < j; k++) {
+      final item = entries[k];
+      placed.add(
+        _PlacedDayCourse(
+          course: item.course,
+          top: item.top,
+          height: item.height,
+          lane: clusterLanes[k - i],
+          laneCount: laneCount,
+        ),
+      );
+    }
+    i = j;
   }
+
+  // Paint ghosts behind active blocks while keeping side-by-side lanes.
+  placed.sort((a, b) {
+    if (a.course.isGhost != b.course.isGhost) {
+      return a.course.isGhost ? -1 : 1;
+    }
+    return a.lane.compareTo(b.lane);
+  });
+  return placed;
 }
 
 class _PlacedDayCourse {
@@ -2779,10 +3012,12 @@ class _PlacedDayCourse {
 
 class _CourseBlock extends StatelessWidget {
   final Course course;
+  final Color backdrop;
   final ValueChanged<Course> onEditCustomCourse;
 
   const _CourseBlock({
     required this.course,
+    required this.backdrop,
     required this.onEditCustomCourse,
   });
 
@@ -2791,58 +3026,184 @@ class _CourseBlock extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final brightness = colorScheme.brightness;
-    final containerColor = course.color.containerColor(colorScheme);
-    final textColor = course.color.onContainerColor(colorScheme);
-    final accentColor = course.color.accentColor(brightness);
-    final borderColor = course.color.borderColor(brightness);
+    final background = course.color.containerColor(colorScheme);
+    Color blendGhost(Color color) =>
+        Color.alphaBlend(color.withValues(alpha: color.a * 0.3), backdrop);
+    Color foreground(Color color) =>
+        course.isGhost ? blendGhost(Color.alphaBlend(color, background)) : color;
+    final containerColor = course.isGhost ? blendGhost(background) : background;
+    final textColor = foreground(course.color.onContainerColor(colorScheme));
+    final accentColor = foreground(course.color.accentColor(brightness));
+    final border = course.color.borderColor(brightness);
+    final borderColor = course.isGhost ? blendGhost(border) : border;
 
     return TpPressScale(
       pressedScale: 0.965,
-      child: Opacity(
-        opacity: course.isGhost ? 0.3 : 1.0,
-        child: Material(
-          color: containerColor,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(TpTokens.radiusS),
-            side: BorderSide(color: borderColor, width: 0.75),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () {
-              unawaited(AppHaptics.play(AppHaptics.lightImpact));
-              _showCourseDetailSheet(
-                context,
-                course: course,
-                onEditCustomCourse: onEditCustomCourse,
-              );
-            },
-            borderRadius: BorderRadius.circular(TpTokens.radiusS),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PositionedDirectional(
-                  start: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 2.5,
-                  child: ColoredBox(color: accentColor),
+      child: Material(
+        color: containerColor,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(TpTokens.radiusS),
+          side: BorderSide(color: borderColor, width: 0.75),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            unawaited(AppHaptics.play(AppHaptics.lightImpact));
+            _showDetails(context);
+          },
+          onSecondaryTapUp:
+              isDesktop() ? (details) => _showContextMenu(context, details.globalPosition) : null,
+          borderRadius: BorderRadius.circular(TpTokens.radiusS),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              PositionedDirectional(
+                start: 0,
+                top: 0,
+                bottom: 0,
+                width: 2.5,
+                child: ColoredBox(color: accentColor),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 2.5),
+                child: CourseBlockLabel(
+                  name: ServiceProvider.of(context).scheduleService.gridTitle(course),
+                  color: textColor,
+                  time: course.usesCustomTime ? '${course.startTime}–${course.endTime}' : null,
+                  teachers: course.teachers,
+                  location: course.location,
                 ),
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 2.5),
-                  child: CourseBlockLabel(
-                    name: ServiceProvider.of(context).scheduleService.gridTitle(course),
-                    color: textColor,
-                    time: course.usesCustomTime ? '${course.startTime}–${course.endTime}' : null,
-                    teachers: course.teachers,
-                    location: course.location,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
+  }
+
+  void _showDetails(BuildContext context) {
+    _showCourseDetailSheet(
+      context,
+      course: course,
+      onEditCustomCourse: onEditCustomCourse,
+      preferInspector: true,
+    );
+  }
+
+  void _showContextMenu(BuildContext context, Offset position) {
+    final schedule = ServiceProvider.of(context).scheduleService;
+    final accountRevision = schedule.campusAccountRevision;
+    final inspector = DesktopInspectorScope.maybeOf(context);
+
+    Future<void> copy(String value, String message) async {
+      if (!context.mounted) return;
+      try {
+        await Clipboard.setData(ClipboardData(text: value));
+        if (!context.mounted) return;
+        showAdaptiveFeedback(
+          context: context,
+          message: message,
+          style: AdaptiveFeedbackStyle.success,
+        );
+      } catch (_) {
+        if (!context.mounted) return;
+        showAdaptiveFeedback(
+          context: context,
+          message: '复制失败，请重试',
+          style: AdaptiveFeedbackStyle.error,
+        );
+      }
+    }
+
+    unawaited(
+      showTgContextMenu(
+        context: context,
+        globalPosition: position,
+        items: [
+          TgContextMenuItem(
+            label: '查看课程详情',
+            icon: TpIcons.info,
+            onSelected: () {
+              if (context.mounted && accountRevision == schedule.campusAccountRevision) {
+                _showDetails(context);
+              }
+            },
+          ),
+          TgContextMenuItem(
+            label: '复制课程名称',
+            icon: TpIcons.copy,
+            onSelected: () => unawaited(copy(course.name, '已复制课程名称')),
+          ),
+          if (course.location.isNotEmpty)
+            TgContextMenuItem(
+              label: '复制上课地点',
+              icon: TpIcons.location,
+              onSelected: () => unawaited(copy(course.location, '已复制上课地点')),
+            ),
+          if (course.isCustom) ...[
+            const TgContextMenuItem.divider(),
+            TgContextMenuItem(
+              label: '编辑自定义课程',
+              icon: TpIcons.edit,
+              onSelected: () {
+                if (context.mounted && accountRevision == schedule.campusAccountRevision) {
+                  onEditCustomCourse(course);
+                }
+              },
+            ),
+            TgContextMenuItem(
+              label: '删除自定义课程',
+              icon: TpIcons.delete,
+              isDestructive: true,
+              onSelected: () async {
+                if (!context.mounted || accountRevision != schedule.campusAccountRevision) return;
+                final deleted = await _confirmDeleteCustomCourse(context, course, schedule);
+                if (deleted) inspector?.close();
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+Future<bool> _confirmDeleteCustomCourse(
+  BuildContext context,
+  Course course,
+  ScheduleService schedule,
+) async {
+  final revision = schedule.campusAccountRevision;
+  try {
+    final confirmed = await showAdaptiveAlertDialog<bool>(
+      context: context,
+      title: '删除这节课？',
+      message: '将删除自定义课程“${course.name}”及其所有重复安排。',
+      actions: const [
+        AdaptiveAlertAction(label: '取消', value: false),
+        AdaptiveAlertAction(label: '删除', value: true, isDestructive: true),
+      ],
+    );
+    if (confirmed != true || !context.mounted || revision != schedule.campusAccountRevision) {
+      return false;
+    }
+    final existing = schedule.findCustomCourse(course.customId!);
+    if (existing != null) {
+      final semesterId =
+          existing.semesterId.isEmpty ? schedule.selectedSemesterId : existing.semesterId;
+      if (semesterId == null) return false;
+      await schedule.deleteCustomCourse(semesterId, existing.id);
+    }
+    return revision == schedule.campusAccountRevision;
+  } catch (_) {
+    if (context.mounted) {
+      showAdaptiveFeedback(
+        context: context,
+        message: '删除失败，请重试',
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
+    return false;
   }
 }
 
@@ -2887,37 +3248,8 @@ Widget _buildCourseDetailContent(
               Future<void> delete() async {
                 setPreviewState(() => deleting = true);
                 try {
-                  final confirmed = await showAdaptiveAlertDialog<bool>(
-                    context: context,
-                    title: '删除这节课？',
-                    message: '将删除自定义课程“${course.name}”及其所有重复安排。',
-                    actions: const [
-                      AdaptiveAlertAction(label: '取消', value: false),
-                      AdaptiveAlertAction(
-                        label: '删除',
-                        value: true,
-                        isDestructive: true,
-                      ),
-                    ],
-                  );
-                  if (confirmed != true || !context.mounted) return;
-                  final existing = schedule.findCustomCourse(course.customId!);
-                  if (existing != null) {
-                    final semesterId = existing.semesterId.isEmpty
-                        ? schedule.selectedSemesterId
-                        : existing.semesterId;
-                    if (semesterId == null) return;
-                    await schedule.deleteCustomCourse(semesterId, existing.id);
-                  }
-                  if (context.mounted) close();
-                } catch (_) {
-                  if (context.mounted) {
-                    showAdaptiveFeedback(
-                      context: context,
-                      message: '删除失败，请重试',
-                      style: AdaptiveFeedbackStyle.error,
-                    );
-                  }
+                  final deleted = await _confirmDeleteCustomCourse(context, course, schedule);
+                  if (deleted && context.mounted) close();
                 } finally {
                   if (context.mounted) setPreviewState(() => deleting = false);
                 }
@@ -2986,6 +3318,7 @@ void _showCourseDetailSheet(
   BuildContext context, {
   required Course course,
   required ValueChanged<Course> onEditCustomCourse,
+  bool preferInspector = false,
 }) {
   final schedule = ServiceProvider.of(context).scheduleService;
   final revision = schedule.campusAccountRevision;
@@ -3014,6 +3347,26 @@ void _showCourseDetailSheet(
         );
       }
     }
+  }
+
+  final inspector = preferInspector ? DesktopInspectorScope.maybeOf(context) : null;
+  if (inspector != null) {
+    inspector.show(
+      title: course.name,
+      owner: schedule,
+      isCurrent: () => revision == schedule.campusAccountRevision,
+      builder: (panelContext) => _buildCourseDetailContent(
+        panelContext,
+        course: course,
+        onEditCustomCourse: onEditCustomCourse,
+        schedule: schedule,
+        close: inspector.close,
+        editGridTitle: editGridTitle,
+        compact: true,
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      ),
+    );
+    return;
   }
 
   if (usesSidebarLayout(context)) {

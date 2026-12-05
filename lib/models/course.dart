@@ -230,6 +230,19 @@ double _gridPositionForMinutes(
   return isEnd ? periods.length.toDouble() : (periods.length - 1).toDouble();
 }
 
+/// Maps a local clock time to the timetable's period rows. Breaks between
+/// periods share the boundary between their rows.
+double? timetableGridPositionForTime(List<Period> periods, DateTime time) {
+  if (periods.isEmpty) return null;
+  final minutes = time.hour * 60 + time.minute;
+  final start = parseClockMinutes(periods.first.startTime);
+  final end = parseClockMinutes(periods.last.endTime);
+  if (start == null || end == null || minutes < start || minutes > end) {
+    return null;
+  }
+  return _gridPositionForMinutes(periods, minutes, isEnd: false);
+}
+
 int? parseClockMinutes(String value) {
   final parts = value.split(':');
   if (parts.length != 2) return null;

@@ -25,6 +25,210 @@ import 'package:techpie/services/uni_auth_service.dart';
 import 'support/fake_ids_client.dart';
 
 void main() {
+  test('a failed backup check stops setup before any write', () async {
+    final fixture = await _Fixture.withSession();
+    fixture.server.properties['techpie_sync'] = 'existing-backup';
+    fixture.server.failNextAccountRead = true;
+
+    final outcome = await fixture.sync.setupWithMasterPassword('synthetic-password');
+
+    expect(outcome.ok, isFalse);
+    expect(fixture.server.backupWriteCount, 0);
+    expect(fixture.server.properties['techpie_sync'], 'existing-backup');
+    expect(fixture.sync.enabled, isFalse);
+  });
+
+  test('a restore started before logout cannot apply after signing into the same account', () async {
+    final fixture = await _Fixture.withSession();
+    fixture.auth.onLogout = fixture.sync.clearLocalStateOnLogout;
+    final account = ThirdPartyAccount(
+      platform: ThirdPartyPlatform.gradescope,
+      account: 'fixture-account',
+      token: 'fixture-token',
+      boundAt: DateTime.utc(2026),
+    );
+    fixture.server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+      SyncEnvelope.fromLocal(accounts: [account], tombstones: []).encode(),
+      'synthetic-password',
+    );
+
+    fixture.server.pauseNextRead();
+    final pending = fixture.sync.restoreWithMasterPassword('synthetic-password');
+    await fixture.server.nextReadStarted!.future;
+    final sameUser = fixture.auth.session!;
+    await fixture.auth.logout();
+    await fixture.storage.saveSession(sameUser);
+    await fixture.auth.loadSession();
+    fixture.server.releaseNextRead!.complete();
+
+    expect((await pending).ok, isFalse);
+    expect(fixture.tpAuth.account(ThirdPartyPlatform.gradescope), isNull);
+    expect(await fixture.storage.loadSyncMasterKey(), isNull);
+    expect(fixture.sync.enabled, isFalse);
+  });
+
+  test('setup can replace only the cloud version that was confirmed', () async {
+    final fixture = await _Fixture.withSession();
+    fixture.server.properties['techpie_sync'] = 'previous-backup';
+    final previous = await fixture.sync.inspectRemoteBackup();
+    fixture.server.properties['techpie_sync'] = 'newer-backup';
+
+    final outcome = await fixture.sync.setupWithMasterPassword(
+      'synthetic-password',
+      confirmedBackup: previous,
+    );
+
+    expect(outcome.ok, isFalse);
+    expect(fixture.server.properties['techpie_sync'], 'newer-backup');
+    expect(fixture.sync.enabled, isFalse);
+  });
+
+  test('manual pull distinguishes a failed read from an absent or malformed backup', () async {
+    final fixture = await _Fixture.withSession();
+    await fixture.storage.setSyncEnabled(true);
+
+    fixture.server.failNextAccountRead = true;
+    final unavailable = await fixture.sync.pull();
+    final absent = await fixture.sync.pull();
+    fixture.server.properties['techpie_sync'] = 'malformed-backup';
+    final malformed = await fixture.sync.pull();
+
+    expect([unavailable.ok, absent.ok, malformed.ok], everyElement(isFalse));
+    expect([unavailable.needMasterPassword, absent.needMasterPassword, malformed.needMasterPassword],
+      everyElement(isFalse),);
+    expect({unavailable.message, absent.message, malformed.message}, hasLength(3));
+    expect(fixture.sync.lastSyncAt, isNull);
+  });
+
+  test('a device with a cached key cannot recreate a removed cloud backup', () async {
+    final first = await _Fixture.withSession();
+    expect((await first.sync.setupWithMasterPassword('synthetic-password')).ok, isTrue);
+    final second = await _Fixture.withSession(server: first.server);
+    expect((await second.sync.restoreWithMasterPassword('synthetic-password')).ok, isTrue);
+
+    expect((await first.sync.disable()).ok, isTrue);
+
+    final push = await second.sync.push();
+    expect(push.ok, isFalse);
+    expect(first.server.properties['techpie_sync'], isNull);
+  });
+
+  test('an interrupted cleanup cannot assign a cached key to another account', () async {
+    final fixture = await _Fixture.withSession();
+    expect((await fixture.sync.setupWithMasterPassword('synthetic-password')).ok, isTrue);
+    await fixture.storage.saveSession(
+      UserSession(
+        userId: 'second-account',
+        userName: 'Second Account',
+        schoolName: '上海科技大学',
+        createdAt: DateTime.utc(2026),
+        geekpieToken: 'different-fixture-token',
+      ),
+    );
+    await fixture.auth.loadSession();
+    await fixture.sync.loadCachedKey();
+
+    expect(fixture.sync.enabled, isFalse);
+    expect(fixture.sync.hasLocalKey, isFalse);
+    expect(fixture.sync.lastSyncAt, isNull);
+    expect(await fixture.storage.loadSyncMasterKey(), isNull);
+    expect(fixture.storage.syncOwner, isNull);
+    expect((await fixture.sync.push()).ok, isFalse);
+  });
+
+  test('pull before key hydration preserves the persisted key', () async {
+    final fixture = await _Fixture.withSession();
+    expect((await fixture.sync.setupWithMasterPassword('fixture-password')).ok, isTrue);
+    final storedKey = await fixture.storage.loadSyncMasterKey();
+    final coldSync = SyncService(
+      fixture.auth,
+      fixture.tpAuth,
+      fixture.storage,
+      client: fixture.server.toHttpClient(),
+    );
+    addTearDown(coldSync.dispose);
+    expect(storedKey, isNotNull);
+    expect(coldSync.hasLocalKey, isFalse);
+
+    await coldSync.pull();
+
+    expect(await fixture.storage.loadSyncMasterKey(), storedKey);
+    await coldSync.loadCachedKey();
+    expect(coldSync.hasLocalKey, isTrue);
+    expect((await coldSync.pull()).ok, isTrue);
+  });
+
+  test('a deletion made after switching accounts survives restoration', () async {
+    final fixture = await _Fixture.withSession();
+    fixture.auth.onLogout = fixture.sync.clearLocalStateOnLogout;
+    expect((await fixture.sync.setupWithMasterPassword('first-password')).ok, isTrue);
+    await fixture.auth.logout();
+    expect(fixture.storage.syncOwner, isNull);
+
+    await fixture.storage.saveSession(
+      UserSession(
+        userId: 'second-account',
+        userName: 'Second Account',
+        schoolName: '上海科技大学',
+        createdAt: DateTime.utc(2026),
+        geekpieToken: 'different-fixture-token',
+      ),
+    );
+    await fixture.auth.loadSession();
+    final account = ThirdPartyAccount(
+      platform: ThirdPartyPlatform.gradescope,
+      account: 'second-gradescope',
+      token: 'fixture-token',
+      boundAt: DateTime.utc(2026),
+    );
+    fixture.server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+      SyncEnvelope.fromLocal(accounts: [account], tombstones: []).encode(),
+      'second-password',
+    );
+    await fixture.tpAuth.replaceAll([account]);
+    await fixture.tpAuth.unbind(account.platform);
+
+    expect((await fixture.sync.restoreWithMasterPassword('second-password')).ok, isTrue);
+    expect(fixture.tpAuth.account(account.platform), isNull);
+    expect(fixture.storage.loadThirdPartyTombstones().single.platform, account.platform);
+  });
+
+  test('logout can finish while a restore is waiting for the campus card lock', () async {
+    final ecard = _EcardStore(null);
+    final fixture = await _Fixture.withSession(ecard: ecard);
+    fixture.auth.onLogout = fixture.sync.clearLocalStateOnLogout;
+    fixture.server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+      SyncEnvelope.fromLocal(
+        accounts: [],
+        tombstones: [],
+        ecard: EcardSyncBinding(
+          openId: 'a' * 28,
+          updatedAt: DateTime.utc(2026),
+          deviceId: 'cloud-device',
+        ),
+      ).encode(),
+      'fixture-password',
+    );
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    ecard.beforeLock = () async {
+      entered.complete();
+      await release.future;
+    };
+
+    final restoring = fixture.sync.restoreWithMasterPassword('fixture-password');
+    await entered.future;
+    try {
+      await fixture.auth.logout().timeout(const Duration(seconds: 2));
+    } finally {
+      release.complete();
+    }
+
+    expect((await restoring).ok, isFalse);
+    expect(ecard.value, isNull);
+    expect(await fixture.storage.loadSyncMasterKey(), isNull);
+  });
+
   test('simultaneous backups merge after a version conflict', () async {
     final first = await _Fixture.withSession();
     expect((await first.sync.setupWithMasterPassword('review-fixture')).ok, isTrue);
@@ -378,7 +582,7 @@ void main() {
 
     final overwritten = await fx2.sync.setupWithMasterPassword(
       'pw-b',
-      overwriteRemote: true,
+      confirmedBackup: await fx2.sync.inspectRemoteBackup(),
     );
     expect(overwritten.ok, isTrue, reason: overwritten.message);
     expect(overwritten.message, contains('覆盖'));
@@ -468,7 +672,7 @@ void main() {
     expect(fx.sync.enabled, isFalse);
   });
 
-  test('pull throws NeedMasterPassword when no cached key', () async {
+  test('pull reports NeedMasterPassword when no cached key', () async {
     final fx = await _Fixture.withSession();
     await fx.tpAuth.replaceAll([
       ThirdPartyAccount(
@@ -484,10 +688,10 @@ void main() {
     await fx2.storage.setSyncEnabled(true); // enabled but no key on this device
     await fx2.sync.loadCachedKey();
     expect(fx2.sync.hasLocalKey, isFalse);
-    expect(
-      () => fx2.sync.pull(),
-      throwsA(isA<NeedMasterPassword>()),
-    );
+    final outcome = await fx2.sync.pull();
+    expect(outcome.ok, isFalse);
+    expect(outcome.needMasterPassword, isTrue);
+    expect(fx2.sync.needsRestore, isTrue);
   });
   // -- LWW merge behavior (the bug these guard against) ----------------------
 
@@ -925,6 +1129,15 @@ void main() {
 /// In-memory Casdoor reads and versioned TechPie writes.
 class _FakeCasdoor {
   final Map<String, String> properties = {};
+  bool failNextAccountRead = false;
+  int backupWriteCount = 0;
+  Completer<void>? nextReadStarted;
+  Completer<void>? releaseNextRead;
+
+  void pauseNextRead() {
+    nextReadStarted = Completer<void>();
+    releaseNextRead = Completer<void>();
+  }
   bool rejectUpdateUserWith401 = false;
   String? requiredUpdateToken;
   String? requiredGetAccountToken;
@@ -938,6 +1151,10 @@ class _FakeCasdoor {
   http.Client toHttpClient() {
     return MockClient((request) async {
       if (request.method == 'GET' && request.url.path == '/api/get-account') {
+        if (failNextAccountRead) {
+          failNextAccountRead = false;
+          return http.Response('Unavailable', 503);
+        }
         if (requiredGetAccountToken != null &&
             request.headers['Authorization'] != 'Bearer $requiredGetAccountToken') {
           return http.Response('Unauthorized', 401);
@@ -951,10 +1168,15 @@ class _FakeCasdoor {
             'properties': Map<String, String>.from(properties),
           },
         });
+        if (nextReadStarted case final started? when !started.isCompleted) {
+          started.complete();
+          await releaseNextRead!.future;
+        }
         return http.Response(body, 200);
       }
       if (request.method == 'POST' &&
           request.url.path == '/api/sync/backup') {
+        backupWriteCount++;
         if (rejectUpdateUserWith401 ||
             (requiredUpdateToken != null &&
                 request.headers['Authorization'] != 'Bearer $requiredUpdateToken')) {
@@ -1039,8 +1261,18 @@ class _Fixture {
 class _EcardStore implements EcardSyncStore {
   _EcardStore(this.value);
   EcardSyncBinding? value;
-  @override Future<EcardSyncBinding?> readSyncBinding() async => value;
-  @override Future<void> applySyncBinding(EcardSyncBinding? binding) async {
-    value = value?.merge(binding) ?? binding;
+  Future<void> Function()? beforeLock;
+
+  @override
+  Future<EcardSyncBinding?> readSyncBinding() async => value;
+
+  @override
+  Future<T> withSyncBindingLock<T>(
+    Future<T> Function(Future<void> Function(EcardSyncBinding?) apply) action,
+  ) async {
+    await beforeLock?.call();
+    return action((binding) async {
+      value = value?.merge(binding) ?? binding;
+    });
   }
 }

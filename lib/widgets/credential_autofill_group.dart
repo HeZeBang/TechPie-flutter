@@ -1,12 +1,18 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../utils/platform.dart' show isAndroid;
+import '../utils/platform.dart' show isAndroid, isIos;
 
 /// Offers existing credentials during third-party sign-in and verification.
 class CredentialAutofillGroup extends AutofillGroup {
   const CredentialAutofillGroup({super.key, required super.child})
       : super(onDisposeAction: AutofillContextAction.cancel);
+
+  static void finish({required bool shouldSave}) {
+    if (isAndroid() || isIos()) {
+      TextInput.finishAutofillContext(shouldSave: shouldSave);
+    }
+  }
 
   @override
   AutofillGroupState createState() => _CredentialAutofillGroupState();

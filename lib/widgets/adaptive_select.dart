@@ -94,12 +94,10 @@ class AdaptiveSelect extends StatelessWidget {
     }
     if (!isIos()) return _buildMaterialSelect(context);
 
-    final effectiveWidth = width < iosMinimumInteractiveDimension
-        ? iosMinimumInteractiveDimension
-        : width;
-    final effectiveHeight = height < iosMinimumInteractiveDimension
-        ? iosMinimumInteractiveDimension
-        : height;
+    final effectiveWidth =
+        width < iosMinimumInteractiveDimension ? iosMinimumInteractiveDimension : width;
+    final effectiveHeight =
+        height < iosMinimumInteractiveDimension ? iosMinimumInteractiveDimension : height;
     if (useIosNativeMenu) {
       return IgnorePointer(
         ignoring: !enabled,
@@ -130,8 +128,7 @@ class AdaptiveSelect extends StatelessWidget {
         ),
       );
     }
-    final selected =
-        options.where((option) => option.value == value).firstOrNull;
+    final selected = options.where((option) => option.value == value).firstOrNull;
     final foreground = CupertinoColors.label.resolveFrom(context);
     final secondary = CupertinoColors.secondaryLabel.resolveFrom(context);
 
@@ -195,9 +192,7 @@ class AdaptiveSelect extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TpTypography.itemTitle(colors).copyWith(
-                      color: selected == null
-                          ? colors.textMuted
-                          : colors.textPrimary,
+                      color: selected == null ? colors.textMuted : colors.textPrimary,
                     ),
                   ),
                 ),
@@ -242,10 +237,17 @@ class AdaptiveSelect extends StatelessWidget {
   Widget _buildMaterialSelect(BuildContext context) {
     final colors = context.tpColors;
     final radius = BorderRadius.circular(TpTokens.radiusS);
-    final selectedValue =
-        options.any((option) => option.value == value) ? value : null;
+    final selectedValue = options.any((option) => option.value == value) ? value : null;
     final fieldLabel = label;
     final hasLabel = fieldLabel != null && fieldLabel.isNotEmpty;
+
+    Widget sizeControl(Widget child) => SizedBox(
+          width: shrinkWrap ? null : width,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: height),
+            child: child,
+          ),
+        );
 
     final dropdown = DropdownButtonHideUnderline(
       child: DropdownButton<String>(
@@ -275,43 +277,47 @@ class AdaptiveSelect extends StatelessWidget {
         : Theme.of(context).colorScheme.outline.withValues(alpha: 0.45);
 
     if (hasLabel) {
-      return Opacity(
-        opacity: enabled ? 1.0 : 0.6,
-        child: InputDecorator(
-          isEmpty: selectedValue == null,
-          decoration: InputDecoration(
-            labelText: fieldLabel,
-            filled: true,
-            fillColor: colors.surfaceSubtle,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 4,
+      return sizeControl(
+        Opacity(
+          opacity: enabled ? 1.0 : 0.6,
+          child: InputDecorator(
+            isEmpty: selectedValue == null,
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              filled: true,
+              fillColor: colors.surfaceSubtle,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 4,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: radius,
+                borderSide: BorderSide(color: borderColor),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: radius,
+                borderSide: BorderSide(color: borderColor),
+              ),
             ),
-            border: OutlineInputBorder(
-              borderRadius: radius,
-              borderSide: BorderSide(color: borderColor),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: radius,
-              borderSide: BorderSide(color: borderColor),
-            ),
+            child: dropdown,
           ),
-          child: dropdown,
         ),
       );
     }
 
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.6,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surfaceSubtle,
-          borderRadius: radius,
-          border: Border.all(color: borderColor),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: dropdown,
+    return sizeControl(
+      Opacity(
+        opacity: enabled ? 1.0 : 0.6,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceSubtle,
+            borderRadius: radius,
+            border: Border.all(color: borderColor),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: dropdown,
+          ),
         ),
       ),
     );
