@@ -178,6 +178,7 @@ void main() {
         await tester.scrollUntilVisible(plan, 240, scrollable: find.byType(Scrollable).last);
         final review = find.text('查看用户体验计划说明');
         await tester.ensureVisible(review);
+        await tester.pumpAndSettle();
         await tester.tap(review);
         await tester.pumpAndSettle();
         await tester.tap(find.text('关闭'));

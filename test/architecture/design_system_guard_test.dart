@@ -43,8 +43,7 @@ final _rawHexColorPattern = RegExp(r'\bColor\s*\(\s*0x[0-9A-Fa-f]+');
 final _legacyMaterialCardPattern = RegExp(r'\bCard\.(outlined|filled)\b');
 final _platformStyleBranchPattern =
     RegExp(r'\b(isIos|usesIosLiquidGlass|usesLegacyIosChrome)\s*\(');
-final _magicBorderRadiusPattern =
-    RegExp(r'BorderRadius\.circular\(\s*\d+(?:\.\d+)?\s*\)');
+final _magicBorderRadiusPattern = RegExp(r'BorderRadius\.circular\(\s*\d+(?:\.\d+)?\s*\)');
 
 final _bareCardPattern = RegExp(r'(?<![A-Za-z0-9_])Card\s*\(');
 final _bareAppBarPattern = RegExp(r'(?<![A-Za-z0-9_])AppBar\s*\(');
@@ -291,8 +290,7 @@ Widget build(BuildContext context) {
         isNotEmpty,
         reason: 'Empty rule set in legacyMaterialTransitionPages: $path',
       );
-      final actualMatched =
-          findMatchedLegacyRules(File(path).readAsStringSync());
+      final actualMatched = findMatchedLegacyRules(File(path).readAsStringSync());
       expect(
         actualMatched,
         expectedRules,
@@ -306,16 +304,15 @@ Widget build(BuildContext context) {
     'every non-exempt page and gym module conforms to TechPie Design System guardrails',
     () {
       final targets = <String>[
-        ..._dartFilesIn('lib/pages')
-            .where((path) => !designSystemExemptPages.contains(path)),
+        ..._dartFilesIn('lib/pages').where((path) => !designSystemExemptPages.contains(path)),
         ..._dartFilesIn('lib/widgets/gym'),
+        ..._dartFilesIn('lib/features/glance/presentation'),
       ];
       expect(targets, isNotEmpty);
 
       final allViolations = <String>[];
       for (final path in targets) {
-        final allowed =
-            legacyMaterialTransitionPages[path] ?? const <DesignSystemRule>{};
+        final allowed = legacyMaterialTransitionPages[path] ?? const <DesignSystemRule>{};
         final violations = findDesignSystemViolations(
           File(path).readAsStringSync(),
           allowedLegacyRules: allowed,

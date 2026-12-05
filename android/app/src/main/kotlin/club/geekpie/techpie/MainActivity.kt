@@ -46,9 +46,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         apkUpdate.pendingHash = savedInstanceState?.getString("pendingUpdateHash")
+        super.onCreate(savedInstanceState)
         applyResponsiveOrientation(resources.configuration)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        super.onCreate(savedInstanceState)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -57,7 +57,16 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun applyResponsiveOrientation(config: Configuration) {
-        val target = if (config.smallestScreenWidthDp < 600) {
+        val displayId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display?.displayId ?: 0
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.displayId
+        }
+        val foldableOrExternal = displayId != 0 ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) ||
+            MiuiMultiDisplayProbe.isFlipDevice || MiuiMultiDisplayProbe.isRearDevice
+        val target = if (!foldableOrExternal && config.smallestScreenWidthDp < 600) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -81,6 +90,7 @@ class MainActivity : FlutterActivity() {
     private var deadlineWidgets: DeadlineWidgetsBridge? = null
     private var homeWidgets: HomeWidgetsBridge? = null
     private var ecardFeedback: EcardFeedback? = null
+    private var screenFormFactor: ScreenFormFactorBridge? = null
     private var wearEngine: WearEngineBridge? = null
     private var islandBridge: IslandBridge? = null
     private var spendingAlerts: SpendingNotificationBridge? = null
@@ -100,6 +110,7 @@ class MainActivity : FlutterActivity() {
             it.capture(intent, notifyFlutter = false)
         }
         ecardFeedback = EcardFeedback(this, flutterEngine.dartExecutor.binaryMessenger)
+        screenFormFactor = ScreenFormFactorBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         wearEngine = WearEngineBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         islandBridge = IslandBridge(
             this, flutterEngine.dartExecutor.binaryMessenger,
@@ -174,6 +185,8 @@ class MainActivity : FlutterActivity() {
         homeWidgets = null
         ecardFeedback?.dispose()
         ecardFeedback = null
+        screenFormFactor?.dispose()
+        screenFormFactor = null
         wearEngine?.dispose()
         wearEngine = null
         islandBridge?.dispose()
