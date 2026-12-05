@@ -66,7 +66,7 @@ class _RestoreTestSync extends SyncService {
 }
 
 void main() {
-  testWidgets('login offers the existing cloud backup and restores it with the master password', (
+  testWidgets('login restores the cloud backup with the autofilled master password', (
     WidgetTester tester,
   ) async {
     SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
@@ -112,17 +112,30 @@ void main() {
 
     await tester.tap(find.text('恢复'));
     await tester.pumpAndSettle();
-    final passwordField = find.byType(EditableText);
-    await tester.enterText(passwordField, 'test-master-password');
+    const password = 'test-master-password';
+    final input = tester.state<EditableTextState>(find.byType(EditableText));
+    expect(input.textInputConfiguration.autofillConfiguration.autofillHints, [AutofillHints.password]);
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      SystemChannels.textInput.name,
+      const JSONMethodCodec().encodeMethodCall(
+        MethodCall('TextInputClient.updateEditingStateWithTag', [
+          -1,
+          {
+            input.autofillId: const TextEditingValue(text: password).toJSON(),
+          },
+        ]),
+      ),
+      null,
+    );
     await tester.pumpAndSettle();
-    expect(tester.widget<EditableText>(passwordField).controller.text, 'test-master-password');
+    expect(input.widget.controller.text, password);
 
     final confirm = find.widgetWithText(FilledButton, '合并绑定并恢复');
     expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('输入主密码恢复'), findsNothing);
-    expect(sync.restoredPassword, 'test-master-password');
+    expect(sync.restoredPassword, password);
     expect(sync.restoredSession, auth.sessionGeneration);
     expect(find.text('已恢复云端备份'), findsOneWidget);
   });

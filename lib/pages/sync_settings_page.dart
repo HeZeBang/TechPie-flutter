@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/service_provider.dart';
 import '../services/sync_service.dart';
@@ -474,6 +475,7 @@ Future<bool> restoreCloudBackup(BuildContext context, SyncService sync) async {
     fieldLabel: '主密码',
     confirmLabel: '合并绑定并恢复',
     obscureText: true,
+    autofillHints: const [AutofillHints.password],
   );
   if (password == null || !context.mounted || sync.sessionGeneration != generation) return false;
 
