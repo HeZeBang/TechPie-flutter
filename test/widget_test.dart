@@ -112,6 +112,7 @@ void main() {
     await tester.tap(find.text('恢复'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText), 'test-master-password');
+    await tester.pump();
     await tester.tap(find.text('合并绑定并恢复'));
     await tester.pumpAndSettle();
     expect(sync.restoredPassword, 'test-master-password');
