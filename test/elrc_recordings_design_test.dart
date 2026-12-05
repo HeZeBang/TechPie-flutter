@@ -337,6 +337,31 @@ void main() {
         'Storage.clearDataForOrigin',
       ]);
       expect(unboundController.request.url.toString(), _portal);
+
+      final handleHttpError = unboundView.params.onReceivedHttpError!;
+      final activeView = unboundView.controllerFromPlatform<windows.InAppWebViewController>(
+        unboundController,
+      );
+      final response = windows.WebResourceResponse(statusCode: 503);
+      handleHttpError(
+        activeView,
+        windows.WebResourceRequest(
+          url: windows.WebUri('https://elrc.shanghaitech.edu.cn/missing.png'),
+          isForMainFrame: false,
+        ),
+        response,
+      );
+      await tester.pump();
+      expect(find.text('正在连接课程录播…'), findsOneWidget);
+      handleHttpError(
+        activeView,
+        windows.WebResourceRequest(url: windows.WebUri(_portal), isForMainFrame: true),
+        response,
+      );
+      await tester.pump();
+      expect(find.text('正在连接课程录播…'), findsNothing);
+      expect(find.text('ELRC 页面加载失败'), findsOneWidget);
+      expect(find.text('重新加载'), findsOneWidget);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
@@ -394,9 +419,17 @@ void main() {
       expect(player.paused.last, 0);
 
       final slider = tester.widget<Slider>(find.byType(Slider));
+      final pendingSeek = Completer<void>();
+      player.pendingSeek = pendingSeek.future;
       slider.onChanged!(12000);
       slider.onChangeEnd!(12000);
       await tester.pump();
+      expect(find.text('00:12'), findsOneWidget);
+      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '全景')).onSelected, isNull);
+      expect(player.sources, hasLength(1));
+      player.pendingSeek = null;
+      pendingSeek.complete();
+      await tester.pumpAndSettle();
       expect(player.positions[0], const Duration(seconds: 12));
 
       await tester.tap(find.widgetWithText(ChoiceChip, '全景'));
@@ -576,6 +609,7 @@ class _VideoPlayer extends VideoPlayerPlatform {
   final disposed = <int>[];
   final _events = <int, StreamController<VideoEvent>>{};
   bool failNextLoad = false;
+  Future<void>? pendingSeek;
 
   @override
   Future<void> init() async {}
@@ -630,6 +664,7 @@ class _VideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<void> seekTo(int playerId, Duration position) async {
+    await pendingSeek;
     positions[playerId] = position;
   }
 

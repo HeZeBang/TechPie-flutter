@@ -74,8 +74,7 @@ Future<bool> openLinuxElrcLogin(Uri uri) async {
   }
 }
 
-Future<void> dismissLinuxElrcLogin() =>
-    _linuxAuthChannel.invokeMethod<void>('dismissElrc');
+Future<void> dismissLinuxElrcLogin() => _linuxAuthChannel.invokeMethod<void>('dismissElrc');
 
 Future<String> elrcCookiesForUrl(WebViewController controller, Uri uri) async {
   if (!isElrcMediaUri(uri)) throw const FormatException('Invalid ELRC media URL');
@@ -128,13 +127,11 @@ bool _matchesCookieUrl(windows.Cookie cookie, Uri uri) {
   final domain = cookie.domain?.toLowerCase();
   if (domain != null &&
       domain != uri.host &&
-      !(domain.startsWith('.') &&
-          (uri.host.endsWith(domain) || uri.host == domain.substring(1)))) {
+      !(domain.startsWith('.') && (uri.host.endsWith(domain) || uri.host == domain.substring(1)))) {
     return false;
   }
   final path = cookie.path ?? '/';
-  if (uri.path != path &&
-      !uri.path.startsWith(path.endsWith('/') ? path : '$path/')) {
+  if (uri.path != path && !uri.path.startsWith(path.endsWith('/') ? path : '$path/')) {
     return false;
   }
   final expires = cookie.expiresDate;
@@ -427,6 +424,17 @@ window[${jsonEncode(name)}] = {
               errorCode: error.type.toNativeValue() ?? -1,
               description: error.description,
               isForMainFrame: request.isForMainFrame,
+              url: request.url.toString(),
+            ),
+          );
+        },
+        onReceivedHttpError: (_, request, response) {
+          if (request.isForMainFrame != true) return;
+          _delegate?._onWebResourceError(
+            WebResourceError(
+              errorCode: response.statusCode ?? -1,
+              description: response.reasonPhrase ?? 'ELRC HTTP request failed',
+              isForMainFrame: true,
               url: request.url.toString(),
             ),
           );

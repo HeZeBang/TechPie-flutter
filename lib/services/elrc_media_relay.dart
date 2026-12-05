@@ -8,7 +8,7 @@ import 'package:http/io_client.dart';
 
 import 'campus_user_agent.dart';
 import 'elrc_client.dart';
-import 'elrc_macos_http_client.dart';
+import 'elrc_macos_http_client_stub.dart' if (dart.library.io) 'elrc_macos_http_client.dart';
 
 /// Streams authorized ELRC media to the native player, keeping browser cookies
 /// in this session and preserving byte ranges for seeking.
@@ -97,7 +97,12 @@ class ElrcMediaRelay {
     } on Exception {
       if (!streaming) response.statusCode = HttpStatus.badGateway;
     } finally {
-      await response.close();
+      try {
+        await response.close();
+      } on IOException {
+        // The client sees the failed read if the body ended early or its
+        // connection closed. Keep that response failure local to this request.
+      }
     }
   }
 

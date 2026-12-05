@@ -66,6 +66,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (value != null) _visit?.recordingError();
     _visibleError = value;
   }
+
   Uri? _activeUri;
   int _request = 0;
   bool _starting = true;
@@ -91,7 +92,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     super.didChangeDependencies();
     final services = ServiceProvider.of(context);
     _telemetry = services.telemetry;
-    _routeVisible = (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
+    _routeVisible =
+        (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
     _updateVisit();
     if (_tpAuth != null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -579,7 +581,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Future<void> _openLesson(ElrcLesson lesson) async {
     final course = _selectedCourse;
     final client = _client;
-    if (course == null || client == null || _busy) return;
+    if (course == null || client == null || _busy || _playingLesson) return;
     final request = ++_request;
     setState(() {
       _busy = true;
@@ -601,9 +603,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       setState(() => _busy = false);
       // The player covers the tab bar but belongs to the same recording visit.
       _playingLesson = true;
-      await pushAdaptivePage<void>(
-        context,
-        rootNavigator: true,
+      final route = adaptivePageRoute<void>(
         builder: (_) => ElrcPlayerPage(
           onPlaybackError: () => _visit?.recordingError(),
           courseName: course.name,
@@ -611,6 +611,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           sources: playbackSources,
         ),
       );
+      await Navigator.of(context, rootNavigator: true).push(route);
+      await route.completed;
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
       setState(() {
@@ -1296,9 +1298,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                 Positioned.fill(
                   child: ColoredBox(color: colors.canvas, child: _content(colors)),
                 ),
-              if (_busy &&
-                  (_courses != null || _lessons != null) &&
-                  !_webVisible)
+              if (_busy && (_courses != null || _lessons != null) && !_webVisible)
                 const Align(
                   alignment: Alignment.topCenter,
                   child: LinearProgressIndicator(),

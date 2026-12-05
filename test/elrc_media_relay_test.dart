@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:http/testing.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_media_relay.dart';
 
@@ -80,6 +82,35 @@ void main() {
     expect(rejected.statusCode, HttpStatus.badGateway);
     await rejected.drain<void>();
     expect(cookieLookups, [video, localRedirect, video, redirect]);
+  });
+
+  test('ELRC relay reports truncated media as a failed read', () async {
+    final origin = Uri.https('elrc.shanghaitech.edu.cn', '/video.mp4');
+    var truncate = true;
+    final relay = await ElrcMediaRelay.start(
+      sources: [ElrcSource('视频', origin)],
+      referer: origin,
+      cookiesForUrl: (_) async => '',
+      upstreamClient: MockClient.streaming((request, _) async {
+        final payload = truncate ? 'def' : 'defghi';
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(payload)),
+          HttpStatus.ok,
+          contentLength: 6,
+          request: request,
+        );
+      }),
+    );
+    addTearDown(relay.close);
+
+    final player = HttpClient();
+    addTearDown(() => player.close(force: true));
+    Future<String> read() async =>
+        utf8.decodeStream(await (await player.getUrl(relay.sources.single.uri)).close());
+
+    await expectLater(read(), throwsA(isA<HttpException>()));
+    truncate = false;
+    expect(await read(), 'defghi');
   });
 }
 

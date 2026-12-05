@@ -53,50 +53,113 @@ namespace {
 
 constexpr char kIdsHost[] = "ids.shanghaitech.edu.cn";
 constexpr char kElrcHost[] = "elrc.shanghaitech.edu.cn";
-constexpr char kCampusDomain[] = "shanghaitech.edu.cn";
+constexpr const char* kSessionHosts[] = {kElrcHost, kIdsHost};
 
-void elrc_session_removed(GObject* source, GAsyncResult* result, gpointer data) {
-  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
-  if (webkit_website_data_manager_remove_finish(
-          WEBKIT_WEBSITE_DATA_MANAGER(source), result, nullptr)) {
-    fl_method_call_respond_success(call, nullptr, nullptr);
+struct ElrcSessionReset {
+  FlMethodCall* call;
+  GtkWidget* view;
+  WebKitCookieManager* manager;
+  guint host_index = 0;
+  GList* cookies = nullptr;
+};
+
+void finish_elrc_reset(ElrcSessionReset* reset, const char* error = nullptr) {
+  g_signal_handlers_disconnect_by_data(reset->view, reset);
+  gtk_widget_destroy(reset->view);
+  g_object_unref(reset->view);
+  g_list_free_full(reset->cookies, [](gpointer cookie) {
+    soup_cookie_free(static_cast<SoupCookie*>(cookie));
+  });
+  if (error) {
+    fl_method_call_respond_error(reset->call, "ELRC_SESSION_RESET_FAILED", error,
+                                 nullptr, nullptr);
   } else {
-    fl_method_call_respond_error(call, "ELRC_SESSION_RESET_FAILED",
-                                 "Cannot clear the campus session", nullptr, nullptr);
+    fl_method_call_respond_success(reset->call, nullptr, nullptr);
+  }
+  g_object_unref(reset->call);
+  delete reset;
+}
+
+void delete_next_elrc_cookie(ElrcSessionReset* reset);
+
+void elrc_cookie_deleted(GObject* source, GAsyncResult* result, gpointer data) {
+  auto* reset = static_cast<ElrcSessionReset*>(data);
+  if (!webkit_cookie_manager_delete_cookie_finish(
+          WEBKIT_COOKIE_MANAGER(source), result, nullptr)) {
+    finish_elrc_reset(reset, "Cannot remove an ELRC session cookie");
+    return;
+  }
+  delete_next_elrc_cookie(reset);
+}
+
+void delete_next_elrc_cookie(ElrcSessionReset* reset) {
+  while (reset->cookies) {
+    auto* entry = reset->cookies;
+    auto* cookie = static_cast<SoupCookie*>(entry->data);
+    reset->cookies = g_list_delete_link(reset->cookies, entry);
+    const char* domain = soup_cookie_get_domain(cookie);
+    if (domain && *domain == '.') ++domain;
+    const bool is_session_cookie =
+        domain && (g_str_equal(domain, kElrcHost) || g_str_equal(domain, kIdsHost));
+    if (is_session_cookie) {
+      webkit_cookie_manager_delete_cookie(reset->manager, cookie, nullptr,
+                                          elrc_cookie_deleted, reset);
+    }
+    soup_cookie_free(cookie);
+    if (is_session_cookie) return;
+  }
+  finish_elrc_reset(reset);
+}
+
+void elrc_reset_cookies_ready(GObject* source, GAsyncResult* result, gpointer data) {
+  auto* reset = static_cast<ElrcSessionReset*>(data);
+  g_autoptr(GError) error = nullptr;
+  reset->cookies = webkit_cookie_manager_get_all_cookies_finish(
+      WEBKIT_COOKIE_MANAGER(source), result, &error);
+  if (error) {
+    finish_elrc_reset(reset, "Cannot read ELRC session cookies");
+    return;
+  }
+  delete_next_elrc_cookie(reset);
+}
+
+void load_elrc_reset_origin(ElrcSessionReset* reset) {
+  g_autofree char* base_uri =
+      g_strdup_printf("https://%s/", kSessionHosts[reset->host_index]);
+  // The blank document gets just this origin's storage without a request to it.
+  webkit_web_view_load_html(WEBKIT_WEB_VIEW(reset->view), "<!doctype html>", base_uri);
+}
+
+void elrc_origin_reset(GObject* source, GAsyncResult* result, gpointer data) {
+  auto* reset = static_cast<ElrcSessionReset*>(data);
+  g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(
+      WEBKIT_WEB_VIEW(source), result, nullptr);
+  if (!value || !jsc_value_is_boolean(value) || !jsc_value_to_boolean(value)) {
+    finish_elrc_reset(reset, "Cannot clear ELRC origin storage");
+    return;
+  }
+  if (++reset->host_index < G_N_ELEMENTS(kSessionHosts)) {
+    load_elrc_reset_origin(reset);
+  } else {
+    webkit_cookie_manager_get_all_cookies(reset->manager, nullptr,
+                                          elrc_reset_cookies_ready, reset);
   }
 }
 
-void elrc_session_data_ready(GObject* source, GAsyncResult* result, gpointer data) {
-  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
-  auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(source);
-  g_autoptr(GError) error = nullptr;
-  GList* entries = webkit_website_data_manager_fetch_finish(manager, result, &error);
-  if (error) {
-    fl_method_call_respond_error(call, "ELRC_SESSION_RESET_FAILED",
-                                 "Cannot read campus website data", nullptr, nullptr);
-    return;
-  }
+void elrc_reset_origin_loaded(WebKitWebView* view, WebKitLoadEvent event, gpointer data) {
+  if (event != WEBKIT_LOAD_FINISHED) return;
+  auto* reset = static_cast<ElrcSessionReset*>(data);
+  g_autofree char* script = g_strdup_printf(
+      "location.origin === 'https://%s' && (localStorage.clear(), true)",
+      kSessionHosts[reset->host_index]);
+  webkit_web_view_evaluate_javascript(view, script, -1, nullptr, nullptr, nullptr,
+                                      elrc_origin_reset, reset);
+}
 
-  GList* campus = nullptr;
-  for (GList* item = entries; item; item = item->next) {
-    auto* website = static_cast<WebKitWebsiteData*>(item->data);
-    const gchar* name = webkit_website_data_get_name(website);
-    // WebKit may group IDS and ELRC data by their registrable domain.
-    if (g_str_equal(name, kCampusDomain) || g_str_equal(name, kIdsHost) ||
-        g_str_equal(name, kElrcHost)) {
-      campus = g_list_prepend(campus, website);
-    }
-  }
-  if (campus) {
-    webkit_website_data_manager_remove(manager, WEBKIT_WEBSITE_DATA_ALL, campus,
-                                       nullptr, elrc_session_removed, g_object_ref(call));
-  } else {
-    fl_method_call_respond_success(call, nullptr, nullptr);
-  }
-  g_list_free(campus);
-  g_list_free_full(entries, [](gpointer website) {
-    webkit_website_data_unref(static_cast<WebKitWebsiteData*>(website));
-  });
+gboolean elrc_reset_origin_failed(WebKitWebView*, WebKitLoadEvent, const char*,
+                                  GError*, gpointer data) {
+  finish_elrc_reset(static_cast<ElrcSessionReset*>(data), "Cannot open ELRC origin storage");
+  return TRUE;
 }
 
 void elrc_ids_cookie_added(GObject* source, GAsyncResult* result, gpointer data) {
@@ -165,14 +228,12 @@ void elrc_media_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpointer 
   const gchar* method = fl_method_call_get_name(call);
   auto* context = webkit_web_context_get_default();
   if (g_str_equal(method, "clearSession")) {
-    // WebKitGTK can crash while fetching website data before the context has
-    // a WebView. Keep an unmapped view alive through the async reset.
-    GtkWidget* view = webkit_web_view_new_with_context(context);
-    g_object_set_data_full(G_OBJECT(call), "elrc-session-view",
-                           g_object_ref_sink(view), g_object_unref);
-    webkit_website_data_manager_fetch(webkit_web_context_get_website_data_manager(context),
-                                      WEBKIT_WEBSITE_DATA_ALL, nullptr,
-                                      elrc_session_data_ready, g_object_ref(call));
+    auto* view = GTK_WIDGET(g_object_ref_sink(webkit_web_view_new_with_context(context)));
+    auto* reset = new ElrcSessionReset{FL_METHOD_CALL(g_object_ref(call)), view,
+                                       webkit_web_context_get_cookie_manager(context)};
+    g_signal_connect(view, "load-changed", G_CALLBACK(elrc_reset_origin_loaded), reset);
+    g_signal_connect(view, "load-failed", G_CALLBACK(elrc_reset_origin_failed), reset);
+    load_elrc_reset_origin(reset);
     return;
   }
   if (g_str_equal(method, "setIdsCookie")) {

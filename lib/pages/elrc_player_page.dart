@@ -32,6 +32,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
   FvpCreateCancellation? _creation;
   int _selected = 0;
   bool _loading = true;
+  bool _closing = false;
+  bool _seeking = false;
   String? _error;
   double? _scrubbingMilliseconds;
   Duration _resumePosition = Duration.zero;
@@ -91,16 +93,17 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
   }
 
   bool _isCurrent(VideoPlayerController controller) =>
-      mounted && identical(_controller, controller);
+      mounted && !_closing && identical(_controller, controller);
 
   void _onPlaybackChanged() {
+    if (_closing) return;
     final value = _controller?.value;
     if (value == null) return;
     if (value.hasError) {
       _trace('player reported a playback error');
       _showError('视频加载失败');
     } else if (!_loading && value.isInitialized) {
-      _resumePosition = value.position;
+      if (!_seeking) _resumePosition = value.position;
       _resumePlaying = value.isPlaying;
     }
   }
@@ -112,6 +115,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     setState(() {
       _controller = null;
       _loading = false;
+      _seeking = false;
+      _scrubbingMilliseconds = null;
       _error = message;
     });
     if (controller != null) unawaited(_disposeController(controller));
@@ -147,6 +152,36 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
 
   void _close() => Navigator.of(context).maybePop();
 
+  void _onPop(bool didPop, void _) {
+    if (!didPop) return;
+    _closing = true;
+    _creation?.cancel();
+    final controller = _controller;
+    if (controller != null && controller.value.isPlaying) {
+      unawaited(
+        controller.pause().onError((error, _) {
+          _trace('could not pause player on exit (${error.runtimeType})');
+        }),
+      );
+    }
+  }
+
+  Future<void> _seek(VideoPlayerController controller, double milliseconds) async {
+    if (!_isCurrent(controller) || _seeking) return;
+    final target = Duration(milliseconds: milliseconds.round());
+    _resumePosition = target;
+    setState(() {
+      _seeking = true;
+      _scrubbingMilliseconds = milliseconds;
+    });
+    await _runControl(controller, () => controller.seekTo(target));
+    if (!_isCurrent(controller)) return;
+    setState(() {
+      _seeking = false;
+      _scrubbingMilliseconds = null;
+    });
+  }
+
   @override
   void dispose() {
     _creation?.cancel();
@@ -175,12 +210,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
           children: [
             IconButton(
               tooltip: value.isPlaying ? '暂停' : '播放',
-              onPressed: () => unawaited(
-                _runControl(
-                  controller,
-                  value.isPlaying ? controller.pause : controller.play,
-                ),
-              ),
+              onPressed: _seeking
+                  ? null
+                  : () => unawaited(
+                        _runControl(
+                          controller,
+                          value.isPlaying ? controller.pause : controller.play,
+                        ),
+                      ),
               icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
             ),
             Text(_formatTime(Duration(milliseconds: position.round()))),
@@ -188,22 +225,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
               child: Slider(
                 value: position.clamp(0.0, duration).toDouble(),
                 max: duration,
-                onChanged: duration == 0
+                onChanged: duration == 0 || _seeking
                     ? null
                     : (position) {
                         setState(() => _scrubbingMilliseconds = position);
                       },
-                onChangeEnd: (position) {
-                  setState(() => _scrubbingMilliseconds = null);
-                  unawaited(
-                    _runControl(
-                      controller,
-                      () => controller.seekTo(
-                        Duration(milliseconds: position.round()),
-                      ),
-                    ),
-                  );
-                },
+                onChangeEnd: (position) => unawaited(_seek(controller, position)),
               ),
             ),
             Text(_formatTime(value.duration)),
@@ -265,57 +292,60 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: isIos()
-            ? IosNativeNavigationBar(
-                title: widget.courseName,
-                leadingItems: const [
-                  IosNativeNavigationBarItem(
-                    id: 'back',
-                    sfSymbol: 'chevron.left',
-                    accessibilityLabel: '返回',
-                  ),
-                ],
-                onItemPressed: (_) => _close(),
-              )
-            : AppBar(
-                leading: BackButton(onPressed: _close),
-                title: Text(widget.courseName),
-              ),
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: Text(
-                  widget.lessonTitle,
-                  style: Theme.of(context).textTheme.titleMedium,
+  Widget build(BuildContext context) => PopScope<void>(
+        onPopInvokedWithResult: _onPop,
+        child: Scaffold(
+          appBar: isIos()
+              ? IosNativeNavigationBar(
+                  title: widget.courseName,
+                  leadingItems: const [
+                    IosNativeNavigationBarItem(
+                      id: 'back',
+                      sfSymbol: 'chevron.left',
+                      accessibilityLabel: '返回',
+                    ),
+                  ],
+                  onItemPressed: (_) => _close(),
+                )
+              : AppBar(
+                  leading: BackButton(onPressed: _close),
+                  title: Text(widget.courseName),
                 ),
-              ),
-              if (widget.sources.length > 1)
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Row(
-                    children: [
-                      for (var index = 0; index < widget.sources.length; index++) ...[
-                        if (index > 0) const SizedBox(width: 8),
-                        ChoiceChip(
-                          label: Text(widget.sources[index].label),
-                          selected: index == _selected,
-                          onSelected: _loading
-                              ? null
-                              : (selected) {
-                                  if (selected) unawaited(_load(index));
-                                },
-                        ),
+          body: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Text(
+                    widget.lessonTitle,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                if (widget.sources.length > 1)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Row(
+                      children: [
+                        for (var index = 0; index < widget.sources.length; index++) ...[
+                          if (index > 0) const SizedBox(width: 8),
+                          ChoiceChip(
+                            label: Text(widget.sources[index].label),
+                            selected: index == _selected,
+                            onSelected: _loading || _seeking
+                                ? null
+                                : (selected) {
+                                    if (selected) unawaited(_load(index));
+                                  },
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              Expanded(child: _playbackArea()),
-            ],
+                Expanded(child: _playbackArea()),
+              ],
+            ),
           ),
         ),
       );

@@ -94,7 +94,7 @@ void main(List<String> args) async {
         },
       // MDK can crash on WSLg when probing hardware decoders.
       _ when isLinux() && Platform.environment.containsKey('WSL_DISTRO_NAME') => {
-          'video.decoders': ['FFmpeg']
+          'video.decoders': ['FFmpeg'],
         },
       _ => null,
     };
