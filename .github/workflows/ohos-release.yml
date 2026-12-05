@@ -93,6 +93,16 @@ jobs:
             exit 1
           fi
 
+          if grep -q '^  fvp:$' pubspec.lock; then
+            native="$HOS_SDK_HOME/default/openharmony/native"
+            if [[ ! -x "$native/llvm/bin/clang++" || ! -d "$native/sysroot" ||
+                  ! -x "$native/build-tools/cmake/bin/cmake" ||
+                  ! -x "$native/build-tools/cmake/bin/ninja" ]]; then
+              echo "::error::FVP requires the native OHOS SDK. Publish the image built by the current ci/Dockerfile.ohos-buildenv and update container.image."
+              exit 1
+            fi
+          fi
+
           # The image ships a valid bin/cache/flutter_tools.stamp, so this first
           # flutter invocation does not rebuild the tool. That is load-bearing,
           # not an optimisation: a rebuild runs `pub upgrade`, which re-resolves

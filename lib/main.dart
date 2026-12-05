@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:desktop_webview_window/desktop_webview_window.dart'
@@ -8,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:fvp/fvp.dart' as fvp;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/utils/platform.dart';
@@ -83,6 +85,21 @@ void main(List<String> args) async {
   if (runWebViewTitleBarWidget(args)) return;
 
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb) {
+    final options = switch (defaultTargetPlatform) {
+      // Synchronize the GPU copy so paused seeks and camera changes render
+      // the new frame while keeping the default hardware decoder priority.
+      TargetPlatform.windows => {
+          'global': {'d3d11.copy': 1, 'd3d11.sync.kmt': 0},
+        },
+      // MDK can crash on WSLg when probing hardware decoders.
+      _ when isLinux() && Platform.environment.containsKey('WSL_DISTRO_NAME') => {
+          'video.decoders': ['FFmpeg'],
+        },
+      _ => null,
+    };
+    fvp.registerWith(options: options);
+  }
   StartupTrace.mark('binding');
   await initializePlatformCapabilities();
   StartupTrace.mark('platform_capabilities');
