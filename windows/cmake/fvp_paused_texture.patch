@@ -1,13 +1,25 @@
 --- a/fvp_plugin.cpp
 +++ b/fvp_plugin.cpp
-@@ -38,4 +38,6 @@
+@@ -6,6 +6,8 @@
+ // found in the LICENSE file.
+ #include "fvp_plugin.h"
+ #include "../lib/src/callbacks.h"
++
++extern "C" void FvpPausedSeekTextureChanged(int64_t handle, int64_t texture, bool ready);
+ #include <flutter/standard_method_codec.h>
+
+ #pragma comment(lib, "dxgi.lib")
+@@ -37,6 +39,8 @@
+         ComPtr<ID3D11Device> dev;
          rt->GetDevice(&dev);
          dev->GetImmediateContext(&ctx);
 +        const D3D11_QUERY_DESC copyDoneDesc{D3D11_QUERY_EVENT, 0};
 +        dev->CreateQuery(&copyDoneDesc, &copyDone);
 
          D3D11_TEXTURE2D_DESC desc;
-@@ -62,7 +64,20 @@
+         rt->GetDesc(&desc);
+@@ -61,9 +65,22 @@
+             , [pflt_surface_desc = flt_surface_desc.get(), this](size_t width, size_t height) {
                  //printf("ObtainDescriptorCallback %llux%llu. shared_handle_ %p\n", width, height, shared_handle_); fflush(nullptr);
                  //player.renderVideo(); // stutter
 +                const bool waitForCopy = copyDone && state() == State::Paused;
@@ -28,9 +40,132 @@
 +                }
                  return pflt_surface_desc;
              }));
-@@ -95,4 +110,5 @@
+         textureId = texRegistrar->RegisterTexture(flt_tex.get());
+@@ -94,6 +111,7 @@
+     ComPtr<ID3D11Texture2D> tex;
      ComPtr<ID3D11Texture2D> rt;
      ComPtr<ID3D11DeviceContext> ctx;
 +    ComPtr<ID3D11Query> copyDone;
      mutex mtx;
  };
+
+@@ -196,11 +214,14 @@
+
+       const auto handle = args[flutter::EncodableValue("player")].LongValue();
+       auto player = make_shared<TexturePlayer>(handle, tex, texture_registrar_);
++      FvpPausedSeekTextureChanged(handle, player->textureId, true);
+       result->Success(flutter::EncodableValue(player->textureId));
+       players_[player->textureId] = player;
+   } else if (method_call.method_name() == "ReleaseRT") {
+     auto args = std::get<flutter::EncodableMap>(*method_call.arguments());
+     const auto texId = args[flutter::EncodableValue("texture")].LongValue();
++    const auto handle = args[flutter::EncodableValue("player")].LongValue();
++    FvpPausedSeekTextureChanged(handle, texId, false);
+     // Dart waits for this result before deleting the underlying MDK player.
+     // Keep the wrapper alive until Flutter no longer uses its texture callback.
+     auto release_result =
+--- a/callbacks.cpp
++++ b/callbacks.cpp
+@@ -13,6 +13,7 @@
+ #include <thread>
+ #include "dart_api_types.h"
+ #include "callbacks.h"
++#include "fvp_paused_seek.h"
+ #if __has_include("version.h")
+ #include "version.h"
+ #endif
+@@ -82,6 +83,7 @@
+             const scoped_lock lock(state->mtx);
+             state->closing = true;
+         }
++        if (pausedSeekPreview) pausedSeekPreview->close();
+         for (auto& value : reply)
+             value.store(false, memory_order::release);
+         callbackTypes.store(0, memory_order::release);
+@@ -95,6 +97,7 @@
+         state->cv.wait(lock, [&]{ return state->active == 0; });
+     }
+
++    shared_ptr<FvpPausedSeekPreview> pausedSeekPreview;
+     shared_ptr<CallbackState> callbackState = make_shared<CallbackState>();
+     atomic<int> callbackTypes = 0;
+     atomic<bool> reply[int(CallbackType::Count)]{};
+@@ -107,6 +110,35 @@
+ };
+
+ static unordered_map<int64_t, shared_ptr<Player>> players;
++
++// Texture callbacks and Dart FFI use different threads, so their preview
++// handoff has its own synchronized registry.
++struct FvpPreviewEntry {
++    weak_ptr<FvpPausedSeekPreview> preview;
++    uint64_t generation = 0;
++    int64_t texture = -1;
++    bool textureReady = false;
++};
++static mutex fvpPreviewMutex;
++static unordered_map<int64_t, FvpPreviewEntry> fvpPreviews;
++
++extern "C" void FvpPausedSeekTextureChanged(int64_t handle, int64_t texture, bool ready)
++{
++    shared_ptr<FvpPausedSeekPreview> preview;
++    uint64_t generation;
++    {
++        const scoped_lock lock(fvpPreviewMutex);
++        const auto found = fvpPreviews.find(handle);
++        if (found == fvpPreviews.end()) return;
++        auto& entry = found->second;
++        if (!ready && entry.texture != texture) return;
++        entry.texture = ready ? texture : -1;
++        entry.textureReady = ready;
++        generation = ++entry.generation;
++        preview = entry.preview.lock();
++    }
++    if (preview) preview->setTextureReady(ready, generation);
++}
+
+ // global callbacks
+ static atomic<int> gCallbackTypes = 0;
+@@ -215,7 +247,18 @@
+         return;
+     }
+     auto player = make_shared<Player>(handle);
++    player->pausedSeekPreview = make_shared<FvpPausedSeekPreview>(*player);
+     players[handle] = player;
++    bool textureReady;
++    uint64_t textureGeneration;
++    {
++        const scoped_lock lock(fvpPreviewMutex);
++        auto& entry = fvpPreviews[handle];
++        entry.preview = player->pausedSeekPreview;
++        textureReady = entry.textureReady;
++        textureGeneration = entry.generation;
++    }
++    player->pausedSeekPreview->setTextureReady(textureReady, textureGeneration);
+     const auto tid = this_thread::get_id();
+
+     auto wp = weak_ptr<Player>(player);
+@@ -463,6 +506,12 @@
+     }
+
+     auto sp = it->second;
++    {
++        const scoped_lock lock(fvpPreviewMutex);
++        const auto preview = fvpPreviews.find(handle);
++        if (preview != fvpPreviews.end() && preview->second.preview.lock() == sp->pausedSeekPreview)
++            fvpPreviews.erase(preview);
++    }
+     sp->stopCallbacks();
+     players.erase(it);
+ }
+@@ -632,7 +681,9 @@
+     const auto postCObject = reinterpret_cast<bool(*)(Dart_Port, Dart_CObject*)>(post_c_object);
+     const auto postGeneration = currentDartPostGeneration();
+     auto sp = it->second;
+-    return sp->seek(pos, mdk::SeekFlag(seekFlags), [=](int64_t position){
++    const auto previewCompletion = sp->pausedSeekPreview->begin(pos, seekFlags);
++    return sp->seek(pos, mdk::SeekFlag(seekFlags), [=](int64_t position){
++        if (previewCompletion) previewCompletion(position);
+         Dart_CObject t{
+             .type = Dart_CObject_kInt64,
+             .value = {
