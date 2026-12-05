@@ -357,18 +357,9 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   }
 
   Future<void> _restore(SyncService sync) => _guard('restore', () async {
-        final generation = sync.sessionGeneration;
-        final pwd = await _askMasterPassword(
-          title: '输入主密码恢复',
-          confirm: false,
-          confirmLabel: '合并绑定并恢复',
-          warning: '恢复会合并云端与本机当前的第三方账号绑定，并将合并结果备份到你登录的 GeekPie 账号。'
-              '若设备由多人使用，请先确认本机绑定属于你。',
-        );
-        if (pwd == null || !mounted) return;
-        final outcome = await sync.restoreWithMasterPassword(pwd, expectedSession: generation);
-        _feedback(outcome);
-        if (outcome.ok) unawaited(_loadCloudVersion(sync));
+        if (await restoreCloudBackup(context, sync) && mounted) {
+          unawaited(_loadCloudVersion(sync));
+        }
       });
 
   Future<void> _changePassword(SyncService sync) => _guard('password', () async {
@@ -471,6 +462,30 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       obscureText: true,
     );
   }
+}
+
+Future<bool> restoreCloudBackup(BuildContext context, SyncService sync) async {
+  final generation = sync.sessionGeneration;
+  final password = await showAdaptiveTextInputDialog(
+    context: context,
+    title: '输入主密码恢复',
+    message: '恢复会合并云端与本机当前的第三方账号绑定，并将合并结果备份到你登录的 GeekPie 账号。'
+        '若设备由多人使用，请先确认本机绑定属于你。',
+    fieldLabel: '主密码',
+    confirmLabel: '合并绑定并恢复',
+    obscureText: true,
+  );
+  if (password == null || !context.mounted || sync.sessionGeneration != generation) return false;
+
+  final outcome = await sync.restoreWithMasterPassword(password, expectedSession: generation);
+  if (context.mounted && sync.sessionGeneration == generation) {
+    showAdaptiveFeedback(
+      context: context,
+      message: outcome.message,
+      style: outcome.ok ? AdaptiveFeedbackStyle.success : AdaptiveFeedbackStyle.error,
+    );
+  }
+  return outcome.ok;
 }
 
 const String _e2eExplanation = '备份包含 IDS Passkey、校园卡登录参数、Gradescope 和 Hydro 的登录令牌，'

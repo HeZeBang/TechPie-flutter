@@ -5,6 +5,7 @@ import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show Response;
 import 'package:http/testing.dart';
@@ -33,6 +34,7 @@ import 'package:techpie/services/usage_telemetry.dart';
 import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/widgets/app_shell/app_shell.dart';
 import 'package:techpie/widgets/app_shell/tg_bottom_nav_bar.dart';
+import 'package:techpie/widgets/uni_auth_login.dart';
 
 class _SignedInAuth extends AuthService {
   _SignedInAuth(super.storage, super.http, super.uniAuth);
@@ -41,7 +43,80 @@ class _SignedInAuth extends AuthService {
   bool get isLoggedIn => true;
 }
 
+class _RestoreTestLogin extends UniAuthService {
+  @override
+  Future<SsoTokens> login(BuildContext context) async => const SsoTokens(accessToken: 'test-token');
+}
+
+class _RestoreTestSync extends SyncService {
+  _RestoreTestSync(super.auth, super.tpAuth, super.storage);
+
+  String? restoredPassword;
+
+  @override
+  Future<bool> probeRemoteBackup() async => true;
+
+  @override
+  Future<SyncOutcome> restoreWithMasterPassword(String password, {int? expectedSession}) async {
+    expect(expectedSession, sessionGeneration);
+    restoredPassword = password;
+    return const SyncOutcome(ok: true, message: '已恢复云端备份');
+  }
+}
+
 void main() {
+  testWidgets('login offers the existing cloud backup and restores it with the master password', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
+    FlutterSecureStorage.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    final logger = DebugLogger();
+    final http = LoggingHttpClient(
+      logger,
+      inner: MockClient((request) async {
+        if (request.url.path != '/api/auth/geekpie') return Response('', 404);
+        return Response('{"success":true,"userId":"test-user","userName":"Test User"}', 200);
+      }),
+    );
+    addTearDown(http.close);
+    final login = _RestoreTestLogin();
+    final auth = AuthService(storage, http, login);
+    final thirdParty = ThirdPartyAuthService(storage, http);
+    final sync = _RestoreTestSync(auth, thirdParty, storage);
+    final schedule = ScheduleService(storage, http, auth, thirdParty);
+    await tester.pumpWidget(
+      TechPieApp(
+        authService: auth,
+        debugLogger: logger,
+        storageService: storage,
+        themeService: ThemeService(storage),
+        scheduleService: schedule,
+        assignmentService: AssignmentService(storage, http, auth, thirdParty, schedule),
+        thirdPartyAuthService: thirdParty,
+        oaGymService: OaGymService(auth, storage, thirdParty),
+        egateAppService: EgateAppService(auth, storage, thirdParty),
+        uniAuthService: login,
+        syncService: sync,
+        updateService: UpdateService(),
+        campusCardService: CampusCardService(),
+        ecardBindService: EcardBindService(),
+      ),
+    );
+
+    await startUniAuthLogin(tester.element(find.byType(AppShell)));
+    await tester.pumpAndSettle();
+    expect(find.text('发现云端备份'), findsOneWidget);
+    expect(sync.restoredPassword, isNull);
+
+    await tester.tap(find.text('恢复'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), 'test-master-password');
+    await tester.tap(find.text('合并绑定并恢复'));
+    await tester.pumpAndSettle();
+    expect(sync.restoredPassword, 'test-master-password');
+  });
+
   testWidgets('iOS-style destination switching lazily preserves visited pages',
       (
     WidgetTester tester,
