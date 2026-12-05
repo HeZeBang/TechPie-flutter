@@ -3,8 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+
 import 'campus_user_agent.dart';
 import 'elrc_client.dart';
+import 'elrc_macos_http_client.dart';
 
 /// Streams authorized ELRC media to the native player, keeping browser cookies
 /// in this session and preserving byte ranges for seeking.
@@ -15,6 +19,7 @@ class ElrcMediaRelay {
     this._referer,
     this._cookiesForUrl,
     this._path,
+    this._client,
   ) {
     _server.listen(_serve);
   }
@@ -24,20 +29,30 @@ class ElrcMediaRelay {
   final Uri _referer;
   final Future<String> Function(Uri) _cookiesForUrl;
   final String _path;
-  final HttpClient _client = HttpClient()..autoUncompress = false;
+  final http.Client _client;
   bool _closed = false;
 
   static Future<ElrcMediaRelay> start({
     required List<ElrcSource> sources,
     required Uri referer,
     required Future<String> Function(Uri) cookiesForUrl,
+    http.Client? upstreamClient,
   }) async {
     final random = Random.secure();
     final path = base64Url.encode(
       List.generate(18, (_) => random.nextInt(256)),
     );
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    return ElrcMediaRelay._(server, sources, referer, cookiesForUrl, path);
+    try {
+      final client = upstreamClient ??
+          (Platform.isMacOS
+              ? ElrcMacosHttpClient()
+              : IOClient(HttpClient()..autoUncompress = false));
+      return ElrcMediaRelay._(server, sources, referer, cookiesForUrl, path, client);
+    } catch (_) {
+      await server.close(force: true);
+      rethrow;
+    }
   }
 
   List<ElrcSource> get sources => [
@@ -73,12 +88,12 @@ class ElrcMediaRelay {
         HttpHeaders.acceptRangesHeader,
         HttpHeaders.contentEncodingHeader,
       ]) {
-        final values = upstream.headers[name];
-        if (values != null) response.headers.set(name, values);
+        final value = upstream.headers[name];
+        if (value != null) response.headers.set(name, value);
       }
-      response.contentLength = upstream.contentLength;
+      response.contentLength = upstream.contentLength ?? -1;
       streaming = true;
-      await response.addStream(upstream);
+      await response.addStream(upstream.stream);
     } on Exception {
       if (!streaming) response.statusCode = HttpStatus.badGateway;
     } finally {
@@ -86,24 +101,25 @@ class ElrcMediaRelay {
     }
   }
 
-  Future<HttpClientResponse> _open(HttpRequest request, Uri uri) async {
+  Future<http.StreamedResponse> _open(HttpRequest request, Uri uri) async {
     for (var hop = 0; hop < 5 && !_closed; hop++) {
       if (!isElrcMediaUri(uri)) {
         throw const HttpException('ELRC media redirected outside its origin');
       }
       final cookies = await _cookiesForUrl(uri);
-      final upstream = await _client.openUrl(request.method, uri);
-      upstream.followRedirects = false;
-      upstream.headers.set(HttpHeaders.refererHeader, _referer.toString());
-      upstream.headers.set(HttpHeaders.userAgentHeader, CampusUserAgent.value);
-      upstream.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      if (cookies.isNotEmpty) upstream.headers.set(HttpHeaders.cookieHeader, cookies);
+      if (_closed) break;
+      final upstream = http.Request(request.method, uri)
+        ..followRedirects = false
+        ..headers[HttpHeaders.refererHeader] = _referer.toString()
+        ..headers[HttpHeaders.userAgentHeader] = CampusUserAgent.value
+        ..headers[HttpHeaders.acceptEncodingHeader] = 'identity';
+      if (cookies.isNotEmpty) upstream.headers[HttpHeaders.cookieHeader] = cookies;
       final range = request.headers.value(HttpHeaders.rangeHeader);
-      if (range != null) upstream.headers.set(HttpHeaders.rangeHeader, range);
-      final response = await upstream.close();
-      final location = response.headers.value(HttpHeaders.locationHeader);
+      if (range != null) upstream.headers[HttpHeaders.rangeHeader] = range;
+      final response = await _client.send(upstream);
+      final location = response.headers[HttpHeaders.locationHeader];
       if (!response.isRedirect || location == null) return response;
-      await response.drain<void>();
+      await response.stream.listen(null).cancel();
       uri = uri.resolve(location);
     }
     throw const HttpException('ELRC media request could not be completed');
@@ -112,7 +128,7 @@ class ElrcMediaRelay {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    _client.close(force: true);
+    _client.close();
     await _server.close(force: true);
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/io_client.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_media_relay.dart';
 
@@ -13,9 +14,12 @@ void main() {
     fixture.listen((request) async {
       final response = request.response;
       final path = request.uri.path;
-      if (path == '/redirect') {
+      if (path == '/redirect' || path == '/local-redirect') {
         response.statusCode = HttpStatus.found;
-        response.headers.set(HttpHeaders.locationHeader, 'https://example.org/video.mp4');
+        response.headers.set(
+          HttpHeaders.locationHeader,
+          path == '/redirect' ? 'https://example.org/video.mp4' : '/video.mp4',
+        );
       } else {
         requests.add(
           (
@@ -28,26 +32,29 @@ void main() {
         response.headers.contentType = ContentType('video', 'mp4');
         response.headers.set(HttpHeaders.contentRangeHeader, 'bytes 3-5/6');
         response.contentLength = 3;
-        response.write('def');
+        if (request.method != 'HEAD') response.write('def');
       }
       await response.close();
     });
 
     final referer = Uri.https('elrc.shanghaitech.edu.cn', '/learn/videoreview/test');
     final video = Uri.https(referer.host, '/video.mp4');
+    final localRedirect = Uri.https(referer.host, '/local-redirect');
     final redirect = Uri.https(referer.host, '/redirect');
     final cookieLookups = <Uri>[];
     final upstream = HttpClient();
-    final relay = await HttpOverrides.runZoned(
-      () => ElrcMediaRelay.start(
-        sources: [ElrcSource('视频', video), ElrcSource('重定向', redirect)],
-        referer: referer,
-        cookiesForUrl: (uri) async {
-          cookieLookups.add(uri);
-          return 'ELRC_SESSION=test';
-        },
-      ),
-      createHttpClient: (_) => _FixtureHttpClient(upstream, fixture.port),
+    final relay = await ElrcMediaRelay.start(
+      sources: [
+        ElrcSource('视频', video),
+        ElrcSource('站内重定向', localRedirect),
+        ElrcSource('站外重定向', redirect),
+      ],
+      referer: referer,
+      cookiesForUrl: (uri) async {
+        cookieLookups.add(uri);
+        return 'ELRC_SESSION=test';
+      },
+      upstreamClient: IOClient(_FixtureHttpClient(upstream, fixture.port)),
     );
     addTearDown(relay.close);
 
@@ -61,10 +68,18 @@ void main() {
     expect(await utf8.decodeStream(response), 'def');
     expect(requests, [('ELRC_SESSION=test', referer.toString(), 'bytes=3-5')]);
 
+    final head = await player.openUrl('HEAD', relay.sources[1].uri);
+    head.headers.set(HttpHeaders.rangeHeader, 'bytes=3-5');
+    final headResponse = await head.close();
+    expect(headResponse.statusCode, HttpStatus.partialContent);
+    expect(headResponse.contentLength, 3);
+    expect(await utf8.decodeStream(headResponse), isEmpty);
+    expect(requests.last, ('ELRC_SESSION=test', referer.toString(), 'bytes=3-5'));
+
     final rejected = await (await player.getUrl(relay.sources.last.uri)).close();
     expect(rejected.statusCode, HttpStatus.badGateway);
     await rejected.drain<void>();
-    expect(cookieLookups, [video, redirect]);
+    expect(cookieLookups, [video, localRedirect, video, redirect]);
   });
 }
 
