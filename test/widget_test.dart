@@ -52,14 +52,15 @@ class _RestoreTestSync extends SyncService {
   _RestoreTestSync(super.auth, super.tpAuth, super.storage);
 
   String? restoredPassword;
+  int? restoredSession;
 
   @override
   Future<bool> probeRemoteBackup() async => true;
 
   @override
   Future<SyncOutcome> restoreWithMasterPassword(String password, {int? expectedSession}) async {
-    expect(expectedSession, sessionGeneration);
     restoredPassword = password;
+    restoredSession = expectedSession;
     return const SyncOutcome(ok: true, message: '已恢复云端备份');
   }
 }
@@ -121,8 +122,9 @@ void main() {
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('输入主密码恢复'), findsNothing);
-    expect(find.text('云同步失败，请在云同步设置中重试。'), findsNothing);
     expect(sync.restoredPassword, 'test-master-password');
+    expect(sync.restoredSession, auth.sessionGeneration);
+    expect(find.text('已恢复云端备份'), findsOneWidget);
   });
 
   testWidgets('iOS-style destination switching lazily preserves visited pages',
