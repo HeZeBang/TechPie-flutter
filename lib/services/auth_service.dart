@@ -90,9 +90,7 @@ class AuthService extends ChangeNotifier {
   // post-construction from main.dart to avoid circular construction.
   Future<void> Function()? onLogout;
 
-  /// Fired after a successful SSO login (post-save). SyncService uses it to
-  /// pull cloud bindings onto a freshly-logged-in device. Injected from
-  /// main.dart to avoid a circular construction dependency.
+  /// Fired after a successful SSO login to record first-login telemetry.
   Future<void> Function()? onLogin;
 
   AuthService(this._storage, this._http, this._uniAuth, {DebugLogger? logger}) : _logger = logger;
@@ -330,7 +328,6 @@ class AuthService extends ChangeNotifier {
       });
       final hook = onLogin;
       if (hook != null) {
-        // Fire-and-forget: a sync pull failure must not break login UX.
         unawaited(hook());
       }
       return next;
