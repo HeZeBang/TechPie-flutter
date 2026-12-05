@@ -111,10 +111,17 @@ void main() {
 
     await tester.tap(find.text('恢复'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(EditableText), 'test-master-password');
-    await tester.pump();
-    await tester.tap(find.text('合并绑定并恢复'));
+    final passwordField = find.byType(EditableText);
+    await tester.enterText(passwordField, 'test-master-password');
     await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(passwordField).controller.text, 'test-master-password');
+
+    final confirm = find.widgetWithText(FilledButton, '合并绑定并恢复');
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('输入主密码恢复'), findsNothing);
+    expect(find.text('云同步失败，请在云同步设置中重试。'), findsNothing);
     expect(sync.restoredPassword, 'test-master-password');
   });
 
