@@ -478,6 +478,107 @@ void main() {
   });
 
   testWidgets(
+    'changing the campus binding closes the root player above the recordings navigator',
+    (tester) async {
+      final player = _VideoPlayer();
+      final previousPlayer = VideoPlayerPlatform.instance;
+      final previousBrowser = WebViewPlatform.instance;
+      VideoPlayerPlatform.instance = player;
+      addTearDown(() {
+        VideoPlayerPlatform.instance = previousPlayer;
+        if (previousBrowser != null) WebViewPlatform.instance = previousBrowser;
+      });
+
+      final browser = _Browser(
+        responseData: (uri) => switch (uri.path) {
+          '/learn/v1/course/video/review/1' => {
+              'page': 1,
+              'size': 50,
+              'total': 1,
+              'results': [
+                {'courseId': '1', 'courseName': 'Course 1', 'courseNumber': 'CODE1'},
+              ],
+            },
+          '/learn/v1/course/recording/video/info' => {
+              'courseId': '1',
+              'courseNo': 'CODE1',
+              'recordingVideoInfoShows': [
+                {
+                  'week': '1',
+                  'recordInfoDetailList': [
+                    {
+                      'weekDay': '星期一',
+                      'section': '1',
+                      'courseLiveInfo': {'scheduleId': '1'},
+                      'videoInfoList': <Object?>[],
+                    },
+                  ],
+                },
+              ],
+            },
+          '/rman/v1/search/new/relation/videos' => {
+              'data': [
+                {'contentId_': 'video-1'},
+              ],
+            },
+          '/rman/v1/entity/download/fileinfo' => [
+              {
+                'contentId': 'video-1',
+                'fileGroups': [
+                  {
+                    'files': [
+                      {'downloadAddress': '/video.mp4'},
+                    ],
+                  },
+                ],
+              },
+            ],
+          _ => throw StateError('Unexpected ELRC request: ${uri.path}'),
+        },
+      );
+      WebViewPlatform.instance = browser;
+      final auth = await _pumpRecordingsPage(
+        tester,
+        nestedNavigation: true,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'test-ids',
+          token: '',
+          raw: const {'authMethod': 'passkey', 'tgc': 'test-ticket'},
+          boundAt: DateTime(2026),
+        ),
+      );
+      await tester.pump();
+      browser.delegate.pageStarted!(_portal);
+      browser.delegate.pageFinished!(_portal);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Course 1'));
+      await tester.pumpAndSettle();
+
+      // The recording route opens a real loopback listener, even with a fake player.
+      await tester.runAsync(() async {
+        await tester.tap(find.text('第1周 星期一 · 1节'));
+        final deadline = DateTime.now().add(const Duration(seconds: 3));
+        while (player.sources.isEmpty && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(ElrcPlayerPage), findsOneWidget);
+        expect(find.byType(VideoPlayer), findsOneWidget);
+
+        auth.idsNode.setAccount(null);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(find.byType(ElrcPlayerPage), findsNothing);
+        expect(player.disposed, [0]);
+        expect(find.byType(ElrcRecordingsPage), findsOneWidget);
+      });
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'the courses and lessons build visible rows and keep search and drill-in working',
     (tester) async {
       const courseCount = 40;
@@ -547,6 +648,7 @@ void main() {
 Future<ThirdPartyAuthService> _pumpRecordingsPage(
   WidgetTester tester, {
   ThirdPartyAccount? idsAccount,
+  bool nestedNavigation = false,
 }) async {
   SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
   final prefs = await SharedPreferences.getInstance();
@@ -594,7 +696,13 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
       ecardBindService: EcardBindService(),
       child: MaterialApp(
         theme: themeService.lightTheme,
-        home: const ElrcRecordingsPage(),
+        home: nestedNavigation
+            ? Navigator(
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  builder: (_) => const ElrcRecordingsPage(),
+                ),
+              )
+            : const ElrcRecordingsPage(),
       ),
     ),
   );
@@ -763,7 +871,7 @@ class _WindowsMediaController extends windows.PlatformInAppWebViewController {
 class _Browser extends WebViewPlatform {
   _Browser({this.responseData});
 
-  final Map<String, Object?> Function(Uri)? responseData;
+  final Object? Function(Uri)? responseData;
   late _Controller controller;
   late _Delegate delegate;
 
@@ -795,7 +903,7 @@ class _Browser extends WebViewPlatform {
 class _Controller extends PlatformWebViewController {
   _Controller(super.params, this.responseData) : super.implementation();
 
-  final Map<String, Object?> Function(Uri)? responseData;
+  final Object? Function(Uri)? responseData;
   JavaScriptChannelParams? _channel;
   final loads = <LoadRequestParams>[];
 

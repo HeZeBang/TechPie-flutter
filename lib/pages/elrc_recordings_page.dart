@@ -49,7 +49,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   final _searchCtrl = TextEditingController();
   WebViewController? _controller;
   ElrcClient? _client;
-  ElrcMediaRelay? _mediaRelay;
+  PageRoute<void>? _playerRoute;
   List<ElrcCourse>? _courses;
   ElrcCourse? _selectedCourse;
   List<ElrcLesson>? _lessons;
@@ -58,7 +58,6 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   UsageTelemetry? _telemetry;
   bool _backgrounded = false;
   bool _routeVisible = true;
-  bool _playingLesson = false;
   bool? _visitVisible;
   String? _visibleError;
   String? get _error => _visibleError;
@@ -151,9 +150,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
 
   void _releaseWebView() {
     if (_linuxLoginOpen) unawaited(dismissLinuxElrcLogin());
-    final relay = _mediaRelay;
-    _mediaRelay = null;
-    if (relay != null) unawaited(relay.close());
+    if (_playerRoute case final route?) {
+      // The player is pushed above the tabs and can outlive this page.
+      scheduleMicrotask(() {
+        if (route.isActive) route.navigator?.removeRoute(route);
+      });
+    }
     _client?.dispose();
     _client = null;
     unawaited(disposeElrcWebView(_controller));
@@ -581,7 +583,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Future<void> _openLesson(ElrcLesson lesson) async {
     final course = _selectedCourse;
     final client = _client;
-    if (course == null || client == null || _busy || _playingLesson) return;
+    if (course == null || client == null || _busy || _playerRoute != null) return;
     final request = ++_request;
     setState(() {
       _busy = true;
@@ -589,6 +591,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _sessionReloadRequired = false;
     });
     ElrcMediaRelay? relay;
+    PageRoute<void>? playerRoute;
     try {
       final sources = await client.sources(course, lesson);
       if (!mounted || request != _request) return;
@@ -598,11 +601,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
       );
       if (!mounted || request != _request) return;
-      _mediaRelay = relay;
       final playbackSources = relay.sources;
       setState(() => _busy = false);
       // The player covers the tab bar but belongs to the same recording visit.
-      _playingLesson = true;
       final route = adaptivePageRoute<void>(
         builder: (_) => ElrcPlayerPage(
           onPlaybackError: () => _visit?.recordingError(),
@@ -611,7 +612,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           sources: playbackSources,
         ),
       );
-      await Navigator.of(context, rootNavigator: true).push(route);
+      playerRoute = route;
+      _playerRoute = route;
+      unawaited(Navigator.of(context, rootNavigator: true).push(route));
       await route.completed;
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
@@ -623,9 +626,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       if (!mounted || request != _request) return;
       setState(() => _error = '播放地址加载失败');
     } finally {
-      if (identical(_mediaRelay, relay)) _mediaRelay = null;
       await relay?.close();
-      _playingLesson = false;
+      if (identical(_playerRoute, playerRoute)) _playerRoute = null;
       if (mounted && request == _request) setState(() => _busy = false);
     }
   }
@@ -1158,7 +1160,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   void _updateVisit() {
-    final visible = (_routeVisible || _playingLesson) && !_backgrounded;
+    final visible = (_routeVisible || _playerRoute != null) && !_backgrounded;
     if (visible == _visitVisible) return;
     final first = _visitVisible == null;
     _visitVisible = visible;

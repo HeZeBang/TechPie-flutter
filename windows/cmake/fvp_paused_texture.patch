@@ -1,0 +1,36 @@
+--- a/fvp_plugin.cpp
++++ b/fvp_plugin.cpp
+@@ -38,4 +38,6 @@
+         rt->GetDevice(&dev);
+         dev->GetImmediateContext(&ctx);
++        const D3D11_QUERY_DESC copyDoneDesc{D3D11_QUERY_EVENT, 0};
++        dev->CreateQuery(&copyDoneDesc, &copyDone);
+
+         D3D11_TEXTURE2D_DESC desc;
+@@ -62,7 +64,20 @@
+                 //printf("ObtainDescriptorCallback %llux%llu. shared_handle_ %p\n", width, height, shared_handle_); fflush(nullptr);
+                 //player.renderVideo(); // stutter
++                const bool waitForCopy = copyDone && state() == State::Paused;
+                 scoped_lock lock(mtx);
+                 ctx->CopyResource(tex.Get(), rt.Get());
++                if (waitForCopy)
++                    ctx->End(copyDone.Get());
+                 ctx->Flush();
++                if (waitForCopy) {
++                    // Flutter reads this texture on another device. A paused seek
++                    // can have only one repaint, so submit and finish its copy.
++                    const auto deadline = GetTickCount64() + 40;
++                    while (GetTickCount64() < deadline &&
++                           ctx->GetData(copyDone.Get(), nullptr, 0,
++                                        D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE) {
++                        Sleep(1);
++                    }
++                }
+                 return pflt_surface_desc;
+             }));
+@@ -95,4 +110,5 @@
+     ComPtr<ID3D11Texture2D> rt;
+     ComPtr<ID3D11DeviceContext> ctx;
++    ComPtr<ID3D11Query> copyDone;
+     mutex mtx;
+ };
