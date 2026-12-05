@@ -38,6 +38,7 @@ class StorageService {
   static const _colorSchemeKey = 'color_scheme';
   static const _useLocalhostKey = 'use_localhost';
   static const _syncEnabledKey = 'sync_enabled';
+  static const _syncOwnerKey = 'sync_owner';
   static const _syncLastAtKey = 'sync_last_at';
   static const _syncMasterKeyKey = 'sync_master_key'; // secure storage
   static const _deviceIdKey = 'device_id';
@@ -150,12 +151,32 @@ class StorageService {
 
   static const _emapCachePrefix = 'emap_cache_';
   static const _campusCachePrefix = 'campus_cache_';
+  static const _activityVenueAttemptPrefix = '${_emapCachePrefix}activity_venue_attempts_';
 
   String? readEmapCache(String feature) => _prefs.getString('$_emapCachePrefix$feature');
 
   Future<void> writeEmapCache(String feature, String? value) => value == null
       ? _prefs.remove('$_emapCachePrefix$feature')
       : _prefs.setString('$_emapCachePrefix$feature', value);
+
+  String? readActivityVenueAttempts(String owner) =>
+      _prefs.getString('$_activityVenueAttemptPrefix$owner');
+
+  Future<bool> writeActivityVenueAttempts(String owner, String value) =>
+      _prefs.setString('$_activityVenueAttemptPrefix$owner', value);
+
+  Future<bool> removeActivityVenueAttempts(String owner) =>
+      _prefs.remove('$_activityVenueAttemptPrefix$owner');
+
+  Future<void> clearActivityVenueAttempts() async {
+    final keys = _prefs
+        .getKeys()
+        .where((k) => k.startsWith(_activityVenueAttemptPrefix))
+        .toList();
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
+  }
 
   bool _isScheduleCacheKey(String key) =>
       key == _semestersKey ||
@@ -175,7 +196,8 @@ class StorageService {
         .getKeys()
         .where(
           (k) =>
-              k.startsWith(_emapCachePrefix) ||
+              // Keep unresolved writes available to the same account after reauthentication.
+              (k.startsWith(_emapCachePrefix) && !k.startsWith(_activityVenueAttemptPrefix)) ||
               k.startsWith(_campusCachePrefix) ||
               (includeSchedule && _isScheduleCacheKey(k)),
         )
@@ -241,36 +263,39 @@ class StorageService {
   }
 
   Future<List<ThirdPartyAccount>> loadAllThirdPartyAccounts() async {
-    final result = <ThirdPartyAccount>[];
-    for (final p in ThirdPartyPlatform.values) {
-      var acc = await loadThirdPartyAccount(p);
-      // Read published campus accounts under their old keys once per install.
-      // All writes use ids, so gating avoids two extra secure-storage reads on
-      // every cold boot when the user has not bound IDS.
-      if (p == ThirdPartyPlatform.ids) {
-        if (acc == null && _prefs.getBool(_legacyCampusIdsCheckedKey) != true) {
-          for (final legacyKey in _legacyCampusKeys) {
-            final raw = await _readSecure(legacyKey);
-            if (raw == null) continue;
-            try {
-              acc = ThirdPartyAccount.fromJson(
-                jsonDecode(raw) as Map<String, dynamic>,
-              );
-            } catch (_) {
-              continue;
-            }
-            await saveThirdPartyAccount(acc);
-            await _secure.delete(key: legacyKey);
-            break;
-          }
+    final accounts = await Future.wait(
+      ThirdPartyPlatform.values.map(
+        (platform) => platform == ThirdPartyPlatform.ids
+            ? _loadIdsAccount()
+            : loadThirdPartyAccount(platform),
+      ),
+    );
+    return accounts.whereType<ThirdPartyAccount>().toList();
+  }
+
+  Future<ThirdPartyAccount?> _loadIdsAccount() async {
+    var account = await loadThirdPartyAccount(ThirdPartyPlatform.ids);
+    if (_prefs.getBool(_legacyCampusIdsCheckedKey) == true) return account;
+
+    // New writes use ids. Probe the prior keys once for existing installs.
+    if (account == null) {
+      for (final legacyKey in _legacyCampusKeys) {
+        final raw = await _readSecure(legacyKey);
+        if (raw == null) continue;
+        try {
+          account = ThirdPartyAccount.fromJson(
+            jsonDecode(raw) as Map<String, dynamic>,
+          );
+        } catch (_) {
+          continue;
         }
-        if (_prefs.getBool(_legacyCampusIdsCheckedKey) != true) {
-          await _prefs.setBool(_legacyCampusIdsCheckedKey, true);
-        }
+        await saveThirdPartyAccount(account);
+        await _secure.delete(key: legacyKey);
+        break;
       }
-      if (acc != null) result.add(acc);
     }
-    return result;
+    await _prefs.setBool(_legacyCampusIdsCheckedKey, true);
+    return account;
   }
 
   Future<void> clearThirdPartyAccount(ThirdPartyPlatform p) async {
@@ -420,6 +445,27 @@ class StorageService {
   String get colorScheme => _prefs.getString(_colorSchemeKey) ?? 'techRed';
   Future<void> setColorScheme(String scheme) => _prefs.setString(_colorSchemeKey, scheme);
 
+  String _systemAccentCacheKey(bool dark) =>
+      'system_accent_v1_${dark ? 'dark' : 'light'}';
+
+  (int, int)? cachedSystemAccentArgb({required bool dark}) {
+    final values = _prefs.getStringList(_systemAccentCacheKey(dark));
+    if (values == null || values.length != 2) return null;
+    final primary = int.tryParse(values[0]);
+    final onPrimary = int.tryParse(values[1]);
+    return primary == null || onPrimary == null ? null : (primary, onPrimary);
+  }
+
+  Future<void> saveSystemAccentArgb(
+    (int, int)? colors, {
+    required bool dark,
+  }) {
+    final key = _systemAccentCacheKey(dark);
+    return colors == null
+        ? _prefs.remove(key)
+        : _prefs.setStringList(key, ['${colors.$1}', '${colors.$2}']);
+  }
+
   /// Migrates legacy installs that stored the pre-v1.1 `'system'` default
   /// accent to `'techRed'` once, while preserving future user selections.
   Future<void> migrateLegacyDefaultColorScheme() async {
@@ -497,6 +543,10 @@ class StorageService {
   // piece — it lives in secure storage, never in SharedPreferences.
   bool get syncEnabled => _prefs.getBool(_syncEnabledKey) ?? false;
   Future<void> setSyncEnabled(bool value) => _prefs.setBool(_syncEnabledKey, value);
+
+  String? get syncOwner => _prefs.getString(_syncOwnerKey);
+  Future<void> setSyncOwner(String owner) => _prefs.setString(_syncOwnerKey, owner);
+  Future<void> clearSyncOwner() => _prefs.remove(_syncOwnerKey);
 
   String? get syncLastAt => _prefs.getString(_syncLastAtKey);
   Future<void> setSyncLastAt(String iso) => _prefs.setString(_syncLastAtKey, iso);
@@ -850,7 +900,10 @@ class StorageService {
   }
 
   Future<void> saveCachedAssignments(List<Map<String, dynamic>> items) =>
-      _prefs.setString(_assignmentsKey, jsonEncode(items));
+      saveCachedAssignmentsJson(jsonEncode(items));
+
+  Future<void> saveCachedAssignmentsJson(String encodedJson) =>
+      _prefs.setString(_assignmentsKey, encodedJson);
 
   List<Map<String, dynamic>> loadCachedAssignments() {
     final raw = _prefs.getString(_assignmentsKey);

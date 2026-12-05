@@ -14,7 +14,7 @@ import time
 from reports import DAY, make_report
 from storage import (
     ID, MAX_BODY, connect, delete_installation, import_installs, ingest,
-    initialize, is_ms, matches, prune_events,
+    initialize, is_ms, matches, prune_events, withdraw_installation,
 )
 
 
@@ -86,9 +86,12 @@ class Collector(BaseHTTPRequestHandler):
             body = self.rfile.read(int(lengths[0]))
             if len(body) != int(lengths[0]):
                 return self.respond(400)
-            batch = json.loads(body.decode('utf-8'), object_pairs_hook=unique_fields)
+            payload = json.loads(body.decode('utf-8'), object_pairs_hook=unique_fields)
             with closing(connect(self.server.db_path)) as db:
-                ingest(db, batch)
+                if isinstance(payload, dict) and 'withdraw' in payload:
+                    withdraw_installation(db, payload)
+                else:
+                    ingest(db, payload)
                 self.server.maybe_prune(db)
         except (ValueError, RecursionError):
             return self.respond(400)

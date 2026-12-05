@@ -141,7 +141,7 @@ class AndroidApk {
       // Keep the verified APK across permission changes and interrupted installs,
       // while sweeping older APKs and abandoned temp staging directories.
       await for (final entry in dir.list()) {
-        if (entry.path == apk.path || entry.path == work.path) continue;
+        if (entry.uri == apk.uri || entry.uri == work.uri) continue;
         try {
           if (entry is File && entry.path.endsWith('.apk')) {
             await entry.delete();

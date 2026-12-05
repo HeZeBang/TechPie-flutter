@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../utils/platform.dart';
+import '../../desktop_popup.dart';
 import 'macos_window_drag.dart';
 
 class SwitchTabIntent extends Intent {
@@ -31,6 +32,7 @@ class NavigateBackIntent extends Intent {
 class DesktopWorkbenchChrome extends StatelessWidget {
   const DesktopWorkbenchChrome({
     super.key,
+    required this.focusNode,
     required this.onSelectTab,
     required this.onToggleCommandPalette,
     required this.onRefresh,
@@ -44,6 +46,7 @@ class DesktopWorkbenchChrome extends StatelessWidget {
     required this.child,
   });
 
+  final FocusNode focusNode;
   final ValueChanged<int> onSelectTab;
   final VoidCallback onToggleCommandPalette;
   final VoidCallback onRefresh;
@@ -104,6 +107,11 @@ class DesktopWorkbenchChrome extends StatelessWidget {
           const NavigateBackIntent(),
     };
 
+    bool canUsePageShortcut() =>
+        !isTextInputFocused() &&
+        !hasDesktopPopover(context) &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
+
     final body = Shortcuts(
       shortcuts: shortcutMap,
       child: Actions(
@@ -122,9 +130,7 @@ class DesktopWorkbenchChrome extends StatelessWidget {
             },
           ),
           RefreshWorkbenchIntent: _GuardedCallbackAction<RefreshWorkbenchIntent>(
-            enabledCheck: () =>
-                !isTextInputFocused() &&
-                (ModalRoute.of(context)?.isCurrent ?? true),
+            enabledCheck: canUsePageShortcut,
             onExecute: onRefresh,
           ),
           ToggleSidebarIntent: _GuardedCallbackAction<ToggleSidebarIntent>(
@@ -132,14 +138,12 @@ class DesktopWorkbenchChrome extends StatelessWidget {
             onExecute: () => onToggleSidebar?.call(),
           ),
           NavigateBackIntent: _GuardedCallbackAction<NavigateBackIntent>(
-            enabledCheck: () =>
-                !isTextInputFocused() &&
-                (ModalRoute.of(context)?.isCurrent ?? true) &&
-                canNavigateBack(),
+            enabledCheck: () => canUsePageShortcut() && canNavigateBack(),
             onExecute: onNavigateBack,
           ),
         },
         child: Focus(
+          focusNode: focusNode,
           autofocus: true,
           child: child,
         ),

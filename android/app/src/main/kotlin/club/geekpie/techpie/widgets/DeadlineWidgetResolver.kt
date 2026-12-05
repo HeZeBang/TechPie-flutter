@@ -22,6 +22,11 @@ object DeadlineWidgetResolver {
     fun activeItems(snapshot: DeadlineSnapshot?, nowMillis: Long): List<DeadlineItem> {
         if (snapshot == null) return emptyList()
         return snapshot.items
+            .map { item ->
+                val lateDue = item.lateDueAtMillis
+                if (item.dueAtMillis <= nowMillis && lateDue != null) item.copy(dueAtMillis = lateDue)
+                else item
+            }
             .filter { it.dueAtMillis > nowMillis }
             .sortedWith(compareBy<DeadlineItem> { it.dueAtMillis }.thenBy { it.id })
     }

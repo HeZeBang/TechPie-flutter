@@ -29,6 +29,7 @@ class HolidayTravelService extends EmapAccountCache {
   Future<void> refresh() async {
     final rev = revision;
     final records = <Map<String, String>>[];
+    var received = 0;
     for (var page = 1;; page++) {
       check(rev);
       final result = await client.queryModel(
@@ -45,8 +46,8 @@ class HolidayTravelService extends EmapAccountCache {
         selected.remove('JJLXRDH');
         records.add(selected);
       }
-      if (result.rows.length < 50 ||
-          (result.totalSize >= 0 && records.length >= result.totalSize)) {
+      received += result.rows.length;
+      if (result.isLastPage(pageSize: 50, received: received)) {
         break;
       }
     }
@@ -58,6 +59,7 @@ class HolidayTravelService extends EmapAccountCache {
     final recordId = previous['WID'];
     if (recordId.isEmpty) return previous;
     final batch = previous['DJWID'];
+    var received = 0;
     for (var page = 1;; page++) {
       check(expectedRevision);
       final result = await client.queryModel(
@@ -82,7 +84,8 @@ class HolidayTravelService extends EmapAccountCache {
           return HolidayTravel({...previous.fields, ...form.fields});
         }
       }
-      if (result.rows.length < 50 || (result.totalSize >= 0 && page * 50 >= result.totalSize)) {
+      received += result.rows.length;
+      if (result.isLastPage(pageSize: 50, received: received)) {
         return previous;
       }
     }

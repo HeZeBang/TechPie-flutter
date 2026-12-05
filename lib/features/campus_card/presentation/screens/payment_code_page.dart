@@ -623,6 +623,13 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
       });
     }
 
+    final runtime = ref.watch(appRuntimeProvider);
+    final isDesktopPlatform = switch (Theme.of(context).platform) {
+      TargetPlatform.macOS || TargetPlatform.windows || TargetPlatform.linux => true,
+      _ => false,
+    };
+    final replaceScanWithRefresh = isDesktopPlatform && runtime.scanner == null;
+
     final page = Scaffold(
       key: const Key('payment-code-page'),
       body: AppleWalletPage(
@@ -639,14 +646,23 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
             onPressed: () => popCampusCard(context),
           ),
           actions: [
-            CampusCardHeaderAction(
-              id: 'scan',
-              sfSymbol: 'qrcode.viewfinder',
-              label: '扫一扫',
-              onPressed: _openScanner,
-              icon: GpPlatformIcons.scan(context),
-              iconSize: 25,
-            ),
+            if (replaceScanWithRefresh)
+              CampusCardHeaderAction(
+                id: 'refresh',
+                sfSymbol: 'arrow.clockwise',
+                label: '刷新',
+                onPressed: () => unawaited(_refreshAll()),
+                icon: GpPlatformIcons.refresh(context),
+              )
+            else
+              CampusCardHeaderAction(
+                id: 'scan',
+                sfSymbol: 'qrcode.viewfinder',
+                label: '扫一扫',
+                onPressed: _openScanner,
+                icon: GpPlatformIcons.scan(context),
+                iconSize: 25,
+              ),
             CampusCardHeaderAction(
               id: 'info',
               sfSymbol: 'info.circle',

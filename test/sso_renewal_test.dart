@@ -435,6 +435,33 @@ void main() {
       expect(ssoErrors, isNot(contains(secretRt)));
     });
 
+    test('keeps a rotated refresh token usable when saving it fails', () async {
+      final h = await buildHarness(
+        session: expiredSession(refreshToken: 'fixture-old-token'),
+        failSaveSession: true,
+      );
+      const rotated = 'fixture-rotated-token';
+      final auth = AuthService(
+        h.storage,
+        h.httpClient,
+        UniAuthService(
+          refreshRequest: (_) async => http.Response(
+            jsonEncode({
+              'access_token': 'fixture-access-token',
+              'refresh_token': rotated,
+              'expires_in': 3600,
+            }),
+            200,
+          ),
+        ),
+      );
+      await auth.loadSession();
+
+      expect(await auth.tryRenewSession(), SessionRenewalResult.renewed);
+      expect(auth.session?.geekpieRefreshToken, rotated);
+      expect(auth.session?.geekpieToken, 'fixture-access-token');
+    });
+
     test('deduplicates concurrent tryRenewSession calls (single-flight)', () async {
       var calls = 0;
       final completer = Completer<http.Response>();

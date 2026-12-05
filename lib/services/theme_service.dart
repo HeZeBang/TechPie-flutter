@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import '../theme/tp_colors.dart';
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/platform.dart';
 import 'storage_service.dart';
 
 enum AppThemeMode {
@@ -28,6 +31,8 @@ enum AppColorScheme {
   final IconData icon;
 }
 
+typedef _AccentColors = ({Color primary, Color onPrimary});
+
 class ThemeService extends ChangeNotifier {
   final StorageService _storage;
 
@@ -39,7 +44,12 @@ class ThemeService extends ChangeNotifier {
         _colorScheme = AppColorScheme.values.firstWhere(
           (s) => s.name == _storage.colorScheme,
           orElse: () => AppColorScheme.techRed,
-        );
+        ) {
+    if (supportsSystemDynamicColor()) {
+      _systemLight = _cachedAccent(dark: false);
+      _systemDark = _cachedAccent(dark: true);
+    }
+  }
 
   AppThemeMode _mode;
   AppThemeMode get mode => _mode;
@@ -47,11 +57,45 @@ class ThemeService extends ChangeNotifier {
   AppColorScheme _colorScheme;
   AppColorScheme get colorScheme => _colorScheme;
 
-  ColorScheme? _systemLight;
-  ColorScheme? _systemDark;
+  _AccentColors? _systemLight;
+  _AccentColors? _systemDark;
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
+  TargetPlatform? _cachedPlatform;
+
+  _AccentColors? _cachedAccent({required bool dark}) {
+    final colors = _storage.cachedSystemAccentArgb(dark: dark);
+    return colors == null
+        ? null
+        : (primary: Color(colors.$1), onPrimary: Color(colors.$2));
+  }
+
+  void _saveAccent(_AccentColors? colors, {required bool dark}) {
+    final argb = colors == null
+        ? null
+        : (colors.primary.toARGB32(), colors.onPrimary.toARGB32());
+    // The OS palette remains available in memory if persistence fails.
+    unawaited(
+      _storage.saveSystemAccentArgb(argb, dark: dark).then<void>(
+        (_) {},
+        onError: (Object _, StackTrace __) {},
+      ),
+    );
+  }
+
+  void _updateCachedPlatform() {
+    final platform = defaultTargetPlatform;
+    if (_cachedPlatform == platform) return;
+    _cachedPlatform = platform;
+    _lightTheme = null;
+    _darkTheme = null;
+  }
 
   Future<void> setMode(AppThemeMode mode) async {
     if (_mode == mode) return;
+    if (mode == AppThemeMode.amoled || _mode == AppThemeMode.amoled) {
+      _darkTheme = null;
+    }
     _mode = mode;
     notifyListeners();
     await _storage.setThemeMode(mode.name);
@@ -60,15 +104,30 @@ class ThemeService extends ChangeNotifier {
   Future<void> setColorScheme(AppColorScheme scheme) async {
     if (_colorScheme == scheme) return;
     _colorScheme = scheme;
+    _lightTheme = null;
+    _darkTheme = null;
     notifyListeners();
     await _storage.setColorScheme(scheme.name);
   }
 
   void updateSystemSchemes(ColorScheme? light, ColorScheme? dark) {
-    if (_systemLight == light && _systemDark == dark) return;
-    _systemLight = light;
-    _systemDark = dark;
+    final nextLight = light == null
+        ? null
+        : (primary: light.primary, onPrimary: light.onPrimary);
+    final nextDark = dark == null
+        ? null
+        : (primary: dark.primary, onPrimary: dark.onPrimary);
+    final lightChanged = _systemLight != nextLight;
+    final darkChanged = _systemDark != nextDark;
+    if (!lightChanged && !darkChanged) return;
+
+    _systemLight = nextLight;
+    _systemDark = nextDark;
+    if (lightChanged) _saveAccent(nextLight, dark: false);
+    if (darkChanged) _saveAccent(nextDark, dark: true);
     if (_colorScheme == AppColorScheme.system) {
+      if (lightChanged) _lightTheme = null;
+      if (darkChanged) _darkTheme = null;
       notifyListeners();
     }
   }
@@ -117,10 +176,18 @@ class ThemeService extends ChangeNotifier {
     }
   }
 
-  ThemeData get lightTheme => _buildTheme(Brightness.light);
+  ThemeData get lightTheme {
+    _updateCachedPlatform();
+    return _lightTheme ??= _buildTheme(Brightness.light);
+  }
 
-  ThemeData get darkTheme =>
-      _buildTheme(Brightness.dark, amoled: _mode == AppThemeMode.amoled);
+  ThemeData get darkTheme {
+    _updateCachedPlatform();
+    return _darkTheme ??= _buildTheme(
+      Brightness.dark,
+      amoled: _mode == AppThemeMode.amoled,
+    );
+  }
 
   /// Snackbars float as rounded cards above the glass bottom nav (which is a
   /// 56dp capsule with 8dp margins) instead of a full-width strip glued to it.

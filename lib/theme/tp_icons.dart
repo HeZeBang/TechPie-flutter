@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 
@@ -49,11 +50,19 @@ abstract final class TpIcons {
   static const IconData gitBranch = LucideIcons.git_branch;
   static const IconData counseling = LucideIcons.hand_heart;
   static const IconData library = LucideIcons.library_big;
+  static const IconData courseBench = LucideIcons.star;
+  static const IconData star = LucideIcons.star;
+  static const IconData thumbsUp = LucideIcons.thumbs_up;
+  static const IconData thumbsDown = LucideIcons.thumbs_down;
+  static const IconData reply = LucideIcons.reply;
+  static const IconData messageCircle = LucideIcons.message_circle;
+  static const IconData sortAsc = LucideIcons.arrow_up_down;
+  static const IconData userCheck = LucideIcons.user_check;
 
   // Account, privacy & settings.
   static const IconData login = LucideIcons.log_in;
   static const IconData logout = LucideIcons.log_out;
-  static const IconData linkedAccounts = LucideIcons.link_2;
+  static const IconData linkedAccounts = LucideIcons.link;
   static const IconData sync = LucideIcons.cloud;
   static const IconData cloudOff = LucideIcons.cloud_off;
   static const IconData refresh = LucideIcons.refresh_cw;
@@ -106,7 +115,7 @@ abstract final class TpIcons {
   static const IconData copy = LucideIcons.copy;
   static const IconData repeat = LucideIcons.repeat;
   static const IconData help = LucideIcons.info;
-  static const IconData unlink = LucideIcons.unlink;
+  static const IconData unlink = Icons.link_off;
   static const IconData alertCircle = LucideIcons.circle_exclamation_point;
   static const IconData warning = LucideIcons.triangle_exclamation_point;
   static const IconData inbox = LucideIcons.inbox;

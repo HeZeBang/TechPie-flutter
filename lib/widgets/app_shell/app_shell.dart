@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/assignment_overrides.dart';
+import '../../models/course_table.dart';
 import '../../models/feature.dart';
 import '../../pages/assignments_page.dart';
 import '../../pages/campus_card_page.dart';
 import '../../pages/campus_feature_navigation.dart';
 import '../../pages/campus_services_page.dart';
+import '../../pages/deadline_detail_sheet.dart';
 import '../../pages/home_page.dart';
 import '../../pages/schedule_page.dart';
 import '../../pages/settings_page.dart';
@@ -18,9 +21,11 @@ import '../../theme/tp_icons.dart';
 import '../../utils/adaptive_layout.dart';
 import '../../utils/motion.dart';
 import '../../utils/platform.dart';
+import '../../utils/tg_springs.dart';
 import '../../utils/user_display_name.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_page_navigation.dart';
+import '../../widgets/course_detail_panel.dart';
 import '../../widgets/home/home_refresh_coordinator.dart';
 import '../glance/glance_active_scope.dart';
 import 'app_destination.dart';
@@ -110,6 +115,7 @@ class _AppShellState extends State<AppShell> {
   /// switching tabs preserves each tab's state, scroll offset, and subpage
   /// stack, while tapping the active tab pops to root and scrolls to top.
   final _tabNavigatorKeys = <int, GlobalKey<NavigatorState>>{};
+  final _desktopKeyboardFocus = FocusNode(debugLabel: 'Desktop workbench');
   final _tabHeroControllers = <int, HeroController>{};
   final _tabScrollControllers = <int, ScrollController>{};
   static const List<AppDestination> _destinations = [
@@ -195,6 +201,7 @@ class _AppShellState extends State<AppShell> {
   @override
   void dispose() {
     _homeRefresh.dispose();
+    _desktopKeyboardFocus.dispose();
     appShellPendingEcardEntry.removeListener(_showPendingEcardEntry);
     GlanceActiveScope.readiness.removeListener(_onGlanceReadinessChanged);
     appShellPendingSchedule.removeListener(_showSchedule);
@@ -314,6 +321,9 @@ class _AppShellState extends State<AppShell> {
       ];
       _donateSpotlightCommandById(tabCommandIds[index]);
     }
+    if (isDesktop() && _desktopKeyboardFocus.context != null) {
+      _desktopKeyboardFocus.requestFocus();
+    }
     _previousSelectedIndex = _selectedIndex;
     setState(() => _selectedIndex = index);
   }
@@ -413,6 +423,7 @@ class _AppShellState extends State<AppShell> {
   }
 
   void _onDesktopShortcutTab(int index) {
+    closeDesktopCommandPaletteIfOpen();
     if (index == AppShell.campusServicesTabIndex &&
         !(_desktopShellEnabled && usesDesktopSidebarShell(context))) {
       _openCampusServices();
@@ -584,6 +595,7 @@ class _AppShellState extends State<AppShell> {
   void _syncSpotlightCommands() {
     final spotlight = context.getInheritedWidgetOfExactType<ServiceProvider>()?.spotlightService;
     if (spotlight == null || !spotlight.enabled) return;
+    spotlight.refreshDeadlines();
     unawaited(
       spotlight.syncCommands(
         _buildCommandPaletteItems(
@@ -619,6 +631,16 @@ class _AppShellState extends State<AppShell> {
     if (!mounted || commandId == null) return;
     appShellPendingCommandId.value = null;
     closeDesktopCommandPaletteIfOpen();
+    if (commandId.startsWith('deadline.')) {
+      const index = AppShell.deadlinesTabIndex;
+      final wasSelected = _selectedIndex == index;
+      _onDestinationSelected(index, donateSpotlight: false);
+      if (!wasSelected) {
+        final navigator = _tabNavigatorKeys[index]?.currentState;
+        if (navigator != null) _popTabToRoot(navigator);
+      }
+      return;
+    }
     final items = _buildCommandPaletteItems(
       allowSidebarToggle: true,
       stableTitlesForSpotlight: true,
@@ -635,6 +657,90 @@ class _AppShellState extends State<AppShell> {
         }
         return;
       }
+    }
+  }
+
+  Iterable<DesktopCommandItem> _privatePaletteItems() sync* {
+    final services = context.getInheritedWidgetOfExactType<ServiceProvider>();
+    if (services == null || !services.authService.isLoggedIn) return;
+
+    final service = services.assignmentService;
+    final epoch = service.identityEpoch;
+    for (final assignment in service.visibleAssignments) {
+      final id = 'deadline.${AssignmentOverrides.keyFor(assignment)}';
+      final completed = service.isCompleted(assignment);
+      yield DesktopCommandItem(
+        id: id,
+        title: assignment.title,
+        subtitle: assignment.course,
+        group: '待办',
+        icon: TpIcons.deadlines,
+        requiresQuery: true,
+        onExecute: () {
+          if (!mounted || epoch != service.identityEpoch) return;
+          unawaited(openDeadlineDetails(context, assignment));
+        },
+        alternatives: [
+          DesktopCommandItem(
+            id: '$id.complete',
+            title: completed ? '标记为未完成' : '标记为完成',
+            group: '待办操作',
+            icon: TpIcons.deadlines,
+            onExecute: () {
+              if (!mounted || epoch != service.identityEpoch) return;
+              unawaited(service.setCompletedBatch([assignment], !completed, epoch: epoch));
+            },
+          ),
+          DesktopCommandItem(
+            id: '$id.hide',
+            title: '忽略待办',
+            group: '待办操作',
+            icon: TpIcons.close,
+            onExecute: () {
+              if (!mounted || epoch != service.identityEpoch) return;
+              unawaited(service.hideBatch([assignment], epoch: epoch));
+            },
+          ),
+        ],
+      );
+    }
+    final schedule = services.scheduleService;
+    final table = schedule.fullCourseTable;
+    if (table == null) return;
+    final user = services.authService.session?.userId;
+    final campusOwner = services.thirdPartyAuthService.campusWebSession.owner;
+    final visited = <(String, String)>{};
+    for (final course in eamsToDisplayCourses(
+      table.courses,
+      null,
+      timetablePeriods: table.periods.map((period) => period.toPeriod()).toList(),
+    )) {
+      if (!visited.add((course.name, course.location))) continue;
+      yield DesktopCommandItem(
+        id: 'course.${visited.length}',
+        title: course.name,
+        subtitle: course.location,
+        group: '课程',
+        icon: TpIcons.schedule,
+        requiresQuery: true,
+        keywords: [if (course.teachers case final String teachers) teachers],
+        onExecute: () {
+          if (!mounted ||
+              user != services.authService.session?.userId ||
+              campusOwner != services.thirdPartyAuthService.campusWebSession.owner) {
+            return;
+          }
+          unawaited(showTgMorphDialog<void>(
+            context: context,
+            builder: (context) => Dialog(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: SingleChildScrollView(child: CourseDetailContent(course: course)),
+              ),
+            ),
+          ),);
+        },
+      );
     }
   }
 
@@ -658,7 +764,34 @@ class _AppShellState extends State<AppShell> {
         },
       );
     }).toList(growable: false);
-    unawaited(showDesktopCommandPalette(context: context, items: items));
+    unawaited(_showCommandPalette([...items, ..._privatePaletteItems()]));
+  }
+
+  Future<void> _showCommandPalette(List<DesktopCommandItem> items) async {
+    final services = context.getInheritedWidgetOfExactType<ServiceProvider>();
+    final assignment = services?.assignmentService;
+    final schedule = services?.scheduleService;
+    final auth = services?.authService;
+    final owner = (
+      user: auth?.session?.userId,
+      deadlines: assignment?.identityEpoch,
+      courses: schedule?.campusAccountRevision,
+    );
+    final identitySources = Listenable.merge([auth, assignment, schedule]);
+    void closeOnOwnerChange() {
+      if (owner.user != auth?.session?.userId ||
+          owner.deadlines != assignment?.identityEpoch ||
+          owner.courses != schedule?.campusAccountRevision) {
+        closeDesktopCommandPaletteIfOpen();
+      }
+    }
+
+    identitySources.addListener(closeOnOwnerChange);
+    try {
+      await showDesktopCommandPalette(context: context, items: items);
+    } finally {
+      identitySources.removeListener(closeOnOwnerChange);
+    }
   }
 
   DesktopSidebarAccountSummary? _buildAccountSummary(ServiceProvider? services) {
@@ -840,6 +973,7 @@ class _AppShellState extends State<AppShell> {
     if (!isDesktop()) return shellWidget;
 
     return DesktopWorkbenchChrome(
+      focusNode: _desktopKeyboardFocus,
       onSelectTab: _onDesktopShortcutTab,
       onToggleCommandPalette: () =>
           _openCommandPalette(allowSidebarToggle: desktopShell && showSidebarToggle),
@@ -902,9 +1036,12 @@ class _AppDestinationSwitcherState extends State<AppDestinationSwitcher> {
                 offstage: index != widget.selectedIndex,
                 child: TickerMode(
                   enabled: index == widget.selectedIndex,
-                  child: HeroMode(
-                    enabled: index == widget.selectedIndex,
-                    child: widget.pages[index],
+                  child: ExcludeFocus(
+                    excluding: index != widget.selectedIndex,
+                    child: HeroMode(
+                      enabled: index == widget.selectedIndex,
+                      child: widget.pages[index],
+                    ),
                   ),
                 ),
               ),

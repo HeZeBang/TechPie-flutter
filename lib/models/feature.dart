@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 
 import '../features/campus_card/app/app_providers.dart';
 import '../pages/academic_certificates_page.dart';
+import '../pages/activity_venues_page.dart';
 import '../pages/assignments_page.dart';
 import '../pages/campus_card_page.dart';
 import '../pages/campus_jobs_page.dart';
 import '../pages/counseling_page.dart';
 import '../pages/course_catalog_search_page.dart';
+import '../pages/coursebench/coursebench_hub_page.dart';
 import '../pages/egate_app_page.dart';
 import '../pages/elearning_hub_page.dart';
 import '../pages/elrc_recordings_page.dart';
@@ -162,6 +164,27 @@ final featureEntries = <Feature>[
     icon: const Icon(TpIcons.scan),
   ),
   Feature(
+    id: 'egate_activity_venues',
+    category: CampusServiceCategory.activities,
+    description: '活动场馆',
+    subtitle: '搜索场馆并按日期查看可选时段',
+    keywords: const [
+      '场馆预约',
+      '场馆借用',
+      '琴房',
+      '电影舒缓室',
+      '活动中心',
+      '我的借用',
+      'venue',
+    ],
+    mode: FeatureMode.native,
+    nativeEntry: (context) => pushAdaptivePage<void>(
+      context,
+      builder: (_) => const ActivityVenuesPage(),
+    ),
+    icon: const Icon(TpIcons.building),
+  ),
+  Feature(
     id: 'blackboard',
     category: CampusServiceCategory.academics,
     description: 'Blackboard 课程',
@@ -240,6 +263,19 @@ final featureEntries = <Feature>[
     mode: FeatureMode.native,
     nativeEntry: (context) => pushAdaptivePage<void>(context, builder: (_) => const CourseCatalogSearchPage()),
     icon: const Icon(TpIcons.course),
+  ),
+  Feature(
+    id: 'coursebench',
+    category: CampusServiceCategory.academics,
+    description: 'CourseBench 评教',
+    subtitle: '查看课程评分、评价与教师口碑',
+    keywords: const ['coursebench', '评教', '课程评价', '评分', '选课', 'ping jiao', 'cb'],
+    pinnedByDefault: false,
+    mode: FeatureMode.native,
+    nativeEntry: (context) => unawaited(
+      pushAdaptivePage<void>(context, builder: (_) => const CourseBenchHubPage()),
+    ),
+    icon: const Icon(TpIcons.courseBench),
   ),
   Feature(
     id: 'pnp_minor',

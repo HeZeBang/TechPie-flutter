@@ -39,3 +39,10 @@ export function remaining(dueAt, now = Date.now() / 1000) {
     if (hours === 0) return '<1h';
     return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
+
+export function urgency(dueAt, now = Date.now() / 1000) {
+    const seconds = dueAt - now;
+    if (seconds <= 0) return 'normal';
+    if (seconds <= 12 * 3600) return 'urgent';
+    return seconds <= 36 * 3600 ? 'soon' : 'normal';
+}

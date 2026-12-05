@@ -19,16 +19,42 @@ Future<void> openDeadlineDetails(
   BuildContext context,
   Assignment assignment,
 ) async {
-  final services = ServiceProvider.of(context);
-  final service = services.assignmentService;
-  final blackboard = services.campusClients?.blackboard;
-  final epoch = service.identityEpoch;
-  final timeFormat = DateFormat('yyyy年M月d日 HH:mm');
-  String time(DateTime value) => timeFormat.format(value.toLocal());
-
+  final epoch = ServiceProvider.of(context).assignmentService.identityEpoch;
   await AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
-    builder: (_, padding) => ListenableBuilder(
+    builder: (_, padding) => DeadlineDetailsContent(
+      assignment: assignment,
+      identityEpoch: epoch,
+      padding: padding,
+    ),
+  );
+}
+
+/// Shared content for the modal sheet and the desktop detail pane.
+class DeadlineDetailsContent extends StatelessWidget {
+  const DeadlineDetailsContent({
+    super.key,
+    required this.assignment,
+    required this.identityEpoch,
+    required this.padding,
+    this.stackActions = false,
+  });
+
+  final Assignment assignment;
+  final int identityEpoch;
+  final EdgeInsets padding;
+  final bool stackActions;
+
+  @override
+  Widget build(BuildContext context) {
+    final services = ServiceProvider.of(context);
+    final service = services.assignmentService;
+    final blackboard = services.campusClients?.blackboard;
+    final epoch = identityEpoch;
+    final timeFormat = DateFormat('yyyy年M月d日 HH:mm');
+    String time(DateTime value) => timeFormat.format(value.toLocal());
+
+    return ListenableBuilder(
       listenable: service,
       builder: (context, _) {
         if (service.identityEpoch != epoch) {
@@ -58,8 +84,7 @@ Future<void> openDeadlineDetails(
         final canEdit = current.kind != DeadlineKind.exam;
         final fields = <(String, String)>[
           if (current.course.trim().isNotEmpty) ('课程', current.course),
-          if (current case CustomDeadline(:final location)
-              when location.trim().isNotEmpty)
+          if (current case CustomDeadline(:final location) when location.trim().isNotEmpty)
             ('地点', location.trim()),
           if (current case final ExamAssignment exam) ...[
             ('开始时间', time(exam.due)),
@@ -102,7 +127,7 @@ Future<void> openDeadlineDetails(
                   reference: blackboardContent,
                 ),
               ],
-              if (canEdit && source != null) ...[
+              if (canEdit && source != null && !stackActions) ...[
                 const SizedBox(height: TpTokens.space3),
                 Row(
                   children: [
@@ -169,8 +194,8 @@ Future<void> openDeadlineDetails(
           ),
         );
       },
-    ),
-  );
+    );
+  }
 }
 
 Future<void> _openSource(BuildContext context, Uri uri) async {

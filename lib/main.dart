@@ -13,8 +13,11 @@ import 'package:techpie/utils/platform.dart';
 
 import 'features/campus_card/app/app_providers.dart';
 import 'island_background_refresh.dart';
+import 'models/assignment.dart';
 import 'models/third_party_account.dart';
+import 'pages/campus_card_page.dart';
 import 'services/academic_certificate_service.dart';
+import 'services/announcement_service.dart';
 import 'services/assignment_service.dart';
 import 'services/auth_service.dart';
 import 'services/campus/campus_clients.dart';
@@ -22,6 +25,7 @@ import 'services/campus/campus_file_share.dart';
 import 'services/campus_card_service.dart';
 import 'services/class_reminder_service.dart';
 import 'services/course_catalog_service.dart';
+import 'services/coursebench_service.dart';
 import 'services/deadline_reminder_service.dart';
 import 'services/deadline_widget_service.dart';
 import 'services/debug_logger.dart';
@@ -58,8 +62,10 @@ import 'services/wear/android_wear_transport.dart';
 import 'services/wear/techpie_wear_data_source.dart';
 import 'services/wear/wear_engine_service.dart';
 import 'services/wear/wear_protocol.dart';
+import 'services/window_service.dart';
 import 'spending_background_refresh.dart';
 import 'widgets/adaptive_feedback.dart';
+import 'widgets/announcement_host.dart';
 import 'widgets/app_shell/app_shell.dart';
 import 'widgets/glance/glance_gate.dart';
 import 'widgets/privacy_consent.dart';
@@ -82,6 +88,7 @@ void main(List<String> args) async {
   StartupTrace.mark('binding');
   await initializePlatformCapabilities();
   StartupTrace.mark('platform_capabilities');
+  WindowService.instance.ensureInitialized();
   if (isAndroid()) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
@@ -114,10 +121,15 @@ Future<void> _realMain(SharedPreferences prefs) async {
   final ScreenFormFactorService? screenFormFactorService =
       isAndroid() ? ScreenFormFactorService() : null;
   final GlanceSettings? glanceSettings = isAndroid() ? GlanceSettings(storageService) : null;
-  await storageService.migrateLegacyDefaultColorScheme();
-  StartupTrace.mark('color_scheme_migration');
-  final package = await PackageInfo.fromPlatform();
-  StartupTrace.mark('package_info');
+  final (package, _) = await (
+    PackageInfo.fromPlatform().then((info) {
+      StartupTrace.mark('package_info');
+      return info;
+    }),
+    storageService.migrateLegacyDefaultColorScheme().then((_) {
+      StartupTrace.mark('color_scheme_migration');
+    }),
+  ).wait;
   const collector = String.fromEnvironment(
     'TECHPIE_TELEMETRY_URL',
     defaultValue: 'https://techpie.services.geekpie.club/api/telemetry',
@@ -249,30 +261,39 @@ Future<void> _realMain(SharedPreferences prefs) async {
   // It talks to GitHub rather than our backend, so it keeps its own client
   // instead of the logging one the API services share.
   final updateService = UpdateService();
+  var loggingOut = false;
 
   authService.onLogout = () async {
-    if (wearEngineService != null) {
-      unawaited(
-        wearEngineService.clear(reason: 'logout').catchError((Object error) {
-          if (error is! WearFailure) throw error;
-        }),
-      );
+    loggingOut = true;
+    try {
+      await spotlightService.clearDeadlines();
+      if (wearEngineService != null) {
+        unawaited(
+          wearEngineService.clear(reason: 'logout').catchError((Object error) {
+            if (error is! WearFailure) throw error;
+          }),
+        );
+      }
+      // Reset local cloud-sync key/state so another user never inherits them.
+      await syncService.clearLocalStateOnLogout();
+      // Queue Reminder reverts before clearing _remoteAssignments!
+      await assignmentService.clearAllOverrides();
+      await assignmentService.clearCache();
+      scheduleService.clearOnLogout();
+      await storageService.clearCampusCaches();
+      await storageService.clearActivityVenueAttempts();
+      await islandService.clearOnLogout();
+      await classReminderService.clearOnLogout();
+      await librarySignInReminderService.clearOnLogout();
+      debugLogger.clear();
+      await CampusFileShare.clearScopedFiles();
+      oaGymService.clearSession();
+      await homeWidgetsService.clearSchedule();
+      await spotlightService.clearDeadlines();
+      await thirdPartyAuthService.campusWebSession.prepare();
+    } finally {
+      loggingOut = false;
     }
-    // Reset local cloud-sync key/state so another user never inherits them.
-    await syncService.clearLocalStateOnLogout();
-    // Queue Reminder reverts before clearing _remoteAssignments!
-    await assignmentService.clearAllOverrides();
-    await assignmentService.clearCache();
-    scheduleService.clearOnLogout();
-    await storageService.clearCampusCaches();
-    await islandService.clearOnLogout();
-    await classReminderService.clearOnLogout();
-    await librarySignInReminderService.clearOnLogout();
-    debugLogger.clear();
-    await CampusFileShare.clearScopedFiles();
-    oaGymService.clearSession();
-    await homeWidgetsService.clearSchedule();
-    await thirdPartyAuthService.campusWebSession.prepare();
   };
 
   // Cloud-sync push hook: after any binding mutation, best-effort push the new
@@ -298,8 +319,6 @@ Future<void> _realMain(SharedPreferences prefs) async {
     }
     try {
       await syncService.pull();
-    } on NeedMasterPassword {
-      // Settings UI surfaces the restore banner.
     } catch (_) {}
   };
 
@@ -310,9 +329,12 @@ Future<void> _realMain(SharedPreferences prefs) async {
   // -- Boot critical path: local I/O only --
   // Hydrate everything from caches so the first frame paints with data.
   thirdPartyAuthService.armDeferredHydration();
-  await authService.loadSession();
-  StartupTrace.mark('auth_session');
-  await thirdPartyAuthService.initializeCritical();
+  final primarySession = authService.loadSession().then((_) {
+    StartupTrace.mark('auth_session');
+  });
+  // Read independent keys together; notify about IDS after the primary
+  // identity is in place so identity-scoped listeners see the right owner.
+  await thirdPartyAuthService.initializeCritical(publishAfter: primarySession);
   StartupTrace.mark('third_party_critical');
   // Identity ordering: webview pages may read the owner as soon as they are
   // reachable, so attach before runApp. This only registers listeners and
@@ -345,6 +367,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
 
   runApp(
     TechPieApp(
+      announcements: AnnouncementService(authService, prefs),
+      courseBenchService: CourseBenchService(authService, prefs),
       telemetry: telemetry,
       authService: authService,
       debugLogger: debugLogger,
@@ -397,6 +421,21 @@ Future<void> _realMain(SharedPreferences prefs) async {
       homeWidgetsService.initialize();
       StartupTrace.mark('home_widgets_init');
     }
+    if (spotlightService.enabled) {
+      bool isSpotlightDeadlinesAllowed() =>
+          !loggingOut &&
+          storageService.privacyAccepted &&
+          (authService.isLoggedIn ||
+              thirdPartyAuthService.boundPlatforms.isNotEmpty ||
+              assignmentService.visibleAssignments
+                  .any((item) => item.kind == DeadlineKind.custom));
+      spotlightService.attachAssignments(
+        assignmentService,
+        isAllowed: isSpotlightDeadlinesAllowed,
+      );
+      authService.addListener(spotlightService.refreshDeadlines);
+      thirdPartyAuthService.addListener(spotlightService.refreshDeadlines);
+    }
 
     islandService.start();
     StartupTrace.mark('island_start');
@@ -431,8 +470,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
         tracedFrames++;
         StartupTrace.mark(
           'frame_$tracedFrames '
-          'build=${timing.buildDuration.inMilliseconds}ms '
-          'raster=${timing.rasterDuration.inMilliseconds}ms',
+          'build=${timing.buildDuration.inMicroseconds / 1000}ms '
+          'raster=${timing.rasterDuration.inMicroseconds / 1000}ms',
         );
       }
     }
@@ -553,8 +592,6 @@ Future<void> _realMain(SharedPreferences prefs) async {
       if (syncService.enabled) {
         try {
           await syncService.pull();
-        } on NeedMasterPassword {
-          // Surface via the settings/banner UI; not a toast.
         } catch (_) {
           // Network/Casdoor hiccup — next manual sync retries.
         }
@@ -598,6 +635,8 @@ Future<void> _realMain(SharedPreferences prefs) async {
 // }
 class TechPieApp extends StatefulWidget {
   final UsageTelemetry? telemetry;
+  final AnnouncementService? announcements;
+  final CourseBenchService? courseBenchService;
   final AuthService authService;
   final DebugLogger debugLogger;
   final StorageService storageService;
@@ -629,6 +668,8 @@ class TechPieApp extends StatefulWidget {
   const TechPieApp({
     super.key,
     this.telemetry,
+    this.announcements,
+    this.courseBenchService,
     required this.authService,
     required this.debugLogger,
     required this.storageService,
@@ -872,6 +913,8 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     _grades.dispose();
     if (_ownsCampusClients) _campusClients.dispose();
     widget.telemetry?.dispose();
+    widget.announcements?.dispose();
+    widget.courseBenchService?.dispose();
     widget.campusCardService.dispose();
     widget.wearEngineService?.dispose();
     super.dispose();
@@ -925,15 +968,30 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     final dialogContext = _navigatorKey.currentContext;
     if (dialogContext == null || !dialogContext.mounted) return;
     _promptedThisLaunch = true;
-    await showUpdateAvailableDialog(dialogContext, release);
+    Future<void> show() async {
+      if (mounted && dialogContext.mounted) {
+        await showUpdateAvailableDialog(dialogContext, release!);
+      }
+    }
+
+    final announcements = widget.announcements;
+    await (announcements == null ? show() : announcements.duringUpdatePrompt(show));
   }
 
   Future<void> _openSchedule() async {
+    if (widget.announcements?.readerClosed case final reader?) {
+      await reader;
+      if (!mounted) return;
+    }
     _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
     appShellPendingSchedule.value = true;
   }
 
   Future<void> _openDeadlines() async {
+    if (widget.announcements?.readerClosed case final reader?) {
+      await reader;
+      if (!mounted) return;
+    }
     // Only dialogs and sheets are dismissed: a login or player covering the
     // shell stays, and back from it lands on the Deadlines tab.
     _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
@@ -941,6 +999,10 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   }
 
   Future<void> _openEcardPayCode() async {
+    if (widget.announcements?.readerClosed case final reader?) {
+      await reader;
+      if (!mounted) return;
+    }
     // The shell performs the push: it knows which stack the entry belongs in —
     // the Home tab's on iOS — and it is still there after a cold start.
     _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
@@ -948,7 +1010,17 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   }
 
   void _openSpotlightCommand(String commandId) {
-    if (commandId.startsWith('tab.') || commandId == 'action.edit_home') {
+    if (widget.announcements?.readerClosed case final reader?) {
+      unawaited(
+        reader.then((_) {
+          if (mounted) _openSpotlightCommand(commandId);
+        }),
+      );
+      return;
+    }
+    if (commandId.startsWith('tab.') ||
+        commandId == 'action.edit_home' ||
+        commandId.startsWith('deadline.')) {
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     } else {
       _navigatorKey.currentState?.popUntil((route) => route is! PopupRoute);
@@ -957,16 +1029,27 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
-    // The plugin has no implementation on iOS, web or OHOS, where asking for
-    // the palette throws a MissingPluginException the builder does not catch.
-    if (!supportsSystemDynamicColor()) return _buildApp();
+  Widget build(BuildContext context) => CampusCardProviders(
+        key: ObjectKey(widget.campusCardService),
+        loadRuntime: () => widget.campusCardService.runtime,
+        homeWidgetPort: widget.ecardWidgetService,
+        spendingAlertPort: widget.spendingAlertService,
+        child: _buildApp(),
+      );
+
+  Widget _withSystemPalette(Widget child) {
+    if (!supportsSystemDynamicColor()) return child;
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          widget.themeService.updateSystemSchemes(lightDynamic, darkDynamic);
-        });
-        return _buildApp();
+        // The palette plugin reports null while its platform lookup is pending.
+        if (lightDynamic != null || darkDynamic != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              widget.themeService.updateSystemSchemes(lightDynamic, darkDynamic);
+            }
+          });
+        }
+        return child;
       },
     );
   }
@@ -975,6 +1058,8 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: widget.themeService,
       builder: (context, _) => ServiceProvider(
+        announcements: widget.announcements,
+        courseBenchService: widget.courseBenchService,
         authService: widget.authService,
         debugLogger: widget.debugLogger,
         storageService: widget.storageService,
@@ -1022,7 +1107,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
                 child: child ?? const SizedBox.shrink(),
               ),
             );
-            if (!isAndroid()) return host;
+            if (!isAndroid()) return _withSystemPalette(host);
             final isDark = Theme.of(context).brightness == Brightness.dark;
             final iconBrightness = isDark ? Brightness.light : Brightness.dark;
             return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -1035,7 +1120,7 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
                 systemNavigationBarIconBrightness: iconBrightness,
                 systemNavigationBarContrastEnforced: false,
               ),
-              child: host,
+              child: _withSystemPalette(host),
             );
           },
           title: 'TechPie',
@@ -1046,7 +1131,9 @@ class _TechPieAppState extends State<TechPieApp> with WidgetsBindingObserver {
             onAccepted: () {
               if (mounted) setState(() {});
             },
-            child: const AppShell(),
+            child: widget.announcements == null
+                ? const AppShell()
+                : AnnouncementHost(service: widget.announcements!, child: const AppShell()),
           ),
         ),
       ),

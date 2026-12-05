@@ -91,7 +91,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
   }
 
   void _onServiceChanged() {
-    final hidden = _service!.overrides.hidden;
+    final hidden = _service!.hiddenKeys;
     if (!_selectionMode) return;
     if (hidden.every(_restoring.contains)) {
       _exitSelectionMode();
@@ -144,31 +144,27 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
     final service = ServiceProvider.of(context).assignmentService;
     final keys = _selected.where((key) => !_restoring.contains(key)).toList();
     if (keys.isEmpty) return;
+    final epoch = service.identityEpoch;
     setState(() => _restoring.addAll(keys));
     _exitSelectionMode();
-    var restored = 0;
-    var failed = 0;
-    for (final key in keys) {
-      try {
-        await service.unhide(key);
-        restored++;
-      } catch (_) {
-        failed++;
-      } finally {
-        if (mounted) {
-          setState(() => _restoring.remove(key));
-        } else {
-          _restoring.remove(key);
-        }
+    var restored = false;
+    try {
+      await service.unhideBatch(keys, epoch: epoch);
+      restored = true;
+    } catch (_) {
+      // The batch shares one scoped write. Leave the affected items hidden.
+    } finally {
+      if (mounted) {
+        setState(() => _restoring.removeAll(keys));
+      } else {
+        _restoring.removeAll(keys);
       }
     }
-    if (!mounted) return;
+    if (!mounted || service.identityEpoch != epoch) return;
     showAdaptiveFeedback(
       context: context,
-      message: failed == 0 ? '已恢复 $restored 项' : '恢复部分事项失败，请重试',
-      style: failed == 0
-          ? AdaptiveFeedbackStyle.success
-          : AdaptiveFeedbackStyle.error,
+      message: restored ? '已恢复 ${keys.length} 项' : '无法恢复所选事项，请重试',
+      style: restored ? AdaptiveFeedbackStyle.success : AdaptiveFeedbackStyle.error,
     );
   }
 
@@ -185,7 +181,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
     return ListenableBuilder(
       listenable: service,
       builder: (context, _) {
-        final hiddenKeys = service.overrides.hidden
+        final hiddenKeys = service.hiddenKeys
             .where((key) => !_restoring.contains(key))
             .toList();
         final selectedAll =
@@ -416,6 +412,9 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
     final lookup = <String, Assignment>{
       for (final a in service.assignments) AssignmentOverrides.keyFor(a): a,
     };
+    final childIndexes = {
+      for (var i = 0; i < hiddenKeys.length; i++) ValueKey(hiddenKeys[i]): i * 2,
+    };
     return LayoutBuilder(
       builder: (context, constraints) {
         final horizontal = math.max(
@@ -442,6 +441,8 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),
           itemCount: hiddenKeys.length,
+          // ignore: deprecated_member_use
+          findChildIndexCallback: (key) => childIndexes[key],
           separatorBuilder: (_, __) => iosToolbar
               ? Divider(height: 1, thickness: 0.5, color: colors.divider)
               : const SizedBox(height: TpTokens.space2),
@@ -462,9 +463,13 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                 '${item.kind.label} · ${item.platform.toUpperCase()} · ${item.course}',
             };
             if (iosToolbar) {
-              return _buildIosRow(context, colors, key, title, subtitle, selected);
+              return KeyedSubtree(
+                key: ValueKey(key),
+                child: _buildIosRow(context, colors, key, title, subtitle, selected),
+              );
             }
             return TpCard(
+              key: ValueKey(key),
               color: selected ? colors.opaqueBrandContainer : colors.surface,
               borderColor: selected ? colors.brand : null,
               borderWidth: selected ? 1.5 : 0.75,

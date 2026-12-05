@@ -1,0 +1,162 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../services/announcement_service.dart';
+import '../theme/tp_icons.dart';
+import '../widgets/adaptive_navigation_scaffold.dart';
+import '../widgets/announcement_reader.dart';
+import '../widgets/blurred_app_bar.dart';
+import '../widgets/ios/ios_native_navigation_bar.dart';
+
+class AnnouncementHistoryPage extends StatefulWidget {
+  const AnnouncementHistoryPage({super.key, required this.service});
+  final AnnouncementService service;
+
+  @override
+  State<AnnouncementHistoryPage> createState() => _AnnouncementHistoryPageState();
+}
+
+class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
+    with WidgetsBindingObserver {
+  DialogRoute<void>? _detail;
+  int? _detailId;
+  late int _generation = widget.service.generation;
+  Timer? _timer;
+  bool _verified = false;
+  bool _foreground = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.service.addListener(_changed);
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted || !_foreground) return;
+    final generation = widget.service.generation;
+    final ok = await widget.service.refresh();
+    if (!mounted || generation != widget.service.generation) return;
+    setState(() => _verified = ok);
+    _timer?.cancel();
+    if (_foreground) _timer = Timer(const Duration(seconds: 30), _refresh);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _timer?.cancel();
+    if (_foreground) {
+      setState(() => _verified = false);
+      unawaited(_refresh());
+    }
+  }
+
+  void _changed() {
+    final service = widget.service;
+    final accountChanged = _generation != service.generation;
+    if (accountChanged || (!service.failed && !service.items.any((n) => n.id == _detailId))) {
+      final route = _detail;
+      _detail = null;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+    }
+    if (accountChanged) {
+      _generation = service.generation;
+      _verified = false;
+      unawaited(_refresh());
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _open(AppAnnouncement selected) async {
+    final generation = widget.service.generation;
+    if (!await widget.service.refresh() ||
+        !mounted ||
+        !_foreground ||
+        _detail != null ||
+        generation != widget.service.generation ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    final item = widget.service.items.where((a) => a.id == selected.id).firstOrNull;
+    if (item == null) return;
+    final route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AnnouncementReader(announcement: item, history: true, onConfirm: () async {}),
+    );
+    _detail = route;
+    _detailId = item.id;
+    await Navigator.of(context, rootNavigator: true).push(route);
+    if (_detail == route) {
+      _detail = null;
+      _detailId = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.service.removeListener(_changed);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notices = widget.service.items.reversed.toList();
+    return AdaptiveNavigationScaffold(
+      appBar: AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
+          title: '历史公告',
+          trailingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'refresh',
+              sfSymbol: 'arrow.clockwise',
+              accessibilityLabel: '刷新公告',
+            ),
+          ],
+          onItemPressed: (_) => unawaited(_refresh()),
+        ),
+        material: () => BlurredAppBar(
+          title: const Text('历史公告'),
+          actions: [
+            IconButton(tooltip: '刷新公告', onPressed: _refresh, icon: const Icon(TpIcons.refresh)),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Builder(
+          builder: (context) {
+            if (widget.service.failed) {
+              return Center(
+                child: TextButton(
+                  onPressed: _refresh,
+                  child: const Text('公告加载失败，点击重试'),
+                ),
+              );
+            }
+            if (!_verified) return const Center(child: CircularProgressIndicator());
+            if (notices.isEmpty) return const Center(child: Text('暂无公告'));
+            return ListView.separated(
+              itemCount: notices.length,
+              separatorBuilder: (_, index) => const Divider(height: 1),
+              itemBuilder: (_, i) {
+                final n = notices[i];
+                final time = DateTime.fromMillisecondsSinceEpoch(n.publishedAt);
+                return ListTile(
+                  title: Text(n.title),
+                  subtitle: Text(MaterialLocalizations.of(context).formatMediumDate(time)),
+                  trailing: const Icon(TpIcons.chevronRight),
+                  onTap: () => _open(n),
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

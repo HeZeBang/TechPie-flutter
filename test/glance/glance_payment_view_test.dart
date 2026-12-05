@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/features/campus_card/app/app_providers.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
@@ -10,23 +12,25 @@ Future<void> _pumpView(
   WidgetTester tester,
   AppRuntime runtime, {
   bool hideBalance = false,
+  ProviderContainer? parent,
 }) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: ThemeData(useMaterial3: true),
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 294,
-            height: 420,
-            child: GlancePaymentView(
-              runtime: runtime,
-              hideBalance: hideBalance,
-            ),
+  final app = MaterialApp(
+    theme: ThemeData(useMaterial3: true),
+    home: Scaffold(
+      body: Center(
+        child: SizedBox(
+          width: 294,
+          height: 420,
+          child: GlancePaymentView(
+            runtime: runtime,
+            hideBalance: hideBalance,
           ),
         ),
       ),
     ),
+  );
+  await tester.pumpWidget(
+    parent == null ? app : UncontrolledProviderScope(container: parent, child: app),
   );
   for (var i = 0; i < 30; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -51,6 +55,27 @@ void main() {
 
     expect(find.byKey(const Key('glance-payment-qr')), findsOneWidget);
     expect(find.text('在线付款码'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('glance payment uses its runtime inside the full app provider scope', (tester) async {
+    final hostRuntime = await buildDemoRuntime();
+    final parent = ProviderContainer(
+      overrides: [appRuntimeProvider.overrideWithValue(hostRuntime)],
+    );
+    addTearDown(() async {
+      parent.dispose();
+      await hostRuntime.dispose();
+    });
+    final hostAuth = await parent.read(authControllerProvider.future);
+    await runtime.auth.signIn(const DemoAuthCredential());
+
+    await _pumpView(tester, runtime, parent: parent);
+
+    expect(find.byKey(const Key('glance-payment-qr')), findsOneWidget);
+    expect((await parent.read(authControllerProvider.future)).state, hostAuth.state);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

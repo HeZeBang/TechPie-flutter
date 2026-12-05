@@ -22,6 +22,7 @@ data class DeadlineItem(
     val title: String,
     val subtitle: String,
     val dueAtMillis: Long,
+    val lateDueAtMillis: Long? = null,
 )
 
 data class DeadlineSnapshot(

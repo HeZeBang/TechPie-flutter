@@ -126,6 +126,10 @@ void main() {
       await tester.pumpWidget(await _host(auth, legacy: legacy ? old : null, scale: 3));
       await tester.pumpAndSettle();
       expect(find.text('Enter the verification code'), findsOneWidget);
+      final autofillCompletions = tester.testTextInput.log
+          .where((call) => call.method == 'TextInput.finishAutofillContext')
+          .map((call) => call.arguments);
+      expect(autofillCompletions, isEmpty);
       expect(find.text('synthetic-student'), findsNothing);
       expect(find.text('Sign in manually'), findsNothing);
       await tester.ensureVisible(find.text('New image'));
@@ -139,9 +143,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(auth.submittedCode, 'sample-code');
       expect(find.text('Campus account connected'), findsOneWidget);
+      if (legacy) {
+        expect(autofillCompletions, isEmpty);
+      } else {
+        expect(autofillCompletions, [true]);
+      }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
-    });
+    },
+      variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+    );
   }
 
   testWidgets('IDS validation error clears on edit and connected card has inner padding', (

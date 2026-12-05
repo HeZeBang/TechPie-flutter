@@ -21,6 +21,7 @@ final class OfflinePaymentService {
     required ConnectivityPort connectivity,
     required Sm2OfflineCrypto crypto,
     required OfflineDeviceCodeReader deviceCodeReader,
+    int Function()? accountRevisionReader,
     Clock? clock,
     Duration transientRetryDelay = const Duration(milliseconds: 180),
   })  : _credentials = credentials,
@@ -28,6 +29,7 @@ final class OfflinePaymentService {
         _connectivity = connectivity,
         _crypto = crypto,
         _deviceCodeReader = deviceCodeReader,
+        _accountRevisionReader = accountRevisionReader,
         _clock = clock ?? const Clock(),
         _transientRetryDelay = transientRetryDelay;
 
@@ -36,12 +38,14 @@ final class OfflinePaymentService {
   final ConnectivityPort _connectivity;
   final Sm2OfflineCrypto _crypto;
   final OfflineDeviceCodeReader _deviceCodeReader;
+  final int Function()? _accountRevisionReader;
   final Clock _clock;
   final Duration _transientRetryDelay;
   final Map<String, Future<OfflineAuthorization>> _activations = {};
   final Map<String, Future<OfflineAuthorization>> _renewals = {};
   final _credentialChanges = AsyncMutex();
   int _removalGeneration = 0;
+  final _grantRevisions = <String, int>{};
   final _changes = StreamController<void>.broadcast();
   Stream<void> get changes => _changes.stream;
 
@@ -52,7 +56,10 @@ final class OfflinePaymentService {
   Future<WatchOfflineCredential?> exportForWatch(String cardId) async {
     final device = await _requireDeviceCode();
     final grant = await _credentials.read(cardId, deviceCode: device);
-    if (grant == null || grant.expiresOn == null || grant.isLimited || _isExpired(grant.expiresOn)) {
+    if (grant == null ||
+        grant.expiresOn == null ||
+        grant.isLimited ||
+        _isExpired(grant.expiresOn)) {
       return null;
     }
     final key = await _credentials.readPrivateKey(cardId, deviceCode: device);
@@ -152,8 +159,21 @@ final class OfflinePaymentService {
 
   Future<OfflineAuthorization> _activate(String cardId) async {
     final generation = _removalGeneration;
+    final accountRevision = _accountRevisionReader?.call();
+    void ensureCurrent() {
+      if (generation == _removalGeneration &&
+          accountRevision == _accountRevisionReader?.call()) {
+        return;
+      }
+      throw const AppFailure(
+        FailureKind.cancelled,
+        '离线付款授权已移除，请重新开通。',
+        code: 'OFFLINE_ACTIVATION_CANCELLED',
+      );
+    }
+
     final deviceCode = await _requireDeviceCode();
-    final keyPair = _crypto.generateKeyPair();
+    final keyPair = await _crypto.generateKeyPairAsync();
     final request = OfflineActivationRequest(
       cardId: cardId,
       deviceCode: deviceCode,
@@ -164,7 +184,10 @@ final class OfflinePaymentService {
     // path. The actual HTTPS request is authoritative. A transient failure is
     // retried once with the exact same key pair so the activation remains
     // idempotent from the device's point of view.
-    final response = await _retryTransient(() => _remote.activate(request));
+    final response = await _retryTransient(() {
+      ensureCurrent();
+      return _remote.activate(request);
+    });
     final authorization = OfflineAuthorization(
       cardId: cardId,
       deviceCode: deviceCode,
@@ -177,18 +200,13 @@ final class OfflinePaymentService {
     );
     await response.validateContext?.call();
     Future<void> install() => _credentialChanges.protect(() async {
-      if (generation != _removalGeneration) {
-        throw const AppFailure(
-          FailureKind.cancelled,
-          '离线付款授权已移除，请重新开通。',
-          code: 'OFFLINE_ACTIVATION_CANCELLED',
-        );
-      }
-      await _credentials.install(
-        authorization: authorization,
-        privateKeyHex: keyPair.privateKeyHex,
-      );
-    });
+          ensureCurrent();
+          _invalidateGrant(cardId);
+          await _credentials.install(
+            authorization: authorization,
+            privateKeyHex: keyPair.privateKeyHex,
+          );
+        });
     await (response.commitInSession?.call(install) ?? install());
     await response.validateContext?.call();
     if (!_changes.isClosed) _changes.add(null);
@@ -239,7 +257,10 @@ final class OfflinePaymentService {
       expiresOn: response.expiresOn,
     );
     await response.validateContext?.call();
-    Future<void> update() => _credentials.updateAuthorization(renewed, resetUsage: true);
+    Future<void> update() {
+      _invalidateGrant(authorization.cardId);
+      return _credentials.updateAuthorization(renewed, resetUsage: true);
+    }
     await (response.commitInSession?.call(update) ?? update());
     await response.validateContext?.call();
     if (!_changes.isClosed) _changes.add(null);
@@ -261,14 +282,31 @@ final class OfflinePaymentService {
     }
   }
 
-  Future<OfflineQrCode> generate(String cardId) async =>
-      (await generateWithGrant(cardId)).code;
+  Future<OfflineQrCode> generate(String cardId) async => (await generateWithGrant(cardId)).code;
 
   /// Generates a local code and hands back the grant it consumed, so the caller
   /// can report the new remaining count without reading storage again.
-  Future<({OfflineQrCode code, OfflineAuthorization authorization})>
-      generateWithGrant(String cardId) async {
+  Future<({OfflineQrCode code, OfflineAuthorization authorization})> generateWithGrant(
+    String cardId,
+  ) async {
+    final generation = _removalGeneration;
+    final accountRevision = _accountRevisionReader?.call();
+    final grantRevision = _grantRevisions[cardId];
+    void ensureCurrent() {
+      if (generation == _removalGeneration &&
+          accountRevision == _accountRevisionReader?.call() &&
+          grantRevision == _grantRevisions[cardId]) {
+        return;
+      }
+      throw const AppFailure(
+        FailureKind.cancelled,
+        '离线付款授权已更新，请重试。',
+        code: 'OFFLINE_CREDENTIAL_CHANGED',
+      );
+    }
+
     final deviceCode = await _requireDeviceCode();
+    ensureCurrent();
     final credentials = _credentials;
     final OfflineAuthorization reserved;
     final String privateKey;
@@ -335,14 +373,16 @@ final class OfflinePaymentService {
       }
       privateKey = readKey;
     }
+    ensureCurrent();
     final generatedAt = _clock.now().toUtc();
-    final hex = _crypto.buildOfflineQrHex(
+    final hex = await _crypto.buildOfflineQrHexAsync(
       authorInfo: reserved.authorInfo,
       deviceCode: reserved.deviceCode,
       privateKeyHex: privateKey,
       publicKeyCompressed: reserved.publicKeyCompressed,
       now: generatedAt,
     );
+    ensureCurrent();
     return (
       code: OfflineQrCode(
         hex: hex,
@@ -352,6 +392,10 @@ final class OfflinePaymentService {
       ),
       authorization: reserved,
     );
+  }
+
+  void _invalidateGrant(String cardId) {
+    _grantRevisions.update(cardId, (revision) => revision + 1, ifAbsent: () => 1);
   }
 
   Future<void> removeFromThisDevice(String cardId) async {
@@ -400,6 +444,5 @@ final class OfflinePaymentService {
     return !expiration.isAfter(threshold);
   }
 
-  DateTime _dateOnly(DateTime value) =>
-      DateTime.utc(value.year, value.month, value.day);
+  DateTime _dateOnly(DateTime value) => DateTime.utc(value.year, value.month, value.day);
 }

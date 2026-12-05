@@ -24,7 +24,7 @@ import 'glance_widgets.dart';
 /// This view deliberately watches only authentication, the card summary and
 /// the online payment controller. Offline codes stay in the full campus-card
 /// page so glancing at the small screen can never spend an offline use.
-class GlancePaymentView extends StatelessWidget {
+class GlancePaymentView extends StatefulWidget {
   const GlancePaymentView({
     super.key,
     required this.runtime,
@@ -39,23 +39,49 @@ class GlancePaymentView extends StatelessWidget {
   final FutureOr<void> Function()? onPaymentCompleted;
 
   @override
-  Widget build(BuildContext context) {
-    return ProviderScope(
-      overrides: [
-        appRuntimeProvider.overrideWithValue(runtime),
-        spendingAlertPortProvider.overrideWithValue(spendingAlertPort),
+  State<GlancePaymentView> createState() => _GlancePaymentViewState();
+}
+
+class _GlancePaymentViewState extends State<GlancePaymentView> {
+  // The full app keeps its campus-card providers alive while offstage. Keep
+  // the glance controllers separate, including their brightness preference.
+  late final _container = ProviderContainer(overrides: _overrides);
+
+  List<Override> get _overrides => [
+        appRuntimeProvider.overrideWithValue(widget.runtime),
+        spendingAlertPortProvider.overrideWithValue(widget.spendingAlertPort),
         maximizePaymentCodeBrightnessProvider.overrideWith(
           () => MaximizePaymentCodeBrightnessController.fixed(false),
         ),
-      ],
+      ];
+
+  @override
+  void didUpdateWidget(covariant GlancePaymentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.runtime != widget.runtime ||
+        oldWidget.spendingAlertPort != widget.spendingAlertPort) {
+      _container.updateOverrides(_overrides);
+    }
+  }
+
+  @override
+  void dispose() {
+    _container.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UncontrolledProviderScope(
+      container: _container,
       child: Builder(
         builder: (context) {
           final host = Theme.of(context);
           return Theme(
             data: GeekPayTheme.inherit(host),
             child: _GlancePaymentBody(
-              hideBalance: hideBalance,
-              onPaymentCompleted: onPaymentCompleted,
+              hideBalance: widget.hideBalance,
+              onPaymentCompleted: widget.onPaymentCompleted,
             ),
           );
         },

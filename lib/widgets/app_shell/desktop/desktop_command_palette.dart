@@ -15,7 +15,13 @@ bool get isDesktopCommandPaletteOpen => _paletteOpen;
 /// Closes the active command palette if open; returns `true` if closed.
 bool closeDesktopCommandPaletteIfOpen() {
   final ctx = _activePaletteContext;
-  if (!_paletteOpen || ctx == null || !ctx.mounted) return false;
+  if (!_paletteOpen ||
+      ctx == null ||
+      !ctx.mounted ||
+      ModalRoute.of(ctx)?.isCurrent != true) {
+    return false;
+  }
+  _activePaletteContext = null;
   Navigator.of(ctx).pop();
   return true;
 }
@@ -33,6 +39,8 @@ class DesktopCommandItem {
     this.shortcutLabel,
     this.aliases = const <String>[],
     this.keywords = const <String>[],
+    this.requiresQuery = false,
+    this.alternatives = const <DesktopCommandItem>[],
   });
 
   final String id;
@@ -44,14 +52,15 @@ class DesktopCommandItem {
   final List<String> aliases;
   final List<String> keywords;
   final VoidCallback onExecute;
+  final bool requiresQuery;
+  final List<DesktopCommandItem> alternatives;
 
   static final RegExp _imeSeparators = RegExp(r"[\s'\u2019\u3000]+");
 
   static bool _fieldMatches(String field, String normalizedQuery, String compactQuery) {
     final lower = field.toLowerCase();
     if (lower.contains(normalizedQuery)) return true;
-    if (compactQuery.isNotEmpty &&
-        lower.replaceAll(_imeSeparators, '').contains(compactQuery)) {
+    if (compactQuery.isNotEmpty && lower.replaceAll(_imeSeparators, '').contains(compactQuery)) {
       return true;
     }
     return false;
@@ -81,7 +90,10 @@ Future<void> showDesktopCommandPalette({
   required BuildContext context,
   required List<DesktopCommandItem> items,
 }) async {
-  if (closeDesktopCommandPaletteIfOpen()) return;
+  if (_paletteOpen) {
+    closeDesktopCommandPaletteIfOpen();
+    return;
+  }
   _paletteOpen = true;
   final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   try {
@@ -91,9 +103,7 @@ Future<void> showDesktopCommandPalette({
       barrierDismissible: true,
       barrierLabel: '关闭快速命令面板',
       barrierColor: Colors.black.withValues(alpha: 0.36),
-      transitionDuration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 160),
+      transitionDuration: reduceMotion ? Duration.zero : const Duration(milliseconds: 160),
       pageBuilder: (dialogContext, _, __) {
         _activePaletteContext = dialogContext;
         return _DesktopCommandPaletteDialog(items: items);
@@ -126,21 +136,42 @@ class _DesktopCommandPaletteDialog extends StatefulWidget {
   final List<DesktopCommandItem> items;
 
   @override
-  State<_DesktopCommandPaletteDialog> createState() =>
-      _DesktopCommandPaletteDialogState();
+  State<_DesktopCommandPaletteDialog> createState() => _DesktopCommandPaletteDialogState();
 }
 
-class _DesktopCommandPaletteDialogState
-    extends State<_DesktopCommandPaletteDialog> {
+class _DesktopCommandPaletteDialogState extends State<_DesktopCommandPaletteDialog> {
   final _searchController = TextEditingController();
   final _rowKeys = <int, GlobalKey>{};
   String _query = '';
   int _highlightedIndex = 0;
+  int _originalHighlight = 0;
+  DesktopCommandItem? _actionParent;
 
   List<DesktopCommandItem> get _filteredItems {
+    final parent = _actionParent;
+    if (parent != null) return parent.alternatives;
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return widget.items;
-    return widget.items.where((item) => item.matches(q)).toList();
+    return widget.items.where((item) => q.isEmpty ? !item.requiresQuery : item.matches(q)).toList();
+  }
+
+  void _back() {
+    if (_actionParent == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _actionParent = null;
+      _highlightedIndex = _originalHighlight;
+    });
+  }
+
+  void _openActions(DesktopCommandItem item) {
+    if (item.alternatives.isEmpty) return;
+    setState(() {
+      _actionParent = item;
+      _originalHighlight = _highlightedIndex;
+      _highlightedIndex = 0;
+    });
   }
 
   @override
@@ -185,8 +216,7 @@ class _DesktopCommandPaletteDialogState
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final filtered = _filteredItems;
-    final clampedIndex =
-        filtered.isEmpty ? 0 : _highlightedIndex.clamp(0, filtered.length - 1);
+    final clampedIndex = filtered.isEmpty ? 0 : _highlightedIndex.clamp(0, filtered.length - 1);
     final isMac = isMacOsDesktop();
 
     // Group matching items while preserving order of first appearance.
@@ -198,8 +228,25 @@ class _DesktopCommandPaletteDialogState
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.escape): _back,
+        if (_actionParent == null &&
+            filtered.isNotEmpty &&
+            filtered[clampedIndex].alternatives.isNotEmpty)
+          const SingleActivator(LogicalKeyboardKey.tab): () => _openActions(filtered[clampedIndex]),
+        if (_actionParent == null && _query.trim().isEmpty)
+          for (final (i, key) in const [
+            LogicalKeyboardKey.digit1,
+            LogicalKeyboardKey.digit2,
+            LogicalKeyboardKey.digit3,
+            LogicalKeyboardKey.digit4,
+            LogicalKeyboardKey.digit5,
+            LogicalKeyboardKey.digit6,
+            LogicalKeyboardKey.digit7,
+            LogicalKeyboardKey.digit8,
+            LogicalKeyboardKey.digit9,
+          ].indexed)
+            if (i < filtered.length)
+              SingleActivator(key, meta: isMac, control: !isMac): () => _executeItem(filtered[i]),
         SingleActivator(
           LogicalKeyboardKey.keyK,
           meta: isMac,
@@ -209,8 +256,7 @@ class _DesktopCommandPaletteDialogState
             _moveHighlight(1, filtered.length),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
             _moveHighlight(-1, filtered.length),
-        const SingleActivator(LogicalKeyboardKey.enter): () =>
-            _executeHighlighted(filtered),
+        const SingleActivator(LogicalKeyboardKey.enter): () => _executeHighlighted(filtered),
       },
       child: Align(
         alignment: const Alignment(0, -0.35),
@@ -229,9 +275,7 @@ class _DesktopCommandPaletteDialogState
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(TpTokens.radiusL),
                 side: BorderSide(
-                  color: colors.border == Colors.transparent
-                      ? colors.divider
-                      : colors.border,
+                  color: colors.border == Colors.transparent ? colors.divider : colors.border,
                 ),
               ),
               clipBehavior: Clip.antiAlias,
@@ -258,6 +302,7 @@ class _DesktopCommandPaletteDialogState
                             key: const ValueKey('desktop.command-palette-input'),
                             controller: _searchController,
                             autofocus: true,
+                            readOnly: _actionParent != null,
                             onChanged: (value) {
                               setState(() {
                                 _query = value;
@@ -270,7 +315,7 @@ class _DesktopCommandPaletteDialogState
                               fontWeight: FontWeight.w500,
                             ),
                             decoration: InputDecoration(
-                              hintText: '搜索校园服务、标签页或快捷操作…',
+                              hintText: '搜索课程、待办、校园服务或快捷操作…',
                               hintStyle: TpTypography.itemTitle(colors).copyWith(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w400,
@@ -287,7 +332,9 @@ class _DesktopCommandPaletteDialogState
                             ),
                           ),
                         ),
-                        if (_query.isNotEmpty)
+                        if (_actionParent != null)
+                          TextButton(onPressed: _back, child: const Text('返回')),
+                        if (_query.isNotEmpty && _actionParent == null)
                           IconButton(
                             tooltip: '清除搜索',
                             iconSize: 16,
@@ -309,8 +356,7 @@ class _DesktopCommandPaletteDialogState
                           ),
                           decoration: BoxDecoration(
                             color: colors.surfaceSubtle,
-                            borderRadius:
-                                BorderRadius.circular(TpTokens.radiusXs),
+                            borderRadius: BorderRadius.circular(TpTokens.radiusXs),
                           ),
                           child: Text(
                             'Esc',
@@ -358,8 +404,7 @@ class _DesktopCommandPaletteDialogState
                                   ),
                                   child: Text(
                                     entry.key,
-                                    style:
-                                        TpTypography.cardMeta(colors).copyWith(
+                                    style: TpTypography.cardMeta(colors).copyWith(
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -393,9 +438,16 @@ class _DesktopCommandPaletteDialogState
                     ),
                     child: Row(
                       children: [
-                        Text(
-                          '↑↓ 选择  ·  Enter 打开  ·  Esc 关闭',
-                          style: TpTypography.cardMeta(colors),
+                        Expanded(
+                          child: Text(
+                            _actionParent != null
+                                ? '↑↓ 选择  ·  Enter 执行  ·  Esc 返回'
+                                : filtered.isNotEmpty &&
+                                        filtered[clampedIndex].alternatives.isNotEmpty
+                                    ? '↑↓ 选择  ·  Enter 打开  ·  Tab 更多操作'
+                                    : '↑↓ 选择  ·  Enter 打开  ·  Esc 关闭',
+                            style: TpTypography.cardMeta(colors),
+                          ),
                         ),
                       ],
                     ),
@@ -461,10 +513,8 @@ class _CommandRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TpTypography.itemTitle(colors).copyWith(
                           fontSize: 14,
-                          fontWeight:
-                              highlighted ? FontWeight.w600 : FontWeight.w500,
-                          color:
-                              highlighted ? colors.brandInk : colors.textPrimary,
+                          fontWeight: highlighted ? FontWeight.w600 : FontWeight.w500,
+                          color: highlighted ? colors.brandInk : colors.textPrimary,
                         ),
                       ),
                       if (item.subtitle.isNotEmpty)
@@ -477,8 +527,7 @@ class _CommandRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (item.shortcutLabel != null &&
-                    item.shortcutLabel!.isNotEmpty) ...[
+                if (item.shortcutLabel != null && item.shortcutLabel!.isNotEmpty) ...[
                   const SizedBox(width: TpTokens.space2),
                   Container(
                     padding: const EdgeInsets.symmetric(

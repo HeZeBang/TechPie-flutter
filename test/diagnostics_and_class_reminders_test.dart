@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -6,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/models/assignment.dart';
+import 'package:techpie/models/course.dart';
 import 'package:techpie/models/course_table.dart';
+import 'package:techpie/models/custom_course.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/debug_log_page.dart';
 import 'package:techpie/pages/feedback_page.dart';
@@ -99,15 +102,66 @@ void main() {
     expect(tail, isNot(contains('req=')));
   });
 
+  test('reminders without a term calendar include dated classes only', () async {
+    final now = DateTime(2026, 11, 30, 8);
+    SharedPreferences.setMockInitialValues({'schedule_selected_semester': 'term1'});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    const time = ClockCourseTime(startTime: '10:00', endTime: '10:45');
+    await storage.saveCustomCourses('term1', [
+      const CustomCourse(
+        id: 'weekly',
+        name: 'Weekly class',
+        weekdays: [1],
+        weeks: [1],
+        time: time,
+      ),
+      CustomCourse(
+        id: 'dated',
+        name: 'Dated class',
+        date: now,
+        time: time,
+      ),
+    ]);
+    final http = LoggingHttpClient(DebugLogger());
+    final auth = _TestAuth(storage, http, UniAuthService(), signedIn: false);
+    final bindings = ThirdPartyAuthService(storage, http);
+    final schedule = ScheduleService(storage, http, auth, bindings);
+    final assignments = AssignmentService(storage, http, auth, bindings, schedule);
+    addTearDown(() {
+      assignments.dispose();
+      schedule.dispose();
+      bindings.dispose();
+      auth.dispose();
+      http.close();
+    });
+    await schedule.loadCachedData();
+    expect(schedule.termCalendar, isNull);
+    expect(schedule.customCourses, hasLength(2));
+
+    final reminders = buildUpcomingClassReminders(
+      schedule: schedule,
+      assignments: assignments,
+      now: now,
+      leadMinutes: 15,
+    );
+    expect(reminders.map((reminder) => reminder.title), ['即将上课 · Dated class']);
+  });
+
   test('ClassReminderService schedules upcoming classes and exams and cancels on logout',
       () async {
     final now = DateTime(2026, 11, 30, 8, 0); // Monday 08:00 local
     final calls = <MethodCall>[];
     var permissionGranted = true;
+    Completer<void>? scheduled;
+    final releaseSchedule = Completer<void>();
     const channel = MethodChannel('test/class_reminders');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
+      if (call.method == 'schedule' && scheduled != null) {
+        scheduled.complete();
+        await releaseSchedule.future;
+      }
       return call.method == 'requestPermission' ? permissionGranted : true;
     });
     addTearDown(() {
@@ -207,6 +261,10 @@ void main() {
       expect(firstCourse['body'], contains('SIST 1A-101'));
       expect(firstCourse['body'], contains('还有 15 分钟上课'));
       expect(
+        DateTime.fromMillisecondsSinceEpoch(firstCourse['expiresAt'] as int),
+        DateTime(2026, 11, 30, 10),
+      );
+      expect(
         DateTime.fromMillisecondsSinceEpoch(firstCourse['fireAt'] as int),
         DateTime(2026, 11, 30, 9, 45),
       );
@@ -232,9 +290,53 @@ void main() {
         DateTime(2026, 11, 30, 9, 40),
       );
 
+      await storage.saveSemesters(
+        const SemesterInfo(
+          semesters: {
+            '2026-2027': {'秋': 'term1'},
+            '2025-2026': {'春': 'previous-term'},
+          },
+          defaultSemester: 'term1',
+          tableId: 'table',
+        ),
+      );
+      await storage.saveTermCalendar(
+        'previous-term',
+        TermCalendar(
+          code: 200,
+          schoolYearTerm: '2025-2026-2',
+          termBegin: DateTime(2026, 2, 23),
+          snapshotDate: null,
+          snapshotWeekOfTerm: null,
+          allTeachWeeks: 16,
+          allTermWeeks: 18,
+          amClasses: 4,
+          pmClasses: 5,
+          eveClasses: 4,
+        ),
+      );
+      await storage.saveCourseTable('previous-term', table);
+      await schedule.loadCachedData();
+      await schedule.selectSemester('previous-term');
+      expect(schedule.selectedSemesterId, 'previous-term');
+      await service.synchronize();
+      final afterSelection = (calls.last.arguments as Map<Object?, Object?>)['items']
+          as List<Object?>;
+      expect(
+        afterSelection.cast<Map<Object?, Object?>>().map((item) => item['title']),
+        contains('即将上课 · 算法设计与分析'),
+      );
+
       calls.clear();
-      await service.clearOnLogout();
-      expect(calls.single.method, 'cancelAll');
+      scheduled = Completer<void>();
+      final publishing = service.synchronize();
+      await scheduled.future;
+      final clearing = service.clearOnLogout();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.map((call) => call.method), ['permissionGranted', 'schedule']);
+      releaseSchedule.complete();
+      await Future.wait([publishing, clearing]);
+      expect(calls.last.method, 'cancelAll');
 
       await service.setEnabled(false);
       calls.clear();

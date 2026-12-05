@@ -344,6 +344,7 @@ class ClassReminderBridge(
                     "permissionGranted" -> result.success(permissionGranted())
                     "canSchedulePrecisely" -> result.success(LocalReminderScheduler.canSchedulePrecisely(appContext))
                     "openAlarmSettings" -> result.success(openAlarmSettings())
+                    "openNotificationSettings" -> result.success(openNotificationSettings())
                     "schedule" -> result.success(handleSchedule(call, scheduler))
                     "cancelAll" -> result.success(scheduler.cancelAll(appContext))
                     "cancel" -> result.success(
@@ -401,6 +402,27 @@ class ClassReminderBridge(
         } catch (error: Exception) {
             pendingPermissionResults.remove(result)
             throw error
+        }
+    }
+
+    private fun openNotificationSettings(): Boolean {
+        val currentActivity = activity ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                currentActivity.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, appContext.packageName),
+                )
+                return true
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        return try {
+            val uri = Uri.parse("package:${appContext.packageName}")
+            currentActivity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
         }
     }
 

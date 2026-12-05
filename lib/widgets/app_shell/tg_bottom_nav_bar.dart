@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../../theme/theme.dart';
+import '../../utils/adaptive_motion.dart';
 import '../../utils/glass.dart';
 import '../../utils/haptics.dart';
 import '../../utils/motion.dart';
@@ -136,8 +137,10 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
     // The capsule starts where the selected tab's own capsule was and
     // spring-glides to the finger — a seamless detach, never a jump.
     final glideFrom = _centerOf(widget.selectedIndex) - _dragX;
-    _glideX.value = glideFrom;
-    unawaited(_glideX.animateWith(SpringSimulation(_dragSpring, glideFrom, 0, 0)));
+    _glideX.value = _animationsEnabled ? glideFrom : 0;
+    if (_animationsEnabled) {
+      unawaited(_glideX.animateWith(SpringSimulation(_dragSpring, glideFrom, 0, 0)));
+    }
     final nearest = _nearestIndex(details.localPosition.dx);
     _dragIndex = nearest;
     // Like the original's checkLongMove(start): a long-press away from the
@@ -165,8 +168,12 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
       widget.onDestinationSelected(target);
     }
     _dragging = false;
-    _settling = true;
     _glideX.stop();
+    if (!_animationsEnabled) {
+      setState(() => _dragIndex = null);
+      return;
+    }
+    _settling = true;
     final from = _dragX + _glideX.value;
     _settleX.value = from;
     unawaited(
@@ -226,6 +233,23 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
     _scalePivot = Offset(px + 4, cy + 3 * (py - cy) + 4);
   }
 
+  bool _animationsEnabled = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = appAnimationsEnabled(context);
+    if (_animationsEnabled && !enabled) {
+      _restoreToken++;
+      _settling = false;
+      _glideX.stop();
+      _glideX.value = 0;
+      _settleX.stop();
+      if (!_dragging) _dragIndex = null;
+    }
+    _animationsEnabled = enabled;
+  }
+
   @override
   void didUpdateWidget(covariant TgBottomNavBar oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -280,7 +304,8 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
         brightness == Brightness.light ? scheme.surfaceContainerLowest : scheme.surfaceContainer;
     final glassFill = TgGlass.solveSrcColor(scheme.surface, glassTarget);
 
-    final barScale = 1 + 0.019 * _barScaleT.setBool(_dragging);
+    final barScale = 1 + 0.019 *
+        _barScaleT.setBool(_dragging && _animationsEnabled, force: !_animationsEnabled);
 
     return SafeArea(
       top: false,
@@ -386,7 +411,10 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
     final destination = widget.destinations[index];
     final effectiveSelected =
         _capsuleDetached && _dragIndex != null ? _dragIndex! : widget.selectedIndex;
-    final t = _selectedT[index].setBool(index == effectiveSelected);
+    final t = _selectedT[index].setBool(
+      index == effectiveSelected,
+      force: !_animationsEnabled,
+    );
     // glass_tabUnselected is a near-full-contrast neutral, glass_tabSelected
     // the accessible brand ink; icon and label blend toward it as the tab activates.
     final tint = Color.lerp(scheme.onSurface, colors.brandInk, t)!;
@@ -418,18 +446,18 @@ class _TgBottomNavBarState extends State<TgBottomNavBar> with TickerProviderStat
                           children: [
                             // Outline→filled crossfade stands in for the original's
                             // Lottie morph between icon variants.
-                            Opacity(
-                              opacity: 1 - t,
-                              child: Icon(destination.icon, size: 24, color: tint),
-                            ),
-                            Opacity(
-                              opacity: t,
-                              child: Icon(
+                            if (t < 1)
+                              Icon(
+                                destination.icon,
+                                size: 24,
+                                color: tint.withValues(alpha: tint.a * (1 - t)),
+                              ),
+                            if (t > 0)
+                              Icon(
                                 destination.selectedIcon,
                                 size: 24,
-                                color: tint,
+                                color: tint.withValues(alpha: tint.a * t),
                               ),
-                            ),
                           ],
                         ),
                 ),

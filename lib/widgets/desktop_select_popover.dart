@@ -49,32 +49,47 @@ class DesktopSelectPopover<T> extends StatefulWidget {
   });
 
   @override
-  State<DesktopSelectPopover<T>> createState() =>
-      _DesktopSelectPopoverState<T>();
+  State<DesktopSelectPopover<T>> createState() => _DesktopSelectPopoverState<T>();
 }
 
-class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
+class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>>
+    with WidgetsBindingObserver {
   final GlobalKey _anchorKey = GlobalKey();
   OverlayEntry? _entry;
   ScrollController? _scrollController;
   KeyEventCallback? _keyHandler;
   DesktopPopoverMotionController? _motionController;
   bool _closing = false;
+  int _highlightedIndex = 0;
 
   bool get _isOpen => _entry != null && !_closing;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!_isOpen) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_isOpen) _entry?.markNeedsBuild();
+    });
+  }
 
   @override
   void didUpdateWidget(covariant DesktopSelectPopover<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_entry != null &&
-        (oldWidget.value != widget.value ||
-            !listEquals(oldWidget.items, widget.items))) {
+        (oldWidget.value != widget.value || !listEquals(oldWidget.items, widget.items))) {
       _close(notify: false, immediate: true);
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _close(notify: false, immediate: true);
     super.dispose();
   }
@@ -106,25 +121,11 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
     final anchorBox = anchorContext.findRenderObject() as RenderBox?;
     if (anchorBox == null || !anchorBox.attached) return;
 
-    final anchorOffset = anchorBox.localToGlobal(Offset.zero);
-    final anchorSize = anchorBox.size;
-    final screenSize = MediaQuery.sizeOf(anchorContext);
     final theme = Theme.of(anchorContext);
-    final menuHeight = widget.itemHeight *
-        math.min(widget.visibleItemCount, widget.items.length);
-
-    final rawLeft = anchorOffset.dx + anchorSize.width + widget.offset.dx;
-    final rawTop = anchorOffset.dy + widget.offset.dy;
-    final left = rawLeft
-        .clamp(16.0, math.max(16.0, screenSize.width - widget.width - 24))
-        .toDouble();
-    final top = rawTop
-        .clamp(16.0, math.max(16.0, screenSize.height - menuHeight - 24))
-        .toDouble();
-    final alignment =
-        left >= anchorOffset.dx ? Alignment.topLeft : Alignment.topRight;
+    final menuHeight = widget.itemHeight * math.min(widget.visibleItemCount, widget.items.length);
 
     final selectedIndex = widget.items.indexOf(widget.value);
+    _highlightedIndex = math.max(0, selectedIndex);
     final initialIndex = selectedIndex < 0
         ? 0
         : (selectedIndex - widget.visibleItemCount ~/ 2).clamp(
@@ -142,6 +143,22 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
 
     _entry = OverlayEntry(
       builder: (context) {
+        final screenSize = MediaQuery.sizeOf(context);
+        final anchorOffset = anchorBox.localToGlobal(Offset.zero);
+        final rawLeft = anchorOffset.dx + anchorBox.size.width + widget.offset.dx;
+        final left = rawLeft
+            .clamp(
+              16.0,
+              math.max(16.0, screenSize.width - widget.width - 24),
+            )
+            .toDouble();
+        final top = (anchorOffset.dy + widget.offset.dy)
+            .clamp(
+              16.0,
+              math.max(16.0, screenSize.height - menuHeight - 24),
+            )
+            .toDouble();
+        final alignment = left >= anchorOffset.dx ? Alignment.topLeft : Alignment.topRight;
         return Stack(
           children: [
             Positioned.fill(
@@ -163,16 +180,13 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
                   child: _DesktopSelectMenu<T>(
                     items: widget.items,
                     value: widget.value,
+                    highlightedIndex: _highlightedIndex,
                     controller: scrollController,
                     itemHeight: widget.itemHeight,
                     visibleItemCount: widget.visibleItemCount,
                     labelBuilder: widget.labelBuilder,
                     leadingBuilder: widget.leadingBuilder,
-                    onSelected: (item) {
-                      unawaited(AppHaptics.play(AppHaptics.selection));
-                      _close();
-                      widget.onChanged(item);
-                    },
+                    onSelected: _select,
                   ),
                 ),
               ),
@@ -183,16 +197,50 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
     );
 
     _keyHandler = (event) {
-      if (event is KeyDownEvent &&
-          event.logicalKey == LogicalKeyboardKey.escape) {
-        _close();
-        return true;
+      if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+      switch (event.logicalKey) {
+        case LogicalKeyboardKey.escape:
+          _close();
+        case LogicalKeyboardKey.arrowDown:
+          _moveHighlight(1, scrollController);
+        case LogicalKeyboardKey.arrowUp:
+          _moveHighlight(-1, scrollController);
+        case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
+          if (event is KeyDownEvent) _select(widget.items[_highlightedIndex]);
+        default:
+          return false;
       }
-      return false;
+      return true;
     };
     HardwareKeyboard.instance.addHandler(_keyHandler!);
     overlay.insert(_entry!);
     setState(() {});
+  }
+
+  void _select(T item) {
+    if (!_isOpen) return;
+    unawaited(AppHaptics.play(AppHaptics.selection));
+    _close();
+    widget.onChanged(item);
+  }
+
+  void _moveHighlight(int delta, ScrollController scrollController) {
+    _highlightedIndex = (_highlightedIndex + delta) % widget.items.length;
+    if (scrollController.hasClients) {
+      final position = scrollController.position;
+      final top = _highlightedIndex * widget.itemHeight;
+      final bottom = top + widget.itemHeight;
+      final viewportBottom = position.pixels + position.viewportDimension;
+      final offset = top < position.pixels
+          ? top
+          : bottom > viewportBottom
+              ? bottom - position.viewportDimension
+              : position.pixels;
+      position.jumpTo(
+        offset.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+    }
+    _entry?.markNeedsBuild();
   }
 
   void _removeOverlayNow({
@@ -200,12 +248,11 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
     required ScrollController? scrollController,
     required bool notify,
   }) {
-    if (_entry == entry) {
-      _entry = null;
-      _motionController = null;
-      _closing = false;
-    }
-    entry?.remove();
+    if (entry == null || !identical(_entry, entry)) return;
+    _entry = null;
+    _motionController = null;
+    _closing = false;
+    entry.remove();
     if (_scrollController == scrollController) {
       _scrollController = null;
     }
@@ -237,12 +284,12 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
     if (notify && mounted) setState(() {});
     unawaited(
       motion.dismiss().whenComplete(
-        () => _removeOverlayNow(
-          entry: entry,
-          scrollController: scrollController,
-          notify: notify,
-        ),
-      ),
+            () => _removeOverlayNow(
+              entry: entry,
+              scrollController: scrollController,
+              notify: notify,
+            ),
+          ),
     );
   }
 
@@ -258,6 +305,7 @@ class _DesktopSelectPopoverState<T> extends State<DesktopSelectPopover<T>> {
 class _DesktopSelectMenu<T> extends StatelessWidget {
   final List<T> items;
   final T value;
+  final int highlightedIndex;
   final ScrollController controller;
   final double itemHeight;
   final int visibleItemCount;
@@ -268,6 +316,7 @@ class _DesktopSelectMenu<T> extends StatelessWidget {
   const _DesktopSelectMenu({
     required this.items,
     required this.value,
+    required this.highlightedIndex,
     required this.controller,
     required this.itemHeight,
     required this.visibleItemCount,
@@ -297,10 +346,10 @@ class _DesktopSelectMenu<T> extends StatelessWidget {
               return _DesktopSelectMenuRow(
                 label: labelBuilder(item),
                 selected: item == value,
+                highlighted: index == highlightedIndex,
                 leadingBuilder: leadingBuilder == null
                     ? null
-                    : (context, selected) =>
-                        leadingBuilder!(context, item, selected),
+                    : (context, selected) => leadingBuilder!(context, item, selected),
                 onTap: () => onSelected(item),
               );
             },
@@ -314,12 +363,14 @@ class _DesktopSelectMenu<T> extends StatelessWidget {
 class _DesktopSelectMenuRow extends StatelessWidget {
   final String label;
   final bool selected;
+  final bool highlighted;
   final Widget Function(BuildContext context, bool selected)? leadingBuilder;
   final VoidCallback onTap;
 
   const _DesktopSelectMenuRow({
     required this.label,
     required this.selected,
+    required this.highlighted,
     required this.leadingBuilder,
     required this.onTap,
   });
@@ -330,7 +381,11 @@ class _DesktopSelectMenuRow extends StatelessWidget {
     final colors = context.tpColors;
 
     return Material(
-      color: selected ? colors.opaqueBrandContainer : Colors.transparent,
+      color: highlighted
+          ? colors.opaqueBrandContainer
+          : selected
+              ? colors.brand.withValues(alpha: 0.08)
+              : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         hoverColor: colors.textPrimary.withValues(

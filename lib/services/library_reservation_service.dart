@@ -12,6 +12,7 @@ import 'third_party_auth_service.dart';
 const _libraryHost = 'libspace.shanghaitech.edu.cn';
 const _idsHost = 'ids.shanghaitech.edu.cn';
 const _basePath = '/spaceReservationApp/api';
+const _bookingVisibilityGrace = Duration(seconds: 60);
 
 enum LibrarySpaceType {
   discussion('讨论室', 'DISCUSSION_ROOM'),
@@ -139,6 +140,7 @@ class LibraryReservationRecord {
 
   Iterable<String> get reservationDates => dates.isEmpty ? [date] : dates;
   bool get awaitsSignIn => _status == 'WAIT_SIGN' || _status == 'INIT';
+  bool get canExportCalendar => awaitsSignIn || _status == 'IN_USE';
   bool get canCancel => awaitsSignIn && cancellationAllowed;
   bool get canRemindOnLaterDays =>
       spaceType == LibrarySpaceType.study && (awaitsSignIn || _status == 'IN_USE');
@@ -185,6 +187,8 @@ typedef LibraryReservationPageData = ({
   List<LibraryReservationRecord> records,
   bool hasMore,
 });
+// An unobserved confirmation protects against a delayed records update.
+typedef _ConfirmedBooking = ({_BookingAttempt attempt, DateTime? visibilityDeadline});
 typedef _BookingAttempt = ({
   LibrarySpaceType type,
   String roomId,
@@ -232,10 +236,10 @@ class LibraryReservationService {
   bool _closed = false;
   String? _token;
   Future<String>? _handshake;
-  final _writesInFlight = <String>{};
+  final _writesInFlight = <String, _BookingAttempt?>{};
   final _unconfirmedWrites = <String, int>{};
   final _unconfirmedBookings = <String, _BookingAttempt>{};
-  final _confirmedBookings = <String, _BookingAttempt>{};
+  final _confirmedBookings = <String, _ConfirmedBooking>{};
   int _writeRevision = 0;
   int _currentRefreshRevision = 0;
 
@@ -545,20 +549,29 @@ class LibraryReservationService {
     if (refresh != null && (_unconfirmedWrites.isNotEmpty || _confirmedBookings.isNotEmpty)) {
       try {
         final current = await _readCurrentReservations(generation, firstPage: result);
-        if (refresh != _currentRefreshRevision) return result;
+        if (refresh != _currentRefreshRevision ||
+            writeRevision != _writeRevision) {
+          return result;
+        }
         final cancellations =
             _unconfirmedWrites.keys.where((key) => key.startsWith('cancel:')).toList();
         for (final key in cancellations) {
           _clearUnconfirmed(key, writeRevision);
         }
-        final attempts = {..._confirmedBookings, ..._unconfirmedBookings};
-        for (final entry in attempts.entries) {
-          if (current.any((record) => _matchesBooking(record, entry.value))) {
-            if (_clearUnconfirmed(entry.key, writeRevision)) {
-              _confirmedBookings[entry.key] = entry.value;
-            }
-          } else if (_clearUnconfirmed(entry.key, writeRevision)) {
+        for (final entry in _confirmedBookings.entries.toList()) {
+          final booking = entry.value;
+          final visible = current.any((record) => _matchesBooking(record, booking.attempt));
+          final deadline = booking.visibilityDeadline;
+          if (visible && deadline != null) {
+            _confirmedBookings[entry.key] = (attempt: booking.attempt, visibilityDeadline: null);
+          } else if (!visible && (deadline == null || !_now().isBefore(deadline))) {
             _confirmedBookings.remove(entry.key);
+          }
+        }
+        for (final entry in _unconfirmedBookings.entries.toList()) {
+          if (_clearUnconfirmed(entry.key, writeRevision) &&
+              current.any((record) => _matchesBooking(record, entry.value))) {
+            _confirmedBookings[entry.key] = (attempt: entry.value, visibilityDeadline: null);
           }
         }
       } on Exception {
@@ -713,7 +726,10 @@ class LibraryReservationService {
         expiredMessage: '登录已过期，请刷新预约记录后重试',
       );
       if (opGen == _generation) {
-        _confirmedBookings.removeWhere((_, attempt) => _matchesBooking(record, attempt));
+        _writeRevision++;
+        _confirmedBookings.removeWhere(
+          (_, booking) => _matchesBooking(record, booking.attempt),
+        );
       }
     });
   }
@@ -878,9 +894,30 @@ class LibraryReservationService {
     Future<void> Function() write, {
     _BookingAttempt? booking,
   }) async {
+    if (booking != null) {
+      final now = _now();
+      final today = _date(now);
+      final minute = now.hour * 60 + now.minute;
+      _confirmedBookings.removeWhere((_, confirmed) {
+        final attempt = confirmed.attempt;
+        final finalDate = attempt.dates.last;
+        return finalDate.compareTo(today) < 0 ||
+            (finalDate == today && attempt.end <= minute);
+      });
+      final needsConfirmation = _confirmedBookings.values.any((confirmed) {
+        final deadline = confirmed.visibilityDeadline;
+        return deadline != null &&
+            !now.isBefore(deadline) &&
+            _attemptsOverlap(confirmed.attempt, booking);
+      });
+      if (needsConfirmation) {
+        await listReservations(history: false, page: 1);
+        _checkGeneration(expectedGeneration);
+      }
+    }
     if (_confirmedBookings.containsKey(key) ||
         (booking != null &&
-            _confirmedBookings.values.any((attempt) => _attemptsOverlap(attempt, booking)))) {
+            _confirmedBookings.values.any((confirmed) => _attemptsOverlap(confirmed.attempt, booking)))) {
       throw const LibraryReservationException('同一时段已有预约，请到“我的预约”查看');
     }
     if (_unconfirmedWrites.containsKey(key) ||
@@ -888,11 +925,22 @@ class LibraryReservationService {
             _unconfirmedBookings.values.any((attempt) => _attemptsOverlap(attempt, booking)))) {
       throw const LibraryReservationException('上次提交结果待确认，请先到“我的预约”核对');
     }
-    if (!_writesInFlight.add(key)) {
+    if (_writesInFlight.containsKey(key) ||
+        (booking != null &&
+            _writesInFlight.values.nonNulls.any((attempt) => _attemptsOverlap(attempt, booking)))) {
       throw const LibraryReservationException('该请求正在提交');
     }
+    _writesInFlight[key] = booking;
     try {
       await write();
+      if (booking != null && expectedGeneration == _generation) {
+        _writeRevision++;
+        // Availability and the records list can lag behind a successful write.
+        _confirmedBookings[key] = (
+          attempt: booking,
+          visibilityDeadline: _now().add(_bookingVisibilityGrace),
+        );
+      }
     } on _UnconfirmedLibraryWrite {
       if (expectedGeneration == _generation) {
         _unconfirmedWrites[key] = ++_writeRevision;

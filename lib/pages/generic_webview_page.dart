@@ -1,7 +1,9 @@
 import 'dart:async';
 
-import 'package:desktop_webview_window/desktop_webview_window.dart' show Webview;
+import 'package:desktop_webview_window/desktop_webview_window.dart'
+    show Webview;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart'
     show
         JavaScriptMessage,
@@ -12,6 +14,8 @@ import 'package:webview_flutter/webview_flutter.dart'
         NavigationDecision,
         WebViewWidget,
         WebViewCookieManager;
+import 'package:webview_flutter_android/webview_flutter_android.dart'
+    show AndroidWebViewController;
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart'
     show WebKitWebViewControllerCreationParams;
 
@@ -20,7 +24,9 @@ import '../services/auth_service.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/webview_bridge.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../widgets/adaptive_feedback.dart';
 import 'webview_host.dart';
 
 /// A page that hosts a webview.
@@ -36,6 +42,8 @@ class GenericWebViewPage extends StatefulWidget {
     required this.url,
     this.cookieType,
     this.initialUserScripts = const <WebViewUserScript>[],
+    this.useWideViewport = false,
+    this.allowExternalBrowser = false,
   });
 
   final String title;
@@ -47,15 +55,25 @@ class GenericWebViewPage extends StatefulWidget {
 
   final List<WebViewUserScript> initialUserScripts;
 
+  /// Allows Android to honor a desktop-width viewport and fit it to the view.
+  final bool useWideViewport;
+  final bool allowExternalBrowser;
+
+  @visibleForTesting
+  static bool shouldIgnoreMainFrameError({
+    required int errorCode,
+    required bool isApple,
+  }) =>
+      isApple && (errorCode == -999 || errorCode == 102);
+
   @override
   State<GenericWebViewPage> createState() => _GenericWebViewPageState();
 }
 
 class _GenericWebViewPageState extends State<GenericWebViewPage>
     with BhWebViewHost<GenericWebViewPage>, WidgetsBindingObserver {
-  late final WebViewController _controller;
+  WebViewController? _controller;
   Webview? _desktopWebview;
-  String? _desktopError;
 
   ThirdPartyAuthService? _tpAuth;
   AuthService? _auth;
@@ -75,7 +93,7 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
       await _desktopWebview?.evaluateJavaScript(script);
       return;
     }
-    await _controller.runJavaScript(script);
+    await _controller?.runJavaScript(script);
   }
 
   @override
@@ -102,14 +120,6 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
     if (isDesktopWebView) {
       unawaited(_openDesktop());
     } else {
-      // Keep the E云课堂 scanner preview inside the page on iPhone.
-      _controller = isIos() && widget.cookieType == CookieType.ecourse
-          ? WebViewController.fromPlatformCreationParams(
-              WebKitWebViewControllerCreationParams(
-                allowsInlineMediaPlayback: true,
-              ),
-            )
-          : WebViewController();
       unawaited(_initController());
     }
   }
@@ -153,57 +163,91 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
     final needsCampusBinding = widget.cookieType != null;
     final account = DesktopWebviewAccount(
       Listenable.merge([auth, bindings]),
-      () => auth.isLoggedIn &&
+      () =>
+          auth.isLoggedIn &&
           auth.session?.userId == user &&
           (!needsCampusBinding ||
-              (bindings.hasIdsBinding && bindings.campusWebSession.owner == owner)),
+              (bindings.hasIdsBinding &&
+                  bindings.campusWebSession.owner == owner)),
     );
-    await prepareHostSession();
-    if (!mounted) return;
-    final webview = await openDesktopWebview(
-      title: widget.title,
-      url: widget.url,
-      cookies: hostCookies,
-      session: hostSession,
-      account: account,
-      initialScripts: <String>[
-        for (final script in widget.initialUserScripts) script.source,
-      ],
-    );
-    if (webview == null) {
-      if (mounted) {
-        setState(
-          () => _desktopError = 'The WebView window could not be opened',
-        );
+    try {
+      await prepareHostSession();
+      if (!mounted) return;
+      final webview = await openDesktopWebview(
+        title: widget.title,
+        url: widget.url,
+        cookies: hostCookies,
+        session: hostSession,
+        account: account,
+        initialScripts: <String>[
+          for (final script in widget.initialUserScripts) script.source,
+        ],
+      );
+      if (webview != null) {
+        _desktopWebview = webview;
+        if (mounted) Navigator.of(context).pop();
+        return;
       }
-      return;
+    } catch (_) {
+      // Native browser runtimes may fail to initialize on this device.
     }
-    _desktopWebview = webview;
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) setState(() => _error = '无法打开内置浏览器');
   }
 
   // -- Mobile / webview_flutter in-app widget --
 
   Future<void> _initController() async {
     try {
-      await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await _controller.setNavigationDelegate(
+      await Future<void>.microtask(() {});
+      if (!mounted || !_authorized) return;
+      // Keep the E云课堂 scanner preview inside the page on iPhone.
+      final controller = isIos() && widget.cookieType == CookieType.ecourse
+          ? WebViewController.fromPlatformCreationParams(
+              WebKitWebViewControllerCreationParams(
+                allowsInlineMediaPlayback: true,
+              ),
+            )
+          : WebViewController();
+      _controller = controller;
+      final platform = controller.platform;
+      if (widget.useWideViewport && platform is AndroidWebViewController) {
+        await platform.setUseWideViewPort(true);
+      }
+      await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await controller.setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) => _authorized
               ? NavigationDecision.navigate
               : NavigationDecision.prevent,
+          onPageFinished: (_) {
+            if (mounted && _error != null) {
+              setState(() => _error = null);
+            }
+          },
+          onWebResourceError: widget.allowExternalBrowser
+              ? (error) {
+                  if (!mounted || error.isForMainFrame != true) return;
+                  if (GenericWebViewPage.shouldIgnoreMainFrameError(
+                    errorCode: error.errorCode,
+                    isApple: isApplePlatform(),
+                  )) {
+                    return;
+                  }
+                  setState(() => _error = '内置浏览器无法加载校园网页');
+                }
+              : null,
         ),
       );
 
       installBhMobileSdkBridge();
-      await _controller.addJavaScriptChannel(
+      await controller.addJavaScriptChannel(
         'TechPieBridge',
         onMessageReceived: (JavaScriptMessage message) {
           unawaited(handleBhMobileSdkMessage(message.message));
         },
       );
 
-      await _controller.addUserScripts(<WebViewUserScript>[
+      await controller.addUserScripts(<WebViewUserScript>[
         ...widget.initialUserScripts,
         const WebViewUserScript(source: techPieDocumentStartScript),
       ]);
@@ -216,10 +260,8 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
       // Nothing is injected before the wipe, so nothing is collateral.
       await prepareHostSession();
       final session = _tpAuth!.campusWebSession;
-      await session.clearLocalStorageIfDue(_controller);
-      if (!mounted ||
-          !_authorized ||
-          _owner != session.owner) {
+      await session.clearLocalStorageIfDue(controller);
+      if (!mounted || !_authorized || _owner != session.owner) {
         return;
       }
 
@@ -228,11 +270,70 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
         await cookieManager.setCookie(c);
       }
 
-      await _controller.loadRequest(Uri.parse(widget.url));
+      await controller.loadRequest(Uri.parse(widget.url));
+      if (mounted) setState(() {});
     } catch (_) {
       if (mounted) setState(() => _error = '校园网页加载失败，请稍后重试');
     }
   }
+
+  void _retry() {
+    if (!_authorized) return;
+    setState(() {
+      _error = null;
+      _controller = null;
+    });
+    if (isDesktopWebView) {
+      unawaited(_openDesktop());
+    } else {
+      unawaited(_initController());
+    }
+  }
+
+  Future<void> _openExternalBrowser() async {
+    final uri = Uri.tryParse(widget.url);
+    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
+      try {
+        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          return;
+        }
+      } catch (_) {
+        // The OS may have no handler for HTTPS URLs.
+      }
+    }
+    if (!mounted) return;
+    showAdaptiveFeedback(
+      context: context,
+      message: '无法打开系统浏览器',
+      style: AdaptiveFeedbackStyle.error,
+    );
+  }
+
+  Widget _errorView(String message) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(TpTokens.space4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(message, textAlign: TextAlign.center),
+          if (_authorized) ...[
+            const SizedBox(height: TpTokens.space2),
+            TextButton(
+              onPressed: _retry,
+              child: const Text('重试'),
+            ),
+          ],
+          if (widget.allowExternalBrowser && _authorized) ...[
+            const Text('系统浏览器可能需要重新登录校园账号。'),
+            TextButton(
+              onPressed: _openExternalBrowser,
+              child: const Text('用系统浏览器打开'),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -240,14 +341,13 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
     if (isDesktopWebView) {
       return Scaffold(
         appBar: appBar,
-        body: Center(
-          child: _desktopError == null
-              ? const CircularProgressIndicator()
-              : Text(_desktopError!),
-        ),
+        body: _error == null
+            ? const Center(child: CircularProgressIndicator())
+            : _errorView(_error!),
       );
     }
 
+    final controller = _controller;
     return Scaffold(
       appBar: appBar,
       // Bottom only: inside a tab the page sits above the tab bar.
@@ -255,9 +355,11 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
         top: false,
         left: false,
         right: false,
-        child: _error == null
-            ? WebViewWidget(controller: _controller)
-            : Center(child: Text(_error!)),
+        child: _error != null
+            ? _errorView(_error!)
+            : controller == null
+                ? const Center(child: CircularProgressIndicator())
+                : WebViewWidget(controller: controller),
       ),
     );
   }

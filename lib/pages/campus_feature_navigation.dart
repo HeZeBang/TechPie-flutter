@@ -12,7 +12,9 @@ import 'generic_webview_page.dart';
 Future<void> openCampusFeature(BuildContext context, Feature feature) async {
   unawaited(AppHaptics.play(AppHaptics.selection));
   final services = ServiceProvider.of(context);
-  if (feature.id != 'campus_card' && !services.authService.isLoggedIn) {
+  if (feature.id != 'campus_card' &&
+      feature.id != 'coursebench' &&
+      !services.authService.isLoggedIn) {
     await startUniAuthLogin(context);
     if (!context.mounted || !services.authService.isLoggedIn) {
       return;

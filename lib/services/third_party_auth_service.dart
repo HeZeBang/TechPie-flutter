@@ -352,15 +352,23 @@ class ThirdPartyAuthService extends ChangeNotifier {
 
   /// Load what the first frame needs: device id, accounts, IDS session and
   /// renew metadata. Contains no derived-cookie reads.
-  Future<void> initializeCritical() =>
-      _criticalInitialization ??= _initializeCritical();
+  Future<void> initializeCritical({Future<void>? publishAfter}) =>
+      _criticalInitialization ??= _initializeCritical(publishAfter);
 
-  Future<void> _initializeCritical() async {
+  Future<void> _initializeCritical(Future<void>? publishAfter) async {
     StartupTrace.mark('tp.begin');
-    _deviceId = await _storage.ensureDeviceId();
-    StartupTrace.mark('tp.device_id');
-    final loaded = await _storage.loadAllThirdPartyAccounts();
-    StartupTrace.mark('tp.accounts_loaded');
+    final (deviceId, loaded, _) = await (
+      _storage.ensureDeviceId().then((id) {
+        StartupTrace.mark('tp.device_id');
+        return id;
+      }),
+      _storage.loadAllThirdPartyAccounts().then((accounts) {
+        StartupTrace.mark('tp.accounts_loaded');
+        return accounts;
+      }),
+      publishAfter ?? Future<void>.value(),
+    ).wait;
+    _deviceId = deviceId;
     _idsBinding = IdsSyncBinding.fromAccount(
       loaded.where((a) => a.platform == ThirdPartyPlatform.ids).firstOrNull,
     );
@@ -463,24 +471,26 @@ class ThirdPartyAuthService extends ChangeNotifier {
       }
       bootEpoch = _bootIdsEpoch;
       bootRevision = _bootDerivedRevision;
-      final stopwatch = Stopwatch()..start();
+      if (!_sameIdsOwner(bootOwner, bootEpoch, bootRevision)) return;
       final childEpochs = _bootChildEpochs;
-      final cookies = <String, String>{};
-      for (final id in const ['eams', 'elearning', 'egateApp', 'oa']) {
-        if (!_sameIdsOwner(bootOwner, bootEpoch, bootRevision)) return;
-        final remaining = derivedCookieTimeout - stopwatch.elapsed;
-        if (remaining <= Duration.zero) break;
+      Future<(String, String?)> readCookie(String id) async {
         try {
-          final cookie = await _storage.loadDerivedCookie(id).timeout(remaining);
-          if (!_sameIdsOwner(bootOwner, bootEpoch, bootRevision)) return;
-          if (cookie != null && cookie.isNotEmpty) cookies[id] = cookie;
+          final cookie =
+              await _storage.loadDerivedCookie(id).timeout(derivedCookieTimeout);
+          return (id, cookie);
         } catch (_) {
-          // One missing/failing key must not discard cookies that were read
-          // successfully. A late result after this timeout is never applied.
-          if (!_sameIdsOwner(bootOwner, bootEpoch, bootRevision)) return;
-          continue;
+          // One missing, failing, or slow key must not discard the others.
+          return (id, null);
         }
       }
+
+      final results = await Future.wait(
+        const ['eams', 'elearning', 'egateApp', 'oa'].map(readCookie),
+      );
+      final cookies = {
+        for (final (id, cookie) in results)
+          if (cookie != null && cookie.isNotEmpty) id: cookie,
+      };
       // A child renewal invalidates its cookie while this batch is in flight.
       if (!_sameIdsOwner(bootOwner, bootEpoch, bootRevision)) return;
       for (final entry in childEpochs.entries) {

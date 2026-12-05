@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 
+import '../utils/isolate_runner.dart';
+
 /// End-to-end encryption helpers for the cloud-sync feature.
 ///
 /// The sync blob stored in Casdoor `User.properties["techpie_sync"]` holds the
@@ -28,12 +30,6 @@ class SyncCrypto {
   static const int _keyLength = 32; // AES-256
   static const int _pbkdf2Iterations = 200000;
 
-  static final MacAlgorithm _mac = Hmac.sha256();
-  static final Pbkdf2 _pbkdf2 = Pbkdf2(
-    macAlgorithm: _mac,
-    iterations: _pbkdf2Iterations,
-    bits: _keyLength * 8,
-  );
   static final AesGcm _aes = AesGcm.with256bits();
 
   /// Derive a 256-bit key from [password] and [salt]. Deterministic: same
@@ -43,8 +39,21 @@ class SyncCrypto {
     String password,
     List<int> salt,
   ) async {
-    final secret = SecretKey(utf8.encode(password));
-    return _pbkdf2.deriveKey(secretKey: secret, nonce: salt);
+    final passwordBytes = utf8.encode(password);
+    final saltBytes = List<int>.of(salt);
+    final derived = await runOffMainIsolate(() async {
+      final algorithm = Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: _pbkdf2Iterations,
+        bits: _keyLength * 8,
+      );
+      final key = await algorithm.deriveKey(
+        secretKey: SecretKey(passwordBytes),
+        nonce: saltBytes,
+      );
+      return key.extractBytes();
+    });
+    return SecretKey(derived);
   }
 
   /// Encrypt [plaintext] (a JSON string) with [key]. Produces a base64 string
@@ -118,8 +127,7 @@ class SyncCrypto {
   /// Decrypt a self-contained blob (salt + nonce + ciphertext + tag) given the
   /// master password, returning both the decrypted plaintext and the derived
   /// [CachedSyncKey] so restore/password-change flows avoid deriving twice.
-  static Future<({String plaintext, CachedSyncKey cachedKey})?>
-      decryptAndDeriveKey(
+  static Future<({String plaintext, CachedSyncKey cachedKey})?> decryptAndDeriveKey(
     String blob,
     String password,
   ) async {
@@ -146,6 +154,18 @@ class SyncCrypto {
   ) async {
     final decrypted = await decryptAndDeriveKey(blob, password);
     return decrypted?.plaintext;
+  }
+
+  /// Check the encoded salt, nonce and tag before asking for a password.
+  static bool hasValidBlobFormat(String blob) {
+    final dot = blob.indexOf('.');
+    if (dot <= 0) return false;
+    try {
+      return base64.decode(blob.substring(0, dot)).length == _saltLength &&
+          base64.decode(blob.substring(dot + 1)).length >= _nonceLength + 16;
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Extract just the salt from a self-contained blob (without the password),

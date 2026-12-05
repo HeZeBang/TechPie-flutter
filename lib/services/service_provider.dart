@@ -1,12 +1,14 @@
 import 'package:flutter/widgets.dart';
 
 import 'academic_certificate_service.dart';
+import 'announcement_service.dart';
 import 'assignment_service.dart';
 import 'auth_service.dart';
 import 'campus/campus_clients.dart';
 import 'campus_card_service.dart';
 import 'class_reminder_service.dart';
 import 'course_catalog_service.dart';
+import 'coursebench_service.dart';
 import 'deadline_reminder_service.dart';
 import 'deadline_widget_service.dart';
 import 'debug_logger.dart';
@@ -42,6 +44,8 @@ class ServiceProvider extends InheritedWidget {
   final DebugLogger debugLogger;
   final StorageService storageService;
   final UsageTelemetry? telemetry;
+  final AnnouncementService? announcements;
+  final CourseBenchService? courseBenchService;
   final StudyPlanService? studyPlanService;
   final ThemeService themeService;
   final ScheduleService scheduleService;
@@ -81,6 +85,8 @@ class ServiceProvider extends InheritedWidget {
     required this.debugLogger,
     required this.storageService,
     this.telemetry,
+    this.announcements,
+    this.courseBenchService,
     this.studyPlanService,
     required this.themeService,
     required this.scheduleService,
@@ -135,6 +141,8 @@ class ServiceProvider extends InheritedWidget {
       debugLogger != oldWidget.debugLogger ||
       storageService != oldWidget.storageService ||
       telemetry != oldWidget.telemetry ||
+      announcements != oldWidget.announcements ||
+      courseBenchService != oldWidget.courseBenchService ||
       studyPlanService != oldWidget.studyPlanService ||
       themeService != oldWidget.themeService ||
       scheduleService != oldWidget.scheduleService ||

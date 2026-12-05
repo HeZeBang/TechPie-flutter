@@ -522,7 +522,7 @@ class ElearningService {
           String? url,
           BlackboardContentReference? blackboardContent,
         })>{};
-    final calendarEntries = <(String, String, int)>{};
+    final calendarEntries = <(String, String, int), Set<String>>{};
     // A null value means the student's submission status could not be checked.
     final submissionStatuses = <String, String?>{};
     final scores = <String, String>{};
@@ -548,7 +548,7 @@ class ElearningService {
                 .toString(),
         blackboardContent: null,
       );
-      calendarEntries.add((course, title, seconds));
+      (calendarEntries[(course, title, seconds)] ??= {}).add(id);
     }
     _check(version);
     final courseList = await courses();
@@ -579,10 +579,16 @@ class ElearningService {
             !expiredTerms.contains(_courseTermIds[course.id]))
           course,
     ];
+    final courseNameCounts = <String, int>{};
+    for (final course in activeCourses) {
+      courseNameCounts.update(course.name, (count) => count + 1, ifAbsent: () => 1);
+    }
+
     final fetchedByCourse = List<
         ({
           BlackboardCourse course,
           List<Map<String, dynamic>> columns,
+          Map<String, String> fallbackIds,
           Map<String, String>? statuses,
           bool hasStatuses,
           Map<Object?, Map<String, dynamic>>? marks,
@@ -603,16 +609,34 @@ class ElearningService {
                 (await client.getGradebookColumns(course.id, allPages: true))['results'],
               );
               _check(version);
-              final deadlineColumns = columns.where((col) {
+              final deadlineColumns = <Map<String, dynamic>>[];
+              final fallbackCandidates = <String, List<Map<String, dynamic>>>{};
+              final directColumnIds = columns.map((col) => col['id'] as String).toSet();
+              for (final col in columns) {
                 final id = col['id'] as String;
-                if (result.containsKey(id)) return true;
+                if (result.containsKey(id)) {
+                  deadlineColumns.add(col);
+                  continue;
+                }
                 final due = _deadlineTime((col['grading'] as Map?)?['due']);
-                if (due == null || due.isBefore(staleCutoff)) return false;
+                if (due == null || due.isBefore(staleCutoff)) continue;
                 final title = (col['name'] ?? col['displayName'] ?? '').toString();
-                return !calendarEntries.contains(
-                  (course.name, title, due.millisecondsSinceEpoch ~/ 1000),
-                );
-              }).toList();
+                final candidates = calendarEntries[(course.name, title, due.millisecondsSinceEpoch ~/ 1000)];
+                if (candidates == null) {
+                  deadlineColumns.add(col);
+                } else if (candidates.length == 1 &&
+                    courseNameCounts[course.name] == 1 &&
+                    !directColumnIds.contains(candidates.single)) {
+                  (fallbackCandidates[candidates.single] ??= []).add(col);
+                }
+              }
+              final fallbackIds = <String, String>{};
+              for (final MapEntry(key: calendarId, value: candidates) in fallbackCandidates.entries) {
+                if (candidates.length != 1) continue;
+                final column = candidates.single;
+                fallbackIds[column['id'] as String] = calendarId;
+                deadlineColumns.add(column);
+              }
               final needsStatuses = deadlineColumns.isNotEmpty;
               final statuses = needsStatuses ? await _deadlineStatuses(course.id) : null;
               _check(version);
@@ -635,7 +659,8 @@ class ElearningService {
               }
               fetchedByCourse[idx] = (
                 course: course,
-                columns: columns,
+                columns: deadlineColumns,
+                fallbackIds: fallbackIds,
                 statuses: statuses,
                 hasStatuses: needsStatuses,
                 marks: marks,
@@ -657,9 +682,10 @@ class ElearningService {
     final failedScoreIds = <String>{};
     for (final fetched in fetchedByCourse) {
       if (fetched == null) continue;
-      final (:course, :columns, :statuses, :hasStatuses, :marks) = fetched;
+      final (:course, :columns, :fallbackIds, :statuses, :hasStatuses, :marks) = fetched;
       for (final col in columns) {
-        final id = col['id'] as String;
+        final columnId = col['id'] as String;
+        final id = fallbackIds[columnId] ?? columnId;
         final due = _deadlineTime((col['grading'] as Map?)?['due']);
         final title = (col['name'] ?? col['displayName'] ?? '').toString();
         final content = col['contentId'] as String?;
@@ -674,15 +700,14 @@ class ElearningService {
               course: calendarItem.course,
               due: calendarItem.due,
               status: calendarItem.status,
-              url: calendarItem.url,
+              url: id == columnId
+                  ? calendarItem.url
+                  : assignmentUrl(course.id, reference.contentId).toString(),
               blackboardContent: reference,
             );
           }
         } else {
           if (due == null || due.isBefore(staleCutoff)) continue;
-          if (calendarEntries.contains((course.name, title, due.millisecondsSinceEpoch ~/ 1000))) {
-            continue;
-          }
           result[id] = (
             title: title,
             course: course.name,
@@ -695,12 +720,12 @@ class ElearningService {
         if (hasStatuses) {
           if (statuses == null) {
             submissionStatuses[id] = null;
-          } else if (statuses[id] case final status?) {
+          } else if (statuses[columnId] case final status?) {
             submissionStatuses[id] = status;
             if (status == 'Graded') {
               if (marks == null) {
                 failedScoreIds.add(id);
-              } else if (_deadlineScore(col, marks[id]) case final score?) {
+              } else if (_deadlineScore(col, marks[columnId]) case final score?) {
                 scores[id] = score;
               }
             }
