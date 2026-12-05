@@ -101,6 +101,15 @@ void main() {
     expect(next.isBefore(before.add(const Duration(minutes: 11))), true);
   });
 
+  test('ecourse session cookies are scoped to the ecourse host', () {
+    tree.ecourse.setDerivedCookie('session=ecourse-fixture');
+
+    final provider = tree.ecourse.cookieProvider;
+    expect(provider, isNotNull);
+    expect(provider!.cookies, 'session=ecourse-fixture');
+    expect(provider.domain, 'ecourse.shanghaitech.edu.cn');
+  });
+
   test('renewIfNeeded skips when epoch already advanced by a concurrent renew',
       () async {
     final epochBefore = tree.ids.epoch;

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http_pkg;
 
 import '../../models/renew_status.dart';
 import '../../models/third_party_account.dart';
+import '../ecourse_client.dart';
 import '../http_client.dart';
 import '../ids/campus_http.dart';
 import 'cookie_provider.dart';
@@ -361,6 +362,7 @@ class SessionNode extends ChangeNotifier {
         'ids' => 'ids.shanghaitech.edu.cn',
         'eams' => 'eams.shanghaitech.edu.cn',
         'elearning' => 'elearning.shanghaitech.edu.cn',
+        EcourseClient.platform => EcourseClient.host,
         'egateApp' => 'egate.shanghaitech.edu.cn',
         'oa' => 'oa.shanghaitech.edu.cn',
         _ => '',

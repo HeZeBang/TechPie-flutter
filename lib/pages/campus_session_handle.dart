@@ -22,9 +22,9 @@ class CampusSessionHandle {
 
   final ThirdPartyAuthService tpAuth;
 
-  /// The node this page reads cookies from. Each feature uses a different
-  /// derived session: ecourse runs on the IDS/CASTGC session directly, eams
-  /// and the egate apps on their own downstream cookies.
+  /// The node this page reads cookies from. Each feature uses its own derived
+  /// session: ecourse from its SSO-minted site session, eams and the egate
+  /// apps from their own downstream cookies.
   final SessionNode node;
 
   /// The cookies to inject, as of the last [prepare].
