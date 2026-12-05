@@ -9,6 +9,8 @@ import 'package:http/io_client.dart';
 import 'campus_user_agent.dart';
 import 'elrc_client.dart';
 import 'elrc_macos_http_client_stub.dart' if (dart.library.io) 'elrc_macos_http_client.dart';
+import 'elrc_windows_http_client_stub.dart' if (dart.library.io) 'elrc_windows_http_client.dart';
+import 'http_client.dart' show isValidAppProxy, normalizeAppProxy, resolveAppProxy;
 
 /// Streams authorized ELRC media to the native player, keeping browser cookies
 /// in this session and preserving byte ranges for seeking.
@@ -44,15 +46,26 @@ class ElrcMediaRelay {
     );
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     try {
-      final client = upstreamClient ??
-          (Platform.isMacOS
-              ? ElrcMacosHttpClient()
-              : IOClient(HttpClient()..autoUncompress = false));
+      final client = upstreamClient ?? _upstreamFor(referer);
       return ElrcMediaRelay._(server, sources, referer, cookiesForUrl, path, client);
     } catch (_) {
       await server.close(force: true);
       rethrow;
     }
+  }
+
+  static http.Client _upstreamFor(Uri referer) {
+    if (Platform.isMacOS) return ElrcMacosHttpClient();
+    if (Platform.isWindows) {
+      final directive = resolveAppProxy(referer);
+      if (directive == 'DIRECT') return ElrcWindowsHttpClient();
+      if (directive.startsWith('PROXY ')) {
+        final proxy = normalizeAppProxy(directive.substring('PROXY '.length));
+        if (isValidAppProxy(proxy)) return ElrcWindowsHttpClient(proxy: proxy);
+      }
+      // Keep the existing handling for environment proxies with credentials.
+    }
+    return IOClient(HttpClient()..autoUncompress = false);
   }
 
   List<ElrcSource> get sources => [
