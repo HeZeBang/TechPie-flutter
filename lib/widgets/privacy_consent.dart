@@ -211,9 +211,6 @@ Future<bool> ensurePrivacyAccepted(BuildContext context) async {
   return accepted;
 }
 
-/// The one-line notice a sign-in screen has to carry, with the policy one tap
-/// away. The sign-in itself is the agreement, which is why this text says so
-/// rather than asking for a second checkbox.
 class PrivacyNotice extends StatelessWidget {
   const PrivacyNotice({super.key, this.alignment = TextAlign.center});
 
@@ -225,16 +222,10 @@ class PrivacyNotice extends StatelessWidget {
     return Wrap(
       alignment: alignment == TextAlign.center ? WrapAlignment.center : WrapAlignment.start,
       children: [
-        Text(
-          '登录即表示你已阅读并同意',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
         InkWell(
           onTap: () => openPrivacyPolicy(),
           child: Text(
-            '《隐私政策》',
+            '查看隐私政策',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.primary,
               decoration: TextDecoration.underline,
