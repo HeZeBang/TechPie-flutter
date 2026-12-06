@@ -3398,6 +3398,7 @@ void _showCourseDetailSheet(
   unawaited(
     AdaptiveNavigationScaffold.showSheet<void>(
       context: context,
+      expandOnDrag: true,
       builder: (sheetContext, padding) {
         return _buildCourseDetailContent(
           sheetContext,

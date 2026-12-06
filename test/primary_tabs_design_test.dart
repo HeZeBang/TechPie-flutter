@@ -297,9 +297,9 @@ void main() {
     }),
   );
 
-  for (final width in [360.0, 1280.0]) {
-    testWidgets('edit and reset a grid title at width $width', (tester) async {
-      tester.view.physicalSize = Size(width, 800);
+  for (final size in [const Size(320, 420), const Size(390, 844), const Size(1280, 800)]) {
+    testWidgets('edit and reset a grid title at $size', (tester) async {
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -335,6 +335,26 @@ void main() {
       await tester.tap(find.text('普物（上）').first);
       await tester.pumpAndSettle();
       expect(find.text(fullName), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      if (size.width < 600) {
+        final sheet = find.byType(BottomSheet);
+        final compact = tester.getRect(sheet);
+        await tester.dragFrom(compact.topCenter + const Offset(0, 24), Offset(0, -size.height / 2));
+        await tester.pumpAndSettle();
+        final expanded = tester.getRect(sheet);
+        expect(expanded.top, lessThan(compact.top));
+        expect(expanded.top, closeTo(0, 1));
+        final weeks = find.text('1-2周');
+        await tester.dragFrom(expanded.center, Offset(0, -size.height));
+        await tester.pumpAndSettle();
+        expect(weeks.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
+        await tester.tap(find.text('普物（上）').hitTestable());
+        await tester.pumpAndSettle();
+      }
 
       Future<void> edit(String input, String action) async {
         await tester.tap(find.byTooltip('编辑课表简称'));
