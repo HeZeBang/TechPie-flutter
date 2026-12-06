@@ -4,7 +4,7 @@ The collector writes opt-in app events to SQLite. Its command-line report combin
 
 ## User consent
 
-The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal clears the installation identifier and the local queue. Withdrawal affects the device. Operators can run `serve --retention-days <N>` or `prune --before <ISO-8601>` to enforce retention windows and `delete-installation <id>` to fulfill deletion requests.
+The [User Experience Program notice](experience-plan.png) asks each installation for an explicit choice. Upgrades discard the previous opt-in identifier and its unsent events. Users can decline and continue, reopen the notice in Settings, or turn collection off. Withdrawal clears the active installation identifier and the local event queue. When connectivity is available, the app requests deletion of the previously uploaded records. The collector records the request for an operator to process. Operators can run `serve --retention-days <N>` or `prune --before <ISO-8601>` to enforce retention windows and `delete-installation <id>` to fulfill deletion requests.
 
 ## Run locally
 
