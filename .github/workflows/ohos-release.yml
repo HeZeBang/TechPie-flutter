@@ -19,21 +19,19 @@ name: OHOS Release
 # ever reached from a release run or a dispatch — never from a pull request.
 
 on:
-  workflow_call:
-    inputs:
-      release_tag:
-        description: Tag of the draft GitHub release to attach the hap to
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Tag of the draft GitHub release to attach the hap to
+        description: Full TechPie source commit SHA
+        required: true
+        type: string
+      build_version:
+        description: Device test version, e.g. 1.1.2+40
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
   packages: read
 
 concurrency:
@@ -168,30 +166,20 @@ jobs:
             echo "FLUTTER_STORAGE_BASE_URL=https://storage.googleapis.com"
           } >> "$GITHUB_ENV"
 
-      - name: Build unsigned hap
-        run: scripts/build-unsigned-hap.sh
-
-      - name: Build unsigned App Pack
-        # What AppGallery publishes is this — a pack holding the hap plus
-        # `pack.info` — not the hap beside it, which is for installing on a device.
-        # Judged by the artifact for the same reason as the hap: flutter exits
-        # non-zero while looking for the *signed* pack hvigor never wrote.
-        run: scripts/build-ohos-app.sh
-
-      - name: Attach the hap to the release
+      - name: Build unsigned test hap
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_VERSION: ${{ inputs.build_version }}
+          SOURCE_SHA: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          [[ "$BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          sed -i "s/^version:.*/version: $BUILD_VERSION/" pubspec.yaml
+          RELEASE_NAME="$BUILD_VERSION" scripts/build-unsigned-hap.sh
 
-          # Only a draft is fair game: release.yml publishes the release after
-          # this job, and an asset added to a published one is an asset nobody
-          # reviewed — which immutable releases refuse outright.
-          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != "true" ]]; then
-            echo "::error::Release $RELEASE_TAG is already published; its assets are frozen. Re-run the release pipeline for this tag instead."
-            exit 1
-          fi
-
-          scripts/attach-release-asset.sh "$RELEASE_TAG" dist/*.hap dist/*.sha256 dist/*.app.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TechPie-${{ inputs.build_version }}-ohos-test
+          path: dist/*.hap
+          if-no-files-found: error
+          retention-days: 7
