@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import 'credential_autofill_group.dart';
 
 Future<String?> showAdaptiveTextInputDialog({
   required BuildContext context,
@@ -16,6 +17,7 @@ Future<String?> showAdaptiveTextInputDialog({
   String? hintText,
   String initialValue = '',
   bool obscureText = false,
+  List<String> autofillHints = const [],
   String? confirmationFieldLabel,
   String mismatchMessage = 'Values do not match',
   bool trimResult = false,
@@ -31,6 +33,7 @@ Future<String?> showAdaptiveTextInputDialog({
         hintText: hintText,
         confirmLabel: confirmLabel,
         obscureText: obscureText,
+        autofillHints: autofillHints,
         confirmationFieldLabel: confirmationFieldLabel,
         mismatchMessage: mismatchMessage,
         trimResult: trimResult,
@@ -50,6 +53,7 @@ Future<String?> showAdaptiveTextInputDialog({
       hintText: hintText,
       confirmLabel: confirmLabel,
       obscureText: obscureText,
+      autofillHints: autofillHints,
       confirmationFieldLabel: confirmationFieldLabel,
       mismatchMessage: mismatchMessage,
       trimResult: trimResult,
@@ -68,6 +72,7 @@ class _AdaptiveTextInputDialog extends StatefulWidget {
     required this.hintText,
     required this.confirmLabel,
     required this.obscureText,
+    required this.autofillHints,
     required this.confirmationFieldLabel,
     required this.mismatchMessage,
     required this.trimResult,
@@ -82,6 +87,7 @@ class _AdaptiveTextInputDialog extends StatefulWidget {
   final String? hintText;
   final String confirmLabel;
   final bool obscureText;
+  final List<String> autofillHints;
   final String? confirmationFieldLabel;
   final String mismatchMessage;
   final bool trimResult;
@@ -169,6 +175,7 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
       _buildTextField(
         controller: _controller,
         label: widget.fieldLabel,
+        autofillHints: widget.autofillHints,
         hint: widget.hintText,
         autofocus: true,
         isNext: _needsConfirmation,
@@ -200,11 +207,14 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
       ],
     ];
 
-    return Column(
+    final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: fields,
     );
+    return widget.autofillHints.isEmpty
+        ? content
+        : CredentialAutofillGroup(child: content);
   }
 
   Widget _buildTextField({
@@ -212,6 +222,7 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
     required String label,
     FocusNode? focusNode,
     String? hint,
+    List<String> autofillHints = const [],
     bool autofocus = false,
     bool isNext = false,
     ValueChanged<String>? onSubmitted,
@@ -222,6 +233,7 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
         controller: controller,
         focusNode: focusNode,
         obscureText: _obscured,
+        autofillHints: autofillHints,
         autofocus: autofocus,
         placeholder: hint == null ? label : '$label - $hint',
         textInputAction: action,
@@ -250,6 +262,7 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
       controller: controller,
       focusNode: focusNode,
       obscureText: _obscured,
+      autofillHints: autofillHints,
       autofocus: autofocus,
       decoration: InputDecoration(
         labelText: label,

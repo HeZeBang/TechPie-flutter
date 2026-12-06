@@ -301,20 +301,7 @@ Future<void> _realMain(SharedPreferences prefs) async {
   // not resurrect an older remote copy of the unbound platform.
   thirdPartyAuthService.onUnbind = syncService.recordTombstone;
 
-  // Cloud-sync pull hook: after a fresh SSO login, pull cloud bindings onto
-  // this device (or probe Casdoor and surface the master-password restore prompt).
-  authService.onLogin = () async {
-    telemetry.firstLogin();
-    if (!syncService.enabled) {
-      try {
-        await syncService.probeRemoteBackup();
-      } catch (_) {}
-      return;
-    }
-    try {
-      await syncService.pull();
-    } catch (_) {}
-  };
+  authService.onLogin = () async => telemetry.firstLogin();
 
   // Boot timings are opt-in (`--dart-define=BOOT_TRACE=true`); the marks are
   // compiled in but cost a constant check in normal builds.
