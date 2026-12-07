@@ -641,7 +641,10 @@ distinguishable in git, and the file names deliberately do not try to.
   shipped. AGC answers a business refusal with HTTP 200 and a `ret.code`, so the
   scripts surface that code instead of pretending success — `errorCode 991` on the
   package compile is "invalid package, possibly unsigned", which is exactly what
-  an unsigned upload produces.
+  an unsigned upload produces. `newFeatures` is capped at 1000 characters
+  (`ret.code` 203489281, "size must be between 0 and 1000"), and the refusal
+  comes *after* the package is attached, so `agc-publish.mjs` trims the changelog
+  section to that limit instead of to 1024.
 
   A **test** version needs one record the Publishing API cannot write. The age
   rating lives per version serial (`srvSerialNo` = the versionId), not per app: the

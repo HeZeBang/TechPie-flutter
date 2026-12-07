@@ -123,13 +123,19 @@ function readPackVersion() {
   return { name: app.version?.name, code: app.version?.code };
 }
 
+/// AGC refuses `newFeatures` above this length with ret.code 203489281
+/// ("size must be between 0 and 1000"), which failed the v1.1.1+37 publish
+/// after its package was already attached: 1024 was one trip of the limit and
+/// the 1.1.1 section is 1545 characters.
+const NEW_FEATURES_MAX = 1000;
+
 function readNotes() {
-  if (notesArg) return notesArg.slice(0, 1024);
+  if (notesArg) return notesArg.slice(0, NEW_FEATURES_MAX);
   try {
     const changelog = readFileSync(resolve(ROOT, 'CHANGELOG.md'), 'utf8');
     const match = /^## \[([0-9.]+)\]([\s\S]*?)(?=^## \[|\Z)/m.exec(changelog);
     const text = (match ? match[2] : '').replace(/^#+.*$/gm, '').replace(/\s+/g, ' ').trim();
-    if (text) return text.slice(0, 1024);
+    if (text) return text.slice(0, NEW_FEATURES_MAX);
   } catch {
     /* fall through */
   }
