@@ -188,6 +188,63 @@ declares a version — the OHOS `AppScope/app.json5` is generated from it at bui
 time, Android/iOS/Windows/Linux derive their stamps from it, and every tag a
 release creates must agree with it.
 
+- `X.Y.Z` — what users see: the settings tile, the store listing, `versionName`
+  and `CFBundleShortVersionString`.
+- `+B` — the build number: one global counter, never reused or reset, landing as
+  Android's `versionCode` and iOS's `CFBundleVersion`.
+- `-rc.N` — the candidate ordinal, derived from the tags at release time; never
+  written by hand.
+
+| Channel | Started by | Release name | Ships |
+| --- | --- | --- | --- |
+| candidate | `release.yml` dispatched on `master` | `X.Y.Z-rc.N` | GitHub pre-release: Android APKs (arm64 and arm32 splits, universal), Linux AppImage + Flatpak + `tar.gz`, Windows zip, unsigned OHOS hap and app pack; iOS goes to TestFlight |
+| stable | merging the release PR `prepare-release.yml` opens | `X.Y.Z` | the same artifacts as a GitHub Latest release, plus the `techpie-bin` Arch package |
+
+### The flow
+
+1. **Version and notes.** Write `version:` in `pubspec.yaml` and a `## [X.Y.Z]`
+   section in `CHANGELOG.md`. For a stable release, `prepare-release.yml`
+   proposes the line instead. Nothing else carries a version, and a release
+   without notes is refused.
+2. **Ask for the release.** A candidate is `gh workflow run release.yml --ref
+   master -f version=X.Y.Z+B` — stated in full, build number included, and
+   required there, because a dispatch on `master` has no other way to say what it
+   is for. A stable release is `prepare-release.yml`, whose PR is then merged —
+   that merge is the release.
+3. **The plan gates before anything is tagged.** It refuses a build number that
+   already shipped, a candidate on a line that already went stable, an `-rc.N`
+   that disagrees with the derived ordinal, missing notes, and a `pubspec.yaml`
+   that disagrees with the version the release is for — `release/X.Y.Z` names the
+   line (its build changes between builds of the same line), and
+   `-f version=X.Y.Z+B` must match base and build exactly. The tag, the artifact
+   names and the store version therefore cannot be three different numbers.
+4. **The same run verifies the commit**: `flutter analyze` and `flutter test` on
+   exactly what will be tagged.
+5. **Tag.** CI pushes `v<name>+B` and `ios-vX.Y.Z+B`; a hand-made tag is
+   forbidden (see Hard rules).
+6. **Build and publish.** A draft release opens first, the platform jobs attach
+   their artifacts, and `publish` flips it public last with one SHA-256 block.
+   Google Play and App Store Connect uploads stay manual; AppGallery is automated
+   behind the `ohos` environment approval.
+
+```bash
+# candidate: version + notes, push, dispatch
+$EDITOR pubspec.yaml CHANGELOG.md      # version: 1.1.2+39
+git commit -am "chore(release): 1.1.2 candidate"
+git push origin master
+gh workflow run release.yml -R HeZeBang/TechPie-flutter --ref master -f version=1.1.2+39
+
+# stable: CI cuts release/X.Y.Z and proposes the bump; merging that PR releases it
+gh workflow run prepare-release.yml -R HeZeBang/TechPie-flutter --ref master -f version=1.1.2
+```
+
+### Checking a version before you dispatch
+
+`scripts/release-plan.mjs` is the same policy the plan job runs, and it runs
+standalone (`node scripts/release-plan.mjs --ref master`) to show what a dispatch
+would release — the same thing the workflow prints into its run summary before it
+tags anything. A stale `version:` is spotted and fixed with it, never guessed:
+
 ```bash
 node scripts/release-plan.mjs --check          # against published tags: version line / build number / suggestion
 node scripts/release-plan.mjs --check --strict # same, but exits 1 when a release from here would be refused
@@ -277,7 +334,7 @@ Two entries, both deliberate:
 | Entry | What decides | Channel | Release name |
 | --- | --- | --- | --- |
 | merging the release PR (`prepare-release.yml` → PR → merge) | that merge's push, and only when it *moves* `version:` | stable | `X.Y.Z` |
-| `gh workflow run release.yml --ref master` | the dispatch itself | pre-release | `X.Y.Z-rc.N` |
+| `gh workflow run release.yml --ref master -f version=X.Y.Z+B` | the dispatch itself | pre-release | `X.Y.Z-rc.N` |
 
 That gate is the difference. A push to `release/**` publishes only when it moves
 the `version:` line: merging the release PR does, cutting the release branch does
@@ -310,8 +367,8 @@ that actually shipped.
 | You want | Do | CI publishes |
 | --- | --- | --- |
 | nothing yet — docs, CI, refactors | leave `version:` alone | nothing |
-| a candidate testers can install | bump `+B` on `master`, write the notes, dispatch on `master` | `X.Y.Z-rc.N` |
-| another candidate | bump `+B` again, dispatch again | `X.Y.Z-rc.(N+1)` |
+| a candidate testers can install | bump `+B` on `master`, write the notes, dispatch on `master` with `-f version=X.Y.Z+B` | `X.Y.Z-rc.N` |
+| another candidate | bump `+B` again, dispatch again with the new `-f version=X.Y.Z+B` | `X.Y.Z-rc.(N+1)` |
 | the version users get | `prepare-release.yml` on `master`, review the PR, merge it | `X.Y.Z` |
 | a rebuild of the same stable version | `prepare-release.yml` on the release branch, merge | `X.Y.Z`, new build |
 | the next patch line | `prepare-release.yml` on the old release branch, with the new `X.Y.Z'` | `X.Y.Z'` |
