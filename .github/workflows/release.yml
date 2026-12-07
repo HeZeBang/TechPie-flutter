@@ -38,6 +38,11 @@ on:
         required: false
         default: false
         type: boolean
+      version:
+        description: Expected version as X.Y.Z+B; the plan refuses when pubspec.yaml disagrees
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -76,8 +81,62 @@ jobs:
           # The commit this push started from: empty for a dispatch, all zeros for a
           # branch's first push. Both mean "the version line did not move".
           BASE: ${{ github.event.before }}
+          # What the person asking for this release says it is. Empty on a push;
+          # then the ref or, on master, pubspec itself states the intent.
+          INTENT: ${{ inputs.version }}
         run: |
           set -euo pipefail
+
+          check_intent() {
+            # pubspec is the single version source, so it has to be the version
+            # this release is for — not merely a version. The intent comes from
+            # the ref (release/X.Y.Z freezes X.Y.Z) or from the dispatch input.
+            local intent="${INTENT:-}"
+            # Exact means "a whole X.Y.Z+B was stated and every part of it must
+            # match". A ref-derived intent names the line only: a release
+            # branch's build number legitimately changes between builds of that
+            # line.
+            local intent_exact=1
+            if [[ -z "$intent" && "$REF" == release/* ]]; then
+              intent="${REF#release/}"
+              intent_exact=0
+            fi
+            local pubspec_version pubspec_base pubspec_code
+            pubspec_version="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -1 | tr -d '[:space:]')"
+            pubspec_base="${pubspec_version%%+*}"
+            pubspec_base="${pubspec_base%%-*}"
+            pubspec_code="${pubspec_version##*+}"
+            if [[ -n "$intent" && "$intent_exact" == 1 ]]; then
+              # A stated intent is the whole version, build number included: the
+              # build is what a store upgrade and the in-app check compare, so
+              # "1.1.2" alone would assert less than the release does.
+              if [[ ! "$intent" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]; then
+                echo "::error::version must be X.Y.Z+B, got '$intent'."
+                exit 1
+              fi
+              if [[ "$pubspec_base" != "${intent%%+*}" || "$pubspec_code" != "${intent##*+}" ]]; then
+                echo "::error::This release is for $intent, but pubspec.yaml says $pubspec_version."
+                exit 1
+              fi
+              echo "[plan] intent $intent matches pubspec $pubspec_version"
+            elif [[ -n "$intent" ]]; then
+              if [[ "$pubspec_base" != "$intent" ]]; then
+                echo "::error::This release is for $intent, but pubspec.yaml says $pubspec_version."
+                exit 1
+              fi
+              echo "[plan] intent $intent (from $REF) matches pubspec $pubspec_version"
+            else
+              echo "::error::A dispatch on $REF must state the version it is for, so the plan can check it: gh workflow run release.yml --ref $REF -f version=X.Y.Z+B (pubspec.yaml says $pubspec_version)."
+              exit 1
+            fi
+          }
+
+          # On a dispatch, check intent up front so a mismatch fails fast. On a
+          # push (such as prepare-release.yml cutting release/X.Y.Z from master
+          # before the bump), release-plan.mjs must decide skip=true first.
+          if [[ "$EVENT" != "push" ]]; then
+            check_intent
+          fi
 
           # Where this commit stands against the newest released tags, printed
           # before the plan: a refusal below then reads next to the numbers that
@@ -92,6 +151,9 @@ jobs:
           if ! node scripts/release-plan.mjs "${args[@]}" > plan.out 2> plan.err; then
             cat plan.err
             exit 1
+          fi
+          if [[ "$EVENT" == "push" ]] && ! grep -q '^skip=true$' plan.out; then
+            check_intent
           fi
           cat plan.out >> "$GITHUB_OUTPUT"
           { echo '```text'; cat plan.out plan.err; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
