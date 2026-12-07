@@ -5,7 +5,7 @@ import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -149,6 +149,7 @@ Future<({Widget widget, StorageService storage, _CountingSchedule schedule})> _b
   if (gradescopeAccount != null) {
     await storage.saveThirdPartyAccount(gradescopeAccount);
     await tpAuth.initialize();
+    expect(tpAuth.gradescopeNode.isAvailable, isTrue);
   }
   final themeService = ThemeService(storage);
   final schedule = _CountingSchedule(storage, http, auth, tpAuth);
