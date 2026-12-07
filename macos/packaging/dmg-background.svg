@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="527" viewBox="0 0 760 527" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" fill="none">
   <title>TechPie macOS Installer — Right-C Blueprint Etching + Left-E Margin Tower (Pure Paper + Short Arrow)</title>
-  <desc>760x527 pt Finder Icon View background (y &lt; 451 pt safe zone). Right: Variant C unclipped VIS A-4.01 etching. Left: Variant E outer-margin 1:1 Tower of Matter.</desc>
+  <desc>Finder background for a 760 x 527 pt initial window, with paper extended to 1920 x 1080 pt. Right: Variant C unclipped VIS A-4.01 etching. Left: Variant E outer-margin 1:1 Tower of Matter.</desc>
   <defs>
-    <clipPath id="clip-artboard">
-      <rect width="760" height="527"/>
-    </clipPath>
     <linearGradient id="grad-short-arrow" x1="357" y1="229" x2="393" y2="229" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#9D0A12" stop-opacity="0.34"/>
       <stop offset="100%" stop-color="#9D0A12"/>
@@ -33,8 +30,8 @@
       <stop offset="52%" stop-color="#292929"/>
       <stop offset="100%" stop-color="#0C0C0C"/>
     </radialGradient>
-    <mask id="mask-right-c-etch" maskUnits="userSpaceOnUse" x="0" y="0" width="760" height="527">
-      <rect width="760" height="527" fill="url(#etch-fade-right-c)"/>
+    <mask id="mask-right-c-etch" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="527">
+      <rect width="100%" height="527" fill="url(#etch-fade-right-c)"/>
       <circle cx="525" cy="238" r="130" fill="url(#halo-icon-right)"/>
     </mask>
 
@@ -51,12 +48,12 @@
   </defs>
 
   <g id="paper-canvas">
-    <rect width="760" height="527" fill="#FAF8F5"/>
+    <rect width="100%" height="100%" fill="#FAF8F5"/>
   </g>
 
 
 
-  <g id="campus-crimson-composition" clip-path="url(#clip-artboard)">
+  <g id="campus-crimson-composition">
     <!-- Right Side from Variant C: Complete unclipped VIS A-4.01 constellation -->
     <g id="right-c-a401-etching" mask="url(#mask-right-c-etch)">
       <g transform="translate(476 -38) scale(3.72)">
@@ -93,7 +90,7 @@
       </g>
     </g>
     <!-- Left Side from Variant E: Clean outer-margin 1:1 Tower of Matter (zero overlap with TechPie.app) -->
-    <g id="left-e-margin-tower" mask="url(#mask-left-e-tower)">
+    <g id="left-e-margin-tower" mask="url(#mask-left-e-tower)" transform="translate(0 -80)">
       <g transform="translate(18 252) scale(0.134)">
         <path d="M 291 0 L 283 193 L 281 195 L 188 195 L 213 406 L 178 611 L 205 806 L 167 1013 L 197 1212 L 144 1480 L 168 1481 L 189 1605 L 189 1614 L 145 1808 L 181 2009 L 88 2010 L 87 2027 L 44 2027 L 43 2045 L 0 2045 L 0 2059 L 601 2059 L 601 2045 L 558 2045 L 557 2027 L 514 2027 L 513 2010 L 420 2009 L 456 1808 L 412 1614 L 412 1605 L 433 1481 L 457 1480 L 404 1212 L 434 1013 L 396 806 L 423 611 L 388 406 L 413 195 L 320 195 L 318 193 L 310 0 Z M 300 1834 L 395 2010 L 205 2009 Z M 398 1642 L 434 1800 L 319 1801 Z M 203 1642 L 282 1801 L 167 1800 Z M 300 1434 L 384 1601 L 216 1600 Z M 390 1243 L 423 1399 L 318 1400 Z M 211 1243 L 283 1400 L 178 1399 Z M 300 1035 L 376 1199 L 224 1198 Z M 383 843 L 412 997 L 317 998 Z M 218 843 L 284 998 L 189 997 Z M 300 635 L 370 798 L 230 797 Z M 374 446 L 401 596 L 317 597 Z M 227 446 L 284 597 L 200 596 Z M 300 235 L 362 396 L 238 395 Z" fill="#9D0A12" fill-rule="evenodd"/>
       </g>
