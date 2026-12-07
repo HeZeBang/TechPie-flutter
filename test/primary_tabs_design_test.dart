@@ -204,7 +204,7 @@ void main() {
         due: DateTime.now().subtract(const Duration(hours: 1)),
         status: 'Open',
       );
-      var refreshes = 0;
+      final requests = <String>[];
       final host = await _buildTestHost(
         signedIn: true,
         prefsValues: {'cached_assignments': jsonEncode([assignment.toJson()])},
@@ -215,8 +215,7 @@ void main() {
           boundAt: DateTime.utc(2026),
         ),
         httpClient: MockClient((request) async {
-          expect(request.url.path, endsWith('/deadlines/gradescope'));
-          refreshes++;
+          requests.add(request.url.path);
           return http.Response(
             jsonEncode({
               'success': true,
@@ -232,13 +231,13 @@ void main() {
       await tester.pumpWidget(host.widget);
       await tester.pumpAndSettle();
       expect(find.textContaining('已逾期'), findsOneWidget);
-      expect(refreshes, 0);
+      expect(requests, isEmpty);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
 
-      expect(refreshes, 1);
+      expect(requests, ['/api/deadlines/gradescope']);
       expect(find.textContaining('已逾期'), findsNothing);
       expect(find.textContaining('已完成'), findsOneWidget);
     },
