@@ -106,7 +106,7 @@ export HOS_SDK_HOME="$HOME/dev/command-line-tools/sdk"
 | **正式版** `X.Y.Z` | 合并 `prepare-release.yml` 开出的 release PR | GitHub 正式发布（Latest）+ 同上全部产物；iOS 进 TestFlight |
 
 ```bash
-# 候选版：改 +B、写 CHANGELOG、推送、手动发布
+# 候选版：改 +B、写 CHANGELOG、推送、手动发布（version 必须与 pubspec 一致，否则 plan 拒绝）
 $EDITOR pubspec.yaml CHANGELOG.md
 git commit -am "chore(release): candidate" && git push
 gh workflow run release.yml --ref master

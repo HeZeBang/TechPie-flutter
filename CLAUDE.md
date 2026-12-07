@@ -15,6 +15,88 @@ agent working here, not only Claude Code.
 
 TechPie is a Flutter app providing third-party campus services for ShanghaiTech University. It supports Android, iOS, Linux, macOS, and HarmonyOS NEXT (OHOS). The backend API lives at `techpie.geekpie.club/api` (prod) / `localhost:3000` (dev toggle in settings).
 
+## Cross-platform parity
+
+TechPie ships one product on Android, iOS, Linux, macOS, Windows and HarmonyOS
+NEXT (OHOS). **Every platform is a target, not a fallback.** Two differences are
+declared up front: web is not a product target — the `kIsWeb` guards exist so
+shared code compiles, never to define what a platform can do — and the watch
+companion may differ where its surface genuinely forces it. Everything else gets
+the same feature with the same behaviour.
+
+1. **Never drop a feature from a platform to make a build compile or a page look
+   right.** A platform that lacks an API is a problem to solve — adaptive layout,
+   a capability probe with a fallback, a plugin fork (as with
+   `flutter_secure_storage_ohos`), or a native channel — not a reason to hide an
+   entry point, return early, or render nothing. "This platform is not adapted
+   yet" is not a merge reason; adapt it.
+2. **A platform branch must buy a unified experience, not an exemption.** Branch
+   to keep behaviour equal (native chrome, system pickers, haptics, gestures),
+   never to make one platform quietly do less.
+3. **Prefer the neutral route, in this order**: an existing cross-platform
+   dependency → an implementation already in this repository
+   (`lib/widgets/adaptive_*`, `lib/utils/adaptive_layout.dart`,
+   `lib/features/campus_card/platform/`) → a named capability helper → a platform
+   branch, last. Search before you branch: `rg 'isIos\(\)|isOhos\(\)|isDesktop\(\)' lib`
+   shows how the same question is answered elsewhere; do not invent a third
+   answer.
+4. **Keep the check central.** Platform predicates live in
+   `lib/utils/platform.dart` (`isIos()`, `isOhos()`, `isAndroid()`, `isMacOs()`,
+   `isLinux()`, `isDesktop()`, `isApplePlatform()`). Outside that file, never spell
+   `defaultTargetPlatform`, `TargetPlatform.x`, `Platform.isX`, the `'ohos'`
+   string, or `Theme.of(context).platform` to decide behaviour: add a named
+   capability helper (`supportsX()` / `usesX()`) there, so one question has one
+   answer. A `Theme.of(context).platform` branch in a page is the same special
+   case as an `isIos()` one. The raw checks already in the tree are known debt:
+   do not copy one into new code and do not extend one — route the question
+   through a helper instead.
+5. **Declare every special case in the PR, prominently.** A PR that adds or widens
+   a platform branch must carry a **Platform special cases** section at the top of
+   its description: a table of `file:line`, the class (see below), the platform,
+   what the branch does, what every other platform does instead, and how it will be
+   removed (or why it is permanent). An undeclared branch is a review blocker
+   however small the diff is, and reviewers treat a silent platform exclusion as a
+   bug.
+6. **Cover the branch.** Widget tests reach platform branches through the
+   `@visibleForTesting` switches in `platform.dart` (`debugUsesIosLiquidGlass`,
+   `debugForceDirectIosUiKitViews`, `debugForceMacosNativeUiModals`); a new branch
+   none of them can exercise is untested, not unreachable.
+
+### Telling an idiom from an exclusion
+
+Classify every branch before writing it; reviewers use the same three classes:
+
+| Class | What it does | Verdict |
+| --- | --- | --- |
+| **Idiom** | Keeps the same screens, actions and data, and draws them the way the platform draws them: iOS 26 Liquid Glass chrome (`usesIosLiquidGlass()`, a version probe whose `usesLegacyIosChrome()` is a complete fallback), Cupertino vs Material pickers, macOS menus, system haptics | expected; deleting it would only make the platform look foreign |
+| **Capability fallback** | The platform genuinely lacks an API, so the feature arrives another way: plugin fork, native channel, a smaller documented surface | allowed with a **probe** (a version, plugin presence, a failing call), never a platform name; the task stays reachable |
+| **Exclusion** | A platform loses what every other platform can do: `return null`, an early return, a hidden entry point, an empty placeholder | forbidden by rule 1; if it is ever right the product owner decides, and rule 5 declares it |
+
+Four questions, the first "no" decides:
+
+1. After the branch, can a user on every platform still complete the same task?
+   If not, it is an exclusion.
+2. Does the branch choose an idiom, or does it decide whether the feature exists?
+   Existence is an exclusion unless a probe proves the API absent.
+3. Is it an allowlist on a probe (`iOS 26+`, `plugin loaded`), or a denylist of
+   platform names? A denylist is an exclusion: a platform added tomorrow must be
+   in by default.
+4. Can this repository verify or test the reason — a version, a capability, a
+   failing call — or is it a sentence in a comment? Comment-only is an exclusion:
+   comments rot. `update_service.dart` justified its gate with "GitHub Releases do
+   not publish macOS or HarmonyOS artifacts"; releases already carried the HAPs,
+   and signed DMGs were attached days later, while the gate outlived both.
+
+Heuristic: **delete the branch and watch what happens.** Only the look changes →
+idiom, keep it. The feature comes back → exclusion, the branch is the bug. A call
+fails on that platform → capability, replace the platform name with a probe.
+
+Good: macOS reaches the same actions through `DesktopShell` plus a native menu
+hook (idiom); OHOS gets a plugin fork instead of a disabled control (capability).
+
+Bad: `if (isLinux()) return const SizedBox.shrink();` standing in for a feature
+(exclusion).
+
 ## Two Flutter SDKs
 
 The project requires **two separate Flutter SDK checkpoints** depending on the build target:
@@ -101,20 +183,15 @@ Campus web services (ecourse, student leave, etc.) are opened in an in-app WebVi
 
 ## Releasing
 
-`pubspec.yaml` is the single version source: `version: X.Y.Z[-rc.N]+B`. Nothing
-else declares a version — the OHOS `AppScope/app.json5` is generated from it at
-build time, Android/iOS/Windows/Linux derive their stamps from it, and a release
-tag must agree with it or the release workflow refuses to publish.
-`scripts/release-plan.mjs` implements the policy below and runs standalone
-(`node scripts/release-plan.mjs --ref master`) to show what a dispatch would
-release — the same thing the workflow prints into its run summary before it
-tags anything. It has two more modes, and they are how a stale `version:` is
-spotted and fixed instead of guessed:
+One version source: `pubspec.yaml`'s `version: X.Y.Z[-rc.N]+B`. Nothing else
+declares a version — the OHOS `AppScope/app.json5` is generated from it at build
+time, Android/iOS/Windows/Linux derive their stamps from it, and every tag a
+release creates must agree with it.
 
 ```bash
 node scripts/release-plan.mjs --check          # against published tags: version line / build number / suggestion
 node scripts/release-plan.mjs --check --strict # same, but exits 1 when a release from here would be refused
-node scripts/release-plan.mjs --require-version 1.0.4 --ref master   # the hard gate prepare-release.yml uses
+node scripts/release-plan.mjs --require-version 1.1.2 --ref master   # the hard gate prepare-release.yml uses
 ```
 
 `--check` never blocks: a `master` version line that lags the newest stable is a
@@ -245,21 +322,9 @@ tagged `v<name>+B` / `ios-vX.Y.Z+B`, built, and published by CI in that order.
 A candidate is an rc only because it is a build number of a version line that has
 not been frozen yet; freezing it is what makes the same numbers a release.
 
-```bash
-# a candidate, on master. The plan names it (candidate N of this version line),
-# so the build number is the only number you write here.
-$EDITOR pubspec.yaml          # version: 1.0.0+5
-$EDITOR CHANGELOG.md          # what changed — a release without it is refused
-git commit -m "chore(release): 1.0.0 candidate"
-git push origin master
-gh workflow run release.yml --repo HeZeBang/TechPie-flutter --ref master
-
-# the stable release: CI cuts the branch and proposes the bump, you merge it
-gh workflow run prepare-release.yml --repo HeZeBang/TechPie-flutter \
-  --ref master -f version=1.0.0
-#  → cuts release/1.0.0 at master, opens release-prep/1.0.0 → release/1.0.0
-#  → merging that PR is the release: that push moves `version:`
-```
+The commands are in [The flow](#the-flow). `prepare-release.yml` cuts
+`release/X.Y.Z` at `master` and opens `release-prep/X.Y.Z` → `release/X.Y.Z`:
+merging that PR is the release, because that push moves `version:`.
 
 The release PR carries the version line, not the notes: the notes are reviewed
 where they live, in `CHANGELOG.md`, and `prepare-release.yml` refuses to open a
@@ -272,9 +337,10 @@ whose candidates were skipped — there is nothing to bump: the branch is still 
 and the run tells you to publish it with `gh workflow run release.yml --ref
 release/X.Y.Z`.
 
-Preview a dispatch with `-f dry_run=true` (it still runs `flutter analyze` and
-`flutter test`, but tags and builds nothing), and re-run a single platform for an
-existing tag with `gh workflow run android-release.yml -f tag=v1.0.0+5`
+Preview a dispatch with `-f dry_run=true` (it still checks the intent, runs
+`flutter analyze` and `flutter test`, but tags and builds nothing), and re-run a
+single platform for an existing tag with
+`gh workflow run android-release.yml -f tag=v1.0.0+5`
 (`ohos-release.yml` takes `release_tag` instead of `tag`).
 
 ### Release notes
