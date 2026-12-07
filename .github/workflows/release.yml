@@ -193,10 +193,7 @@ jobs:
 
   release:
     name: Open the draft release
-    # The release object exists before any platform builds, so Android, iOS and
-    # OHOS run in parallel and each attaches what it built; `publish` below is
-    # what makes the whole thing public. Re-dispatching leaves an existing
-    # release alone.
+    # Platform jobs attach their files to the draft before it is published.
     needs: [plan, tag]
     if: needs.plan.outputs.skip == 'false' && inputs.dry_run != true
     runs-on: ubuntu-latest
@@ -223,9 +220,7 @@ jobs:
             exit 0
           fi
 
-          # Title and body come from the tag's annotation, which the tag job
-          # wrote. The digest block the Android job appends later replaces this
-          # body with the same text plus the checksums.
+          # The tag annotation supplies the release title and body.
           gh release create "$TAG" \
             --verify-tag \
             --draft \
@@ -243,13 +238,64 @@ jobs:
     secrets: inherit
 
   ios:
-    name: iOS release
+    name: Dispatch Apple release
     needs: [plan, tag]
     if: needs.plan.outputs.skip == 'false' && inputs.dry_run != true
     uses: ./.github/workflows/dispatch-ios-release.yml
     with:
       tag: ${{ needs.plan.outputs.tag_ios }}
     secrets: inherit
+
+  macos:
+    name: macOS DMGs
+    needs: [plan, release, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      APPLE_REPO: CNDY1390/TechPie-release
+      APPLE_RUN_ID: ${{ needs.ios.outputs.run_id }}
+      APPLE_TAG: ${{ needs.plan.outputs.tag_ios }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.base }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create GitHub App installation token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: CNDY1390
+          repositories: TechPie-release
+          permission-actions: read
+
+      - name: Download the signed DMGs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          run="repos/$APPLE_REPO/actions/runs/$APPLE_RUN_ID"
+          status="$(gh api "$run" --jq '.status')"
+          while [[ "$status" != completed ]]; do
+            sleep 20
+            status="$(gh api "$run" --jq '.status')"
+          done
+          gh run download "$APPLE_RUN_ID" --repo "$APPLE_REPO" \
+            --name "techpie-macos-dmgs-$APPLE_TAG" --dir "$RUNNER_TEMP/macos-dmgs"
+
+      - name: Attach both DMGs to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh release view "$TAG" --json isDraft --jq '.isDraft')" != true ]]; then
+            exit 0
+          fi
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP/macos-dmgs/TechPie-$VERSION-macos-arm64.dmg" \
+            "$RUNNER_TEMP/macos-dmgs/TechPie-$VERSION-macos-x86_64.dmg" --clobber
 
   ohos:
     name: OHOS unsigned hap
@@ -341,25 +387,19 @@ jobs:
     # what GitHub recommends under immutable releases (a published release
     # refuses new assets), and it keeps a half-assembled release from notifying
     # watchers. `always()` so a switched-off OHOS job still publishes.
-    needs: [plan, tag, release, android, linux, windows, ohos]
+    needs: [plan, tag, release, android, linux, windows, macos, ohos]
     if: >-
       always() && !cancelled()
       && needs.plan.outputs.skip == 'false'
       && needs.android.result == 'success'
       && needs.linux.result == 'success'
       && needs.windows.result == 'success'
+      && needs.macos.result == 'success'
       && (needs.ohos.result == 'success' || needs.ohos.result == 'skipped')
       && inputs.dry_run != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # For the tag annotation, which is the release body's first half.
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
       - name: Publish the draft release
         shell: bash
         env:
@@ -391,21 +431,6 @@ jobs:
               latest=true
             fi
           fi
-
-          # The release body is the tag annotation plus the checksums of everything
-          # the platform jobs attached. Written here, and only here, because this is
-          # the first moment every asset exists: each platform job knows only its own
-          # files, and a block listing some of them would be worse than none. The
-          # assets carry their digests, so no download is needed to collect them.
-          notes="$RUNNER_TEMP/release-notes.txt"
-          {
-            git for-each-ref --format='%(contents:body)' "refs/tags/$TAG"
-            printf '\n## SHA-256\n\n```text\n'
-            gh release view "$TAG" --json assets \
-              --jq '.assets[] | "\(.digest // "unavailable" | sub("^sha256:"; ""))  \(.name)"' | sort
-            printf '```\n'
-          } > "$notes"
-          gh release edit "$TAG" --notes-file "$notes"
 
           # Print what is about to be published *before* publishing it, so a bad
           # field or a wrong flag fails while the release is still a draft.
