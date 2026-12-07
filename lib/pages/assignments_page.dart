@@ -110,7 +110,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
-    _windowActivity.isActive.addListener(_syncCountdownTimer);
+    _windowActivity.ensureAttached();
+    _windowActivity.isActive.addListener(_onWindowActivityChanged);
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -159,6 +160,18 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       return true;
     }
     return false;
+  }
+
+  void _onWindowActivityChanged() {
+    _syncCountdownTimer();
+    final service = _assignmentService;
+    if (_pageVisible &&
+        _windowActivity.value &&
+        (widget.platformFilter ?? 'gradescope') == 'gradescope' &&
+        service != null &&
+        service.canRefreshPlatform('gradescope')) {
+      unawaited(service.fetchPlatform('gradescope'));
+    }
   }
 
   void _syncCountdownTimer() {
@@ -227,7 +240,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _assignmentService?.removeListener(_onAssignmentServiceChanged);
-    _windowActivity.isActive.removeListener(_syncCountdownTimer);
+    _windowActivity.isActive.removeListener(_onWindowActivityChanged);
     _countdownTimer?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();

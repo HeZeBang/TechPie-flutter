@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
 import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/course.dart';
 import 'package:techpie/models/course_table.dart';
+import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/assignments_page.dart';
 import 'package:techpie/pages/home_page.dart';
@@ -121,6 +123,8 @@ Future<({Widget widget, StorageService storage, _CountingSchedule schedule})> _b
   Map<String, Object> prefsValues = const {},
   CampusCardService? campusCardService,
   UpdateService? updateService,
+  ThirdPartyAccount? gradescopeAccount,
+  http.Client? httpClient,
 }) async {
   SharedPreferences.setMockInitialValues({
     'privacy_accepted_v1': true,
@@ -129,7 +133,7 @@ Future<({Widget widget, StorageService storage, _CountingSchedule schedule})> _b
   final prefs = await SharedPreferences.getInstance();
   final storage = StorageService(prefs);
   final logger = DebugLogger();
-  final http = LoggingHttpClient(logger);
+  final http = LoggingHttpClient(logger, inner: httpClient);
   addTearDown(http.close);
   final uniAuth = UniAuthService();
   final session = UserSession(
@@ -142,6 +146,10 @@ Future<({Widget widget, StorageService storage, _CountingSchedule schedule})> _b
       ? _SignedInAuth(storage, http, uniAuth, session)
       : AuthService(storage, http, uniAuth);
   final tpAuth = signedIn ? _BoundThirdParty(storage, http) : ThirdPartyAuthService(storage, http);
+  if (gradescopeAccount != null) {
+    await storage.saveThirdPartyAccount(gradescopeAccount);
+    await tpAuth.initialize();
+  }
   final themeService = ThemeService(storage);
   final schedule = _CountingSchedule(storage, http, auth, tpAuth);
   await schedule.loadCachedData();
@@ -181,6 +189,58 @@ Future<({Widget widget, StorageService storage, _CountingSchedule schedule})> _b
 }
 
 void main() {
+  testWidgets(
+    'Deadlines refreshes Gradescope after returning to the app',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      addTearDown(() => FlutterSecureStorage.setMockInitialValues({}));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final assignment = Assignment(
+        id: 'hw12',
+        platform: 'Gradescope',
+        title: 'HW12',
+        course: 'Calculus',
+        due: DateTime.now().subtract(const Duration(hours: 1)),
+        status: 'Open',
+      );
+      var refreshes = 0;
+      final host = await _buildTestHost(
+        signedIn: true,
+        prefsValues: {'cached_assignments': jsonEncode([assignment.toJson()])},
+        gradescopeAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'student@example.com',
+          token: 'test-token',
+          boundAt: DateTime.utc(2026),
+        ),
+        httpClient: MockClient((request) async {
+          expect(request.url.path, endsWith('/deadlines/gradescope'));
+          refreshes++;
+          return http.Response(jsonEncode({
+            'success': true,
+            'data': [
+              {...assignment.toJson(), 'status': 'Submitted'},
+            ],
+          }), 200);
+        }),
+        child: const AssignmentsPage(),
+      );
+      await tester.pumpWidget(host.widget);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('已逾期'), findsOneWidget);
+      expect(refreshes, 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(refreshes, 1);
+      expect(find.textContaining('已逾期'), findsNothing);
+      expect(find.textContaining('已完成'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets(
     'current library reservations export an importable calendar file',
     (tester) async {
