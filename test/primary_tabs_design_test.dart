@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -216,12 +216,15 @@ void main() {
         httpClient: MockClient((request) async {
           expect(request.url.path, endsWith('/deadlines/gradescope'));
           refreshes++;
-          return http.Response(jsonEncode({
-            'success': true,
-            'data': [
-              {...assignment.toJson(), 'status': 'Submitted'},
-            ],
-          }), 200);
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {...assignment.toJson(), 'status': 'Submitted'},
+              ],
+            }),
+            200,
+          );
         }),
         child: const AssignmentsPage(),
       );
