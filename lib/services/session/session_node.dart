@@ -361,6 +361,7 @@ class SessionNode extends ChangeNotifier {
         'ids' => 'ids.shanghaitech.edu.cn',
         'eams' => 'eams.shanghaitech.edu.cn',
         'elearning' => 'elearning.shanghaitech.edu.cn',
+        'ecourse' => 'ecourse.shanghaitech.edu.cn',
         'egateApp' => 'egate.shanghaitech.edu.cn',
         'oa' => 'oa.shanghaitech.edu.cn',
         _ => '',

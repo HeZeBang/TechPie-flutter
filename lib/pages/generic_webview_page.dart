@@ -254,10 +254,8 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
 
       // The campus pages share one cookie store, whose reset on an account
       // change [CampusWebSession] owns: that wipe runs first (along with the
-      // feature's scheduled renew), then this page writes the cookies of the
-      // session it authenticates against — ecourse on the IDS/CASTGC session
-      // directly, egate on its own MOD_AUTH_CAS/_WEU session derived from it.
-      // Nothing is injected before the wipe, so nothing is collateral.
+      // feature's scheduled renew), then this page writes the feature's own
+      // campus session cookies before loading the page.
       await prepareHostSession();
       final session = _tpAuth!.campusWebSession;
       await session.clearLocalStorageIfDue(controller);
