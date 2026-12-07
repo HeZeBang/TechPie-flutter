@@ -1312,8 +1312,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       (true, _, _, _) => '暂无法同步 E 云课堂作业',
       (_, false, _, _) =>
         ecourse ? '绑定校园账号后查看作业' : '连接课程平台以获取Deadlines',
-      (_, _, true, _) => '正在同步截止日期…',
-      (_, _, _, false) => '尚未成功同步截止日期',
+      (_, _, true, _) => '正在同步 Deadline…',
+      (_, _, _, false) => '尚未成功同步 Deadline',
       _ => ecourse ? '暂无 E 云课堂作业' : '近期暂无待办截止事项',
     };
 
