@@ -1,4 +1,4 @@
-package club.geekpie.techpie
+package club.geekpie.techpie.wear
 
 import android.content.Context
 import android.content.Intent

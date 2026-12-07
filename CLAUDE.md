@@ -412,8 +412,8 @@ TechPie-<version>-<platform>-<arch>[-unsigned].<ext>
            one version ship files a downloader can tell apart. The build number
            is in no file name: `+B` is global history, not a version, and the tag
            is where it lives.
-platform   android | linux | ohos | ios | macos | windows
-arch       universal | x86-64 | arm-64 | arm32v7 | arm64v8
+platform   android | linux | ohos | ios | macos | windows | xiaomi
+arch       universal | x86-64 | arm-64 | arm32v7 | arm64v8 | band9
            Android and OHOS use ABI tokens (arm64-v8a -> arm64v8,
            armeabi-v7a -> arm32v7); desktop 64-bit ARM is arm-64; universal is
            one file for every architecture of that platform.
@@ -425,6 +425,7 @@ ext        android   apk | aab
            ios       ipa | app
            macos     dmg | app | tar.gz | zip
            windows   exe | msi | zip
+           xiaomi    rpk (band9; same production certificate as Android)
 ```
 
 The shape, with this line's release name:

@@ -1,4 +1,4 @@
-package club.geekpie.techpie
+package club.geekpie.techpie.wear
 
 import com.xiaomi.xms.wearable.tasks.Task
 import kotlinx.coroutines.suspendCancellableCoroutine
