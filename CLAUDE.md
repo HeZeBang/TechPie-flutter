@@ -2,6 +2,15 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Working agreements
+
+`AGENTS.md` is a pointer to this file (`@CLAUDE.md`), so these rules bind every
+agent working here, not only Claude Code.
+
+- **Read [docs/product-language.md](docs/product-language.md) at the start of every
+  session** and follow it in all tasks and in every reply: it fixes the product
+  wording (for example "Deadline", never the retired phrasing it lists).
+
 ## Project Overview
 
 TechPie is a Flutter app providing third-party campus services for ShanghaiTech University. It supports Android, iOS, Linux, macOS, and HarmonyOS NEXT (OHOS). The backend API lives at `techpie.geekpie.club/api` (prod) / `localhost:3000` (dev toggle in settings).
@@ -103,20 +112,27 @@ tags anything. It has two more modes, and they are how a stale `version:` is
 spotted and fixed instead of guessed:
 
 ```bash
-node scripts/release-plan.mjs --check          # 已发布 tag 对照：version 行 / build number / 建议值
-node scripts/release-plan.mjs --check --strict # 同上，但“从这里发布会被拒”时退出 1
-node scripts/release-plan.mjs --require-version 1.0.4 --ref master   # 硬闸，prepare-release 用它
+node scripts/release-plan.mjs --check          # against published tags: version line / build number / suggestion
+node scripts/release-plan.mjs --check --strict # same, but exits 1 when a release from here would be refused
+node scripts/release-plan.mjs --require-version 1.0.4 --ref master   # the hard gate prepare-release.yml uses
 ```
 
-`--check` 从不阻断：master 的版本行落后于最新 stable 是**合法待发状态**（那条线还没开新版本），
-它只把「pubspec 的 `X.Y.Z` 与最高 stable 版本」「`+B` 与最高已发布 build」「建议写什么」并排打印出来，
-`chore: bump version` 那次提交就照它写。`--require-version` 才是闸：从 `master` 发一个**更老**的版本线、
-或重发一个**已经 stable 发布过**的 `X.Y.Z`，都会被拒（旧线维护走 `release/1.0.1` 这类分支，
-重发 stable 走 `release/X.Y.Z` + 更高的 `+B`）。`prepare-release.yml` 两步都跑：先报告，再闸，
-所以准备 PR 之前就能看到数字，而提出来的版本一定合规。
+`--check` never blocks: a `master` version line that lags the newest stable is a
+**legal about-to-release state** (that line has not opened a new version yet). It
+only prints, side by side, the `X.Y.Z` in pubspec against the newest stable
+version, `+B` against the highest published build, and the number to write; the
+`chore: bump version` commit copies that number. `--require-version` is the gate:
+releasing an **older** version line from `master`, or re-shipping an `X.Y.Z` that
+already went out as stable, is refused (maintaining an old line goes through a
+branch such as `release/1.0.1`; rebuilding a stable version goes through
+`release/X.Y.Z` with a higher `+B`). `prepare-release.yml` runs both steps —
+report, then gate — so the numbers are visible before the PR is prepared and the
+proposed version is always legal.
 
-同一个闸还有一条对应的候选版规则：在 `master` 上 dispatch 一个**已落后于最新 stable** 的版本线会直接
-被 `release-plan` 拒绝——候选版是“尚未冻结的那条线”，否则会得到 `1.0.1-rc.10` 这种已发布版本线的 rc。
+The same gate has a matching candidate rule: dispatching a version line on
+`master` that is **older than the newest stable** is refused by `release-plan`
+outright — a candidate is "the line that has not been frozen yet", and anything
+else would produce the rc of an already published line, such as `1.0.1-rc.10`.
 
 ### Hard rules
 
@@ -484,11 +500,12 @@ distinguishable in git, and the file names deliberately do not try to.
   verifies its sha256, signs it with the release certificate, checks that signing
   changed no payload entry, and pushes it through `scripts/agc-publish.mjs`. The
   channel is not an input, it follows the release name: `X.Y.Z-rc.N` goes to the
-  **test** channel (releaseType 6), `X.Y.Z` to the 全网 one (releaseType 1), and
+  **test** channel (releaseType 6), `X.Y.Z` to the general-availability one
+  (releaseType 1), and
   either is submitted for review, because an unreviewed version cannot be
   installed. Three write levels are separate because only one is reversible:
   `publish=false` reads AGC and writes nothing, `publish=true` uploads and stops
-  at 待提交, `submit=true` adds the review request.
+  at pending submission, `submit=true` adds the review request.
 
   The job runs behind the **`ohos` environment**, whose required reviewer is what
   turns a run into a store action, and it is deliberately not a `needs` of
@@ -512,9 +529,10 @@ distinguishable in git, and the file names deliberately do not try to.
   `extInfo.contentRating` on the version PUT is accepted and ignored (measured on
   v1.0.4-rc.1+19), and `POST /api/publish/v2/app-age-rating` only rates the app for
   `releaseType` 1/7 — never 6, the test channel. So the test version's rating is
-  confirmed in the console (分发 → 版本信息 → 测试版本 → 内容分级) once per version;
-  the workflow stops at 待提交 with exit 2 and says so. The 全网 channel needs
-  nothing extra: its rating is the app's.
+  confirmed in the console (Distribution → Version information → Test version →
+  Content rating) once per version; the workflow stops at pending submission with
+  exit 2 and says so. The general-availability channel needs nothing extra: its
+  rating is the app's.
 - **One concurrency group per platform.** Group names are repository-wide and a
   group holds only one *pending* entry, so platform workflows that share a group
   cancel each other's queued jobs: 1.0.1-rc.2's Windows job was cancelled one
