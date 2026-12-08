@@ -30,6 +30,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HOST = 'https://connect-api.cloud.huawei.com';
 const PACKAGE_NAME = 'com.geekpie.techpie';
+/// 智慧屏. The 全网 channel may not offer it: a big-screen build is refused
+/// without a TV filing number (视听备案号) shown on its first screen.
+const WISDOM_SCREEN = 8;
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
@@ -155,6 +158,25 @@ async function versions() {
   return body.versionList ?? [];
 }
 
+/// The review needs an account it can sign in with, and that field is stored per
+/// version — app-info does not carry it, so it comes from the environment (a
+/// secret in CI) rather than from anything this repository keeps. A submission
+/// without one is refused (`应用核心功能需要登录校园账号`), so a publish stops here
+/// instead of spending a review round on it.
+function testAccount() {
+  const user = process.env.AGC_TEST_USER;
+  const password = process.env.AGC_TEST_PASSWORD;
+  if (user && password) return { testUserName: user, testUserPassword: password };
+  if (!publish) {
+    console.log('warning: AGC_TEST_USER / AGC_TEST_PASSWORD are unset; a submission would be refused');
+    return {};
+  }
+  throw new Error(
+    'AGC_TEST_USER / AGC_TEST_PASSWORD are unset, and the review needs an account it can sign in ' +
+      'with (审核意见: 应用核心功能需要登录校园账号)',
+  );
+}
+
 /// The fields AMIS expects on a version record but the Publishing API will not
 /// default: the content rating, the ICP filing (备案) and the privacy links all
 /// live on the app, and a version created through the API starts without them —
@@ -179,16 +201,7 @@ async function extInfoFromAppInfo() {
   copy('privacyRightsUrl');
   copy('privacyAgreementId');
   copy('userAgreementIds');
-  // The review needs an account it can sign in with, and that field is stored per
-  // version — app-info does not carry it, so it comes from the environment (a
-  // secret in CI) rather than from anything this repository keeps.
-  if (process.env.AGC_TEST_USER && process.env.AGC_TEST_PASSWORD) {
-    ext.testUserName = process.env.AGC_TEST_USER;
-    ext.testUserPassword = process.env.AGC_TEST_PASSWORD;
-  } else {
-    console.log('warning: AGC_TEST_USER / AGC_TEST_PASSWORD are unset; the version will ship without a test account');
-  }
-  return ext;
+  return { ...ext, ...testAccount() };
 }
 
 async function uploadPackage() {
@@ -221,6 +234,38 @@ async function waitParsed(pkgId) {
   throw new Error(`package ${pkgId} still not parsed after 200s`);
 }
 
+/// The 全网 version's review profile: which devices it offers and which account
+/// the reviewer signs in with. Both live on the app record, not on the package, so
+/// a console edit is the only alternative to this call.
+///
+/// 智慧屏 stays out until the TV filing number (视听备案号) exists — the reviewer
+/// refuses a big-screen build without one shown on its first screen — and the
+/// account comes from the environment, because a version published without it is
+/// refused on the next point (`应用核心功能需要登录校园账号`).
+async function applyReviewProfile() {
+  const info = await call(`/api/publish/v3/app-info?appId=${appId}&releaseType=1`);
+  const app = info.appInfo ?? {};
+  const current = app.deviceTypes ?? [];
+  const kept = current.filter((d) => d.deviceType !== WISDOM_SCREEN);
+  console.log(`device types ${current.map((d) => d.deviceType).join(',') || '(none)'} → ${kept.map((d) => d.deviceType).join(',') || '(none)'}`);
+  if (!publish) {
+    console.log('plan only: would PUT /api/publish/v3/app-info with those device types and the test account');
+    return;
+  }
+  await call(`/api/publish/v3/app-info?appId=${appId}&releaseType=1&releasePhase=0`, {
+    method: 'PUT',
+    body: {
+      // Required by the endpoint even for a partial update; sending the values the
+      // app already carries is how the other fields stay as they are.
+      publishCountry: app.publishCountry || 'CN',
+      encrypted: app.encrypted ?? 1,
+      deviceTypes: kept,
+      ...testAccount(),
+    },
+  });
+  console.log(`app-info updated: 智慧屏 out, test account ${process.env.AGC_TEST_USER} set`);
+}
+
 /// Stable channel: the package becomes the draft of the 全网 version.
 async function stable() {
   const { name, code } = readPackVersion();
@@ -241,6 +286,10 @@ async function stable() {
   const info = await appInfo(1, existing?.versionId);
   const current = info.appInfo ?? {};
   console.log(`current 全网 state ${current.releaseState} (${current.versionNumber} / ${current.versionCode})`);
+
+  // Device types and the review account belong to the submission, not to the
+  // package: set them first, so a run that cannot produce them never uploads.
+  await applyReviewProfile();
 
   if (!publish) {
     console.log('\nplan only: would upload, write app-package-info, set newFeatures, then stop at 待提交');

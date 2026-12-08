@@ -182,7 +182,6 @@ async function updateTestVersion(versionId, pkgId) {
       deviceTypes: [
         { deviceType: 4, appAdapters: '' },
         { deviceType: 5, appAdapters: '' },
-        { deviceType: 8, appAdapters: '', remoteControl: '1' },
         { deviceType: 19, appAdapters: '' },
       ],
       distCountryList: 'CN',

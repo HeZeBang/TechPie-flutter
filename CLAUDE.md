@@ -224,8 +224,9 @@ release creates must agree with it.
    forbidden (see Hard rules).
 6. **Build and publish.** A draft release opens first, the platform jobs attach
    their artifacts, and `publish` flips it public last with one SHA-256 block.
-   Google Play and App Store Connect uploads stay manual; AppGallery is automated
-   behind the `ohos` environment approval.
+   Google Play and App Store Connect uploads stay manual; on AppGallery only the
+   test channel is automated (behind the `ohos` environment approval), and the
+   全网 version is a separate dispatch.
 
 ```bash
 # candidate: version + notes, push, dispatch
@@ -622,13 +623,26 @@ distinguishable in git, and the file names deliberately do not try to.
   for OHOS: it downloads the *unsigned* `.app` the release already carries,
   verifies its sha256, signs it with the release certificate, checks that signing
   changed no payload entry, and pushes it through `scripts/agc-publish.mjs`. The
-  channel is not an input, it follows the release name: `X.Y.Z-rc.N` goes to the
-  **test** channel (releaseType 6), `X.Y.Z` to the general-availability one
-  (releaseType 1), and
-  either is submitted for review, because an unreviewed version cannot be
-  installed. Three write levels are separate because only one is reversible:
-  `publish=false` reads AGC and writes nothing, `publish=true` uploads and stops
-  at pending submission, `submit=true` adds the review request.
+  channel follows the release name — `X.Y.Z-rc.N` goes to the **test** channel
+  (releaseType 6), `X.Y.Z` to the general-availability one (releaseType 1) — but
+  **only the test channel runs by itself**: a release workflow call on a stable
+  tag resolves `skip=true` and the job never starts. Publishing 全网 is a dispatch
+  of this workflow with that tag, because its submission needs a TV filing number
+  (视听备案号), a description no script can invent and a test account, and no
+  release should reach the store as a side effect. Whichever channel runs submits
+  for review, because an unreviewed version cannot be installed. Three write
+  levels are separate because only one is reversible: `publish=false` reads AGC and
+  writes nothing, `publish=true` uploads and stops at pending submission,
+  `submit=true` adds the review request.
+
+  智慧屏 is out of the submission on every path: the HAP declares
+  `phone, tablet, 2in1` (`ohos/entry/src/main/module.json5`), the test version
+  already omitted deviceType 8, and the 全网 version's app record is rewritten
+  without it before upload. The review refused the big-screen build for a missing
+  视听备案号 and a privacy dialog that cannot open there, so it stays out until
+  that filing exists. A version is also refused when it carries no test account
+  (`AGC_TEST_USER` / `AGC_TEST_PASSWORD`): the script now stops before uploading
+  instead of shipping a submission the reviewer cannot sign in to.
 
   The job runs behind the **`ohos` environment**, whose required reviewer is what
   turns a run into a store action, and it is deliberately not a `needs` of

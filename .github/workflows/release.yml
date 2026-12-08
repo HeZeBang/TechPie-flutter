@@ -404,10 +404,12 @@ jobs:
   appgallery:
     name: AppGallery
     # Signs the pack the OHOS job attached to the release and pushes it to
-    # AppGallery Connect. The channel follows the release name — a candidate
-    # (`-rc.N`) goes to the test channel, a stable release to the 全网 one — and
-    # either way it is submitted, because a version the store has not reviewed
-    # cannot be installed.
+    # AppGallery Connect. A candidate (`-rc.N`) is submitted to the test channel
+    # by itself. A stable release resolves to `skip` inside that workflow: the 全网
+    # channel is manual only, because its submission needs a TV filing number
+    # (视听备案号), a description no script can invent and a test account, and
+    # publishing it is a dispatch of ohos-appgallery.yml with that tag — never a
+    # side effect of cutting a release.
     #
     # `publish` is in `needs` for a mechanical reason: the pack has to be fetched
     # from the release, `gh release download` cannot see a draft, and the release
