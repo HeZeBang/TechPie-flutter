@@ -22,6 +22,19 @@ class AdaptiveSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Keep the switch's entire hit area separate from a surrounding row's tap.
+    // The child still handles native callbacks and horizontal drags; this
+    // fallback claims taps that would otherwise reach the row, including taps
+    // on a disabled control. Exclude the no-op from accessibility actions.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: () {},
+      child: _buildControl(context),
+    );
+  }
+
+  Widget _buildControl(BuildContext context) {
     if (usesMacOsNativeControls()) {
       return MacosNativeSwitch(
         value: value,
