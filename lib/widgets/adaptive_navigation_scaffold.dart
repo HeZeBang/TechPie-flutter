@@ -2,6 +2,7 @@ import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'ios/ios_native_navigation_bar.dart';
 
@@ -70,16 +71,34 @@ class AdaptiveNavigationScaffold extends StatefulWidget {
     required Widget Function(BuildContext context, EdgeInsets contentPadding)
         builder,
     bool useRootNavigator = true,
+    bool expandOnDrag = false,
   }) {
     final ios = isIos();
+    final draggable = expandOnDrag && !ios;
     return CNBottomSheet.show<T>(
       context: context,
       useRootNavigator: useRootNavigator,
-      showDragHandle: !ios,
-      builder: (sheetContext) => builder(
-        sheetContext,
-        EdgeInsets.fromLTRB(24, ios ? 28 : 0, 24, 32),
-      ),
+      isScrollControlled: draggable,
+      useSafeArea: draggable,
+      enableDrag: !draggable,
+      showDragHandle: !ios && !draggable,
+      builder: (sheetContext) {
+        final content = builder(sheetContext, EdgeInsets.fromLTRB(24, ios ? 28 : 0, 24, 32));
+        if (!draggable) return content;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 9 / 16,
+          snap: true,
+          snapSizes: const [9 / 16],
+          builder: (context, controller) => ListView(
+            controller: controller,
+            children: [
+              Icon(TpIcons.minus, size: kMinInteractiveDimension, color: context.tpColors.textMuted),
+              content,
+            ],
+          ),
+        );
+      },
     );
   }
 
