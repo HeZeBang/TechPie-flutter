@@ -12,9 +12,9 @@ import '../data/mock/in_memory_ports.dart';
 import '../data/storage/secure_offline_credential_repository.dart';
 import 'app_runtime.dart';
 
-Future<AppRuntime> buildDemoRuntime() async {
+Future<AppRuntime> buildDemoRuntime({DemoScenarioController? scenarioController}) async {
   final fixedClock = Clock.fixed(DateTime.utc(2026, 8, 31, 12));
-  final scenario = DemoScenarioController();
+  final scenario = scenarioController ?? DemoScenarioController();
   final secureStore = InMemorySecureCredentialStore();
   final offlineCredentials = SecureOfflineCredentialRepository(secureStore);
   final connectivity = InMemoryConnectivityPort();

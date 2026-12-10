@@ -14,9 +14,9 @@ const privacyPolicyUrl = 'https://techpie.geekpie.club/privacy';
 /// Opens the published policy in the system browser: it must be readable before
 /// any account exists, so it cannot depend on the in-app session.
 Future<void> openPrivacyPolicy() => launchUrl(
-  Uri.parse(privacyPolicyUrl),
-  mode: LaunchMode.externalApplication,
-);
+      Uri.parse(privacyPolicyUrl),
+      mode: LaunchMode.externalApplication,
+    );
 
 /// Blocks the app until this device has been shown the policy and agreed to it.
 ///
@@ -25,24 +25,30 @@ Future<void> openPrivacyPolicy() => launchUrl(
 /// behind it may run before the answer, and «not now» has to leave the user with
 /// something readable instead of a dead screen.
 class PrivacyGate extends StatefulWidget {
-  const PrivacyGate({super.key, required this.child});
+  const PrivacyGate({super.key, required this.child, this.onAccepted});
 
   final Widget child;
+  final VoidCallback? onAccepted;
 
   @override
   State<PrivacyGate> createState() => _PrivacyGateState();
 }
 
 class _PrivacyGateState extends State<PrivacyGate> {
+  Future<void> _accept() async {
+    final services = ServiceProvider.of(context);
+    await services.storageService.setPrivacyAccepted(true);
+    if (!mounted) return;
+    setState(() {});
+    widget.onAccepted?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final services = ServiceProvider.of(context);
     if (!services.storageService.privacyAccepted) {
       return PrivacyConsentPage(
-        onAccept: () async {
-          await services.storageService.setPrivacyAccepted(true);
-          if (mounted) setState(() {});
-        },
+        onAccept: _accept,
       );
     }
     final metrics = services.telemetry;

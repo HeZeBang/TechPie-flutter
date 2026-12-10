@@ -260,6 +260,13 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
     notifyListeners();
   });
 
+  /// Refreshes the live card snapshot after a payment.
+  Future<CampusCard?> refreshCard() async {
+    final cards = _runtime.cards;
+    if (cards is CacheFirstCardRepository) return cards.refreshCard();
+    return cards.currentCard();
+  }
+
   /// Builds the runtime, so opening a pass does not pay for it. Called after the
   /// first frame: the constructor runs inside `main`, and building a whole
   /// feature there would hold up the splash.

@@ -27,10 +27,10 @@ class WidgetSnapshotStoreTest {
         val dir = tempFolder.newFolder("widgets")
         val file = AtomicRawSnapshotFile(dir, "deadlines.json")
 
-        assertTrue(file.writeValidated("""{"ok":1}""") { it.contains("ok") })
+        assertTrue(file.writeValidated("""{"ok":1}""") { it.contains("\"ok\":") })
         assertEquals("""{"ok":1}""", file.readText())
 
-        assertFalse(file.writeValidated("""{"broken":true}""") { it.contains("ok") })
+        assertFalse(file.writeValidated("""{"broken":true}""") { it.contains("\"ok\":") })
         assertEquals("""{"ok":1}""", file.readText())
 
         assertTrue(file.delete())
