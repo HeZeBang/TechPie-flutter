@@ -6,17 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Icon
 import android.os.Build
-import android.os.Bundle
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import club.geekpie.techpie.MainActivity
 import club.geekpie.techpie.R
-import com.xzakota.hyper.notification.focus.FocusNotification
-import com.xzakota.hyper.notification.island.model.TextInfo
+import club.geekpie.techpie.integrations.xiaomi.XiaomiHyperOsNotification
 
 /**
  * Builds the island notification for a frame, per active backend.
@@ -28,23 +24,16 @@ import com.xzakota.hyper.notification.island.model.TextInfo
  */
 class IslandNotificationFactory(
     context: Context,
-    private val sequenceStore: FocusSequenceStore,
+    sequenceStore: FocusSequenceStore,
 ) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(NotificationManager::class.java)
+    private val xiaomiFocus by lazy {
+        XiaomiHyperOsNotification(appContext) { id -> sequenceStore.next(id) }
+    }
 
     @Volatile
     private var channelsReady = false
-
-    /** Frames refresh at most once a minute; decoding the icon every time is wasteful. */
-    private val appIcon: Icon by lazy {
-        val drawable = appContext.applicationInfo.loadIcon(appContext.packageManager)
-        if (drawable is BitmapDrawable) {
-            Icon.createWithBitmap(drawable.bitmap)
-        } else {
-            Icon.createWithResource(appContext, appContext.applicationInfo.icon)
-        }
-    }
 
     fun ensureChannels() {
         if (channelsReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -88,7 +77,9 @@ class IslandNotificationFactory(
         frame: IslandFrame,
         backend: IslandBackend,
         notifyId: Int,
-        firstFloat: Boolean = shouldFloatFirst(backend, notifyId),
+        firstFloat: Boolean = backend == IslandBackend.HYPER_ISLAND &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 &&
+            xiaomiFocus.shouldFloatFirst(notifyId),
     ): Notification {
         ensureChannels()
         val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
@@ -120,7 +111,17 @@ class IslandNotificationFactory(
         }
 
         if (backend == IslandBackend.HYPER_ISLAND && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            runCatching { islandExtras(frame, notifyId, firstFloat) }
+            runCatching {
+                xiaomiFocus.notificationExtras(
+                    frameTitle = frame.title,
+                    text = frame.text,
+                    subTitle = frame.subTitle,
+                    statusLine = frame.statusLine,
+                    detail = frame.detail,
+                    notificationId = notifyId,
+                    firstFloat = firstFloat,
+                )
+            }
                 .onSuccess(builder::addExtras)
                 .onFailure { Log.w(TAG, "Failed to build HyperOS island payload", it) }
         } else {
@@ -139,80 +140,6 @@ class IslandNotificationFactory(
         return builder.build()
     }
 
-    private fun shouldFloatFirst(backend: IslandBackend, notifyId: Int): Boolean {
-        if (backend != IslandBackend.HYPER_ISLAND || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
-            return false
-        }
-        return runCatching { manager.activeNotifications.none { it.id == notifyId } }
-            .getOrDefault(false)
-    }
-
-    /**
-     * V3 island template: big-island left column = app icon + course name / time,
-     * right column = status line / detail; small island = app icon.
-     */
-    private fun islandExtras(frame: IslandFrame, notifyId: Int, firstFloat: Boolean): Bundle {
-        val headline = frame.title.take(40)
-        val body = frame.text.orEmpty().take(80)
-        val status = frame.statusLine.ifBlank { frame.title }
-        return FocusNotification.buildV3 {
-            business = BUSINESS_PROGRESS
-            this.notifyId = notifyId.toString()
-            updatable = true
-            isShowNotification = true
-            reopen = "reopen"
-            timeout = ONGOING_TIMEOUT_MIN
-            sequence = sequenceStore.next(notifyId)
-            aodTitle = status.take(20)
-            ticker = "$headline $status".trim().take(40)
-            val appPic = createPicture(PIC_APP, appIcon)
-            tickerPic = appPic
-            filterWhenNoPermission = false
-            showSmallIcon = false
-            enableFloat = false
-            islandFirstFloat = firstFloat
-            hideDeco = false
-            if (firstFloat) outEffectSrc = "glow"
-
-            chatInfo {
-                title = headline
-                content = body
-            }
-            island {
-                islandProperty = 1
-                islandTimeout = ONGOING_TIMEOUT_MIN * 60
-                dismissIsland = false
-                islandOrder = false
-                bigIslandArea {
-                    imageTextInfoLeft {
-                        type = 1
-                        picInfo {
-                            type = 1
-                            pic = appPic
-                        }
-                        textInfo {
-                            title = frame.title.take(16)
-                            content = (frame.subTitle ?: "").take(12)
-                            showHighlightColor = true
-                        }
-                    }
-                    textInfo = TextInfo().apply {
-                        title = status.take(18)
-                        content = (frame.detail ?: body).take(32)
-                        showHighlightColor = true
-                        narrowFont = true
-                    }
-                }
-                smallIslandArea {
-                    picInfo {
-                        type = 1
-                        pic = appPic
-                    }
-                }
-            }
-        }
-    }
-
     private fun contentIntent(notifyId: Int): PendingIntent {
         val intent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -229,9 +156,5 @@ class IslandNotificationFactory(
         private const val TAG = "IslandNotificationFactory"
         const val CHANNEL_ID = "schedule_island"
         const val NOTIFICATION_ID = 0x15DA // island
-
-        private const val ONGOING_TIMEOUT_MIN = 24 * 60
-        private const val PIC_APP = "miui.focus.pic_progress_app"
-        private const val BUSINESS_PROGRESS = "download_progress"
     }
 }
