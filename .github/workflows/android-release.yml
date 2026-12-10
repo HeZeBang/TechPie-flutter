@@ -367,15 +367,44 @@ jobs:
           check_and_collect "$apks/app-arm64-v8a-release.apk" arm64v8 arm64-v8a
           check_and_collect "$apks/app-armeabi-v7a-release.apk" arm32v7 armeabi-v7a
 
-      - name: Upload signed APKs
+      # Reuse this job's Android signing identity and deployment environment.
+      # PR checks use a throwaway key and cannot read these secrets.
+      - name: Set up Node for Xiaomi Band 9
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: xiaomi_watch/package-lock.json
+
+      - name: Build and verify Xiaomi Band 9 with the Android production alias
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: 1c8155ee7940f2bef76816f24fce3044a7a083ed2032bb9dcef3de7be4284a98
+        run: |
+          set -euo pipefail
+          cd xiaomi_watch
+          npm ci --no-audit --no-fund
+          npm test
+          npm run release:android-key
+          npm run test:release-bundle
+          rpk="dist/club.geekpie.techpie.release.${BUILD_NAME}.rpk"
+          test -s "$rpk"
+          cp "$rpk" "../dist/TechPie-${RELEASE_NAME}-xiaomi-band9.rpk"
+
+      - name: Upload signed APKs and RPK
         uses: actions/upload-artifact@v7
         with:
           name: TechPie-${{ env.RELEASE_NAME }}-android
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/*.rpk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach the APKs
+      - name: Attach the APKs and RPK
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -391,13 +420,13 @@ jobs:
             # intended refusal — its assets are what the tag published. The
             # checksums for *every* platform's assets are the publish job's,
             # written once the last of them has attached.
-            scripts/attach-release-asset.sh "$TAG_NAME" dist/*.apk
-            echo "Attached the APKs to the existing release $TAG_NAME."
+            scripts/attach-release-asset.sh "$TAG_NAME" dist/*.apk dist/*.rpk
+            echo "Attached the APKs and RPK to the existing release $TAG_NAME."
           else
             # Standalone replay of this workflow (workflow_dispatch with a tag
             # whose release never got created). Still a draft on purpose:
             # release.yml is what publishes a release.
-            gh release create "$TAG_NAME" dist/*.apk \
+            gh release create "$TAG_NAME" dist/*.apk dist/*.rpk \
               --verify-tag \
               --draft \
               --title "$title" \

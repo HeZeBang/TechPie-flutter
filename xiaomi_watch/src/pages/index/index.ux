@@ -1,0 +1,640 @@
+<template>
+  <div class="page">
+    <div class="main-page" show="{{ privacyAccepted }}">
+    <div class="head">
+      <text class="brand" static>TechPie</text>
+      <text class="conn {{ connOk ? 'ok' : 'bad' }}">{{ connText }}</text>
+    </div>
+
+    <div class="sync-row">
+      <div class="sync-btn" @click="syncCurrent">
+        <text class="btn-text">{{ syncLabel }}</text>
+      </div>
+    </div>
+
+    <swiper class="swiper" indicator="false" loop="false" index="1" onchange="onPageChange">
+      <div class="panel exit-panel" static></div>
+
+      <div class="panel">
+        <!-- 课表页 -->
+        <text class="section-title">{{ dayLabel }}</text>
+        <div class="day-actions">
+          <div class="btn small" @click="prevDay">
+            <text class="btn-text" static>前一天</text>
+          </div>
+          <div class="btn small right" @click="nextDay">
+            <text class="btn-text" static>后一天</text>
+          </div>
+        </div>
+        <scroll class="panel-scroll" scroll-y="true">
+          <div class="rows">
+            <div class="row {{ $item.st }}" for="courses">
+              <text class="row-name">{{ $item.t2 }}</text>
+              <text class="row-sub">{{ $item.sub }}</text>
+            </div>
+          </div>
+        </scroll>
+      </div>
+
+      <div class="panel">
+        <!-- 作业页 -->
+        <text class="section-title">{{ assignmentLabel }}</text>
+        <scroll class="panel-scroll" scroll-y="true">
+          <div class="rows">
+            <div class="row {{ $item.st }}" for="assignments">
+              <text class="row-name">{{ $item.t2 }}</text>
+              <text class="row-sub">{{ $item.sub }}</text>
+            </div>
+          </div>
+        </scroll>
+      </div>
+    </swiper>
+
+    <div class="dots">
+      <div class="dot-slot">
+        <div class="dot-solid" if="{{ page === 1 }}"></div>
+        <div class="dot-hollow" if="{{ page !== 1 }}"></div>
+      </div>
+      <div class="dot-slot">
+        <div class="dot-solid" if="{{ page === 2 }}"></div>
+        <div class="dot-hollow" if="{{ page !== 2 }}"></div>
+      </div>
+    </div>
+    </div>
+    <div class="privacy-page" show="{{ !privacyAccepted }}">
+      <text class="privacy-heading" static>隐私与数据说明</text>
+      <scroll class="privacy-scroll" scroll-y="true">
+        <div class="privacy-content">
+          <text class="privacy-body" static>同意后，接收已配对手机提供的课表和作业，缓存在本机供断连查看。</text>
+          <text class="privacy-body" static>本版本仅提供课表与只读作业列表。完整隐私政策可在手机 TechPie 查看。</text>
+          <text class="privacy-body" static>未同意时不启动应用内同步、不读取业务缓存。</text>
+        </div>
+      </scroll>
+      <text class="privacy-error">{{ privacyError }}</text>
+      <div class="privacy-button" @click="acceptPrivacy"><text class="btn-text">{{ privacyBusy ? '正在处理…' : '同意并继续' }}</text></div>
+      <div class="privacy-button" @click="declinePrivacy"><text class="btn-text" static>不同意并退出</text></div>
+    </div>
+  </div>
+</template>
+
+<style>
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  background-color: #000000;
+}
+
+.head {
+  width: 176px;
+  margin-top: 30px;
+  margin-bottom: 5px;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* 品牌标识 */
+.brand {
+  width: 176px;
+  height: 30px;
+  line-height: 30px;
+  text-align: center;
+  font-size: 24px;
+  color: #8e8e93;
+}
+
+/* 连接状态 */
+
+.conn {
+  width: 176px;
+  height: 26px;
+  line-height: 26px;
+  margin-top: 2px;
+  text-align: center;
+  font-size: 20px;
+}
+
+.conn.ok {
+  color: #4c9aff;
+}
+
+.conn.bad {
+  color: #8e8e93;
+}
+
+.sync-row {
+  width: 184px;
+  height: 44px;
+  margin-top: 8px;
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.sync-btn {
+  width: 184px;
+  height: 44px;
+  border-radius: 14px;
+  background-color: #2c2c2e;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.btn-text {
+  font-size: 22px;
+  color: #ffffff;
+}
+
+.swiper {
+  width: 100%;
+  flex-grow: 1;
+  margin-top: 8px;
+}
+
+.exit-panel {
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+}
+
+.panel {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+}
+
+.section-title {
+  width: 176px;
+  height: 28px;
+  text-align: center;
+  font-size: 22px;
+  color: #8e8e93;
+  flex-shrink: 0;
+}
+
+.day-actions {
+  width: 184px;
+  height: 44px;
+  margin-top: 6px;
+  flex-direction: row;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.btn.small {
+  width: 88px;
+  height: 44px;
+  border-radius: 14px;
+  background-color: #1c1c1e;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.btn.small.right {
+  margin-left: 8px;
+}
+
+.panel-scroll {
+  width: 184px;
+  flex-grow: 1;
+  margin-top: 6px;
+  flex-direction: column;
+}
+
+.rows {
+  width: 184px;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 22px;
+}
+
+/* 课程/作业行 */
+.row {
+  width: 184px;
+  height: 140px;
+  margin-top: 6px;
+  border-radius: 29px; /* 课程/作业行圆角 */
+  background-color: #1c1c1e;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0; /* 防止滚动时被压缩 */
+}
+
+.row.ongoing {
+  background-color: #2c2c2e;
+}
+
+/* 课程/作业行文本 */
+.row-name {
+  width: 170px;
+  font-size: 26px;
+  color: #ffffff;
+  font-weight: bold;
+  line-height: 35px;
+  lines: 2;
+}
+
+.row-sub {
+  width: 170px;
+  font-size: 22px;
+  color: #a1a1a6;
+  line-height: 30px;
+  lines: 2;
+}
+
+.dots {
+  width: 176px;
+  height: 14px;
+  margin-top: 6px;
+  margin-bottom: 14px;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.dot-slot {
+  width: 14px;
+  height: 14px;
+  justify-content: center;
+  align-items: center;
+}
+
+.dot-solid {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #4c9aff;
+}
+
+.dot-hollow {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  border: 1px solid #636366;
+}
+
+/* 宽屏手环（106dp 一类，如 212×520）px 随屏宽放大 1.1 倍会显字偏大，
+   缩小字号贴近 192 屏观感；96dp 手环（7/8/9）不命中，保持原样 */
+@media (min-width: 100) {
+  .brand {
+    font-size: 20px;
+  }
+
+  .conn {
+    font-size: 16px;
+  }
+
+  .btn-text {
+    font-size: 18px;
+  }
+
+  .section-title {
+    font-size: 18px;
+  }
+
+  .row-name {
+    font-size: 21px;
+    line-height: 29px;
+  }
+
+  .row-sub {
+    font-size: 18px;
+    line-height: 25px;
+  }
+}
+
+.main-page { width: 100%; height: 100%; flex-direction: column; align-items: center; }
+.privacy-page { position: absolute; top: 0px; left: 0px; width: 100%; height: 100%; background-color: #000000; flex-direction: column; align-items: center; }
+.privacy-heading { width: 176px; height: 30px; margin-top: 28px; font-size: 20px; color: #ffffff; text-align: center; }
+.privacy-scroll { width: 176px; height: 250px; flex-shrink: 0; margin-top: 8px; flex-direction: column; }
+.privacy-content { width: 176px; flex-direction: column; }
+.privacy-body { width: 176px; margin-bottom: 14px; font-size: 16px; line-height: 23px; lines: -1; flex-shrink: 0; color: #a1a1a6; }
+.privacy-error { width: 176px; height: 24px; font-size: 14px; color: #ff6470; }
+.privacy-button { width: 176px; height: 40px; margin-top: 8px; flex-shrink: 0; border-radius: 14px; background-color: #2c2c2e; justify-content: center; align-items: center; }
+</style>
+
+<script>
+import router from '@system.router'
+import storage from '@system.storage'
+const dataModel = require('../../common/data-model.js')
+const messageParts = require('../../common/message-parts.js')
+const campusTime = require('../../common/campus-time.js')
+const { makePrivacyConsent } = require('../../common/privacy-consent.js')
+const { makeDeferredWork } = require('../../common/deferred-work.js')
+const WEEK_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const CHUNK_KINDS = { 'schedule.week.chunk': 'schedule.week', 'schedule.snap.chunk': 'schedule.snap', 'assignments.snap.chunk': 'assignments.snap' }
+
+export default {
+  private: {
+    connOk: false, connText: '未连接', page: 1, syncLabel: '同步',
+    courses: [{ t2: '尚未同步课表\n', sub: '手机端 TechPie 在线时自动同步', st: 'empty' }],
+    assignments: [{ t2: '尚未同步作业\n', sub: '连接手机后点同步', st: 'empty' }],
+    assignmentLabel: '作业', dayLabel: '今天',
+    privacyAccepted: false, privacyBusy: true, privacyError: ''
+  },
+  onInit() {
+    this.conn = null
+    this.timers = []
+    this.pageVisible = true
+    this.pageDestroyed = false
+    this.pageReady = false
+    this.businessStarted = false
+    this.requestEpoch = 0
+    this.dataVersion = { schedule: 0, assignments: 0 }
+    this.weekMap = {}
+    this.weekRaw = {}
+    this.chunkParts = {}
+    this.dayOffset = 0
+    this.courseCount = 0
+    this.assignmentCount = 0
+    this.logText = ''
+    this.deferredWork = makeDeferredWork({ setTimeout: setTimeout, clearTimeout: clearTimeout }, () => this.active())
+    this.privacyGate = makePrivacyConsent(storage, state => {
+      if (this.pageDestroyed) return
+      this.privacyBusy = state.busy
+      this.privacyError = state.error
+    }, () => {
+      if (this.pageDestroyed) return
+      this.privacyAccepted = true
+      this.startBusiness()
+    }, { setTimeout: setTimeout, clearTimeout: clearTimeout })
+    this.privacyGate.load()
+  },
+  onReady() {
+    if (this.pageDestroyed) return
+    this.pageReady = true
+    this.startBusiness()
+    this.deferredWork.resume()
+  },
+  active() { return this.privacyAccepted && this.pageReady && this.pageVisible && !this.pageDestroyed },
+  acceptPrivacy() { this.privacyGate.accept() },
+  declinePrivacy() { if (this.privacyGate.decline()) this.exitApp() },
+  startBusiness() {
+    if (!this.active() || this.businessStarted) return
+    this.businessStarted = true
+    this.deferredWork.post('connection', () => {
+      try {
+        this.createConn()
+        this.checkState()
+        this.deferredWork.post('sync', () => this.syncCurrent())
+      } catch (e) { this.connText = '连接不可用'; this.log('连接初始化失败') }
+    })
+  },
+  createConn() {
+    const conn = require('@system.interconnect').instance()
+    this.conn = conn
+    conn.onopen = () => {
+      if (this.pageDestroyed || this.conn !== conn) return
+      this.chunkParts = {}
+      this.setConnected(true)
+      this.deferredWork.post('sync', () => this.syncCurrent())
+    }
+    conn.onclose = () => {
+      if (this.pageDestroyed || this.conn !== conn) return
+      this.chunkParts = {}
+      this.setConnected(false)
+    }
+    conn.onerror = () => { if (!this.pageDestroyed && this.conn === conn) this.setConnected(false) }
+    conn.onmessage = res => { if (this.active() && this.conn === conn) this.handleMessage(res.data) }
+  },
+  onPageChange(e) {
+    if (!this.active()) return
+    const index = e && typeof e.index === 'number' ? e.index : e && e.detail ? e.detail.index : 1
+    if (index === 0) { this.exitApp(); return }
+    if (index === 1 || index === 2) this.enterPage(index)
+  },
+  exitApp() { try { router.back() } catch (e) { this.log('退出失败') } },
+  enterPage(index) {
+    if (!this.active() || (index !== 1 && index !== 2)) return
+    this.page = index
+    this.deferredWork.post('sync', () => this.requestCurrent(false))
+  },
+  handleMessage(raw, fromChunk, expectedType) {
+    if (!this.active() || typeof raw !== 'string' || raw.length > 131072) return
+    let msg
+    try { msg = JSON.parse(raw) } catch (e) { return }
+    if (!msg || typeof msg.t !== 'string' || (expectedType && msg.t !== expectedType)) return
+    if (msg.t === 'ping') {
+      if (this.conn) this.conn.send({ data: { t: 'pong', ts: Date.now() } })
+      return
+    }
+    if (msg.t === 'pong') { this.log('链路正常'); return }
+    if (Object.prototype.hasOwnProperty.call(CHUNK_KINDS, msg.t)) {
+      if (fromChunk) return
+      const store = this.chunkParts[msg.t] || (this.chunkParts[msg.t] = {})
+      const kinds = Object.keys(this.chunkParts)
+      let buffered = 0
+      for (let i = 0; i < kinds.length; i++) buffered += this.chunkParts[kinds[i]].size || 0
+      if (typeof msg.data === 'string' && (!store.parts || store.parts[msg.seq] === undefined) && buffered + msg.data.length > 131072) {
+        this.chunkParts = {}; this.log('同步数据过大'); return
+      }
+      const joined = messageParts.collect(store, msg, Date.now())
+      if (joined !== null) {
+        delete this.chunkParts[msg.t]
+        this.handleMessage(joined, true, CHUNK_KINDS[msg.t])
+      }
+      return
+    }
+    if (msg.error && (msg.t === 'schedule.week' || msg.t === 'schedule.snap' || msg.t === 'assignments.snap')) {
+      this.log('手机数据暂未就绪，请稍后同步'); return
+    }
+    if (msg.t === 'schedule.week') this.applyWeek(msg, false)
+    else if (msg.t === 'schedule.snap') this.applySchedule(msg, false)
+    else if (msg.t === 'assignments.snap') this.applyAssignments(msg, false)
+  },
+  setConnected(ok) { this.connOk = ok; this.connText = ok ? '已连接' : '未连接' },
+  checkState() {
+    const conn = this.conn
+    if (!conn) return
+    conn.getReadyState({ success: data => {
+      if (!this.pageDestroyed && this.conn === conn) this.setConnected(data.status === 1)
+    }, fail: () => { if (!this.pageDestroyed && this.conn === conn) this.setConnected(false) } })
+  },
+  onShow() {
+    if (this.pageDestroyed) return
+    this.pageVisible = true
+    this.deferredWork.resume()
+    this.startBusiness()
+    if (this.businessStarted) this.deferredWork.post('sync', () => { this.checkState(); this.syncCurrent() })
+  },
+  onHide() {
+    this.pageVisible = false
+    this.requestEpoch++
+    this.chunkParts = {}
+    this.deferredWork.pause()
+  },
+  onDestroy() {
+    this.pageDestroyed = true
+    this.pageVisible = false
+    this.requestEpoch++
+    this.deferredWork.destroy()
+    this.privacyGate.destroy()
+    this.clearTimers()
+    this.conn = null
+    this.chunkParts = {}
+    this.weekMap = {}
+    this.weekRaw = {}
+    this.courses = []
+    this.assignments = []
+  },
+  applySchedule(msg, fromCache) {
+    const safe = dataModel.day(msg)
+    if (!this.active() || !safe) return false
+    if (!fromCache) this.dataVersion.schedule++
+    this.weekRaw[safe.date] = safe.courses
+    delete this.weekMap[safe.date]
+    const keys = Object.keys(this.weekRaw)
+    if (keys.length > 31) { delete this.weekRaw[keys[0]]; delete this.weekMap[keys[0]] }
+    this.renderDay()
+    if (!fromCache) this.saveWeek()
+    return true
+  },
+  applyWeek(msg, fromCache) {
+    const safe = dataModel.week(msg)
+    if (!this.active() || !safe) return false
+    if (!fromCache) this.dataVersion.schedule++
+    const map = {}, raw = {}
+    for (let i = 0; i < safe.days.length; i++) {
+      const day = safe.days[i]
+      raw[day.date] = day.courses
+    }
+    this.weekMap = map
+    this.weekRaw = raw
+    this.renderDay()
+    if (!fromCache) this.saveCache('cache_schedule_week', safe)
+    return true
+  },
+  saveWeek() {
+    const dates = Object.keys(this.weekRaw), days = []
+    for (let i = 0; i < dates.length; i++) days.push({ date: dates[i], courses: this.weekRaw[dates[i]] })
+    this.saveCache('cache_schedule_week', { t: 'schedule.week', days: days })
+  },
+  applyAssignments(msg, fromCache) {
+    const safe = dataModel.assignments(msg)
+    if (!this.active() || !safe) return false
+    if (!fromCache) this.dataVersion.assignments++
+    const list = this.decorateAssignments(safe.items)
+    this.assignmentCount = list.length
+    this.assignmentLabel = '作业 · ' + list.length + '项'
+    this.assignments = this.presentRows(list, '暂无待交作业\n', '当前没有待交事项')
+    if (!fromCache) this.saveCache('cache_assignments', safe)
+    return true
+  },
+  presentRows(list, title, sub) { return list.length ? list : [{ t2: title, sub: sub, st: 'empty' }] },
+  decorateCourses(list) {
+    const out = []
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i]
+      out.push({ t2: c.n + '\n', sub: c.s + '-' + c.e + ' · ' + c.loc, st: c.st })
+    }
+    return out
+  },
+  decorateAssignments(list) {
+    const out = []
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i]
+      out.push({ t2: a.title + '\n', sub: a.left + ' · ' + a.course + ' · ' + a.due, st: '' })
+    }
+    return out
+  },
+  dayDate(offset) { return campusTime.dateAt(Date.now(), offset) },
+  dateKey(offset) { return campusTime.dateKey(Date.now(), offset) },
+  renderDay() {
+    const key = this.dateKey(this.dayOffset)
+    const known = Array.isArray(this.weekRaw[key])
+    const list = known ? (this.weekMap[key] || this.decorateCourses(this.weekRaw[key])) : []
+    // Keep only the visible day's presentation; raw week data is already cached.
+    this.weekMap = {}
+    if (known) this.weekMap[key] = list
+    this.courseCount = list.length
+    const title = known ? (this.dayOffset === 0 ? '今日无课\n' : '当日无课\n') : '尚未同步课表\n'
+    this.courses = this.presentRows(list, title, known ? '换一天看看' : '手机端 TechPie 在线时自动同步')
+    this.updateDayLabel()
+  },
+  loadFresh(key, maxAge, cb) {
+    const epoch = this.requestEpoch
+    let settled = false
+    const finish = (msg) => {
+      if (settled) return
+      settled = true
+      this.cancelTimer(timer)
+      if (this.active() && epoch === this.requestEpoch) cb(msg)
+    }
+    const timer = this.later(() => finish(null), 2000)
+    try {
+      storage.get({ key: key, success: raw => {
+        if (settled || !this.active() || epoch !== this.requestEpoch) return
+        try {
+          if (typeof raw !== 'string' || raw.length > 131072) { finish(null); return }
+          const saved = JSON.parse(raw), age = saved && Date.now() - saved.at
+          finish(saved && typeof saved.at === 'number' && isFinite(age) && age >= 0 && age < maxAge ? saved.msg : null)
+        } catch (e) { finish(null) }
+      }, fail: () => finish(null) })
+    } catch (e) { finish(null) }
+  },
+  saveCache(key, msg) {
+    try {
+      const serialized = JSON.stringify({ at: Date.now(), msg: msg })
+      if (serialized.length > 131072) { this.log('缓存数据过大'); return }
+      storage.set({ key: key, value: serialized, fail: () => { if (!this.pageDestroyed) this.log('缓存保存失败') } })
+    } catch (e) { this.log('缓存保存失败') }
+  },
+  syncCurrent() { this.requestCurrent(true) },
+  requestCurrent(force) { if (this.page === 2) this.requestAssignments(force); else this.requestSchedule(force) },
+  requestSnapshot(force, opts) {
+    if (!this.active()) return
+    const epoch = this.requestEpoch, version = this.dataVersion[opts.topic]
+    const send = () => {
+      if (!this.active() || epoch !== this.requestEpoch || !this.conn) return
+      this.conn.send({ data: opts.req, fail: () => { if (!this.pageDestroyed) this.setConnected(false) } })
+    }
+    this.loadFresh(opts.cacheKey, opts.ttl, cached => {
+      if (version !== this.dataVersion[opts.topic]) return
+      if (cached && opts.apply(cached, true) && (!opts.covered || opts.covered()) && !force) return
+      send()
+    })
+  },
+  requestSchedule(force) {
+    const date = this.dateKey(this.dayOffset)
+    this.requestSnapshot(force, { topic: 'schedule', req: { t: 'schedule.req', date: date, week: this.dayOffset >= -7 && this.dayOffset <= 6 },
+      cacheKey: 'cache_schedule_week', ttl: 604800000, apply: (msg, cached) => this.applyWeek(msg, cached),
+      covered: () => Array.isArray(this.weekRaw[date]) })
+  },
+  requestAssignments(force) {
+    this.requestSnapshot(force, { topic: 'assignments', req: { t: 'assignments.req' }, cacheKey: 'cache_assignments',
+      ttl: 86400000, apply: (msg, cached) => this.applyAssignments(msg, cached) })
+  },
+  prevDay() { if (!this.active()) return; this.dayOffset--; this.renderDay(); if (!this.weekRaw[this.dateKey(this.dayOffset)]) this.requestSchedule(false) },
+  nextDay() { if (!this.active()) return; this.dayOffset++; this.renderDay(); if (!this.weekRaw[this.dateKey(this.dayOffset)]) this.requestSchedule(false) },
+  updateDayLabel() {
+    let label = WEEK_NAMES[this.dayDate(this.dayOffset).getUTCDay()]
+    if (this.dayOffset === 0) label = '今天'
+    else if (this.dayOffset === 1) label = '明天'
+    else if (this.dayOffset === -1) label = '昨天'
+    this.dayLabel = label
+  },
+  log(message) { this.logText = message },
+  later(fn, ms) {
+    const id = setTimeout(() => {
+      const index = this.timers.indexOf(id)
+      if (index >= 0) this.timers.splice(index, 1)
+      fn()
+    }, ms)
+    this.timers.push(id)
+    return id
+  },
+  cancelTimer(id) {
+    clearTimeout(id)
+    const index = this.timers.indexOf(id)
+    if (index >= 0) this.timers.splice(index, 1)
+  },
+  clearTimers() { for (let i = 0; i < this.timers.length; i++) clearTimeout(this.timers[i]); this.timers = [] }
+}
+
+</script>

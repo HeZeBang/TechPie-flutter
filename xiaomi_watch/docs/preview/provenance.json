@@ -1,0 +1,30 @@
+{
+  "baseCommit": "568eac87460ddec1f76c857ab699d0f104558442",
+  "device": "SDK xiaomi_band 192x490",
+  "captureDate": "2026-12-07",
+  "mode": "unmodified production-mode build with throwaway test certificate; not an official release",
+  "rpk": {
+    "sha256": "1955acb2326a70e68d327f0dd05380c7649a31b9d8bd1299c79d03b869de0aca",
+    "certificateSha256": "e821e66c2572beea700f59de11b06b08d4e875db52abdd09bd22b6c434649bd4",
+    "package": "club.geekpie.techpie",
+    "name": "TechPie",
+    "versionName": "1.1.1",
+    "versionCode": 34,
+    "outerRsaVerified": true,
+    "outerFileListRsaVerified": true,
+    "metadataRsaVerified": true,
+    "metadataFileListRsaVerified": true,
+    "fileDigestsVerified": 8,
+    "metadataHashesVerified": 7,
+    "compiledPageSha256": "a200d773fe80ecb91708566842ae1c36e4fa5b5d6cc80428ace956e7aefc6483"
+  },
+  "screenshots": {
+    "assignments.png": "3abb9f67468a21a69f5b24cce7fd4f165fe1312c2e8642c0f98de088f1727f40",
+    "privacy.png": "22e92c2daf96c9fb89e6a9dfc3bca4d4083279859def5fbfa9cc0995a125534f",
+    "schedule.png": "8a437c1cf8410ae9d2a1bc9b717fc5bbfe9d868f1a97b7c248267fd33b166bd6"
+  },
+  "fixtureDataAdded": false,
+  "realPhoneConnected": false,
+  "realCredentialsUsed": false,
+  "physicalDeviceAcceptance": false
+}
