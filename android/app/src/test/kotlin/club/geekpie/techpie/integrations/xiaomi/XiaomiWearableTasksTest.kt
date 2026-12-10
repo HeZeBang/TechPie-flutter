@@ -1,4 +1,4 @@
-package club.geekpie.techpie.wear
+package club.geekpie.techpie.integrations.xiaomi
 
 import com.xiaomi.xms.wearable.tasks.OnFailureListener
 import com.xiaomi.xms.wearable.tasks.OnSuccessListener
@@ -12,13 +12,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class BandTasksTest {
+class XiaomiWearableTasksTest {
     @Test
     fun missingVendorCallbackTimesOutAndLateCallbacksCannotResumeTheOldRequest() = runBlocking {
         val silent = FakeTask()
         var delivered: String? = null
         assertNull(withTimeoutOrNull(50L) {
-            silent.awaitBandTask().also { delivered = it }
+            silent.awaitXiaomiTask().also { delivered = it }
         })
         silent.succeed("obsolete device")
         silent.fail(IllegalStateException("late failure"))
@@ -26,7 +26,7 @@ class BandTasksTest {
 
         // A timed-out request must not poison a new connection attempt.
         val retry = FakeTask()
-        val result = async(start = CoroutineStart.UNDISPATCHED) { retry.awaitBandTask() }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { retry.awaitXiaomiTask() }
         retry.succeed("current device")
         assertEquals("current device", result.await())
     }
@@ -36,7 +36,7 @@ class BandTasksTest {
         val pending = FakeTask()
         var delivered: String? = null
         val request = async(start = CoroutineStart.UNDISPATCHED) {
-            delivered = pending.awaitBandTask()
+            delivered = pending.awaitXiaomiTask()
         }
         request.cancel()
         request.join()
@@ -49,7 +49,7 @@ class BandTasksTest {
         val task = FakeTask()
         val error = IllegalStateException("SDK rejected connection")
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            runCatching { task.awaitBandTask() }.exceptionOrNull()
+            runCatching { task.awaitXiaomiTask() }.exceptionOrNull()
         }
         task.fail(error)
         val failure = result.await()

@@ -17,21 +17,26 @@ class BandService extends ChangeNotifier {
     MethodChannel? method,
     EventChannel? events,
     Duration timeout = const Duration(seconds: 12),
+    Duration permissionTimeout = const Duration(seconds: 125),
   })  : _method = method ?? const MethodChannel('techpie/band'),
         _events = events ?? const EventChannel('techpie/band_events'),
-        _timeout = timeout;
+        _timeout = timeout,
+        _permissionTimeout = permissionTimeout;
 
   static final BandService instance = BandService();
 
   final MethodChannel _method;
   final EventChannel _events;
   final Duration _timeout;
+  final Duration _permissionTimeout;
   StreamSubscription<dynamic>? _subscription;
   Future<void>? _starting;
   Future<void>? _stopping;
+  bool _wantStarted = false;
   bool _started = false;
   bool _disposed = false;
   int _revision = 0;
+  int _lifecycleRevision = 0;
   ScheduleService? _schedule;
   AssignmentService? _assignments;
 
@@ -55,8 +60,14 @@ class BandService extends ChangeNotifier {
 
   Future<void> start() {
     if (!isAndroid() || _disposed) return Future.value();
+    _wantStarted = true;
     final stopping = _stopping;
-    if (stopping != null) return stopping.then((_) => start());
+    if (stopping != null) {
+      final revision = _lifecycleRevision;
+      return stopping.then((_) {
+        if (_wantStarted && !_disposed && revision == _lifecycleRevision) return start();
+      });
+    }
     if (_started) return _starting ?? Future.value();
     _started = true;
     _method.setMethodCallHandler(_onMethodCall);
@@ -80,6 +91,8 @@ class BandService extends ChangeNotifier {
   Future<void> sendTestNotification() => _call('sendNotification');
 
   Future<void> stop() {
+    _wantStarted = false;
+    _lifecycleRevision++;
     if (_stopping != null) return _stopping!;
     if (!_started) return Future.value();
     _started = false;
@@ -112,20 +125,30 @@ class BandService extends ChangeNotifier {
     if (!_started || _disposed) return;
     final revision = ++_revision;
     try {
-      final status = await _method.invokeMapMethod<String, dynamic>(method).timeout(_timeout);
+      final status = await _method.invokeMapMethod<String, dynamic>(method).timeout(
+            method == 'requestPermission' ? _permissionTimeout : _timeout,
+          );
       if (_started && !_disposed && revision == _revision && status != null) {
         _apply(status);
       }
     } on PlatformException catch (error) {
       if (revision != _revision) return;
-      _clearConnection();
+      if (const {'DISCONNECTED', 'SERVICE_UNAVAILABLE'}.contains(error.code) ||
+          (method == 'refresh' && error.code != 'BUSY')) {
+        _clearConnection();
+      } else if (error.code == 'PERMISSION_DENIED') {
+        permissionGranted = false;
+        wearAppInstalled = null;
+      }
       _setError(error.message ?? '小米穿戴通信暂不可用');
     } on MissingPluginException {
       if (revision == _revision) _setError('当前平台不支持小米穿戴通信');
     } on TimeoutException {
       if (revision != _revision) return;
-      _clearConnection();
-      _setError('小米运动健康未响应，请打开后重试');
+      if (method == 'refresh') _clearConnection();
+      _setError(
+        method == 'requestPermission' ? '通信授权等待超时，可重新申请授权' : '小米运动健康未响应，请打开后重试',
+      );
     }
   }
 

@@ -35,6 +35,7 @@ void main() {
       method: channel,
       events: const EventChannel('test/band_events'),
       timeout: const Duration(milliseconds: 30),
+      permissionTimeout: const Duration(seconds: 2),
     );
   });
   tearDown(() async {
@@ -106,6 +107,51 @@ void main() {
     await start;
     expect(service.hasDevice, false);
     expect(service.serviceConnected, false);
+  });
+
+  test('closing again cancels a start queued behind the previous disconnect', () async {
+    await service.start();
+    final disconnected = Completer<Object?>();
+    respond = (call) => call.method == 'disconnect'
+        ? disconnected.future
+        : Future<Object?>.value(connected('new device'));
+    final firstStop = service.stop();
+    final queuedStart = service.start();
+    final finalStop = service.stop();
+    disconnected.complete(null);
+
+    await Future.wait<void>([firstStop, queuedStart, finalStop]);
+    expect(calls, ['refresh', 'disconnect']);
+    expect(service.hasDevice, false);
+  });
+
+  test('interactive authorization can outlive the ordinary request timeout', () async {
+    await service.start();
+    final pending = Completer<Object?>();
+    respond = (call) => call.method == 'requestPermission'
+        ? pending.future
+        : Future<Object?>.value(connected('device'));
+    var completed = false;
+    final request = service.requestPermission().then((_) => completed = true);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(completed, false, reason: service.lastError);
+    pending.complete(connected('authorized device'));
+    await request;
+
+    expect(calls, ['refresh', 'requestPermission']);
+    expect(service.nodeId, 'authorized device');
+    expect(service.lastError, isNull);
+  });
+
+  test('denied permission keeps the selected node available for retry', () async {
+    await service.start();
+    respond = (_) async => throw PlatformException(code: 'PERMISSION_DENIED', message: '请重新授权');
+    await service.requestPermission();
+
+    expect(service.nodeId, '小米手环9');
+    expect(service.permissionGranted, false);
+    expect(service.wearAppInstalled, isNull);
+    expect(service.lastError, '请重新授权');
   });
 
   test('iOS never starts Xiaomi SDK channels', () async {
