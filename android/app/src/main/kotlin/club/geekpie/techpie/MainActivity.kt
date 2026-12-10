@@ -21,6 +21,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import club.geekpie.techpie.ecardbind.EcardBindVpnService
+import club.geekpie.techpie.integrations.xiaomi.XiaomiMultiDisplayProbe
 import club.geekpie.techpie.wear.WearEngineBridge
 import club.geekpie.techpie.island.FocusSequenceStore
 import club.geekpie.techpie.island.IslandBridge
@@ -65,7 +66,7 @@ class MainActivity : FlutterActivity() {
         }
         val foldableOrExternal = displayId != 0 ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode) ||
-            MiuiMultiDisplayProbe.isFlipDevice || MiuiMultiDisplayProbe.isRearDevice
+            XiaomiMultiDisplayProbe.system.isFlipDevice() || XiaomiMultiDisplayProbe.system.isRearDevice()
         val target = if (!foldableOrExternal && config.smallestScreenWidthDp < 600) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {

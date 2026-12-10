@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/models/screen_form_factor.dart';
@@ -217,6 +219,61 @@ void main() {
   });
 
   group('ScreenFormFactorService', () {
+    test('startup and widget initialization share the first probe', () async {
+      final probe = Completer<ScreenFormFactorInfo?>();
+      var loads = 0;
+      final service = ScreenFormFactorService(
+        loader: () {
+          loads++;
+          return probe.future;
+        },
+        androidOverride: true,
+      );
+      addTearDown(service.dispose);
+
+      final startup = service.initialize();
+      final widget = service.initialize();
+      probe.complete(null);
+      await Future.wait([startup, widget]);
+      await service.initialize();
+      expect(service.isReady, isTrue);
+      expect(loads, 1);
+    });
+
+    test('queued display changes publish and complete with the latest probe', () async {
+      final first = Completer<ScreenFormFactorInfo?>();
+      final latest = Completer<ScreenFormFactorInfo?>();
+      final latestStarted = Completer<void>();
+      var loads = 0;
+      final service = ScreenFormFactorService(
+        loader: () {
+          if (++loads == 1) return first.future;
+          latestStarted.complete();
+          return latest.future;
+        },
+        androidOverride: true,
+      );
+      addTearDown(service.dispose);
+      final published = <ScreenFormFactorInfo?>[];
+      service.addListener(() => published.add(service.info));
+
+      final initial = service.initialize();
+      var completed = false;
+      final fold = service.refresh().then((_) => completed = true);
+      final resume = service.refresh();
+      first.complete(_info(rear: true, displayId: 1));
+      await latestStarted.future;
+      expect(completed, isFalse);
+      expect(service.isReady, isFalse);
+      expect(published, isEmpty);
+
+      final mainDisplay = _info(rear: true);
+      latest.complete(mainDisplay);
+      await Future.wait<void>([initial, fold, resume]);
+      expect(loads, 2);
+      expect(published, [mainDisplay]);
+    });
+
     test('is unsupported until a supported device is confirmed', () async {
       final service = ScreenFormFactorService(
         loader: () async => _info(),

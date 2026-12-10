@@ -24,7 +24,7 @@ class ScreenFormFactorService extends ChangeNotifier {
   final bool _android;
 
   ScreenFormFactorInfo? _info;
-  bool _inFlight = false;
+  Future<void>? _inFlight;
   bool _refreshQueued = false;
   bool _disposed = false;
   bool _hasResolved = false;
@@ -47,32 +47,33 @@ class ScreenFormFactorService extends ChangeNotifier {
         (info?.isFlipDevice == true || info?.isRearDevice == true);
   }
 
-  Future<void> initialize() => refresh();
+  Future<void> initialize() => _inFlight ?? (isReady ? Future.value() : refresh());
 
-  Future<void> refresh() async {
-    if (!_android || _disposed) return;
-    if (_inFlight) {
+  Future<void> refresh() {
+    if (!_android || _disposed) return Future.value();
+    final active = _inFlight;
+    if (active != null) {
       _refreshQueued = true;
-      return;
+      return active;
     }
-    _inFlight = true;
+    return _inFlight = _refreshUntilCurrent();
+  }
+
+  Future<void> _refreshUntilCurrent() async {
     try {
-      final next = await _loadWithRetry();
-      if (_disposed) return;
-      final becameReady = !_hasResolved;
-      _hasResolved = true;
-      if (next == null || next == _info) {
-        if (becameReady) notifyListeners();
-        return;
-      }
-      _info = next;
-      notifyListeners();
-    } finally {
-      _inFlight = false;
-      if (_refreshQueued && !_disposed) {
+      do {
         _refreshQueued = false;
-        unawaited(refresh());
-      }
+        final next = await _loadWithRetry();
+        if (_disposed) return;
+        // Window metrics or lifecycle changed while the native probe was running.
+        if (_refreshQueued) continue;
+        final changed = !_hasResolved || (next != null && next != _info);
+        _hasResolved = true;
+        if (next != null) _info = next;
+        if (changed) notifyListeners();
+      } while (_refreshQueued && !_disposed);
+    } finally {
+      _inFlight = null;
     }
   }
 

@@ -45,7 +45,7 @@ class GlancePaymentView extends StatefulWidget {
 class _GlancePaymentViewState extends State<GlancePaymentView> {
   // The full app keeps its campus-card providers alive while offstage. Keep
   // the glance controllers separate, including their brightness preference.
-  late final _container = ProviderContainer(overrides: _overrides);
+  late var _container = ProviderContainer(overrides: _overrides);
 
   List<Override> get _overrides => [
         appRuntimeProvider.overrideWithValue(widget.runtime),
@@ -60,7 +60,8 @@ class _GlancePaymentViewState extends State<GlancePaymentView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.runtime != widget.runtime ||
         oldWidget.spendingAlertPort != widget.spendingAlertPort) {
-      _container.updateOverrides(_overrides);
+      _container.dispose();
+      _container = ProviderContainer(overrides: _overrides);
     }
   }
 
@@ -80,6 +81,7 @@ class _GlancePaymentViewState extends State<GlancePaymentView> {
           return Theme(
             data: GeekPayTheme.inherit(host),
             child: _GlancePaymentBody(
+              key: ObjectKey(_container),
               hideBalance: widget.hideBalance,
               onPaymentCompleted: widget.onPaymentCompleted,
             ),
@@ -93,6 +95,7 @@ class _GlancePaymentViewState extends State<GlancePaymentView> {
 /// The small surface must never change the main display's brightness.
 class _GlancePaymentBody extends ConsumerStatefulWidget {
   const _GlancePaymentBody({
+    super.key,
     required this.hideBalance,
     this.onPaymentCompleted,
   });
@@ -149,25 +152,20 @@ class _GlancePaymentBodyState extends ConsumerState<_GlancePaymentBody>
     });
   }
 
+  bool get _shouldRun =>
+      _tickerEnabled &&
+      _foreground &&
+      ref.read(authControllerProvider).valueOrNull?.state == AuthState.authenticated;
+
   Future<void> _applyActivity(int revision) async {
     if (!mounted || revision != _revision) return;
-    final auth = ref.read(authControllerProvider).valueOrNull;
-    final authenticated = auth?.state == AuthState.authenticated;
-    final shouldRun = _tickerEnabled && _foreground && authenticated;
+    final shouldRun = _shouldRun;
     if (shouldRun == _entered) return;
     final notifier = _getPaymentNotifier();
+    _entered = shouldRun;
     if (shouldRun) {
-      _entered = true;
-      try {
-        await notifier.enter(online: true);
-        if (ref.read(paymentCodeControllerProvider).phase == PaymentCodePhase.failed) {
-          _entered = false;
-        }
-      } catch (_) {
-        _entered = false;
-      }
+      await notifier.enter(online: true);
     } else {
-      _entered = false;
       await notifier.leave();
     }
     if (mounted && revision == _revision) setState(() {});
@@ -288,22 +286,13 @@ class _GlancePaymentBodyState extends ConsumerState<_GlancePaymentBody>
   }
 
   Future<void> _retry() async {
-    if (!_entered) {
-      _entered = true;
-      final notifier = _getPaymentNotifier();
-      await notifier.enter(online: true);
-      if (ref.read(paymentCodeControllerProvider).phase == PaymentCodePhase.failed) {
-        _entered = false;
-      }
-    } else {
-      final notifier = _getPaymentNotifier();
-      await notifier.refresh();
-    }
-    if (mounted) setState(() {});
+    if (!mounted || !_entered || !_shouldRun) return;
+    if (ref.read(paymentCodeControllerProvider).phase != PaymentCodePhase.failed) return;
+    await _getPaymentNotifier().restart();
   }
 
   Future<void> _refresh() async {
-    if (!_entered) return;
+    if (!mounted || !_entered || !_shouldRun) return;
     final notifier = _getPaymentNotifier();
     await notifier.refresh();
   }

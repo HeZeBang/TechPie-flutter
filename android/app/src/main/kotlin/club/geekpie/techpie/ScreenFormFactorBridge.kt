@@ -3,7 +3,7 @@ package club.geekpie.techpie
 import android.app.Activity
 import android.os.Build
 import android.view.Display
-import android.view.WindowManager
+import club.geekpie.techpie.integrations.xiaomi.XiaomiMultiDisplayProbe
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -38,6 +38,7 @@ class ScreenFormFactorBridge(
     }
 
     private fun info(): Map<String, Any?> {
+        val xiaomiProbe = XiaomiMultiDisplayProbe.system
         val display = currentDisplay()
         val displayId = display?.displayId ?: Display.DEFAULT_DISPLAY
         val metrics = activity.resources.displayMetrics
@@ -47,9 +48,9 @@ class ScreenFormFactorBridge(
             android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         }
         return mapOf(
-            "isMiuiOrHyperOs" to MiuiMultiDisplayProbe.isAvailable,
-            "isFlipDevice" to MiuiMultiDisplayProbe.isFlipDevice,
-            "isRearDevice" to MiuiMultiDisplayProbe.isRearDevice,
+            "isMiuiOrHyperOs" to xiaomiProbe.isMiuiOrHyperOs(),
+            "isFlipDevice" to xiaomiProbe.isFlipDevice(),
+            "isRearDevice" to xiaomiProbe.isRearDevice(),
             "displayId" to displayId,
             "windowWidthPx" to bounds.width(),
             "windowHeightPx" to bounds.height(),
@@ -74,45 +75,5 @@ class ScreenFormFactorBridge(
 
     private companion object {
         const val CHANNEL = "techpie/screen_form_factor"
-    }
-}
-
-/** Caches the optional MIUI display API lookup; unsupported ROMs fail closed. */
-internal object MiuiMultiDisplayProbe {
-    private val displayType: Class<*>? by lazy {
-        try {
-            Class.forName("miui.util.MiuiMultiDisplayTypeInfo")
-        } catch (_: ReflectiveOperationException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        } catch (_: LinkageError) {
-            null
-        }
-    }
-
-    private val flipMethod by lazy { method("isFlipDevice") }
-    private val rearMethod by lazy { method("isRearDevice") }
-
-    val isAvailable: Boolean get() = displayType != null
-    val isFlipDevice: Boolean get() = invoke(flipMethod)
-    val isRearDevice: Boolean get() = invoke(rearMethod)
-
-    private fun method(name: String) = try {
-        displayType?.getMethod(name)
-    } catch (_: ReflectiveOperationException) {
-        null
-    } catch (_: SecurityException) {
-        null
-    }
-
-    private fun invoke(method: java.lang.reflect.Method?): Boolean = try {
-        method?.invoke(null) as? Boolean ?: false
-    } catch (_: ReflectiveOperationException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    } catch (_: LinkageError) {
-        false
     }
 }
