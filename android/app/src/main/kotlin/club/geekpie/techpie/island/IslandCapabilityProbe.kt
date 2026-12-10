@@ -5,7 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
-import com.xzakota.hyper.notification.focus.util.FocusUtils
+import club.geekpie.techpie.integrations.xiaomi.XiaomiFocusCapabilities
 
 /**
  * Reads what this device can show the island as and resolves the active tier.
@@ -16,6 +16,7 @@ import com.xzakota.hyper.notification.focus.util.FocusUtils
 class IslandCapabilityProbe(context: Context) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(NotificationManager::class.java)
+    private val xiaomiFocus by lazy { XiaomiFocusCapabilities(appContext) }
 
     data class Snapshot(
         /** The tier that will actually be used. */
@@ -39,7 +40,7 @@ class IslandCapabilityProbe(context: Context) {
     // Protocol version and the island feature flag are read-only system state.
     private val islandLikely: Boolean by lazy {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && runCatching {
-            FocusUtils.getFocusProtocolVersion(appContext) >= 3 || FocusUtils.isSupportIsland()
+            xiaomiFocus.isIslandLikely()
         }.getOrDefault(false)
     }
 
@@ -49,11 +50,12 @@ class IslandCapabilityProbe(context: Context) {
     fun snapshot(): Snapshot {
         val likely = islandLikely
         val granted = likely && islandGranted()
+        val liveGranted = liveUpdateGranted()
         return Snapshot(
-            backend = IslandBackends.resolve(granted, liveUpdateGranted()),
+            backend = IslandBackends.resolve(granted, liveGranted),
             postNotifications = NotificationManagerCompat.from(appContext).areNotificationsEnabled(),
             liveUpdateAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA,
-            liveUpdateGranted = liveUpdateGranted(),
+            liveUpdateGranted = liveGranted,
             islandLikely = likely,
             islandGranted = granted,
         )
@@ -68,7 +70,7 @@ class IslandCapabilityProbe(context: Context) {
     private fun islandGranted(): Boolean {
         val now = SystemClock.elapsedRealtime()
         islandGrantCache?.let { (at, value) -> if (now - at < ISLAND_GRANT_CACHE_MS) return value }
-        val granted = runCatching { FocusUtils.hasFocusPermission(appContext) }.getOrDefault(false)
+        val granted = xiaomiFocus.hasIslandPermission()
         islandGrantCache = now to granted
         return granted
     }
