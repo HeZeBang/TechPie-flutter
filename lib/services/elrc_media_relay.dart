@@ -33,6 +33,11 @@ class ElrcMediaRelay {
   final String _path;
   final http.Client _client;
   bool _closed = false;
+  final _failures = <int, int>{};
+
+  // The native player reports a generic media error even for HTTP failures.
+  // Keep only the status of the latest request per camera, never its URL.
+  int? takeFailureStatus(int index) => _failures.remove(index);
 
   static Future<ElrcMediaRelay> start({
     required List<ElrcSource> sources,
@@ -95,6 +100,11 @@ class ElrcMediaRelay {
     try {
       final upstream = await _open(request, _sources[index].uri);
       response.statusCode = upstream.statusCode;
+      if (upstream.statusCode >= 400) {
+        _failures[index] = upstream.statusCode;
+      } else {
+        _failures.remove(index);
+      }
       for (final name in [
         HttpHeaders.contentTypeHeader,
         HttpHeaders.contentRangeHeader,
@@ -108,7 +118,10 @@ class ElrcMediaRelay {
       streaming = true;
       await response.addStream(upstream.stream);
     } on Exception {
-      if (!streaming) response.statusCode = HttpStatus.badGateway;
+      if (!streaming) {
+        response.statusCode = HttpStatus.badGateway;
+        _failures[index] = response.statusCode;
+      }
     } finally {
       try {
         await response.close();

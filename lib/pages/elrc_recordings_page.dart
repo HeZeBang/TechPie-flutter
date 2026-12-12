@@ -592,9 +592,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     });
     ElrcMediaRelay? relay;
     PageRoute<void>? playerRoute;
+    final logger = ServiceProvider.of(context).debugLogger;
+    var stage = '获取播放地址';
     try {
       final sources = await client.sources(course, lesson);
       if (!mounted || request != _request) return;
+      stage = '启动视频转发';
       relay = await ElrcMediaRelay.start(
         sources: sources,
         referer: course.referer,
@@ -602,10 +605,14 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
       if (!mounted || request != _request) return;
       final playbackSources = relay.sources;
+      final takeFailureStatus = relay.takeFailureStatus;
+      stage = '打开播放器';
       setState(() => _busy = false);
       // The player covers the tab bar but belongs to the same recording visit.
       final route = adaptivePageRoute<void>(
         builder: (_) => ElrcPlayerPage(
+          logger: logger,
+          takeFailureStatus: takeFailureStatus,
           onPlaybackError: () => _visit?.recordingError(),
           courseName: course.name,
           lessonTitle: lesson.title,
@@ -618,13 +625,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       await route.completed;
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
+      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '获取视频信息失败');
       setState(() {
-        _error = error.message;
+        _error = '${error.message}\n${ElrcPlayerPage.diagnosticHint}';
         _sessionReloadRequired = error.needsLogin;
       });
     } catch (_) {
       if (!mounted || request != _request) return;
-      setState(() => _error = '播放地址加载失败');
+      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '$stage失败');
+      setState(() => _error = '$stage失败，请重试。\n${ElrcPlayerPage.diagnosticHint}');
     } finally {
       await relay?.close();
       if (identical(_playerRoute, playerRoute)) _playerRoute = null;

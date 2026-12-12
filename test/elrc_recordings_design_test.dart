@@ -28,6 +28,7 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
+import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:video_player/video_player.dart' show VideoPlayer;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
@@ -399,6 +400,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: ElrcPlayerPage(
+            logger: DebugLogger(),
             courseName: 'Computer Networks',
             lessonTitle: 'Week 1',
             sources: [
@@ -449,6 +451,74 @@ void main() {
     },
   );
 
+  testWidgets('failed controls keep the recording and its last confirmed position', (tester) async {
+    final player = _VideoPlayer()..failNextPlay = true;
+    final previousPlatform = VideoPlayerPlatform.instance;
+    VideoPlayerPlatform.instance = player;
+    addTearDown(() => VideoPlayerPlatform.instance = previousPlatform);
+    final logger = DebugLogger();
+    var errors = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => AdaptiveFeedbackHost(
+          key: adaptiveFeedbackHostKey,
+          child: child!,
+        ),
+        home: ElrcPlayerPage(
+          logger: logger,
+          courseName: 'Computer Networks',
+          lessonTitle: 'Week 1',
+          sources: [
+            ElrcSource('讲台', Uri.parse('https://example.org/private-path')),
+            ElrcSource('全景', Uri.parse('https://example.org/second')),
+          ],
+          onPlaybackError: () => errors++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('播放失败，请重试。'), findsOneWidget);
+    expect(logger.entries, isEmpty);
+    logger.enabled = true;
+
+    await tester.tap(find.byTooltip('播放'));
+    await tester.pumpAndSettle();
+    player.failNextPause = true;
+    await tester.tap(find.byTooltip('暂停'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('暂停'), findsOneWidget);
+    await tester.tap(find.byTooltip('暂停'));
+    await tester.pumpAndSettle();
+    player.failNextPlay = true;
+    await tester.tap(find.byTooltip('播放'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('播放'), findsOneWidget);
+
+    tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(12000);
+    await tester.pumpAndSettle();
+    player.failNextSeek = true;
+    tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(34000);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(find.byType(Slider)).value, 12000);
+    expect(find.text('拖动进度失败，请重试。'), findsOneWidget);
+    expect(player.disposed, isEmpty);
+    expect(find.byType(VideoPlayer), findsOneWidget);
+    expect(find.text('重新加载'), findsNothing);
+    await tester.tap(find.text('全景'));
+    await tester.pumpAndSettle();
+    expect(player.positions[1], const Duration(seconds: 12));
+
+    player.failNextSeek = true;
+    await tester.tap(find.text('讲台'));
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoPlayer), findsOneWidget);
+    expect(find.byTooltip('播放'), findsOneWidget);
+    expect(player.disposed, [0, 1]);
+    expect(errors, 0);
+    expect(logger.entries.map((entry) => entry.url), ['暂停', '播放', '拖动进度', '恢复进度']);
+    expect(logger.formatForExport(), isNot(contains('private-path')));
+  });
+
   testWidgets('recording load errors can be retried', (tester) async {
     final player = _VideoPlayer()..failNextLoad = true;
     final previousPlatform = VideoPlayerPlatform.instance;
@@ -456,18 +526,30 @@ void main() {
     addTearDown(() => VideoPlayerPlatform.instance = previousPlatform);
 
     var errors = 0;
+    final logger = DebugLogger()..enabled = true;
+    final failures = {0: 403, 1: 404};
     await tester.pumpWidget(
       MaterialApp(
         home: ElrcPlayerPage(
+          logger: logger,
+          takeFailureStatus: failures.remove,
           courseName: 'Computer Networks',
           lessonTitle: 'Week 1',
-          sources: [ElrcSource('讲台', Uri.parse('https://elrc.shanghaitech.edu.cn/recording.mp4'))],
+          sources: [
+            ElrcSource('讲台', Uri.parse('https://elrc.shanghaitech.edu.cn/recording.mp4')),
+            ElrcSource('全景', Uri.parse('https://elrc.shanghaitech.edu.cn/second.mp4')),
+          ],
           onPlaybackError: () => errors++,
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('视频加载失败'), findsOneWidget);
+    expect(find.textContaining('拒绝了访问'), findsOneWidget);
+    expect(find.textContaining('设置 → 诊断日志'), findsOneWidget);
+    expect(logger.entries.single.url, '初始化');
+    expect(logger.entries.single.statusCode, 403);
+    expect(logger.formatTailForFeedback(), contains('初始化'));
     expect(errors, 1);
 
     await tester.tap(find.text('重新加载'));
@@ -475,6 +557,25 @@ void main() {
     expect(find.byType(VideoPlayer), findsOneWidget);
     expect(player.sources, hasLength(2));
     expect(player.disposed, [0]);
+
+    player.failNextLoad = true;
+    await tester.tap(find.text('全景'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('找不到这个机位的视频'), findsOneWidget);
+    expect(logger.entries.last.url, '切换机位');
+    expect(logger.entries.last.statusCode, 404);
+    expect(logger.entryCount, 2);
+    expect(errors, 2);
+    await tester.tap(find.text('重新加载'));
+    await tester.pumpAndSettle();
+    player._events.values.single.addError(PlatformException(code: 'error', message: 'secret-url'));
+    await tester.pumpAndSettle();
+    expect(logger.entries.last.url, '播放中断');
+    expect(find.textContaining('视频播放中断'), findsOneWidget);
+    expect(logger.formatForExport(), isNot(contains('secret-url')));
+    expect(find.textContaining('secret-url'), findsNothing);
+    expect(find.text('重新加载'), findsOneWidget);
+    expect(errors, 3);
   });
 
   testWidgets(
@@ -717,6 +818,9 @@ class _VideoPlayer extends VideoPlayerPlatform {
   final disposed = <int>[];
   final _events = <int, StreamController<VideoEvent>>{};
   bool failNextLoad = false;
+  bool failNextPlay = false;
+  bool failNextPause = false;
+  bool failNextSeek = false;
   Future<void>? pendingSeek;
 
   @override
@@ -762,16 +866,28 @@ class _VideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<void> play(int playerId) async {
+    if (failNextPlay) {
+      failNextPlay = false;
+      throw PlatformException(code: 'play_error', message: 'private-path');
+    }
     played.add(playerId);
   }
 
   @override
   Future<void> pause(int playerId) async {
+    if (failNextPause) {
+      failNextPause = false;
+      throw PlatformException(code: 'pause_error', message: 'private-path');
+    }
     paused.add(playerId);
   }
 
   @override
   Future<void> seekTo(int playerId, Duration position) async {
+    if (failNextSeek) {
+      failNextSeek = false;
+      throw PlatformException(code: 'seek_error', message: 'private-path');
+    }
     await pendingSeek;
     positions[playerId] = position;
   }

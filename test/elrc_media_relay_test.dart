@@ -84,6 +84,33 @@ void main() {
     expect(cookieLookups, [video, localRedirect, video, redirect]);
   });
 
+  test('ELRC relay isolates HTTP failures by camera and clears stale errors', () async {
+    final origin = Uri.https('elrc.shanghaitech.edu.cn', '/video.mp4');
+    var status = HttpStatus.forbidden;
+    final relay = await ElrcMediaRelay.start(
+      sources: [ElrcSource('讲台', origin), ElrcSource('全景', origin)],
+      referer: origin,
+      cookiesForUrl: (_) async => '',
+      upstreamClient: MockClient((request) async => http.Response('', status)),
+    );
+    addTearDown(relay.close);
+    final player = HttpClient();
+    addTearDown(() => player.close(force: true));
+    Future<void> read(int index) async {
+      final response = await (await player.getUrl(relay.sources[index].uri)).close();
+      await response.drain<void>();
+    }
+
+    await read(0);
+    status = HttpStatus.notFound;
+    await read(1);
+    expect(relay.takeFailureStatus(0), HttpStatus.forbidden);
+    expect(relay.takeFailureStatus(0), isNull);
+    status = HttpStatus.ok;
+    await read(1);
+    expect(relay.takeFailureStatus(1), isNull);
+  });
+
   test('ELRC relay reports truncated media as a failed read', () async {
     final origin = Uri.https('elrc.shanghaitech.edu.cn', '/video.mp4');
     var truncate = true;
