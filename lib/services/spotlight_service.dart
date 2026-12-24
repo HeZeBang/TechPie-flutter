@@ -481,7 +481,7 @@ final class SpotlightService with WidgetsBindingObserver {
         'id': 'deadline.course.${_courseKey(course)}',
         'title': title,
         'subtitle': subtitle,
-        'group': '截止日期',
+        'group': 'Deadline',
         'aliases': aliases,
         'keywords': List<String>.unmodifiable(keywords),
         'rankingHint': 95,
@@ -527,7 +527,7 @@ final class SpotlightService with WidgetsBindingObserver {
         'title': 'DDL: $course · ${a.title} ($dueLabel)',
         'subtitle':
             platform.isEmpty ? a.kind.label : '${a.kind.label} · $platform',
-        'group': '截止日期',
+        'group': 'Deadline',
         'aliases': aliases,
         'keywords': List<String>.unmodifiable(keywords),
         'rankingHint': 85,

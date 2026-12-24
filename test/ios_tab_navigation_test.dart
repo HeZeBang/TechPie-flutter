@@ -124,7 +124,7 @@ void main() {
       menuBar.onMenuSelected!(more.id, 'addDeadline');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText).first, 'Submit report');
-      await tester.tap(find.text('截止日期'));
+      await tester.tap(find.text('日期'));
       await tester.pumpAndSettle();
       tester.widget<CupertinoDatePicker>(find.byType(CupertinoDatePicker))
           .onDateTimeChanged(DateTime.now().add(const Duration(days: 2)));
@@ -235,7 +235,7 @@ void main() {
       expect(confirmationCount, 3);
 
       await openEditor();
-      await tester.tap(find.text('截止日期'));
+      await tester.tap(find.text('日期'));
       await tester.pumpAndSettle();
       tester.widget<IosSheetHeader>(find.byType(IosSheetHeader)).onConfirm!();
       await tester.pumpAndSettle();

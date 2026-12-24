@@ -8,7 +8,6 @@
     "deviceTypes": [
       "phone",
       "tablet",
-      "tv",
       "2in1"
     ],
     "deliveryWithInstall": true,
