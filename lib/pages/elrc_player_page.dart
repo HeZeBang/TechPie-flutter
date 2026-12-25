@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
+import '../services/elrc_history.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
@@ -24,8 +25,10 @@ class ElrcPlayerPage extends StatefulWidget {
     required this.logger,
     this.takeFailureStatus,
     this.onPlaybackError,
+    this.session,
   });
 
+  final ElrcSession? session;
   final String courseName;
   final String lessonTitle;
   final List<ElrcSource> sources;
@@ -156,6 +159,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
   void initState() {
     super.initState();
     _logger = widget.logger;
+    _resumePosition = widget.session?.initialPosition ?? Duration.zero;
     if (isMacOs() || isLinux()) {
       _window.setMethodCallHandler((call) async {
         if (call.method == 'exited' && mounted) _setFullscreen(false);
@@ -222,6 +226,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     if (value.hasError) {
       _showError();
     } else if (!_loading && !_controlling && value.isInitialized) {
+      widget.session?.sample(value);
       _resumePosition = value.position;
       _resumePlaying = value.isPlaying;
       if (!_controlsVisible && !value.isPlaying) _showControls();
@@ -336,6 +341,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
 
   Future<void> _seek(VideoPlayerController controller, double milliseconds) async {
     if (!_isCurrent(controller) || _controlling) return;
+    widget.session?.seek();
     final target = Duration(milliseconds: milliseconds.round());
     // FVP emits completion when MDK has stopped. A seek on a stopped player
     // updates the Flutter position but leaves the last frame on screen and
@@ -352,6 +358,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
 
   @override
   void dispose() {
+    widget.session?.finish();
     if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
     _hideTimer?.cancel();
     if (_fullscreen) unawaited(_updateSystemUi(false));

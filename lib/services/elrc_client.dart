@@ -93,7 +93,7 @@ class ElrcClient {
   ElrcClient(this.webView);
 
   final WebViewController webView;
-  Completer<_Response>? _pending;
+  final _pending = <int, Completer<_Response>>{};
   var _requestId = 0;
   var _disposed = false;
 
@@ -103,10 +103,9 @@ class ElrcClient {
           if (_disposed || message.message.length > 5 * 1024 * 1024) return;
           try {
             final Object? value = jsonDecode(message.message);
-            final pending = _pending;
-            if (value is! Map<String, dynamic> ||
-                value['id'] != _requestId ||
-                value['status'] is! num ||
+            if (value is! Map<String, dynamic>) return;
+            final pending = _pending[value['id']];
+            if (value['status'] is! num ||
                 value['body'] is! String ||
                 pending == null ||
                 pending.isCompleted) {
@@ -198,9 +197,11 @@ class ElrcClient {
       throw const ElrcException('返回的课程与所选课程不一致');
     }
     final result = <String, ElrcLesson>{};
-    for (final weekValue in _items(data['recordingVideoInfoShows'])) {
+    // The timetable can include future weeks and lesson placeholders without
+    // recordings. A present, malformed collection must still be rejected.
+    for (final weekValue in _items(data['recordingVideoInfoShows'] ?? const [])) {
       final week = _object(weekValue);
-      for (final detailValue in _items(week['recordInfoDetailList'])) {
+      for (final detailValue in _items(week['recordInfoDetailList'] ?? const [])) {
         final detail = _object(detailValue);
         final live = detail['courseLiveInfo'] == null
             ? <String, dynamic>{}
@@ -212,7 +213,7 @@ class ElrcClient {
         final schedules = <String>{};
         final liveSchedule = _text(live['scheduleId']);
         if (liveSchedule.isNotEmpty) schedules.add(liveSchedule);
-        for (final value in _items(detail['videoInfoList'])) {
+        for (final value in _items(detail['videoInfoList'] ?? const [])) {
           final scheduleId = _text(_object(value)['scheduleId']);
           if (scheduleId.isNotEmpty) schedules.add(scheduleId);
         }
@@ -417,9 +418,8 @@ class ElrcClient {
 
   Future<_Response> _send(Uri uri, Object? body, Uri referer) async {
     if (_disposed) throw const ElrcException('ELRC 页面已关闭');
-    if (_pending != null) throw const ElrcException('上一个请求尚未完成');
     final id = ++_requestId;
-    final pending = _pending = Completer<_Response>();
+    final pending = _pending[id] = Completer<_Response>();
     final encodedBody = body == null ? null : jsonEncode(body);
     try {
       await webView.runJavaScript('''
@@ -462,17 +462,16 @@ class ElrcClient {
     } catch (_) {
       throw const ElrcException('ELRC 网络连接失败');
     } finally {
-      if (identical(_pending, pending)) _pending = null;
+      _pending.remove(id);
     }
   }
 
   void dispose() {
     _disposed = true;
-    final pending = _pending;
-    if (pending != null && !pending.isCompleted) {
-      pending.completeError(const ElrcException('ELRC 页面已关闭'));
+    for (final pending in _pending.values) {
+      if (!pending.isCompleted) pending.complete(const _Response(0, ''));
     }
-    _pending = null;
+    _pending.clear();
   }
 }
 

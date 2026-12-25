@@ -17,6 +17,7 @@ import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/elrc_client.dart';
+import 'package:techpie/services/elrc_history.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
@@ -30,7 +31,8 @@ import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
-import 'package:video_player/video_player.dart' show VideoPlayer;
+import 'package:techpie/widgets/elrc_history_view.dart';
+import 'package:video_player/video_player.dart' show VideoPlayer, VideoPlayerValue;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:webview_core/webview_core.dart' as desktop;
 import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
@@ -39,6 +41,69 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
+  for (final action in ['正常退出', '关闭', '滑动', '停用', '切换账号']) {
+    testWidgets('首页续播提醒 · $action', (tester) async {
+      final account = elrcAccount('test-techpie', 'test-ids');
+      final auth = await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'test-ids',
+          token: '',
+          raw: const {},
+          boundAt: DateTime(2026),
+        ),
+        home: const Scaffold(body: Column(children: [ElrcContinueBanner()])),
+        seed: (prefs) {
+          final previous = ElrcHistory(account, prefs);
+          final session = previous.start(
+            const ElrcCourse('示例课程', 'test'),
+            ElrcLesson(
+              courseId: 'test',
+              courseNo: 'A',
+              week: '3',
+              weekDay: '星期一',
+              weekDate: '',
+              section: '1-2',
+              scheduleIds: ['a'],
+            ),
+          );
+          addTearDown(session.finish);
+          session.sample(
+            const VideoPlayerValue(
+              duration: Duration(hours: 1),
+              position: Duration(minutes: 12, seconds: 5),
+              isInitialized: true,
+              isPlaying: true,
+            ),
+          );
+          if (action == '正常退出') session.finish();
+        },
+      );
+      await tester.pumpAndSettle();
+      final history = await ElrcHistory.open(account);
+      if (action != '正常退出') {
+        expect(find.text('继续观看 · 示例课程'), findsOneWidget);
+        expect(find.textContaining('第3周 星期一 · 1-2节  ·  停在 12:05'), findsOneWidget);
+      }
+      switch (action) {
+        case '关闭':
+          await tester.tap(find.byTooltip('关闭续播提醒'));
+        case '滑动':
+          await tester.drag(find.byType(Dismissible), const Offset(-680, 0));
+        case '停用':
+          history.settings.reminders = false;
+        case '切换账号':
+          auth.idsNode.setAccount(null);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(Dismissible), findsNothing);
+      expect(tester.getSize(find.byType(ElrcContinueBanner)).height, 0);
+      expect(history.items.single.position, 725000);
+      if (action != '切换账号') expect(history.interrupted, isNull);
+    });
+  }
+
   testWidgets(
     'Linux opens native ELRC login, supports cancel and retry, then loads courses',
     (tester) async {
@@ -1037,7 +1102,7 @@ void main() {
   );
 
   testWidgets(
-    'the courses and lessons build visible rows and keep search and drill-in working',
+    'catalogue lazily expands lessons inline without losing the course search',
     (tester) async {
       const courseCount = 40;
       const lessonCount = 80;
@@ -1060,15 +1125,18 @@ void main() {
             'courseId': '40',
             'courseNo': 'CODE40',
             'recordingVideoInfoShows': [
+              {'week': '81', 'recordInfoDetailList': null},
+              {'week': '82'},
               for (var i = 1; i <= lessonCount; i++)
                 {
                   'week': '$i',
                   'recordInfoDetailList': [
+                    {'weekDay': '星期二', 'section': '2', 'videoInfoList': null},
                     {
                       'weekDay': '星期一',
                       'section': '1',
                       'courseLiveInfo': {'scheduleId': '$i'},
-                      'videoInfoList': <Object?>[],
+                      if (i != 1) 'videoInfoList': <Object?>[],
                     },
                   ],
                 },
@@ -1083,7 +1151,7 @@ void main() {
       browser.delegate.pageFinished!(_portal);
       await tester.pumpAndSettle();
 
-      expect(find.text('课程列表'), findsOneWidget);
+      expect(find.text('课程列表 · 40 门'), findsOneWidget);
       expect(find.byType(TpListRow).evaluate().length, lessThan(courseCount));
       expect(find.text('Course 40'), findsNothing);
       await tester.enterText(find.byType(TextField), 'CODE40');
@@ -1092,11 +1160,16 @@ void main() {
 
       await tester.tap(find.text('Course 40'));
       await tester.pumpAndSettle();
-      expect(find.text('录播课次'), findsOneWidget);
-      expect(find.byType(TpAccentRow).evaluate().length, lessThan(lessonCount));
+      expect(find.text('第1周 星期一 · 1节'), findsOneWidget);
+      expect(find.text('CODE40'), findsWidgets);
+      expect(find.byType(TextField), findsOneWidget);
       final lastLesson = find.text('第80周 星期一 · 1节');
       expect(lastLesson, findsNothing);
-      await tester.scrollUntilVisible(lastLesson, 300);
+      await tester.scrollUntilVisible(
+        lastLesson,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(lastLesson, findsOneWidget);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -1107,22 +1180,25 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
   WidgetTester tester, {
   ThirdPartyAccount? idsAccount,
   bool nestedNavigation = false,
+  Widget? home,
+  void Function(SharedPreferences)? seed,
 }) async {
   SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
   final prefs = await SharedPreferences.getInstance();
+  seed?.call(prefs);
   final storage = StorageService(prefs);
   final logger = DebugLogger();
   final http = LoggingHttpClient(logger);
   final uniAuth = UniAuthService();
   final auth = _SignedInAuth(storage, http, uniAuth);
   final tpAuth = ThirdPartyAuthService(storage, http);
+  auth.testSession = UserSession(
+    userId: 'test-techpie',
+    userName: 'Test',
+    schoolName: 'ShanghaiTech',
+    createdAt: DateTime(2026),
+  );
   if (idsAccount != null) {
-    auth.testSession = UserSession(
-      userId: 'test-techpie',
-      userName: 'Test',
-      schoolName: 'ShanghaiTech',
-      createdAt: DateTime(2026),
-    );
     tpAuth.campusWebSession.attachAuth(auth);
     tpAuth.idsNode.setAccount(idsAccount);
   }
@@ -1154,13 +1230,14 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
       ecardBindService: EcardBindService(),
       child: MaterialApp(
         theme: themeService.lightTheme,
-        home: nestedNavigation
-            ? Navigator(
-                onGenerateRoute: (_) => MaterialPageRoute<void>(
-                  builder: (_) => const ElrcRecordingsPage(),
-                ),
-              )
-            : const ElrcRecordingsPage(),
+        home: home ??
+            (nestedNavigation
+                ? Navigator(
+                    onGenerateRoute: (_) => MaterialPageRoute<void>(
+                      builder: (_) => const ElrcRecordingsPage(),
+                    ),
+                  )
+                : const ElrcRecordingsPage()),
       ),
     ),
   );
