@@ -152,7 +152,16 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     unawaited(_speed());
   }
 
+  int? _studyGeneration;
   void _refreshStudy() {
+    if (!mounted || _closing) return;
+    final generation = widget.study?.generation;
+    if (_studyGeneration != generation) {
+      _studyGeneration = generation;
+      scheduleMicrotask(() {
+        if (mounted && !_closing) unawaited(_study.load());
+      });
+    }
     if (mounted && !_closing) setState(() => _marks = _study.marks);
   }
 
@@ -309,6 +318,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (mounted && !_closing) setState(() {});
     });
     _study = PlayerStudy(widget.study, widget.course, widget.lesson, _settings);
+    _studyGeneration = widget.study?.generation;
     _marks = _study.marks;
     widget.study?.addListener(_refreshStudy);
     WidgetsBinding.instance.addObserver(this);
@@ -966,7 +976,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             final tools = [
               if (_study.available && _fullscreen)
                 icon(Icons.menu_book_outlined, '资料', () => setState(() => _panel = !_panel)),
-              if (widget.sources.length > 1 && (_fullscreen || desktop || _wide))
+              if (widget.sources.length > 1 &&
+                  (_fullscreen || desktop || _wide || _study.available))
                 icon(Icons.video_settings_outlined, '选择画面', _loading ? null : _chooseCameras),
               TextButton(
                 style: TextButton.styleFrom(
@@ -1066,6 +1077,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     );
   }
 
+  double _mobilePanelWidth(double width) => (width * .5).clamp(math.min(250.0, width), width);
+
   Widget _playbackArea() {
     if (_loading) {
       return const Center(
@@ -1112,7 +1125,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
     final controller = _controller!;
     final pip = _pip.active;
-    final visible = _controlsVisible && !_locked && !pip;
+    final overlayOpen = _panel && _mobile && !_wide && _fullscreen;
+    final visible = _controlsVisible && !_locked && !pip && !overlayOpen;
     final scrub = _scrubbingMilliseconds ?? _hover;
     final iosNative = pip && _pip.usesNativePlayer;
     final feed = ElrcCameraGrid(
@@ -1184,6 +1198,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               ),
             if (_study.available && _settings.captions != 'off' && !iosNative)
               Positioned.fill(
+                right: overlayOpen ? _mobilePanelWidth(MediaQuery.sizeOf(context).width) : 0,
                 bottom: visible ? 74 + bottom : 0,
                 child: IgnorePointer(
                   ignoring: _locked || pip,
@@ -1260,7 +1275,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   ),
                 ),
               ),
-            if (_mobile && _fullscreen && _controlsVisible && !pip)
+            if (_mobile && _fullscreen && _controlsVisible && !pip && !overlayOpen)
               Align(
                 alignment: Alignment.centerLeft,
                 child: SafeArea(
@@ -1344,9 +1359,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (!_study.available || !_panel || _pip.active) return video;
     final compact = _mobile && !_wide;
     final media = MediaQuery.sizeOf(context);
-    final width = compact
-        ? (media.width * .5).clamp(math.min(250.0, media.width), media.width)
-        : math.min(420.0, media.width * .4);
+    final width = compact ? _mobilePanelWidth(media.width) : math.min(420.0, media.width * .4);
     final panel = SizedBox(
       width: width.toDouble(),
       child: Material(
@@ -1405,6 +1418,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   Widget _normalBody() {
     final showDirectory = _wide && _directory && widget.directory != null;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return SafeArea(
       child: Row(
         children: [
@@ -1416,7 +1430,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!_lessonInAppBar)
+                if (!_lessonInAppBar && (!_study.available || isIos()))
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                     child: Text(
@@ -1426,7 +1440,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
-                if (widget.sources.length > 1)
+                if (widget.sources.length > 1 && (!_study.available || _error != null))
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -1451,14 +1465,21 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   child: LayoutBuilder(
                     builder: (context, box) {
                       final video = _playbackArea();
-                      if (!_study.available || _error != null || box.maxHeight < 260) return video;
+                      if (!_study.available || _error != null) return video;
+                      final short = box.maxHeight < 260;
+                      if (short && !keyboardOpen) return video;
                       final max = math.max(140.0, box.maxHeight - 130);
                       final desired =
                           math.min(box.maxWidth * 9 / 16, box.maxHeight * (_wide ? .62 : .53));
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          SizedBox(height: desired.clamp(130.0, max), child: video),
+                          // Keep the search field mounted while the keyboard
+                          // takes the space normally reserved for the video.
+                          Offstage(
+                            offstage: short,
+                            child: SizedBox(height: desired.clamp(130.0, max), child: video),
+                          ),
                           Expanded(child: _materials()),
                         ],
                       );
@@ -1469,6 +1490,44 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _header() {
+    final title = Text(_appBarTitle, maxLines: 1, overflow: TextOverflow.ellipsis);
+    if (!_study.available || _lessonInAppBar) return title;
+    final theme = Theme.of(context);
+    final subtitle = Text(
+      widget.lessonTitle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+    );
+    if (_wide) {
+      return Row(
+        children: [
+          Flexible(child: title),
+          const SizedBox(width: 14),
+          Flexible(child: subtitle),
+        ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: box.maxWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DefaultTextStyle.merge(style: theme.textTheme.titleMedium, child: title),
+              subtitle,
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1508,7 +1567,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         )
       : AppBar(
           leading: BackButton(onPressed: _close),
-          title: Text(_appBarTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: _header(),
           actions: [
             if (_wide && widget.directory != null)
               IconButton(

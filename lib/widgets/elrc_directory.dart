@@ -24,6 +24,7 @@ class ElrcDirectory extends StatefulWidget {
     this.summary,
     this.preload,
     this.materials,
+    this.generation,
     this.login,
   });
   final List<ElrcCourse> courses;
@@ -37,6 +38,7 @@ class ElrcDirectory extends StatefulWidget {
   final String? Function(ElrcCourse, ElrcLesson)? summary;
   final Future<void> Function(ElrcCourse, ElrcLesson)? preload;
   final Listenable? materials;
+  final Listenable? generation;
   final VoidCallback? login;
   @override
   State<ElrcDirectory> createState() => _ElrcDirectoryState();
@@ -263,11 +265,16 @@ class _LessonRowState extends State<_LessonRow> {
   void initState() {
     super.initState();
     _schedule();
+    widget.directory.generation?.addListener(_schedule);
   }
 
   @override
   void didUpdateWidget(_LessonRow old) {
     super.didUpdateWidget(old);
+    if (old.directory.generation != widget.directory.generation) {
+      old.directory.generation?.removeListener(_schedule);
+      widget.directory.generation?.addListener(_schedule);
+    }
     if (old.directory.materials != widget.directory.materials) _schedule();
   }
 
@@ -285,6 +292,7 @@ class _LessonRowState extends State<_LessonRow> {
   @override
   void dispose() {
     _timer?.cancel();
+    widget.directory.generation?.removeListener(_schedule);
     super.dispose();
   }
 

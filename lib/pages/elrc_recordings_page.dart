@@ -8,7 +8,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
+import '../services/elrc_material_source.dart';
 import '../services/elrc_media_relay.dart';
+import '../services/elrc_study.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/usage_telemetry.dart';
@@ -23,6 +25,7 @@ import '../widgets/design_system/design_system.dart';
 import '../widgets/elrc_directory.dart';
 import '../widgets/elrc_history_view.dart';
 import '../widgets/elrc_settings_sheet.dart';
+import '../widgets/elrc_study_search.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
@@ -52,6 +55,38 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   );
 
   ElrcHistory? _history;
+  ElrcStudyStore? _study;
+  final _studyGeneration = ValueNotifier<int>(0);
+  void _resetSource() {
+    final history = _history;
+    final study = _study;
+    if (history == null || study == null || study.source == history.settings.source) return;
+    study.source = history.settings.source;
+    _studyGeneration.value++;
+  }
+
+  void _disconnectStudy() {
+    _history?.settings.removeListener(_resetSource);
+    _history?.settings.clearCache = null;
+    _study?.dispose();
+    _study = null;
+  }
+
+  void _connectStudy(ElrcHistory history, ElrcClient client) {
+    _disconnectStudy();
+    final source = ElrcMaterialSource(client);
+    final study =
+        ElrcStudyStore(account: history.account, fetch: source.fetch, image: client.readSlide)
+          ..settings = history.settings
+          ..source = history.settings.source;
+    _study = study;
+    history.settings.addListener(_resetSource);
+    history.settings.clearCache = () async {
+      await study.clearCache();
+      if (identical(_study, study)) _studyGeneration.value++;
+    };
+  }
+
   PageRoute<Object?>? _auxiliary;
 
   Future<T?> _showPrivatePage<T>(WidgetBuilder builder) async {
@@ -62,6 +97,23 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       return await Navigator.of(context, rootNavigator: true).push(route);
     } finally {
       if (identical(_auxiliary, route)) _auxiliary = null;
+    }
+  }
+
+  Future<void> _studySearch() async {
+    final store = _study;
+    if (store == null || _busy) return;
+    final courses = _courses!;
+    final result = await _showPrivatePage<(ElrcCourse, ElrcLesson, Duration)>(
+      (_) => ElrcStudySearchPage(
+        store: store,
+        courses: courses,
+        selected: _selectedCourse,
+        lessons: _lessonsFor,
+      ),
+    );
+    if (result != null && mounted && _study == store && !store.closed) {
+      await _openLesson(result.$1, result.$2, result.$3);
     }
   }
 
@@ -194,6 +246,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     closePage(_auxiliary);
     _auxiliary = null;
     _lessonCache.clear();
+    _disconnectStudy();
     _history = null;
     _client?.dispose();
     _client = null;
@@ -571,6 +624,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       final history =
           await ElrcHistory.open(elrcAccount(_primaryUserId!, _tpAuth!.idsAccount?.account));
       if (!mounted || request != _request) return;
+      _connectStudy(history, client);
       setState(() {
         _lessonCache.clear();
         _history = history;
@@ -697,10 +751,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       return ElrcPlayerPage(
         key: ValueKey(id),
         session: history.start(c, l, target: offset),
+        study: _study,
         settings: history.settings,
         course: c,
         lesson: l,
         directory: ElrcDirectory(
+          materials: _study,
+          summary: _study?.summary,
+          preload: _study?.preload,
+          generation: _studyGeneration,
           compact: true,
           initial: c,
           active: id,
@@ -1035,6 +1094,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               child: PageRefreshIndicator(
                 onRefresh: _refreshCourses,
                 child: ElrcDirectory(
+                  materials: _study,
+                  summary: _study?.summary,
+                  preload: _study?.preload,
+                  generation: _studyGeneration,
                   key: ObjectKey(courses),
                   courses: courses,
                   history: _history!,
@@ -1083,6 +1146,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _request++;
     _tpAuth?.removeListener(_bindingChanged);
     _releaseWebView();
+    _studyGeneration.dispose();
     super.dispose();
   }
 
@@ -1105,6 +1169,13 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             ),
           ],
           trailingItems: [
+            if (ready)
+              IosNativeNavigationBarItem(
+                id: 'study',
+                sfSymbol: 'text.magnifyingglass',
+                accessibilityLabel: '检索学习资料',
+                enabled: !_busy,
+              ),
             if (ready)
               IosNativeNavigationBarItem(
                 id: 'history',
@@ -1130,6 +1201,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           onItemPressed: (id) {
             if (id == 'back') unawaited(Navigator.of(context).maybePop());
             if (id == 'refresh') _retryCourses();
+            if (id == 'study') unawaited(_studySearch());
             if (id == 'history') unawaited(_showHistory());
             if (id == 'settings') unawaited(_showSettings());
           },
@@ -1141,6 +1213,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             overflow: TextOverflow.ellipsis,
           ),
           actions: [
+            if (ready)
+              IconButton(
+                tooltip: '检索学习资料',
+                icon: const Icon(TpIcons.search),
+                onPressed: _busy ? null : _studySearch,
+              ),
             if (ready)
               IconButton(
                 tooltip: '观看历史',

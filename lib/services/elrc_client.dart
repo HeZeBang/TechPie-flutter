@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -87,7 +88,7 @@ class ElrcException implements Exception {
   String toString() => message;
 }
 
-enum _EnvelopeKind { status, success }
+enum _EnvelopeKind { status, success, material }
 
 class ElrcClient {
   ElrcClient(this.webView);
@@ -256,7 +257,9 @@ class ElrcClient {
     return List.unmodifiable(result.values);
   }
 
-  Future<List<ElrcSource>> sources(
+  // Only stable, course-authorized identifiers are reused. File locations
+  // and signed URLs are resolved afresh when opening a recording.
+  Future<Map<String, Map<String, dynamic>>> _videos(
     ElrcCourse course,
     ElrcLesson lesson,
   ) async {
@@ -282,7 +285,50 @@ class ElrcClient {
       videos[contentId] = video;
     }
     if (videos.isEmpty) throw const ElrcException('这个课次暂无视频');
+    return videos;
+  }
 
+  Future<Map<String, String>> studyCameras(ElrcCourse course, ElrcLesson lesson) async {
+    final videos = await _videos(course, lesson);
+    final result = <String, String>{};
+    for (final entry in videos.entries) {
+      final v = entry.value;
+      result[entry.key] = _sourceLabel(_first([v['seat'], v['name'], v['name_']]), result.length);
+    }
+    return result;
+  }
+
+  Future<Object?> readMaterial(
+    ElrcCourse course,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+  }) {
+    if (!RegExp(r'^/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$').hasMatch(path)) {
+      throw const ElrcException('学习资料来源不可用');
+    }
+    return _request(
+      path,
+      kind: _EnvelopeKind.material,
+      query: query,
+      body: body,
+      referer: course.referer,
+    );
+  }
+
+  Future<Uint8List?> readSlide(Uri value) async {
+    final uri = Uri.parse(_origin).resolveUri(value);
+    if (!isElrcMediaUri(uri) || uri.path == '/') return null;
+    final response = await _send(uri, null, Uri.parse(_origin), image: true);
+    if (response.status != 200 || response.body.isEmpty) return null;
+    return base64Decode(response.body);
+  }
+
+  Future<List<ElrcSource>> sources(
+    ElrcCourse course,
+    ElrcLesson lesson,
+  ) async {
+    final videos = await _videos(course, lesson);
     final files = <String, Map<String, dynamic>>{};
     for (final value in _items(
       await _request(
@@ -301,16 +347,13 @@ class ElrcClient {
     }
 
     final result = <ElrcSource>[];
-    var index = 0;
+    ElrcException? failure;
     for (final entry in videos.entries) {
       final video = entry.value;
       final file = files[entry.key];
       if (file == null) {
-        throw const ElrcException('视频信息与文件信息不一致');
-      }
-      final address = _address(file);
-      if (address == null) {
-        throw const ElrcException('没有可播放的视频地址');
+        failure ??= const ElrcException('视频信息与文件信息不一致');
+        continue;
       }
       final name = _first([
         video['seat'],
@@ -319,14 +362,17 @@ class ElrcClient {
         video['name_'],
         file['entityName'],
       ]);
-      result.add(
-        ElrcSource(
-          _sourceLabel(name, index),
-          _mediaUri(address),
-        ),
-      );
-      index++;
+      for (final address in _addresses(file)) {
+        try {
+          result.add(ElrcSource(_sourceLabel(name, result.length), _mediaUri(address)));
+          break;
+        } on ElrcException catch (e) {
+          // Never pass an invalid link to the relay, even as a fallback.
+          failure ??= e;
+        }
+      }
     }
+    if (result.isEmpty) throw failure ?? const ElrcException('没有可播放的视频地址');
     return List.unmodifiable(result);
   }
 
@@ -377,12 +423,23 @@ class ElrcClient {
       final Object? decoded = jsonDecode(responseBody);
       final envelope = _object(decoded);
       return switch (kind) {
+        _EnvelopeKind.material => _readMaterial(envelope),
         _EnvelopeKind.status => _readStatusData(envelope),
         _EnvelopeKind.success => _readSuccessData(envelope),
       };
     } on FormatException {
       throw const ElrcException('ELRC 返回格式发生变化');
     }
+  }
+
+  Object? _readMaterial(Map<String, dynamic> envelope) {
+    if (envelope['status'] == 401) throw const ElrcException('登录已失效', needsLogin: true);
+    if (envelope['success'] == false ||
+        !const [null, 0, 200].contains(envelope['status']) ||
+        !envelope.containsKey('data')) {
+      throw const ElrcException('读取学习资料失败');
+    }
+    return envelope['data'];
   }
 
   Object? _readStatusData(Map<String, dynamic> envelope) {
@@ -416,11 +473,28 @@ class ElrcClient {
     return envelope['data'];
   }
 
-  Future<_Response> _send(Uri uri, Object? body, Uri referer) async {
+  Future<_Response> _send(Uri uri, Object? body, Uri referer, {bool image = false}) async {
     if (_disposed) throw const ElrcException('ELRC 页面已关闭');
     final id = ++_requestId;
     final pending = _pending[id] = Completer<_Response>();
     final encodedBody = body == null ? null : jsonEncode(body);
+    final readBody = image
+        ? '''
+    let text = '';
+    const type = response.headers.get('content-type') || '';
+    if (response.ok && type.toLowerCase().startsWith('image/')) {
+      const blob = await response.blob();
+      if (blob.size <= 3 * 1024 * 1024) {
+        text = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reject;
+          reader.onload = () => resolve(String(reader.result).split(',')[1]);
+          reader.readAsDataURL(blob);
+        });
+      }
+    }
+'''
+        : 'const text = await response.text();';
     try {
       await webView.runJavaScript('''
 (async () => {
@@ -443,7 +517,7 @@ class ElrcClient {
       },
       ${encodedBody == null ? '' : 'body: ${jsonEncode(encodedBody)},'}
     });
-    const text = await response.text();
+    $readBody
     TechPieElrc.postMessage(JSON.stringify({
       id,
       status: response.status,
@@ -530,18 +604,32 @@ String _first(Iterable<Object?> values) {
   return '';
 }
 
-String? _address(Map<String, dynamic> file) {
-  for (final group in _items(file['fileGroups'])) {
-    for (final value in _items(_object(group)['files'])) {
-      final address = _text(_object(value)['downloadAddress']);
-      if (address.isNotEmpty) return address;
+Iterable<String> _addresses(Map<String, dynamic> file) sync* {
+  // Some lessons list an empty camera or keep a secondary file alongside
+  // the stream. Prefer streaming groups and validate every candidate.
+  final groups = file['fileGroups'];
+  if (groups is List) {
+    for (final streaming in [true, false]) {
+      for (final group in groups.whereType<Map<String, dynamic>>()) {
+        if (_text(group['showName']).contains('流媒体') != streaming) continue;
+        for (final field in ['fileItems', 'files']) {
+          final files = group[field];
+          if (files is! List) continue;
+          for (final item in files.whereType<Map<String, dynamic>>()) {
+            for (final name in ['displayPath', 'filePath', 'fileAddress', 'downloadAddress']) {
+              final address = _text(item[name]);
+              if (address.isNotEmpty) yield address;
+            }
+          }
+        }
+      }
     }
   }
-  for (final value in _items(file['downloadAddress'])) {
+  final fallback = file['downloadAddress'];
+  for (final value in fallback is List ? fallback : [fallback]) {
     final address = _text(value);
-    if (address.isNotEmpty) return address;
+    if (address.isNotEmpty) yield address;
   }
-  return null;
 }
 
 Uri _mediaUri(String address) {

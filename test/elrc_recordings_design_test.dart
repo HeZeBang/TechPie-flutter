@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,7 @@ import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_history.dart';
+import 'package:techpie/services/elrc_study.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
@@ -32,15 +34,48 @@ import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:techpie/widgets/elrc_history_view.dart';
+import 'package:techpie/widgets/elrc_study_search.dart';
 import 'package:video_player/video_player.dart' show VideoPlayer, VideoPlayerValue;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:webview_core/webview_core.dart' as desktop;
-import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
+import 'package:webview_flutter/webview_flutter.dart' show WebViewController, WebViewWidget;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
+  test('the web bridge separates text from images and blocks off-site requests', () async {
+    final previous = WebViewPlatform.instance;
+    final browser = _Browser(responseData: (uri) => {'description': '示例资料'});
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController());
+    addTearDown(client.dispose);
+    await client.initialize();
+    const course = ElrcCourse('示例课程', 'fixture');
+    final materials = await client.readMaterial(course, '/fixture/text');
+    expect(materials, {'description': '示例资料'});
+    final image = await client.readSlide(Uri.parse('/fixture/image'));
+    expect(image, [1, 2, 3]);
+    final scripts = browser.controller.scripts;
+    expect(scripts.first, contains('await response.text()'));
+    expect(scripts.first, isNot(contains('response.blob()')));
+    expect(scripts.last, contains('await response.blob()'));
+    expect(scripts.last, isNot(contains('response.text()')));
+    for (final script in scripts) {
+      expect(script, contains("credentials: 'same-origin'"));
+      expect(script, contains("redirect: 'error'"));
+    }
+    expect(await client.readSlide(Uri.parse('https://example.invalid/image')), isNull);
+    expect(
+      () => client.readMaterial(course, '//example.invalid/fixture'),
+      throwsA(isA<ElrcException>()),
+    );
+    expect(scripts, hasLength(2));
+  });
+
   for (final action in ['正常退出', '关闭', '滑动', '停用', '切换账号']) {
     testWidgets('首页续播提醒 · $action', (tester) async {
       final account = elrcAccount('test-techpie', 'test-ids');
@@ -502,6 +537,101 @@ void main() {
       expect(find.byType(WebViewWidget), findsOneWidget);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'small phone keeps material search focused with the keyboard and captions clear of the panel',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(320, 568);
+      addTearDown(view.resetDevicePixelRatio);
+      addTearDown(view.resetPhysicalSize);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.resetViewInsets);
+      final original = VideoPlayerPlatform.instance;
+      final player = _VideoPlayer();
+      VideoPlayerPlatform.instance = player;
+      addTearDown(() => VideoPlayerPlatform.instance = original);
+      const course = ElrcCourse('示例课程', 'test');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: 'A',
+        week: '1',
+        weekDay: '2',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['test'],
+      );
+      final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('elrc-panel-')))!;
+      addTearDown(() => folder.delete(recursive: true));
+      late ElrcStudyStore store;
+      await tester.runAsync(() async {
+        store = ElrcStudyStore(
+          account: 'test',
+          root: folder,
+          image: (_) async => null,
+          fetch: (_, __, kind, ___) async => switch (kind) {
+            ElrcStudyKind.knowledge => [
+                {'chapterTitle': '图的遍历', 'inPoint': 0},
+              ],
+            ElrcStudyKind.voice => {
+                'metadata': [
+                  {'_in': 0, '_out': 600000000, 'text': '示例字幕'},
+                ],
+              },
+            _ => null,
+          },
+        );
+        store.settings.phoneHelpSeen = true;
+        await store.load(course, lesson);
+      });
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ElrcPlayerPage(
+            logger: DebugLogger(),
+            courseName: course.name,
+            lessonTitle: lesson.title,
+            course: course,
+            lesson: lesson,
+            study: store,
+            settings: store.settings,
+            sources: [ElrcSource('屏幕画面', Uri.https('example.invalid', '/fixture'))],
+          ),
+        ),
+      );
+      // The video and cursor keep scheduling frames while search is active.
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+      }
+
+      await frame();
+      await tester.tap(find.byTooltip('搜索学习资料'));
+      await frame();
+      await tester.enterText(find.byType(TextField), '遍历');
+      view.viewInsets = const FakeViewPadding(bottom: 300);
+      await frame();
+      expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+      expect(find.text('图的遍历'), findsOneWidget);
+      view.resetViewInsets();
+      await frame();
+      expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '遍历');
+      await tester.tap(find.byTooltip('关闭搜索'));
+      await frame();
+      view.display.size = view.physicalSize = const Size(568, 320);
+      await frame();
+      await tester.tap(find.byTooltip('资料'));
+      await frame();
+      final caption = find.textContaining('示例字幕', findRichText: true);
+      expect(tester.getRect(caption.first).right, lessThanOrEqualTo(284));
+      expect(player.sources, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
@@ -1043,16 +1173,30 @@ void main() {
             },
           '/rman/v1/search/new/relation/videos' => {
               'data': [
+                {'contentId_': 'missing-camera'},
+                {'contentId_': 'empty-camera'},
+                {'contentId_': 'untrusted-camera'},
                 {'contentId_': 'video-1'},
               ],
             },
           '/rman/v1/entity/download/fileinfo' => [
+              {'contentId': 'empty-camera', 'fileGroups': <Object>[]},
+              {
+                'contentId': 'untrusted-camera',
+                'fileGroups': [
+                  {
+                    'files': [
+                      {'downloadAddress': 'https://example.invalid/unsafe'},
+                    ],
+                  },
+                ],
+              },
               {
                 'contentId': 'video-1',
                 'fileGroups': [
                   {
                     'files': [
-                      {'downloadAddress': '/video.mp4'},
+                      {'displayPath': 'https://example.invalid/video', 'fileAddress': '/video.mp4'},
                     ],
                   },
                 ],
@@ -1088,7 +1232,13 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump(const Duration(milliseconds: 100));
         }
-        await tester.pumpAndSettle();
+        // Background material loading may still be active. The player must
+        // already be usable and must close even during an in-flight fetch.
+        for (var i = 0; i < 10 && find.byType(VideoPlayer).evaluate().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.byType(ElrcPlayerPage), findsOneWidget);
         expect(find.byType(VideoPlayer), findsOneWidget);
 
@@ -1102,6 +1252,55 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  for (final search in [false, true]) {
+    testWidgets(
+      'changing campus accounts closes the ${search ? 'material search' : 'watch history'}',
+      (tester) async {
+        final previous = WebViewPlatform.instance;
+        final browser = _Browser(
+          responseData: (_) => {
+            'page': 1,
+            'size': 50,
+            'total': 1,
+            'results': [
+              {'courseId': '1', 'courseName': 'Course 1', 'courseNumber': 'CODE1'},
+            ],
+          },
+        );
+        WebViewPlatform.instance = browser;
+        addTearDown(() {
+          if (previous != null) WebViewPlatform.instance = previous;
+        });
+        final auth = await _pumpRecordingsPage(
+          tester,
+          nestedNavigation: true,
+          idsAccount: ThirdPartyAccount(
+            platform: ThirdPartyPlatform.ids,
+            account: 'test-ids',
+            token: '',
+            raw: const {},
+            boundAt: DateTime(2026),
+          ),
+        );
+        await tester.pump();
+        browser.delegate.pageStarted!(_portal);
+        browser.delegate.pageFinished!(_portal);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip(search ? '检索学习资料' : '观看历史'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        final page = find.byType(search ? ElrcStudySearchPage : ElrcHistoryView);
+        expect(page, findsOneWidget);
+        auth.idsNode.setAccount(null);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(page, findsNothing);
+        expect(find.byType(ElrcRecordingsPage), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
 
   testWidgets(
     'catalogue lazily expands lessons inline without losing the course search',
@@ -1478,6 +1677,7 @@ class _Controller extends PlatformWebViewController {
 
   final Object? Function(Uri)? responseData;
   JavaScriptChannelParams? _channel;
+  final scripts = <String>[];
   final loads = <LoadRequestParams>[];
 
   @override
@@ -1491,6 +1691,7 @@ class _Controller extends PlatformWebViewController {
   @override
   Future<void> runJavaScript(String javaScript) async {
     if (responseData == null || !javaScript.contains('TechPieElrc.postMessage')) return;
+    scripts.add(javaScript);
     final id = RegExp(r'const id = (\d+);').firstMatch(javaScript)!.group(1)!;
     final url = RegExp(r'fetch\("([^"]+)"').firstMatch(javaScript)!.group(1)!;
     _channel!.onMessageReceived(
@@ -1498,7 +1699,9 @@ class _Controller extends PlatformWebViewController {
         message: jsonEncode({
           'id': int.parse(id),
           'status': 200,
-          'body': jsonEncode({'status': 0, 'data': responseData!(Uri.parse(url))}),
+          'body': javaScript.contains('response.blob()')
+              ? base64Encode([1, 2, 3])
+              : jsonEncode({'status': 0, 'data': responseData!(Uri.parse(url))}),
         }),
       ),
     );
