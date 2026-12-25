@@ -1,16 +1,25 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:fvp/fvp.dart' show FvpCreateCancellation;
+import 'package:fvp/fvp.dart' show FVPControllerExtensions, FvpCreateCancellation;
 import 'package:video_player/video_player.dart';
 
 import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
+import '../services/elrc_pip.dart';
+import '../services/elrc_settings.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
+import '../widgets/elrc_player_cameras.dart';
+import '../widgets/elrc_player_gestures.dart';
+import '../widgets/elrc_player_menus.dart';
+import '../widgets/elrc_player_study.dart';
+import '../widgets/elrc_player_timeline.dart';
+import '../widgets/elrc_settings_sheet.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class ElrcPlayerPage extends StatefulWidget {
@@ -23,16 +32,26 @@ class ElrcPlayerPage extends StatefulWidget {
     required this.lessonTitle,
     required this.sources,
     required this.logger,
+    this.session,
+    this.settings,
+    this.course,
+    this.lesson,
+    this.study,
+    this.directory,
     this.takeFailureStatus,
     this.onPlaybackError,
-    this.session,
   });
 
-  final ElrcSession? session;
   final String courseName;
   final String lessonTitle;
   final List<ElrcSource> sources;
   final DebugLogger logger;
+  final ElrcSession? session;
+  final ElrcSettings? settings;
+  final ElrcCourse? course;
+  final ElrcLesson? lesson;
+  final ElrcStudyStore? study;
+  final Widget? directory;
   final int? Function(int index)? takeFailureStatus;
   final VoidCallback? onPlaybackError;
 
@@ -40,7 +59,121 @@ class ElrcPlayerPage extends StatefulWidget {
   State<ElrcPlayerPage> createState() => _ElrcPlayerPageState();
 }
 
-class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
+class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObserver {
+  late final ElrcSettings _settings;
+  late final ElrcPreviewBank _previews;
+  late final PlayerStudy _study;
+  final _pip = ElrcPip();
+  final _videoKey = GlobalKey();
+  final _unavailable = <int>{};
+  bool _pipTransition = false;
+  bool _pipActive = false;
+  bool _resumeAfterBackground = false;
+  bool _background = false;
+  bool _helpScheduled = false;
+  bool _locked = false;
+  bool _directory = true;
+  bool _panel = false;
+  bool _panelLeft = false;
+  bool _temporary = false;
+  bool _portrait = true;
+  bool _wide = false;
+  bool _cancelScrub = false;
+  bool get _mobile => !isDesktop();
+  double _volume = 1;
+  double _lastVolume = 1;
+  double? _hover;
+  Duration? _gestureStart;
+  Duration? _nativeTime;
+  bool _nativePlaying = false;
+  Timer? _noticeTimer;
+  String? _notice;
+  late String _cameraPreference;
+  String _captionChoice = 'both';
+  List<int>? _picked;
+  List<PlayerMark> _marks = const [];
+  int? _autoAudio;
+
+  String _label(int i) => widget.sources[i].label;
+  int _find(String label) => widget.sources.indexWhere((s) => s.label == label);
+  int _preferred() {
+    if (widget.settings == null) return 0;
+    final chosen = _find(_settings.camera);
+    if (chosen >= 0) return chosen;
+    final screen = widget.sources.indexWhere((s) => s.label.contains('屏幕'));
+    return screen < 0 ? 0 : screen;
+  }
+
+  bool get _singleOnly => _mobile && _portrait && !_wide;
+  String get _layout {
+    if (widget.settings == null || _singleOnly || _pip.active) return 'single';
+    return _settings.layout == 'auto' ? (_mobile && !_wide ? 'single' : 'focus') : _settings.layout;
+  }
+
+  List<int> get _visible {
+    final count = switch (_layout) { 'single' => 1, 'dual' => 2, _ => 3 };
+    return <int>{
+      _selected,
+      ...?_picked,
+      for (int i = 0; i < widget.sources.length; i++) i,
+    }.take(count).toList();
+  }
+
+  int get _audio {
+    final requested = _find(_settings.audio);
+    if (requested >= 0) return requested;
+    if (_autoAudio case final index?) return index;
+    final panorama = _visible.where((i) => _label(i).contains('全景')).firstOrNull;
+    return panorama ?? _selected;
+  }
+
+  void _configurePreviews() {
+    final c = _controller;
+    if (_closing || c == null || !c.value.isInitialized || _loading) return;
+    _previews.configure(
+      primary: c,
+      index: _selected,
+      visible: _visible,
+      audioIndex: _audio,
+      volume: _volume,
+      running: !(_pip.active && _pip.usesNativePlayer),
+    );
+  }
+
+  void _settingsChanged() {
+    if (!mounted || _closing) return;
+    if (_cameraPreference != _settings.camera) {
+      _cameraPreference = _settings.camera;
+      final index = _preferred();
+      if (!_loading && !_controlling && _selected != index) unawaited(_load(index));
+    }
+    _refreshStudy();
+    _configurePreviews();
+    unawaited(_speed());
+  }
+
+  void _refreshStudy() {
+    if (mounted && !_closing) setState(() => _marks = _study.marks);
+  }
+
+  void _firstVisit() {
+    if (_helpScheduled ||
+        widget.settings == null ||
+        (_mobile ? _settings.phoneHelpSeen : _settings.desktopHelpSeen)) {
+      return;
+    }
+    _helpScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _closing || ModalRoute.of(context)?.isCurrent == false) return;
+      if (_mobile) {
+        _settings.phoneHelpSeen = true;
+      } else {
+        _settings.desktopHelpSeen = true;
+      }
+      unawaited(showElrcHelp(context, _settings, mobile: _mobile));
+    });
+  }
+
   late final DebugLogger _logger;
   VideoPlayerController? _controller;
   FvpCreateCancellation? _creation;
@@ -78,6 +211,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
       _setFullscreen(orientation == Orientation.landscape);
     }
     _orientation = orientation;
+    _portrait = orientation == Orientation.portrait;
+    _wide = MediaQuery.sizeOf(context).width >= 980 && !_phone;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _configurePreviews();
+    });
   }
 
   Future<void> _configurePlayerRotation(bool active) async {
@@ -127,10 +265,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     setState(() {
       _fullscreen = enabled;
       _controlsVisible = true;
+      _panel = _locked = false;
+      _gestureStart = null;
+      _hover = null;
       // Rotating during a drag removes the slider before onChangeEnd fires.
       if (!_controlling) _scrubbingMilliseconds = null;
     });
     _scheduleHide();
+    _configurePreviews();
     unawaited(_updateSystemUi(enabled));
   }
 
@@ -160,12 +302,45 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     super.initState();
     _logger = widget.logger;
     _resumePosition = widget.session?.initialPosition ?? Duration.zero;
+    _settings = widget.settings ?? ElrcSettings();
+    _cameraPreference = _settings.camera;
+    _settings.addListener(_settingsChanged);
+    _previews = ElrcPreviewBank(widget.sources, () {
+      if (mounted && !_closing) setState(() {});
+    });
+    _study = PlayerStudy(widget.study, widget.course, widget.lesson, _settings);
+    _marks = _study.marks;
+    widget.study?.addListener(_refreshStudy);
+    WidgetsBinding.instance.addObserver(this);
+    _pip.addListener(_pipChanged);
+    _pip.onTogglePlayback = _toggle;
+    _pip.onDismiss = () {
+      if (_controller?.value.isPlaying == true) _toggle();
+      _resumeAfterBackground = false;
+    };
+    _pip.onNativeUpdate = (position, playing) {
+      _nativeTime = position;
+      _nativePlaying = playing;
+      final value = _controller?.value;
+      if (value != null) {
+        widget.session?.sample(
+          value.copyWith(
+            position: position,
+            isPlaying: playing,
+            isCompleted: position >= value.duration,
+            isBuffering: false,
+          ),
+        );
+      }
+    };
+    unawaited(_pip.initialize());
     if (isMacOs() || isLinux()) {
       _window.setMethodCallHandler((call) async {
         if (call.method == 'exited' && mounted) _setFullscreen(false);
       });
     }
-    unawaited(_load(0));
+    unawaited(_load(_preferred()));
+    if (_study.available) unawaited(_study.load());
   }
 
   Future<void> _load(int index) async {
@@ -175,7 +350,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     }
     final previous = _controller;
     final switching = index != _selected;
-    final controller = VideoPlayerController.networkUrl(widget.sources[index].uri);
+    widget.session?.seek();
+    _previews.clear();
+    final controller = ElrcPreviewBank.create(widget.sources[index].uri);
     final creation = FvpCreateCancellation();
     _creation?.cancel();
     _creation = creation;
@@ -205,13 +382,33 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
       if (identical(_creation, creation)) _creation = null;
     }
     if (!_isCurrent(controller)) return;
-    if (_resumePosition > Duration.zero) {
+    if (widget.settings != null) {
+      try {
+        final info = controller.getMediaInfo();
+        if (info != null && info.video?.isNotEmpty == true && (info.audio?.isEmpty ?? true)) {
+          _autoAudio = Iterable<int>.generate(widget.sources.length)
+              .where((i) => i != index && !_unavailable.contains(i))
+              .firstOrNull;
+        } else {
+          _autoAudio = null;
+        }
+      } catch (_) {
+        _autoAudio = null;
+      }
+    }
+    await _speed();
+    if (!_isCurrent(controller)) return;
+    if (_resumePosition > Duration.zero && _resumePosition < controller.value.duration) {
       await _runControl(controller, '恢复进度', () => controller.seekTo(_resumePosition));
     }
     if (!_isCurrent(controller)) return;
-    if (_resumePlaying) await _runControl(controller, '播放', controller.play);
+    if (_resumePlaying && !_background) {
+      await _runControl(controller, '播放', controller.play);
+    }
     if (!_isCurrent(controller)) return;
     setState(() => _loadStage = null);
+    _configurePreviews();
+    _firstVisit();
     _showControls();
     _onPlaybackChanged();
   }
@@ -226,15 +423,16 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     if (value.hasError) {
       _showError();
     } else if (!_loading && !_controlling && value.isInitialized) {
-      widget.session?.sample(value);
       _resumePosition = value.position;
       _resumePlaying = value.isPlaying;
+      if (!_pip.active || !_pip.usesNativePlayer) widget.session?.sample(value);
+      _pip.updatePlaying(value.isPlaying);
+      _previews.sync();
       if (!_controlsVisible && !value.isPlaying) _showControls();
     }
   }
 
   void _showError([String? reason]) {
-    _setFullscreen(false);
     final status = widget.takeFailureStatus?.call(_selected);
     final message = reason ??
         switch (status) {
@@ -252,8 +450,21 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
         };
     _trace(_loadStage ?? '播放中断', message, status: status);
     _creation?.cancel();
+    _previews.clear();
     final controller = _controller;
     if (controller != null) controller.removeListener(_onPlaybackChanged);
+    _unavailable.add(_selected);
+    final fallback = widget.settings == null
+        ? null
+        : Iterable<int>.generate(widget.sources.length)
+            .where((i) => !_unavailable.contains(i))
+            .firstOrNull;
+    if (fallback != null && !_closing && status != 401 && status != 403) {
+      _controlling = false;
+      unawaited(_load(fallback));
+      return;
+    }
+    _setFullscreen(false);
     setState(() {
       _controller = null;
       _loadStage = null;
@@ -324,10 +535,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
 
   void _onPop(bool didPop, void _) {
     if (!didPop) {
-      _setFullscreen(false);
+      _escape();
       return;
     }
     _closing = true;
+    _previews.clear();
     _creation?.cancel();
     final controller = _controller;
     if (controller != null && controller.value.isPlaying) {
@@ -342,7 +554,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
   Future<void> _seek(VideoPlayerController controller, double milliseconds) async {
     if (!_isCurrent(controller) || _controlling) return;
     widget.session?.seek();
-    final target = Duration(milliseconds: milliseconds.round());
+    final target = Duration(
+      milliseconds: milliseconds.round().clamp(0, controller.value.duration.inMilliseconds),
+    );
     // FVP emits completion when MDK has stopped. A seek on a stopped player
     // updates the Flutter position but leaves the last frame on screen and
     // starts playback at zero. Reopen only for a seek away from the end.
@@ -354,11 +568,20 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     }
     _scrubbingMilliseconds = milliseconds;
     await _runControl(controller, '拖动进度', () => controller.seekTo(target));
+    if (_isCurrent(controller)) _previews.sync(force: true);
   }
 
   @override
   void dispose() {
+    _closing = true;
     widget.session?.finish();
+    _settings.removeListener(_settingsChanged);
+    if (widget.settings == null) _settings.dispose();
+    widget.study?.removeListener(_refreshStudy);
+    WidgetsBinding.instance.removeObserver(this);
+    _previews.dispose();
+    _pip.dispose();
+    _noticeTimer?.cancel();
     if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
     _hideTimer?.cancel();
     if (_fullscreen) unawaited(_updateSystemUi(false));
@@ -373,61 +596,471 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     super.dispose();
   }
 
-  static String _formatTime(Duration time) {
-    final minutes = time.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = time.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return time.inHours > 0 ? '${time.inHours}:$minutes:$seconds' : '$minutes:$seconds';
+  void _toggle() {
+    final c = _controller;
+    if (c == null || _loading || _closing || _controlling) return;
+    final play = !c.value.isPlaying;
+    if (play && c.value.isCompleted) widget.session?.seek();
+    unawaited(_runControl(c, play ? '播放' : '暂停', play ? c.play : c.pause));
+    _showControls();
   }
 
-  Widget _playbackControls(VideoPlayerController controller) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Reserve both touch targets and a usable track even with long
-        // recordings or a large system font on a narrow phone.
-        final labelWidth =
-            ((constraints.maxWidth - 4 * kMinInteractiveDimension) / 2).clamp(0.0, double.infinity);
-        Widget timeLabel(Duration time) => ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: labelWidth),
-              child: FittedBox(fit: BoxFit.scaleDown, child: Text(_formatTime(time))),
+  void _jump(Duration target) {
+    final c = _controller;
+    if (c != null && !_loading) unawaited(_seek(c, target.inMilliseconds.toDouble()));
+  }
+
+  void _step(int direction) {
+    final c = _controller;
+    if (c == null) return;
+    _info('${direction < 0 ? '后退' : '前进'} ${_settings.step} 秒');
+    _jump(c.value.position + Duration(seconds: direction * _settings.step));
+  }
+
+  void _escape() {
+    if (_pip.active) {
+      unawaited(_pip.exit());
+    } else if (_locked) {
+      setState(() => _locked = false);
+      _showControls();
+    } else if (_panel) {
+      setState(() => _panel = false);
+      _showControls();
+    } else if (_fullscreen) {
+      _setFullscreen(false);
+    }
+  }
+
+  void _key(LogicalKeyboardKey key) {
+    switch (key) {
+      case LogicalKeyboardKey.escape:
+        _escape();
+      case LogicalKeyboardKey.space:
+        _toggle();
+      case LogicalKeyboardKey.keyM:
+        _changeVolume(_volume == 0 ? _lastVolume : 0);
+      case LogicalKeyboardKey.arrowLeft:
+        _step(-1);
+      case LogicalKeyboardKey.arrowRight:
+        _step(1);
+      case LogicalKeyboardKey.arrowUp:
+        _changeVolume(_volume + .05);
+      case LogicalKeyboardKey.arrowDown:
+        _changeVolume(_volume - .05);
+      case LogicalKeyboardKey.keyF:
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
+        if (!_pip.active) _setFullscreen(!_fullscreen);
+      case LogicalKeyboardKey.keyS:
+        if (!_study.available) return;
+        if (_settings.captions == 'off') {
+          _settings.captions = _captionChoice;
+          _info('已打开字幕');
+        } else {
+          _captionChoice = _settings.captions;
+          _settings.captions = 'off';
+          _info('已关闭字幕');
+        }
+    }
+  }
+
+  void _changeVolume(double value) {
+    setState(() {
+      _volume = value.clamp(0.0, 1.0);
+      if (_volume > 0) _lastVolume = _volume;
+    });
+    _configurePreviews();
+    _info(_volume == 0 ? '静音' : '音量  ${(_volume * 100).round()}%');
+  }
+
+  void _info(String value) {
+    if (!mounted || _closing) return;
+    _noticeTimer?.cancel();
+    setState(() => _notice = value);
+    _noticeTimer = Timer(const Duration(milliseconds: 950), () {
+      if (mounted) setState(() => _notice = null);
+    });
+  }
+
+  Future<void> _speed() async {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized || !_isCurrent(c)) return;
+    final target = _temporary ? _settings.holdSpeed : _settings.speed;
+    if (target == c.value.playbackSpeed) return;
+    try {
+      await c.setPlaybackSpeed(target);
+    } catch (_) {
+      if (_isCurrent(c)) _info('当前设备不支持该倍速');
+    }
+    if (_isCurrent(c)) _previews.sync();
+  }
+
+  void _hold(bool value) {
+    if (value == _temporary || _closing || (value && _controller?.value.isPlaying != true)) return;
+    setState(() => _temporary = value);
+    unawaited(_speed());
+  }
+
+  void _scrub(Duration delta, bool cancel) {
+    final c = _controller;
+    if (c == null || _controlling) return;
+    _gestureStart ??= c.value.position;
+    setState(() {
+      _cancelScrub = cancel;
+      _scrubbingMilliseconds = (_gestureStart! + delta)
+          .inMilliseconds
+          .toDouble()
+          .clamp(0.0, c.value.duration.inMilliseconds.toDouble());
+    });
+  }
+
+  void _finishScrub(bool cancel) {
+    if (_gestureStart == null || !mounted || _closing) return;
+    final target = _scrubbingMilliseconds;
+    setState(() {
+      _cancelScrub = false;
+      _gestureStart = null;
+      _scrubbingMilliseconds = null;
+    });
+    if (!cancel && target != null) _jump(Duration(milliseconds: target.round()));
+    _scheduleHide();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_closing || !mounted || !_mobile) return;
+    if (state == AppLifecycleState.resumed) {
+      _background = false;
+      if (!_pip.active && _resumeAfterBackground && _controller?.value.isPlaying == false) {
+        _toggle();
+      }
+      _resumeAfterBackground = false;
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _background = true;
+      _hold(false);
+      if (!_pip.active && !_pipTransition && _controller?.value.isPlaying == true) {
+        _resumeAfterBackground = true;
+        _toggle();
+      }
+    }
+  }
+
+  Future<void> _enterPip() async {
+    if (_pipTransition || _pip.active || !_pip.supported) return;
+    _pipTransition = true;
+    try {
+      if (_fullscreen && isDesktop()) {
+        _setFullscreen(false);
+        await Future<void>.delayed(const Duration(milliseconds: 320));
+      }
+      final c = _controller;
+      if (!mounted || _closing || c == null || _loading) return;
+      final box = _videoKey.currentContext?.findRenderObject() as RenderBox?;
+      final rect = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+      final audio = _previews.audio;
+      _nativeTime = null;
+      _nativePlaying = c.value.isPlaying;
+      final success = await _pip.enter(
+        source: widget.sources[_selected].uri,
+        audioSource: audio == _selected ? null : widget.sources[audio].uri,
+        sourceRect: rect,
+        position: c.value.position,
+        playing: c.value.isPlaying,
+        speed: c.value.playbackSpeed,
+        volume: _volume,
+        aspectRatio: c.value.aspectRatio,
+      );
+      if (!success && _isCurrent(c)) {
+        _info('当前设备无法打开画中画');
+        if (_background && c.value.isPlaying) _toggle();
+      }
+    } finally {
+      _pipTransition = false;
+    }
+  }
+
+  void _pipChanged() {
+    if (!mounted || _closing) return;
+    final changed = _pipActive != _pip.active;
+    setState(() => _pipActive = _pip.active);
+    if (!changed) return;
+    final c = _controller;
+    if (c == null) return;
+    if (_pip.usesNativePlayer) {
+      if (_pipActive) {
+        if (c.value.isPlaying) _toggle();
+      } else {
+        unawaited(_restoreNative(c));
+      }
+    }
+    _configurePreviews();
+    if (!_pipActive) _showControls();
+  }
+
+  Future<void> _restoreNative(VideoPlayerController c) async {
+    if (_nativeTime case final position?) await _seek(c, position.inMilliseconds.toDouble());
+    if (!_isCurrent(c)) return;
+    if (_background) {
+      _resumeAfterBackground = _nativePlaying;
+    } else if (_nativePlaying != c.value.isPlaying) {
+      _toggle();
+    }
+  }
+
+  Future<void> _chooseCameras() async {
+    final selection = await showElrcCameras(
+      context,
+      widget.sources,
+      _visible,
+      _settings,
+      _singleOnly,
+    );
+    if (selection == null || !mounted || _closing) return;
+    setState(() => _picked = selection.indices);
+    if (!_singleOnly) _settings.layout = selection.layout;
+    _settings.audio = selection.audio;
+    _settings.camera = _label(selection.indices.first);
+    if (_selected != selection.indices.first && !_loading) {
+      await _load(selection.indices.first);
+    } else {
+      _configurePreviews();
+    }
+  }
+
+  void _select(int index) {
+    if (_loading || _controlling || _selected == index) return;
+    _unavailable.remove(index);
+    if (_picked case final ids?) {
+      _picked = [index, ...ids.where((i) => i != index)];
+    }
+    if (widget.settings != null) _settings.camera = _label(index);
+    if (!_loading && _selected != index) unawaited(_load(index));
+  }
+
+  Future<void> _menu([Offset? point]) async {
+    if (_locked || !mounted) return;
+    final box = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    point ??= Offset(box.size.width - 20, 50);
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(point & const Size(1, 1), Offset.zero & box.size),
+      items: [
+        if (widget.sources.length > 1) const PopupMenuItem(value: 'cameras', child: Text('画面与音源')),
+        if (_study.available) const PopupMenuItem(value: 'bookmark', child: Text('添加时间书签')),
+        if (_pip.supported) const PopupMenuItem(value: 'pip', child: Text('画中画')),
+        const PopupMenuItem(value: 'details', child: Text('视频详情')),
+        PopupMenuItem(value: 'help', child: Text(_mobile ? '手势说明' : '快捷键说明')),
+        const PopupMenuItem(value: 'settings', child: Text('录播设置')),
+      ],
+    );
+    if (!mounted || _closing) return;
+    switch (choice) {
+      case 'cameras':
+        await _chooseCameras();
+      case 'pip':
+        await _enterPip();
+      case 'details':
+        await showElrcDetails(
+          context,
+          widget.sources,
+          _selected,
+          _previews.audio,
+          (i) => i == _selected ? _controller : _previews[i],
+        );
+      case 'bookmark':
+        await _study.bookmark(context, _controller?.value.position ?? Duration.zero);
+      case 'help':
+        await showElrcHelp(context, _settings, mobile: _mobile);
+      case 'settings':
+        await showElrcSettings(context, _settings);
+    }
+    if (mounted && !_closing) _showControls();
+  }
+
+  Future<void> _choose<T>(
+    String title,
+    Map<T, String> options,
+    T current,
+    ValueChanged<T> apply,
+  ) async {
+    final result = await showModalBottomSheet<T>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+            ),
+            for (final entry in options.entries)
+              ListTile(
+                title: Text(entry.value),
+                selected: entry.key == current,
+                trailing: entry.key == current ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(context, entry.key),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (result != null && mounted && !_closing) apply(result);
+  }
+
+  void _chooseSpeed() => unawaited(
+        _choose<double>(
+          '播放倍速',
+          {
+            for (final speed in const <double>[.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3])
+              speed: prettyRate(speed),
+          },
+          _settings.speed,
+          (speed) => _settings.speed = speed,
+        ),
+      );
+
+  void _chooseCaptions() => unawaited(
+        _choose<String>(
+          '字幕语言',
+          {'off': '关闭', 'source': '原文', 'en': '英文', 'both': '双语', ..._study.languages},
+          _settings.captions,
+          (language) => _settings.captions = language,
+        ),
+      );
+
+  Widget _controls(VideoPlayerController controller) {
+    final desktop = isDesktop();
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final duration = value.duration.inMilliseconds.toDouble();
+        final position = _scrubbingMilliseconds ?? value.position.inMilliseconds.toDouble();
+        final slider = SizedBox(
+          height: 30,
+          child: ElrcTimeline(
+            duration: duration,
+            position: position,
+            ranges: widget.session?.ranges ?? const [],
+            marks: _marks,
+            onChanged: (ms) => setState(() => _scrubbingMilliseconds = ms),
+            onSeek: (ms) => unawaited(_seek(controller, ms)),
+            enabled: !_controlling,
+            onHover: (ms) {
+              if (_marks.isNotEmpty && mounted) setState(() => _hover = ms);
+            },
+          ),
+        );
+        Widget icon(IconData icon, String tooltip, VoidCallback? action) => IconButton(
+              onPressed: action,
+              tooltip: tooltip,
+              icon: Icon(icon),
+              visualDensity: VisualDensity.compact,
             );
-        return ValueListenableBuilder<VideoPlayerValue>(
-          valueListenable: controller,
-          builder: (context, value, _) {
-            final duration = value.duration.inMilliseconds.toDouble();
-            final position = _scrubbingMilliseconds ?? value.position.inMilliseconds.toDouble();
+        final actions = LayoutBuilder(
+          builder: (context, box) {
+            final wide = box.maxWidth >= 640;
+            final tools = [
+              if (_study.available && _fullscreen)
+                icon(Icons.menu_book_outlined, '资料', () => setState(() => _panel = !_panel)),
+              if (widget.sources.length > 1 && (_fullscreen || desktop || _wide))
+                icon(Icons.video_settings_outlined, '选择画面', _loading ? null : _chooseCameras),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(44, 40),
+                ),
+                onPressed: _chooseSpeed,
+                child: Text(prettyRate(_settings.speed)),
+              ),
+              if (_study.available)
+                icon(
+                  _settings.captions == 'off'
+                      ? Icons.closed_caption_off_outlined
+                      : Icons.closed_caption,
+                  '字幕',
+                  _chooseCaptions,
+                ),
+              if (desktop)
+                icon(
+                  _volume == 0 ? Icons.volume_off : Icons.volume_up,
+                  _volume == 0 ? '取消静音' : '静音',
+                  () => _key(LogicalKeyboardKey.keyM),
+                ),
+              if (desktop && wide)
+                SizedBox(
+                  width: 78,
+                  child: ElrcVolumeControl(volume: _volume, change: _changeVolume),
+                ),
+              if (_study.available && desktop && wide)
+                icon(
+                  Icons.bookmark_add_outlined,
+                  '添加时间书签',
+                  () => unawaited(_study.bookmark(context, value.position)),
+                ),
+              if (_pip.supported && desktop && wide)
+                icon(Icons.picture_in_picture_alt, '画中画', _enterPip),
+            ];
+            final indicator = SizedBox(
+              width: box.maxWidth < 400 ? 78 : 110,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  children: [
+                    Text(playerTime(Duration(milliseconds: position.round()))),
+                    const Text(' / ', style: TextStyle(color: Colors.white54)),
+                    Text(playerTime(value.duration), style: const TextStyle(color: Colors.white70)),
+                  ],
+                ),
+              ),
+            );
             return Row(
               children: [
-                IconButton(
-                  tooltip: value.isPlaying ? '暂停' : '播放',
-                  onPressed: _controlling
-                      ? null
-                      : () => unawaited(
-                            _runControl(
-                              controller,
-                              value.isPlaying ? '暂停' : '播放',
-                              value.isPlaying ? controller.pause : controller.play,
-                            ),
-                          ),
-                  icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
+                icon(
+                  value.isPlaying ? Icons.pause : Icons.play_arrow,
+                  value.isPlaying ? '暂停' : '播放',
+                  _controlling ? null : _toggle,
                 ),
-                timeLabel(Duration(milliseconds: position.round())),
+                if (desktop && box.maxWidth >= 380) ...[
+                  ElrcSkipButton(seconds: _settings.step, forward: false, action: () => _step(-1)),
+                  ElrcSkipButton(seconds: _settings.step, forward: true, action: () => _step(1)),
+                ],
+                if (box.maxWidth >= 230) indicator,
                 Expanded(
-                  child: Slider(
-                    value: position.clamp(0.0, duration).toDouble(),
-                    max: duration,
-                    onChanged: duration == 0 || _controlling
-                        ? null
-                        : (position) {
-                            setState(() => _scrubbingMilliseconds = position);
-                          },
-                    onChangeEnd: (position) => unawaited(_seek(controller, position)),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: tools),
+                    ),
                   ),
                 ),
-                timeLabel(value.duration),
+                if (_fullscreen && box.maxWidth >= 200) icon(Icons.more_horiz, '更多', _menu),
                 _fullscreenButton(),
               ],
             );
           },
+        );
+        return Material(
+          color: Colors.transparent,
+          child: Theme(
+            data: ThemeData.dark()
+                .copyWith(iconTheme: const IconThemeData(color: Colors.white, size: 22)),
+            child: DefaultTextStyle(
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!desktop) slider,
+                  SizedBox(height: 44, child: actions),
+                  if (desktop) slider,
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
@@ -462,7 +1095,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
                 Text(error, textAlign: TextAlign.center),
                 const SizedBox(height: 16),
                 FilledButton(
-                  onPressed: () => unawaited(_load(_selected)),
+                  onPressed: () {
+                    _unavailable.clear();
+                    unawaited(_load(_selected));
+                  },
                   child: const Text('重新加载'),
                 ),
                 const SizedBox(height: 16),
@@ -475,38 +1111,199 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     }
 
     final controller = _controller!;
-    final video = ColoredBox(
-      color: Colors.black,
-      child: Center(
-        child: AspectRatio(
-          aspectRatio: controller.value.aspectRatio,
-          child: VideoPlayer(controller),
-        ),
-      ),
+    final pip = _pip.active;
+    final visible = _controlsVisible && !_locked && !pip;
+    final scrub = _scrubbingMilliseconds ?? _hover;
+    final iosNative = pip && _pip.usesNativePlayer;
+    final feed = ElrcCameraGrid(
+      indices: _visible,
+      label: _label,
+      controller: (i) => i == _selected ? controller : _previews[i],
+      error: _previews.failed,
+      retry: _previews.retry,
+      select: _select,
+      grid: _layout == 'grid',
+      cover: _settings.fitCover,
+      mainRatio: _settings.mainRatio,
+      topRatio: _settings.topRatio,
+      saveRatio: (main, top) {
+        _settings.mainRatio = main;
+        _settings.topRatio = top;
+      },
+      resizable: isDesktop(),
+      locked: _locked,
     );
-    if (!_fullscreen) {
-      return Column(children: [Expanded(child: video), _playbackControls(controller)]);
-    }
+    final bottom = _fullscreen && !pip ? MediaQuery.paddingOf(context).bottom : 0.0;
     return MouseRegion(
-      onHover: (_) => _showControls(),
-      child: Listener(
-        onPointerDown: (_) => _showControls(),
+      onHover: isDesktop() ? (_) => _showControls() : null,
+      child: ColoredBox(
+        key: _videoKey,
+        color: Colors.black,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onDoubleTap: () => _setFullscreen(false),
-              child: video,
-            ),
-            if (_controlsVisible)
+            if (iosNative)
+              const Center(child: Text('正在使用画中画', style: TextStyle(color: Colors.white)))
+            else if (pip)
+              feed
+            else
+              ElrcVideoGestures(
+                mobile: _mobile,
+                locked: _locked,
+                settings: _settings,
+                volume: _volume,
+                tap: () {
+                  if (_mobile) {
+                    if (_controlsVisible) {
+                      setState(() => _controlsVisible = false);
+                    } else {
+                      _showControls();
+                    }
+                  } else if (_fullscreen && !_controlsVisible) {
+                    _showControls();
+                  } else {
+                    _toggle();
+                  }
+                },
+                doubleTap: (region) {
+                  if (!_mobile) {
+                    _setFullscreen(!_fullscreen);
+                  } else if (region == 1) {
+                    _toggle();
+                  } else {
+                    _step(region - 1);
+                  }
+                },
+                menu: _menu,
+                hold: _hold,
+                scrub: _scrub,
+                finish: _finishScrub,
+                setVolume: _changeVolume,
+                info: _info,
+                child: feed,
+              ),
+            if (_study.available && _settings.captions != 'off' && !iosNative)
+              Positioned.fill(
+                bottom: visible ? 74 + bottom : 0,
+                child: IgnorePointer(
+                  ignoring: _locked || pip,
+                  child: ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) => _study.captions(value.position),
+                  ),
+                ),
+              ),
+            if (visible || _gestureStart != null)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: ColoredBox(
+                child: SafeArea(
+                  top: false,
+                  bottom: _fullscreen,
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Colors.black54, Colors.black87],
+                      ),
+                    ),
+                    child: visible
+                        ? _controls(controller)
+                        : IgnorePointer(
+                            child: SizedBox(
+                              height: 30,
+                              child: ElrcTimeline(
+                                duration: controller.value.duration.inMilliseconds.toDouble(),
+                                position: scrub ?? 0,
+                                marks: _marks,
+                                ranges: widget.session?.ranges ?? const [],
+                                onChanged: (_) {},
+                                onSeek: (_) {},
+                                onHover: (_) {},
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            if (scrub != null &&
+                !pip &&
+                (_gestureStart != null || _marks.isNotEmpty || _hover != null))
+              ElrcSeekHint(
+                time: Duration(milliseconds: scrub.round()),
+                duration: controller.value.duration,
+                delta: _gestureStart == null
+                    ? null
+                    : Duration(milliseconds: scrub.round()) - _gestureStart!,
+                cancelled: _cancelScrub,
+                marks: _marks,
+              ),
+            if ((_temporary || _notice != null) && !pip)
+              IgnorePointer(
+                child: SafeArea(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Container(
+                      margin: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black87,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Text(
+                        _temporary ? '快进  ${prettyRate(_settings.holdSpeed)}' : _notice!,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_mobile && _fullscreen && _controlsVisible && !pip)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: IconButton.filledTonal(
+                      tooltip: _locked ? '解锁屏幕' : '锁定屏幕',
+                      icon: Icon(_locked ? Icons.lock : Icons.lock_open),
+                      onPressed: () {
+                        setState(() => _locked = !_locked);
+                        _showControls();
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            if (pip && !isAndroid())
+              Align(
+                alignment: Alignment.bottomRight,
+                child: Material(
                   color: Colors.black54,
-                  child: SafeArea(top: false, child: _playbackControls(controller)),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!iosNative)
+                        ValueListenableBuilder<VideoPlayerValue>(
+                          valueListenable: controller,
+                          builder: (context, value, _) => IconButton(
+                            tooltip: value.isPlaying ? '暂停' : '播放',
+                            onPressed: _toggle,
+                            color: Colors.white,
+                            icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
+                          ),
+                        ),
+                      IconButton(
+                        icon: const Icon(Icons.open_in_full),
+                        color: Colors.white,
+                        onPressed: _pip.exit,
+                        tooltip: '返回播放器',
+                      ),
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -515,91 +1312,234 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) => PopScope<void>(
-        canPop: !_fullscreen,
-        onPopInvokedWithResult: _onPop,
-        child: _fullscreen
-            ? CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.escape): () => _setFullscreen(false),
-                },
-                child: Focus(
-                  autofocus: true,
-                  child: Theme(
-                    data: ThemeData.dark(),
-                    child: Scaffold(
-                      backgroundColor: Colors.black,
-                      body: _loading
-                          ? SafeArea(
-                              child: Stack(
-                                children: [
-                                  _playbackArea(),
-                                  Align(alignment: Alignment.topRight, child: _fullscreenButton()),
-                                ],
-                              ),
-                            )
-                          : _playbackArea(),
+  Widget _materials({bool compact = false}) {
+    final c = _controller;
+    if (c == null || !_study.available) return const SizedBox.shrink();
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: c,
+      builder: (context, value, _) => _study.panel(
+        value.position,
+        (position) {
+          if (compact) setState(() => _panel = false);
+          _jump(position);
+        },
+        compact: compact,
+      ),
+    );
+  }
+
+  Widget _fullBody() {
+    final video = _playbackArea();
+    if (_loading) {
+      return SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            video,
+            Align(alignment: Alignment.topRight, child: _fullscreenButton()),
+          ],
+        ),
+      );
+    }
+    if (!_study.available || !_panel || _pip.active) return video;
+    final compact = _mobile && !_wide;
+    final media = MediaQuery.sizeOf(context);
+    final width = compact
+        ? (media.width * .5).clamp(math.min(250.0, media.width), media.width)
+        : math.min(420.0, media.width * .4);
+    final panel = SizedBox(
+      width: width.toDouble(),
+      child: Material(
+        color: compact ? const Color(0xd91b1b1e) : const Color(0xff191a1d),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const SizedBox(width: 12),
+                  const Expanded(child: Text('学习资料', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  if (!compact)
+                    IconButton(
+                      onPressed: () => setState(() => _panelLeft = !_panelLeft),
+                      tooltip: _panelLeft ? '停靠右侧' : '停靠左侧',
+                      icon: Icon(_panelLeft ? Icons.vertical_split : Icons.view_sidebar_outlined),
+                    ),
+                  IconButton(
+                    tooltip: '收起资料',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() => _panel = false),
+                  ),
+                ],
+              ),
+              Expanded(child: _materials(compact: compact)),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (compact) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          video,
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => setState(() => _panel = false),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 1, end: 0),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              builder: (_, value, child) =>
+                  FractionalTranslation(translation: Offset(value, 0), child: child),
+              child: panel,
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(children: [if (_panelLeft) panel, Expanded(child: video), if (!_panelLeft) panel]);
+  }
+
+  Widget _normalBody() {
+    final showDirectory = _wide && _directory && widget.directory != null;
+    return SafeArea(
+      child: Row(
+        children: [
+          if (showDirectory) ...[
+            SizedBox(width: 270, child: widget.directory),
+            const VerticalDivider(width: 1),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!_lessonInAppBar)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                    child: Text(
+                      widget.lessonTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
-                ),
-              )
-            : Scaffold(
-                appBar: isIos()
-                    ? IosNativeNavigationBar(
-                        title: _appBarTitle,
-                        leadingItems: const [
-                          IosNativeNavigationBarItem(
-                            id: 'back',
-                            sfSymbol: 'chevron.left',
-                            accessibilityLabel: '返回',
+                if (widget.sources.length > 1)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                    child: Row(
+                      children: [
+                        for (int index = 0; index < widget.sources.length; index++) ...[
+                          if (index > 0) const SizedBox(width: 8),
+                          ChoiceChip(
+                            label: Text(_label(index)),
+                            selected: index == _selected,
+                            onSelected: _loading || _controlling
+                                ? null
+                                : (selected) {
+                                    if (selected) _select(index);
+                                  },
                           ),
                         ],
-                        onItemPressed: (_) => _close(),
-                      )
-                    : AppBar(
-                        leading: BackButton(onPressed: _close),
-                        title: Text(_appBarTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                body: SafeArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (!_lessonInAppBar)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                          child: Text(
-                            widget.lessonTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                      if (widget.sources.length > 1)
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                          child: Row(
-                            children: [
-                              for (var index = 0; index < widget.sources.length; index++) ...[
-                                if (index > 0) const SizedBox(width: 8),
-                                ChoiceChip(
-                                  label: Text(widget.sources[index].label),
-                                  selected: index == _selected,
-                                  onSelected: _loading || _controlling
-                                      ? null
-                                      : (selected) {
-                                          if (selected) unawaited(_load(index));
-                                        },
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      Expanded(child: _playbackArea()),
-                    ],
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final video = _playbackArea();
+                      if (!_study.available || _error != null || box.maxHeight < 260) return video;
+                      final max = math.max(140.0, box.maxHeight - 130);
+                      final desired =
+                          math.min(box.maxWidth * 9 / 16, box.maxHeight * (_wide ? .62 : .53));
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(height: desired.clamp(130.0, max), child: video),
+                          Expanded(child: _materials()),
+                        ],
+                      );
+                    },
                   ),
                 ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  PreferredSizeWidget _bar() => isIos()
+      ? IosNativeNavigationBar(
+          title: _appBarTitle,
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回',
+            ),
+          ],
+          trailingItems: [
+            if (_wide && widget.directory != null)
+              const IosNativeNavigationBarItem(
+                id: 'directory',
+                sfSymbol: 'sidebar.left',
+                accessibilityLabel: '切换课程目录',
               ),
+            const IosNativeNavigationBarItem(
+              id: 'more',
+              sfSymbol: 'ellipsis',
+              accessibilityLabel: '更多',
+            ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'more') {
+              unawaited(_menu());
+            } else if (id == 'directory') {
+              setState(() => _directory = !_directory);
+            } else {
+              _close();
+            }
+          },
+        )
+      : AppBar(
+          leading: BackButton(onPressed: _close),
+          title: Text(_appBarTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: [
+            if (_wide && widget.directory != null)
+              IconButton(
+                tooltip: _directory ? '收起课程目录' : '展开课程目录',
+                onPressed: () => setState(() => _directory = !_directory),
+                icon: const Icon(Icons.view_sidebar_outlined),
+              ),
+            if (isDesktop())
+              IconButton(
+                tooltip: '录播设置',
+                onPressed: () => unawaited(showElrcSettings(context, _settings)),
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            IconButton(tooltip: '更多', onPressed: _menu, icon: const Icon(Icons.more_horiz)),
+          ],
+        );
+
+  @override
+  Widget build(BuildContext context) => PopScope<void>(
+        canPop: !_fullscreen && !_pip.active,
+        onPopInvokedWithResult: _onPop,
+        child: ElrcPlaybackKeys(
+          enabled: !_locked && !_loading && _error == null,
+          action: _key,
+          hold: _hold,
+          child: _fullscreen || _pip.active
+              ? Theme(
+                  data: ThemeData.dark(),
+                  child: Scaffold(backgroundColor: Colors.black, body: _fullBody()),
+                )
+              : Scaffold(appBar: _bar(), body: _normalBody()),
+        ),
       );
 }

@@ -41,6 +41,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val apkUpdate by lazy { ApkUpdateBridge(this) }
     private var elrcPlayerActive = false
+    private var elrcPip: ElrcPictureInPicture? = null
     private var previousSystemBarsBehavior: Int? = null
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -58,6 +59,16 @@ class MainActivity : FlutterActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyResponsiveOrientation(newConfig)
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        elrcPip?.modeChanged(inPip)
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) elrcPip?.onStop()
+        super.onStop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -117,6 +128,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        elrcPip = ElrcPictureInPicture(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "techpie/android_update")
             .setMethodCallHandler(apkUpdate::handle)
         ecardWidgets = EcardWidgetBridge(this, flutterEngine.dartExecutor.binaryMessenger).also {
@@ -199,6 +211,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        elrcPip?.dispose()
+        elrcPip = null
         apkUpdate.detachEngine()
         pendingVpnConsent?.let {
             pendingVpnConsent = null

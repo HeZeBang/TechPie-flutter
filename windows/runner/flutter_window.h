@@ -24,8 +24,12 @@ class FlutterWindow : public Win32Window {
 
  private:
   void SetPlayerFullscreen(bool enabled);
+  bool SetPlayerMiniWindow(bool enabled);
   WINDOWPLACEMENT placement_{};
   LONG_PTR saved_style_ = 0;
+  WINDOWPLACEMENT mini_placement_{};
+  bool mini_active_ = false;
+  bool was_topmost_ = false;
 
   // The project to run.
   flutter::DartProject project_;

@@ -1,8 +1,10 @@
 #include "flutter_window.h"
 
+#include <algorithm>
 #include <optional>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
+#include <flutter_windows.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -11,7 +13,49 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project)
 
 FlutterWindow::~FlutterWindow() {}
 
+// Keep the same Flutter view and textures. In particular, restoring a formerly
+// maximized window must also restore its original non-maximized bounds.
+bool FlutterWindow::SetPlayerMiniWindow(bool enabled) {
+  if (mini_active_ == enabled) return true;
+  HWND hwnd = GetHandle();
+  if (!hwnd) return false;
+  if (enabled) {
+    if (saved_style_ != 0) return false;
+    const auto screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    mini_placement_.length = sizeof(mini_placement_);
+    if (!GetWindowPlacement(hwnd, &mini_placement_) ||
+        !GetMonitorInfo(screen, &monitor)) return false;
+    was_topmost_ = (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    const RECT& work = monitor.rcWork;
+    const int dpi = static_cast<int>(FlutterDesktopGetDpiForMonitor(screen));
+    const int margin = MulDiv(20, dpi, 96);
+    const int width = std::min<int>(MulDiv(416, dpi, 96),
+                                    work.right - work.left - 2 * margin);
+    const int height = std::min<int>(MulDiv(272, dpi, 96),
+                                     work.bottom - work.top - 2 * margin);
+    if (width <= 0 || height <= 0) return false;
+    if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    if (!SetWindowPos(hwnd, HWND_TOPMOST, work.right - width - margin,
+                      work.bottom - height - margin, width, height,
+                      SWP_NOACTIVATE)) {
+      SetWindowPlacement(hwnd, &mini_placement_);
+      return false;
+    }
+    mini_active_ = true;
+  } else {
+    const auto level = was_topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST;
+    if (!SetWindowPos(hwnd, level, 0, 0, 0, 0,
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) ||
+        !SetWindowPlacement(hwnd, &mini_placement_)) return false;
+    mini_active_ = false;
+  }
+  return true;
+}
+
 void FlutterWindow::SetPlayerFullscreen(bool enabled) {
+  if (mini_active_) return;
   if (enabled == (saved_style_ != 0)) return;
   HWND hwnd = GetHandle();
   if (enabled) {
@@ -51,6 +95,19 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<> pip_channel(
+      flutter_controller_->engine()->messenger(), "techpie/player_pip",
+      &flutter::StandardMethodCodec::GetInstance());
+  pip_channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto& name = call.method_name();
+    if (name == "supported") {
+      result->Success(flutter::EncodableValue(true));
+    } else if (name == "enter" || name == "exit" || name == "dispose") {
+      result->Success(flutter::EncodableValue(SetPlayerMiniWindow(name == "enter")));
+    } else {
+      result->NotImplemented();
+    }
+  });
   flutter::MethodChannel<> player_channel(
       flutter_controller_->engine()->messenger(), "techpie/player_fullscreen",
       &flutter::StandardMethodCodec::GetInstance());

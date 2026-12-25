@@ -1,0 +1,170 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// One instance for the lifetime of the visible recording player.
+///
+/// Desktop and Android resize the existing window. iOS accepts only a local
+/// relay URL and hands playback back before it releases the AVPlayer.
+final class ElrcPip extends ChangeNotifier {
+  static const _channel = MethodChannel('techpie/player_pip');
+  static ElrcPip? _owner;
+  bool _supported = false;
+  bool _active = false;
+  bool _entering = false;
+  bool _exiting = false;
+  bool _disposed = false;
+  bool? _playing;
+  int _revision = 0;
+
+  bool get supported => _supported;
+  bool get active => _active;
+  bool get usesNativePlayer => defaultTargetPlatform == TargetPlatform.iOS;
+
+  void Function(Duration position, bool playing)? onNativeUpdate;
+  VoidCallback? onTogglePlayback;
+  VoidCallback? onDismiss;
+
+  Future<void> initialize() async {
+    if (_disposed || identical(_owner, this)) return;
+    _owner = this;
+    _channel.setMethodCallHandler(_handleCall);
+    if (await _invoke('supported') && identical(_owner, this)) {
+      _supported = true;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _handleCall(MethodCall call) async {
+    if (_disposed || !identical(_owner, this)) return;
+    switch (call.method) {
+      case 'changed':
+        if (call.arguments case final bool enabled) {
+          if (enabled && (!_entering || _exiting)) return;
+          _revision++;
+          _setActive(enabled);
+        }
+      case 'progress':
+        if (call.arguments case {'position': final int ms, 'playing': final bool playing}) {
+          if (_active && usesNativePlayer && ms >= 0) {
+            onNativeUpdate?.call(Duration(milliseconds: ms), playing);
+          }
+        }
+      case 'toggle':
+        if (_active) onTogglePlayback?.call();
+      case 'dismissed':
+        if (_active) onDismiss?.call();
+    }
+  }
+
+  void _setActive(bool value) {
+    if (_active == value || _disposed) return;
+    _active = value;
+    notifyListeners();
+  }
+
+  Future<bool> _invoke(String method, [Object? args]) async {
+    try {
+      return await _channel.invokeMethod<bool>(method, args) ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static bool _relayUrl(Uri uri) =>
+      uri.scheme == 'http' &&
+      uri.host == '127.0.0.1' &&
+      uri.hasPort &&
+      uri.port > 0 &&
+      uri.userInfo.isEmpty &&
+      !uri.hasQuery &&
+      !uri.hasFragment &&
+      uri.pathSegments.length == 2 &&
+      uri.pathSegments.first.isNotEmpty &&
+      int.tryParse(uri.pathSegments.last) != null;
+
+  Future<bool> enter({
+    required Uri source,
+    Uri? audioSource,
+    Rect? sourceRect,
+    required Duration position,
+    required bool playing,
+    required double speed,
+    required double volume,
+    required double aspectRatio,
+  }) async {
+    if (!_supported || _disposed || _entering || _exiting || !identical(_owner, this)) {
+      return false;
+    }
+    if (_active) return true;
+    if (usesNativePlayer &&
+        (!_relayUrl(source) ||
+            (audioSource != null &&
+                (!_relayUrl(audioSource) ||
+                    source.port != audioSource.port ||
+                    source.pathSegments.first != audioSource.pathSegments.first)))) {
+      return false;
+    }
+    _entering = true;
+    _playing = playing;
+    final revision = _revision;
+    try {
+      final success = await _invoke('enter', <String, Object>{
+        'aspectRatio': aspectRatio.isFinite && aspectRatio > 0 ? aspectRatio : 16 / 9,
+        'playing': playing,
+        if (usesNativePlayer) ...{
+          'source': source.toString(),
+          if (audioSource != null && audioSource != source) 'audioSource': audioSource.toString(),
+          'position': position.isNegative ? 0 : position.inMilliseconds,
+          'speed': speed.isFinite ? speed.clamp(0.25, 5.0) : 1.0,
+          'volume': volume.isFinite ? volume.clamp(0.0, 1.0) : 1.0,
+          if (sourceRect != null && sourceRect.isFinite && !sourceRect.isEmpty)
+            'rect': [sourceRect.left, sourceRect.top, sourceRect.width, sourceRect.height],
+        },
+      });
+      if (_disposed || !identical(_owner, this)) return false;
+      // Native close/restore notifications can arrive ahead of the reply.
+      if (_revision == revision) _setActive(success);
+      return _active;
+    } finally {
+      _entering = false;
+    }
+  }
+
+  /// Keep the Android system action in sync without a channel call per frame.
+  void updatePlaying(bool playing) {
+    if (_disposed ||
+        !_active ||
+        _playing == playing ||
+        defaultTargetPlatform != TargetPlatform.android) {
+      return;
+    }
+    _playing = playing;
+    unawaited(_invoke('playing', playing));
+  }
+
+  Future<void> exit() async {
+    if (_disposed || !_supported || _exiting || (!_active && !_entering)) return;
+    _exiting = true;
+    _revision++;
+    try {
+      if (await _invoke('exit')) _setActive(false);
+    } finally {
+      _exiting = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    if (identical(_owner, this)) {
+      _owner = null;
+      _channel.setMethodCallHandler(null);
+      if (_active || _entering) unawaited(_invoke('dispose'));
+    }
+    super.dispose();
+  }
+}

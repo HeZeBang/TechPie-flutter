@@ -184,6 +184,7 @@ final class ClassReminderBridge {
 @objc class AppDelegate: FlutterAppDelegate {
   private var ecardDeepLinkChannel: FlutterMethodChannel?
   private var platformChannel: FlutterMethodChannel?
+  private var recordingPip: ElrcPictureInPicture?
   private var pendingEcardRoute: String?
   private var ecardFeedback: EcardFeedback?
   private var ecardBindTunnel: EcardBindTunnelPlugin?
@@ -249,6 +250,9 @@ final class ClassReminderBridge {
     }
 
     IcsFilePresenterPlugin.register(with: registrar)
+    recordingPip = ElrcPictureInPicture(
+      messenger: registrar.messenger(), host: flutterViewController
+    )
     ecardFeedback = EcardFeedback(registrar: registrar)
     ecardBindTunnel = EcardBindTunnelPlugin(messenger: registrar.messenger())
     watchBridge = WatchConnectivityBridge(registrar: registrar)

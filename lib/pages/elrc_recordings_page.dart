@@ -22,6 +22,7 @@ import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/elrc_directory.dart';
 import '../widgets/elrc_history_view.dart';
+import '../widgets/elrc_settings_sheet.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
@@ -656,30 +657,29 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Future<void> _showSettings() async {
     final settings = _history?.settings;
     if (settings == null) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListenableBuilder(
-          listenable: settings,
-          builder: (context, _) => SwitchListTile.adaptive(
-            title: const Text('首页续播提醒'),
-            subtitle: const Text('播放意外中断时，在首页显示继续观看'),
-            value: settings.reminders,
-            onChanged: (v) => settings.reminders = v,
-          ),
-        ),
-      ),
+    await showElrcSettings(context, settings);
+  }
+
+  Future<ElrcMediaRelay> _relay(ElrcClient client, ElrcCourse course, ElrcLesson lesson) async {
+    final sources = await client.sources(course, lesson);
+    if (!mounted || !identical(client, _client)) throw const ElrcException('录播会话已结束');
+    return ElrcMediaRelay.start(
+      sources: sources,
+      referer: course.referer,
+      cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
     );
   }
 
   Future<void> _openLesson(ElrcCourse course, ElrcLesson lesson, Duration? target) async {
     final client = _client;
     final history = _history;
-    if (history == null || client == null || _busy || _playerRoute != null) return;
-    _selectedCourse = course;
+    final courses = _courses;
+    if (history == null || client == null || courses == null || _busy || _playerRoute != null) {
+      return;
+    }
     final request = ++_request;
     setState(() {
+      _selectedCourse = course;
       _busy = true;
       _error = null;
       _sessionReloadRequired = false;
@@ -687,51 +687,114 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     ElrcMediaRelay? relay;
     PageRoute<void>? playerRoute;
     final logger = ServiceProvider.of(context).debugLogger;
-    var stage = '获取播放地址';
-    try {
-      final sources = await client.sources(course, lesson);
-      if (!mounted || request != _request) return;
-      stage = '启动视频转发';
-      relay = await ElrcMediaRelay.start(
-        sources: sources,
-        referer: course.referer,
-        cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
+    final current = ValueNotifier<Widget?>(null);
+    final switching = ValueNotifier<bool>(false);
+    var closed = false;
+    bool valid() => !closed && mounted && request == _request;
+    late final ElrcOpenLesson switchLesson;
+    Widget player(ElrcCourse c, ElrcLesson l, Duration? offset, ElrcMediaRelay media) {
+      final id = lessonKey(c, l);
+      return ElrcPlayerPage(
+        key: ValueKey(id),
+        session: history.start(c, l, target: offset),
+        settings: history.settings,
+        course: c,
+        lesson: l,
+        directory: ElrcDirectory(
+          compact: true,
+          initial: c,
+          active: id,
+          courses: courses,
+          history: history,
+          lessons: _lessonsFor,
+          open: switchLesson,
+        ),
+        logger: logger,
+        takeFailureStatus: media.takeFailureStatus,
+        onPlaybackError: () => _visit?.recordingError(),
+        courseName: c.name,
+        lessonTitle: elrcDate(l),
+        sources: media.sources,
       );
+    }
+
+    var playing = lessonKey(course, lesson);
+    switchLesson = (nextCourse, nextLesson, position) async {
+      final id = lessonKey(nextCourse, nextLesson);
+      if (!valid() || switching.value || playing == id || playerRoute?.isCurrent != true) return;
+      switching.value = true;
+      ElrcMediaRelay? next;
+      try {
+        // Keep the previous recording running until a new source is available.
+        next = await _relay(client, nextCourse, nextLesson);
+        if (!valid() || playerRoute?.isCurrent != true) return;
+        final previous = relay;
+        current.value = null;
+        // Native window and input channels are owned by a single player.
+        await WidgetsBinding.instance.endOfFrame;
+        if (!valid() || playerRoute?.isActive != true) return;
+        current.value = player(nextCourse, nextLesson, position, next);
+        playing = id;
+        _selectedCourse = nextCourse;
+        relay = next;
+        next = null;
+        await previous?.close();
+      } catch (_) {
+        if (mounted && valid()) {
+          logger.log(method: 'PLAYER', operation: '切换课次', tag: 'ELRC', error: '录播切换失败');
+          showAdaptiveFeedback(
+            context: context,
+            message: '无法切换课次，请稍后重试',
+            style: AdaptiveFeedbackStyle.error,
+          );
+        }
+      } finally {
+        if (valid()) switching.value = false;
+        await next?.close();
+      }
+    };
+    try {
+      final initial = await _relay(client, course, lesson);
+      relay = initial;
       if (!mounted || request != _request) return;
-      final playbackSources = relay.sources;
-      final takeFailureStatus = relay.takeFailureStatus;
-      stage = '打开播放器';
+      current.value = player(course, lesson, target, initial);
       setState(() => _busy = false);
-      // The player covers the tab bar but belongs to the same recording visit.
-      final session = history.start(course, lesson, target: target);
       final route = adaptivePageRoute<void>(
-        builder: (_) => ElrcPlayerPage(
-          session: session,
-          logger: logger,
-          takeFailureStatus: takeFailureStatus,
-          onPlaybackError: () => _visit?.recordingError(),
-          courseName: course.name,
-          lessonTitle: lesson.title,
-          sources: playbackSources,
+        builder: (_) => Stack(
+          fit: StackFit.expand,
+          children: [
+            ValueListenableBuilder<Widget?>(
+              valueListenable: current,
+              builder: (_, body, __) => body ?? const ColoredBox(color: Colors.black),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: switching,
+              builder: (_, active, __) => active
+                  ? const Align(alignment: Alignment.topCenter, child: LinearProgressIndicator())
+                  : const SizedBox.shrink(),
+            ),
+          ],
         ),
       );
       playerRoute = route;
       _playerRoute = route;
       unawaited(Navigator.of(context, rootNavigator: true).push(route));
       await route.completed;
-      session.finish();
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
-      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '获取视频信息失败');
+      logger.log(method: 'PLAYER', operation: '打开录播', tag: 'ELRC', error: '获取视频信息失败');
       setState(() {
         _error = '${error.message}\n${ElrcPlayerPage.diagnosticHint}';
         _sessionReloadRequired = error.needsLogin;
       });
     } catch (_) {
       if (!mounted || request != _request) return;
-      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '$stage失败');
-      setState(() => _error = '$stage失败，请重试。\n${ElrcPlayerPage.diagnosticHint}');
+      logger.log(method: 'PLAYER', operation: '打开录播', tag: 'ELRC', error: '播放失败');
+      setState(() => _error = '打开录播失败，请重试。\n${ElrcPlayerPage.diagnosticHint}');
     } finally {
+      closed = true;
+      current.dispose();
+      switching.dispose();
       await relay?.close();
       if (identical(_playerRoute, playerRoute)) _playerRoute = null;
       if (mounted && request == _request) setState(() => _busy = false);

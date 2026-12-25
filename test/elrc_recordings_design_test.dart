@@ -604,7 +604,9 @@ void main() {
       expect(slider.top, greaterThan(video.center.dy));
       await tester.pump(const Duration(seconds: 4));
       expect(find.byType(Slider), findsNothing);
-      await tester.tap(find.byType(VideoPlayer));
+      // Single taps wait for the desktop double-click recognizer.
+      await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('暂停'));
       await tester.pumpAndSettle();
@@ -1328,6 +1330,9 @@ class _VideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<Duration> getPosition(int playerId) async => positions[playerId] ?? Duration.zero;
+
+  @override
+  Future<void> setMixWithOthers(bool mixWithOthers) async {}
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
