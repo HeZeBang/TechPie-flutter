@@ -52,10 +52,36 @@ class _SettingsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
+    const inset = EdgeInsets.symmetric(horizontal: 16);
     const cameras = {'': '自动', '屏幕画面': '屏幕画面', '全景画面': '全景画面', '教师画面': '教师画面'};
     Widget group(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(bottom: 16),
-          child: TpCard(title: title, child: Column(children: children)),
+          child: TpCard(
+            title: title,
+            headerPadding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(children: children),
+          ),
+        );
+    Widget setting(String label, Widget Function(bool) buildControl, {String? help}) =>
+        LayoutBuilder(
+          builder: (context, bounds) {
+            final stacked = bounds.maxWidth < 80 + MediaQuery.textScalerOf(context).scale(16) * 14;
+            final control = buildControl(stacked);
+            return ListTile(
+              contentPadding: inset,
+              title: Text(label),
+              subtitle: stacked
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [if (help != null) Text(help), control],
+                    )
+                  : help == null
+                      ? null
+                      : Text(help),
+              trailing: stacked ? null : control,
+            );
+          },
         );
     Widget option<T extends Object>(
       String label,
@@ -63,11 +89,12 @@ class _SettingsView extends StatelessWidget {
       Map<T, String> choices,
       ValueChanged<T> changed,
     ) =>
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(label),
-          trailing: DropdownButtonHideUnderline(
+        setting(
+          label,
+          (stacked) => DropdownButtonHideUnderline(
             child: DropdownButton<T>(
+              isExpanded: stacked,
+              itemHeight: null,
               value: choices.containsKey(value) ? value : null,
               hint: Text(value.toString(), overflow: TextOverflow.ellipsis),
               items: [
@@ -82,7 +109,7 @@ class _SettingsView extends StatelessWidget {
         );
     Widget toggle(String title, bool value, ValueChanged<bool> onChanged, {String? help}) =>
         SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
+          contentPadding: inset,
           title: Text(title),
           subtitle: help == null ? null : Text(help),
           value: value,
@@ -173,12 +200,9 @@ class _SettingsView extends StatelessWidget {
                       },
                       (v) => s.subtitleSize = v,
                     ),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('字幕偏移'),
-                      subtitle: Text('${s.subtitleOffset.toStringAsFixed(1)} 秒，正值延后'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
+                    setting(
+                      '字幕偏移',
+                      (_) => Wrap(
                         children: [
                           IconButton(
                             tooltip: '提前 0.5 秒',
@@ -197,6 +221,7 @@ class _SettingsView extends StatelessWidget {
                           ),
                         ],
                       ),
+                      help: '${s.subtitleOffset.toStringAsFixed(1)} 秒，正值延后',
                     ),
                     option('资料来源', s.source, cameras, (v) => s.source = v),
                     toggle('跟随播放', s.follow, (v) => s.follow = v),
@@ -219,7 +244,7 @@ class _SettingsView extends StatelessWidget {
                       ),
                     ],
                     ListTile(
-                      contentPadding: EdgeInsets.zero,
+                      contentPadding: inset,
                       title: Text(isDesktop() ? '快捷键说明' : '手势说明'),
                       trailing: const Icon(Icons.help_outline),
                       onTap: () => showElrcHelp(context, s, mobile: !isDesktop()),

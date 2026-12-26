@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_material_source.dart';
 import 'package:techpie/services/elrc_study.dart';
+import 'package:techpie/widgets/elrc_settings_sheet.dart';
 import 'package:techpie/widgets/elrc_study.dart';
 
 const _course = ElrcCourse('示例课程', 'test');
@@ -431,6 +432,101 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('幻灯片摘要'));
     expect(sought, const Duration(seconds: 6));
+  });
+
+  testWidgets('settings align labels and stack controls at large text sizes', (tester) async {
+    tester.view.physicalSize = const Size(300, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showElrcSettings(context, store.settings),
+              child: const Text('设置'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('播放速度')).dx, tester.getTopLeft(find.text('播放')).dx);
+    await tester.scrollUntilVisible(
+      find.byTooltip('延后 0.5 秒'),
+      250,
+      scrollable:
+          find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('延后 0.5 秒'));
+    await tester.pumpAndSettle();
+    expect(store.settings.subtitleOffset, .5);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('follow toggles separately from locate and search survives panel reparenting',
+      (tester) async {
+    await tester.runAsync(() => store.load(_course, first));
+    final key = GlobalKey();
+    Widget view(double width) {
+      final panel = SizedBox(
+        width: width,
+        child: ElrcStudyPanel(
+          key: key,
+          store: store,
+          course: _course,
+          lesson: first,
+          position: Duration.zero,
+          seek: (_) => fail('unexpected seek'),
+        ),
+      );
+      return MaterialApp(
+        home: Scaffold(
+          body: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(width < 300 ? 2 : 1)),
+            child: width < 300 ? Row(children: [panel]) : Center(child: panel),
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(view(460));
+    await tester.tap(find.text('跟随播放'));
+    await tester.pumpAndSettle();
+    expect(store.settings.follow, isFalse);
+    for (final tab in ['语音文本', 'PPT', '书签', '知识要点']) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('定位当前'));
+      await tester.pumpAndSettle();
+      expect(store.settings.follow, isFalse);
+    }
+    await tester.tap(find.text('本节概要'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('搜索学习资料'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '图论');
+    await tester.pumpWidget(view(250));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+    expect(find.text('图的遍历'), findsOneWidget);
+    await tester.tap(find.text('本节概要'));
+    await tester.pumpAndSettle();
+    expect(find.text('图的遍历'), findsNothing);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(store.settings.summaryExpanded, isFalse);
+    expect(find.text('当前'), findsOneWidget);
+    await tester.tap(find.text('跟随'));
+    await tester.pumpAndSettle();
+    expect(store.settings.follow, isTrue);
   });
 
   testWidgets('subtitle offsets and draggable caption bounds', (tester) async {

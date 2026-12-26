@@ -8,6 +8,7 @@ import '../services/elrc_study.dart';
 import '../theme/theme.dart';
 import 'adaptive_feedback.dart';
 import 'adaptive_text_input_dialog.dart';
+import 'design_system/tp_card.dart';
 import 'design_system/tp_segmented_control.dart';
 import 'elrc_study_captions.dart';
 
@@ -83,12 +84,13 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   ElrcStudyData? _previous;
   List<ElrcBookmark>? _previousNotes;
   late String _source;
-  int _anchor = 0;
+  int _anchor = -1;
   int _revision = 0;
   int _focus = -1;
   bool _manual = false;
   Timer? _resume;
   bool _summaryMatch = false;
+  bool _searchSummaryOpen = true;
 
   @override
   void initState() {
@@ -154,8 +156,9 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   }
 
   void _resetRows() {
+    _searchSummaryOpen = true;
     _rows = null;
-    _anchor = 0;
+    _anchor = -1;
     _focus = -1;
     _revision++;
   }
@@ -226,7 +229,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   // pixel offsets this works for distant cues and variable-height PPT cards.
   void _jump(int index) {
     _focus = index;
-    _anchor = index < 0 ? 0 : index;
+    _anchor = index;
     _revision++;
   }
 
@@ -242,7 +245,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     if (_focus == index) return;
     final first = _focus < 0;
     _focus = index;
-    if (!_following || _manual || _searching || index < 0 || _tab == _Tab.notes) return;
+    if (!_following || _manual || _searching || index < 0) return;
     if (first && index == 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _focus != index || _manual || !_following || _searching) return;
@@ -267,79 +270,107 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   Widget _summary() {
     final colors = context.tpColors;
     final data = _data;
-    final open = _summaryMatch || _store.settings.summaryExpanded;
+    final open = _summaryMatch ? _searchSummaryOpen : _store.settings.summaryExpanded;
     if (_compact ||
         (data.summary.isEmpty && data.keywords.isEmpty) ||
         (_query.isNotEmpty && !_summaryMatch)) {
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            onTap: () => _store.settings.summaryExpanded = !open,
-            child: Row(
-              children: [
-                Expanded(child: Text('本节概要', style: TpTypography.cardTitle(colors))),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(open ? Icons.expand_less : Icons.expand_more, size: 20),
-                ),
-              ],
-            ),
-          ),
-          AnimatedSize(
-            alignment: Alignment.topLeft,
-            duration: const Duration(milliseconds: 180),
-            child: !open
-                ? const SizedBox.shrink()
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+      child: TpCard(
+        borderColor: colors.divider,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              expanded: open,
+              button: true,
+              child: InkWell(
+                onTap: () {
+                  if (_summaryMatch) {
+                    setState(() => _searchSummaryOpen = !open);
+                  } else {
+                    _store.settings.summaryExpanded = !open;
+                  }
+                },
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.only(left: 14, right: 6),
+                  child: Row(
                     children: [
-                      if (data.summary.isNotEmpty)
-                        ElrcStudyText(
-                          data.summary,
-                          style: TpTypography.itemMeta(colors)
-                              .copyWith(fontSize: 14, color: colors.textSecondary),
-                        ),
-                      if (data.keywords.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Wrap(
-                            spacing: 5,
-                            runSpacing: 5,
-                            children: [
-                              for (final word in data.keywords)
-                                InkWell(
-                                  onTap: () {
-                                    _search.text = word;
-                                    setState(() {
-                                      _searching = true;
-                                      _query = word.toLowerCase();
-                                      _resetRows();
-                                    });
-                                  },
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: colors.brandSoft,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Padding(
-                                      padding:
-                                          const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                                      child: Text(word, style: TpTypography.badge(colors.brandInk)),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                      Expanded(child: Text('本节概要', style: TpTypography.cardTitle(colors))),
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(open ? Icons.expand_less : Icons.expand_more, size: 20),
+                      ),
                     ],
                   ),
-          ),
-        ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              alignment: Alignment.topLeft,
+              duration: const Duration(milliseconds: 180),
+              child: !open
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (data.summary.isNotEmpty)
+                            ElrcStudyText(
+                              data.summary,
+                              style: TpTypography.itemMeta(colors).copyWith(
+                                fontSize: 14,
+                                height: 1.6,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          if (data.keywords.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final word in data.keywords)
+                                    InkWell(
+                                      onTap: () {
+                                        _search.text = word;
+                                        setState(() {
+                                          _searching = true;
+                                          _query = word.toLowerCase();
+                                          _resetRows();
+                                        });
+                                      },
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: colors.brandSoft,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 9,
+                                            vertical: 6,
+                                          ),
+                                          child: Text(
+                                            word,
+                                            style: TpTypography.badge(colors.brandInk),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -441,11 +472,11 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     );
   }
 
-  Widget _button(String tooltip, IconData icon, VoidCallback action, {bool selected = false}) {
+  Widget _button(String tooltip, IconData icon, VoidCallback action) {
     return IconButton(
       tooltip: tooltip,
       icon: Icon(icon, size: 19),
-      color: selected ? context.tpColors.brandInk : context.tpColors.textSecondary,
+      color: context.tpColors.textSecondary,
       constraints: const BoxConstraints.tightFor(width: 36, height: 36),
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
@@ -453,22 +484,56 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     );
   }
 
-  Widget _tools() {
+  Widget _playbackAction(
+    String label,
+    String tooltip,
+    IconData icon,
+    VoidCallback action, {
+    bool? selected,
+  }) {
+    final colors = context.tpColors;
+    return Semantics(
+      toggled: selected,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: TextButton.icon(
+          onPressed: action,
+          style: TextButton.styleFrom(
+            backgroundColor: selected == true ? colors.brandSoft : null,
+            foregroundColor: selected == true ? colors.brandInk : colors.textSecondary,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(0, 36),
+          ),
+          icon: Icon(icon, size: 18),
+          label: Text(label, semanticsLabel: tooltip),
+        ),
+      ),
+    );
+  }
+
+  Widget _tools(double width) {
     final tabs = _compact ? const [_Tab.knowledge, _Tab.ppt] : _Tab.values;
     final colors = context.tpColors;
+    final font = MediaQuery.textScalerOf(context).scale(14);
+    final notes = _tab == _Tab.notes;
+    final short = width < 200 + 10 * font + (notes ? 40 : 0);
+    final searchButton = _button(
+      _searching ? '关闭搜索' : '搜索学习资料',
+      _searching ? Icons.close : Icons.search,
+      () {
+        if (_searching) {
+          _select(_tab);
+        } else {
+          setState(() => _searching = true);
+        }
+      },
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(7, 6, 7, 3),
-      child: Column(
-        children: [
-          if (!_searching)
-            TpSegmentedControl(
-              value: tabs.indexOf(_tab),
-              segments: _compact ? const ['知识要点', 'PPT'] : const ['知识要点', '语音文本', 'PPT', '书签'],
-              onChanged: (i) => _select(tabs[i]),
-            ),
-          Row(
-            children: [
-              if (_searching)
+      child: _searching
+          ? Row(
+              children: [
                 Expanded(
                   child: TextField(
                     controller: _search,
@@ -483,52 +548,62 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
                       _resetRows();
                     }),
                   ),
-                )
-              else ...[
-                Expanded(
-                  child: Text(
-                    '  ${_items().length} 条',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TpTypography.cardMeta(colors),
-                  ),
                 ),
-                if (!_compact && _tab == _Tab.notes)
-                  _button(
-                    '添加时间书签',
-                    Icons.bookmark_add_outlined,
-                    () => unawaited(
-                      showElrcBookmarkEditor(
-                        context,
-                        store: _store,
-                        course: _course,
-                        lesson: _lesson,
-                        position: widget.position,
-                      ),
+                searchButton,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: (width - 14).clamp(tabs.length * (4 * font + 12), double.infinity),
+                    child: TpSegmentedControl(
+                      height: font * 1.5 + 17,
+                      value: tabs.indexOf(_tab),
+                      segments:
+                          _compact ? const ['知识要点', 'PPT'] : const ['知识要点', '语音文本', 'PPT', '书签'],
+                      onChanged: (i) => _select(tabs[i]),
                     ),
                   ),
-                _button(
-                  _following ? '暂停跟随播放' : '跟随播放',
-                  Icons.my_location_rounded,
-                  () {
-                    _store.settings.follow = !_following;
-                    if (_following) _locate();
-                  },
-                  selected: _following,
                 ),
-                _button('定位当前时间', Icons.gps_fixed, _locate),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (width >= 150 + 8 * font + (notes ? 40 : 0))
+                      Text('  ${_items().length} 条', style: TpTypography.cardMeta(colors)),
+                    if (!_compact && _tab == _Tab.notes)
+                      _button(
+                        '添加时间书签',
+                        Icons.bookmark_add_outlined,
+                        () => unawaited(
+                          showElrcBookmarkEditor(
+                            context,
+                            store: _store,
+                            course: _course,
+                            lesson: _lesson,
+                            position: widget.position,
+                          ),
+                        ),
+                      ),
+                    _playbackAction(
+                      short ? '跟随' : '跟随播放',
+                      _following ? '暂停跟随播放' : '跟随播放',
+                      _following ? Icons.play_circle : Icons.play_circle_outline,
+                      () {
+                        _store.settings.follow = !_following;
+                        if (_following) _locate();
+                      },
+                      selected: _following,
+                    ),
+                    _playbackAction(short ? '当前' : '定位当前', '定位当前时间', Icons.gps_fixed, _locate),
+                    searchButton,
+                  ],
+                ),
               ],
-              _button(_searching ? '关闭搜索' : '搜索学习资料', _searching ? Icons.close : Icons.search, () {
-                if (_searching) {
-                  _select(_tab);
-                } else {
-                  setState(() => _searching = true);
-                }
-              }),
-            ],
-          ),
-        ],
-      ),
+            ),
     );
   }
 
@@ -580,7 +655,6 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     final rows = _items();
     final focus = studyIndexAt(rows, widget.position);
     _follow(focus);
-    final start = _anchor.clamp(0, rows.length);
     // The summary and status precede row 0. The upward delegate addresses
     // them after all the rows above a distant seek target.
     Widget row(int i) {
@@ -591,7 +665,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
       );
     }
 
-    final split = start == 0 ? -1 : start;
+    final split = _anchor.clamp(-1, rows.length - 1);
     return NotificationListener<ScrollNotification>(
       onNotification: (notice) {
         if (notice is UserScrollNotification ||
@@ -627,7 +701,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: size.maxHeight * .75),
-                child: SingleChildScrollView(primary: false, child: _tools()),
+                child: SingleChildScrollView(primary: false, child: _tools(size.maxWidth)),
               ),
               if (size.maxHeight >= 8 && _store.busy(_course, _lesson))
                 const LinearProgressIndicator(minHeight: 1),
