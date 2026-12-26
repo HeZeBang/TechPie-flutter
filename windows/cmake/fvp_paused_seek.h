@@ -71,16 +71,14 @@ public:
     ~FvpPausedSeekPreview() { close(); }
 
     void setTextureReady(bool ready, uint64_t generation) {
-        std::lock_guard<std::mutex> submitting(submitMutex_);
         std::lock_guard<std::mutex> lock(state_->mutex);
         if (state_->closing || generation < state_->textureGeneration) return;
+        if (!ready || generation != state_->textureGeneration) state_->seeks.clear();
         state_->textureGeneration = generation;
         state_->textureReady = ready;
-        if (!ready) state_->seeks.clear();
     }
 
     std::function<void(int64_t)> begin(int64_t target, int64_t flags) {
-        std::lock_guard<std::mutex> submitting(submitMutex_);
         std::lock_guard<std::mutex> lock(state_->mutex);
         const auto fromStart = static_cast<int64_t>(mdk::SeekFlag::FromStart);
         const auto byFrame = static_cast<int64_t>(mdk::SeekFlag::Frame);
@@ -113,7 +111,6 @@ public:
 
     void close() {
         {
-            std::lock_guard<std::mutex> submitting(submitMutex_);
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (state_->closing) return;
             state_->closing = true;
@@ -146,25 +143,27 @@ private:
         for (;;) {
             state_->changed.wait(lock, [this] { return state_->closing || readyLocked(); });
             if (state_->closing) return;
+            // This worker is the only submitter. MDK can synchronously invoke
+            // render and frame callbacks from either call below. Never make
+            // the platform thread or those callbacks wait on a submission.
+            const auto request = state_->seeks.rbegin()->first;
+            const auto texture = state_->textureGeneration;
             lock.unlock();
-            {
-                std::lock_guard<std::mutex> submitting(submitMutex_);
-                std::shared_ptr<mdk::VideoFrame> frame;
-                {
-                    std::lock_guard<std::mutex> stateLock(state_->mutex);
-                    if (readyLocked()) {
-                        frame = std::move(state_->seeks.rbegin()->second.frame);
-                        state_->seeks.clear();
-                    }
-                }
-                if (frame && player_.state() == mdk::State::Paused) player_.enqueue(*frame);
-            }
+            const bool paused = player_.state() == mdk::State::Paused;
+            lock.lock();
+            if (state_->closing) return;
+            if (texture != state_->textureGeneration || !readyLocked() ||
+                request != state_->seeks.rbegin()->first) continue;
+            auto frame = std::move(state_->seeks.rbegin()->second.frame);
+            state_->seeks.clear();
+            lock.unlock();
+            if (paused) player_.enqueue(*frame);
+            frame.reset();
             lock.lock();
         }
     }
 
     mdk::Player& player_;
     std::shared_ptr<State> state_;
-    std::mutex submitMutex_;
     std::thread worker_;
 };

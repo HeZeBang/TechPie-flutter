@@ -43,7 +43,12 @@ public:
     }
 
     const MediaInfo& mediaInfo() const { return media_; }
+    // Installed before preview construction. MDK can block or call back
+    // synchronously while a renderer is acquiring or releasing a frame.
+    std::function<void()> beforeState;
+    std::function<void(double)> onEnqueue;
     State state() const {
+        if (beforeState) beforeState();
         std::lock_guard<std::mutex> lock(mutex_);
         ++stateChecks_;
         changed_.notify_all();
@@ -64,6 +69,7 @@ public:
     }
 
     void enqueue(const VideoFrame& frame) {
+        if (onEnqueue) onEnqueue(frame.timestamp());
         std::lock_guard<std::mutex> lock(mutex_);
         frames_.push_back(frame.timestamp());
         changed_.notify_all();

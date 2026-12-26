@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 
 using namespace std::chrono_literals;
@@ -181,9 +182,89 @@ void textureReleaseCancelsPendingFrame() {
     require(player.frames().front() == 2.0, "new texture received an old frame");
 }
 
+void blockedRendererDoesNotBlockAdmission() {
+    mdk::Player player;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto unblock = release.get_future().share();
+    player.onEnqueue = [&](double time) {
+        if (time != 1.0) return;
+        entered.set_value();
+        unblock.wait();
+    };
+    FvpPausedSeekPreview preview(player);
+    preview.setTextureReady(true, 1);
+    auto first = preview.begin(1000, fromStart);
+    player.emitFrame(1);
+    first(1000);
+    require(entered.get_future().wait_for(1s) == std::future_status::ready, "enqueue not reached");
+    auto next = std::async(std::launch::async, [&] {
+        auto second = preview.begin(2000, fromStart);
+        player.emitFrame(2);
+        second(2000);
+    });
+    const bool responsive = next.wait_for(500ms) == std::future_status::ready;
+    release.set_value();
+    next.get();
+    require(responsive, "window thread waited for enqueue");
+    require(player.waitForFrames(2, 1s), "new seek did not replace the in-flight frame");
+    require(player.frames().back() == 2, "renderer finished on the old frame");
+}
+
+void supersededFrameWhileCheckingState() {
+    mdk::Player player;
+    FvpPausedSeekPreview* current = nullptr;
+    bool firstCheck = true;
+    player.beforeState = [&] {
+        if (!firstCheck) return;
+        firstCheck = false;
+        auto second = current->begin(2000, fromStart);
+        player.emitFrame(2);
+        second(2000);
+    };
+    FvpPausedSeekPreview preview(player);
+    current = &preview;
+    preview.setTextureReady(true, 1);
+    auto first = preview.begin(1000, fromStart);
+    player.emitFrame(1);
+    first(1000);
+    require(player.waitForFrames(1, 1s), "reentrant state check deadlocked");
+    require(player.frames() == std::vector<double>{2}, "stale frame enqueued after a newer seek");
+}
+
+void closeDuringReentrantSubmission() {
+    mdk::Player player;
+    FvpPausedSeekPreview* current = nullptr;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto unblock = release.get_future().share();
+    player.onEnqueue = [&](double) {
+        current->setTextureReady(false, 2);
+        entered.set_value();
+        unblock.wait();
+    };
+    FvpPausedSeekPreview preview(player);
+    current = &preview;
+    preview.setTextureReady(true, 1);
+    auto first = preview.begin(1000, fromStart);
+    player.emitFrame(1);
+    first(1000);
+    require(entered.get_future().wait_for(1s) == std::future_status::ready, "texture change deadlocked");
+    auto closing = std::async(std::launch::async, [&] { preview.close(); });
+    require(closing.wait_for(50ms) == std::future_status::timeout, "close lost worker ownership");
+    release.set_value();
+    require(closing.wait_for(1s) == std::future_status::ready, "close failed to drain");
+    closing.get();
+    preview.setTextureReady(true, 3);
+    require(!preview.begin(2000, fromStart), "closed preview accepted work");
+}
+
 }  // namespace
 
 int main() {
+    blockedRendererDoesNotBlockAdmission();
+    supersededFrameWhileCheckingState();
+    closeDuringReentrantSubmission();
     frameAfterTimestampGap();
     latestSeekWins();
     cancelledFollowupKeepsAcceptedSeek();
