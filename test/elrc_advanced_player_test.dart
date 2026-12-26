@@ -7,9 +7,11 @@ import 'package:techpie/pages/elrc_player_page.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_settings.dart';
+import 'package:techpie/widgets/elrc_player_cameras.dart';
+import 'package:techpie/widgets/elrc_player_gestures.dart';
 import 'package:techpie/widgets/elrc_player_study.dart';
 import 'package:techpie/widgets/elrc_player_timeline.dart';
-import 'package:video_player/video_player.dart' show VideoPlayer;
+import 'package:video_player/video_player.dart' show VideoPlayer, VideoPlayerController;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 class _Video extends VideoPlayerPlatform {
@@ -18,6 +20,10 @@ class _Video extends VideoPlayerPlatform {
   final playing = <int>{};
   final volumes = <int, double>{};
   final speeds = <int, double>{};
+  Completer<void>? pendingSeek;
+  final seeks = <Duration>[];
+  Completer<void>? previewPending;
+  final previewSeeks = <(int, int)>[];
 
   @override
   Future<void> init() async {}
@@ -61,6 +67,13 @@ class _Video extends VideoPlayerPlatform {
 
   @override
   Future<void> seekTo(int playerId, Duration position) async {
+    if (playerId == 0) {
+      seeks.add(position);
+      await pendingSeek?.future;
+    } else {
+      previewSeeks.add((playerId, position.inSeconds));
+      await previewPending?.future;
+    }
     positions[playerId] = position;
   }
 
@@ -109,6 +122,258 @@ Future<_Video> _open(WidgetTester tester, ElrcSettings settings) async {
 }
 
 void main() {
+  group('multi-camera playback', () {
+    late _Video video;
+    late ElrcPreviewBank previews;
+    late VideoPlayerController main;
+    final silent = <int>{};
+    final sources = [
+      for (var i = 0; i < 3; i++) ElrcSource('view $i', Uri.https('example.org', '/$i')),
+    ];
+    Future<void> prepare() async {
+      silent.clear();
+      final original = VideoPlayerPlatform.instance;
+      VideoPlayerPlatform.instance = video = _Video();
+      main = ElrcPreviewBank.create(sources.first.uri);
+      previews = ElrcPreviewBank(
+        sources,
+        () {},
+        hasAudio: (controller) =>
+            !silent.contains(int.parse(Uri.parse(controller.dataSource).pathSegments.last)),
+      );
+      addTearDown(() async {
+        previews.dispose();
+        await main.dispose();
+        VideoPlayerPlatform.instance = original;
+      });
+      await main.initialize();
+    }
+
+    void route({
+      int audio = 1,
+      double volume = .6,
+      List<int> views = const [0, 1, 2],
+      bool restore = false,
+      bool running = true,
+    }) =>
+        previews.configure(
+          primary: main,
+          index: 0,
+          visible: views,
+          audioIndex: audio,
+          fallback: const [0, 1, 2],
+          volume: volume,
+          running: running,
+          restoreAudio: restore,
+        );
+
+    test('no audio on main or preferred preview opens a working hidden track once', () async {
+      await prepare();
+      silent.addAll([0, 1]);
+      route(views: const [0]);
+      await Future<void>.delayed(Duration.zero);
+      expect(previews.audio, 2);
+      expect(video.volumes, {0: 0, 1: 0, 2: .6});
+      expect(previews[1], isNull);
+      route(views: const [0], running: false);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volumes.values, everyElement(0));
+      route(views: const [0], volume: 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volumes.values, everyElement(0));
+      route(views: const [0]);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volumes[2], .6);
+      video.volumes[2] = 0;
+      route(views: const [0], restore: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volumes[2], .6);
+      expect(video.events, hasLength(3));
+    });
+
+    test('a trackless or failed preview cannot silence a working route', () async {
+      await prepare();
+      silent.add(1);
+      route();
+      await Future<void>.delayed(Duration.zero);
+      expect(previews.audio, 0);
+      expect(video.volumes, {0: .6, 1: 0, 2: 0});
+      route(audio: 2);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volumes, {0: 0, 1: 0, 2: .6});
+      video.events[2].addError(PlatformException(code: 'decoder', message: 'test decoder failure'));
+      await Future<void>.delayed(Duration.zero);
+      expect(previews.failed(2), isTrue);
+      expect(previews.audio, 0);
+      expect(video.volumes[0], .6);
+    });
+
+    test('one preview seeks at a time and a new jump supersedes queued work', () async {
+      await prepare();
+      route();
+      await Future<void>.delayed(Duration.zero);
+      final pending = video.previewPending = Completer<void>();
+      for (final seconds in [7, 14, 39, 78]) {
+        await main.seekTo(Duration(seconds: seconds));
+        previews.sync(force: true);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(video.previewSeeks, [(1, 7)]);
+      route(audio: 2, volume: .35);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volumes, {0: 0, 1: 0, 2: .35});
+      pending.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(video.previewSeeks, [(1, 7), (1, 78), (2, 78)]);
+      previews.sync(force: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.previewSeeks, hasLength(3));
+    });
+  });
+
+  testWidgets(
+    'explicit dual and triple portrait choices survive zoom and rotation',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.display.resetSize);
+      addTearDown(tester.view.reset);
+      final settings = ElrcSettings();
+      final video = await _open(tester, settings);
+      expect(video.playing, {0});
+      settings.layout = 'dual';
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoPlayer), findsNWidgets(2));
+      settings.layout = 'grid';
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoPlayer), findsNWidgets(3));
+      final frames = tester.widgetList<VideoPlayer>(find.byType(VideoPlayer)).toList();
+      final centers = frames.map((f) => tester.getCenter(find.byWidget(f))).toList();
+      expect(centers[0].dx, lessThan(centers[1].dx));
+      expect(centers[1].dx, lessThan(centers[2].dx));
+      expect(centers[1].dy, closeTo(centers[0].dy, 1));
+      await tester.tap(find.byTooltip('放大全景画面'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(video.playing.length, 3);
+      await tester.tap(find.byTooltip('恢复多画面'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      for (final size in [const Size(844, 390), const Size(390, 844)]) {
+        tester.view.display.size = tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(find.byType(VideoPlayer), findsNWidgets(3));
+        expect(video.volumes.values.where((v) => v > 0), hasLength(1));
+        expect(video.events, hasLength(3));
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'PiP restore reattaches real controls after rotation, missing callbacks and resume',
+    (tester) async {
+      const channel = MethodChannel('techpie/player_pip');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var native = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'active') return native;
+        if (call.method == 'enter') native = true;
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(840, 390);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      final video = await _open(tester, ElrcSettings());
+      for (var round = 0; round < 3; round++) {
+        view.display.size = view.physicalSize = const Size(840, 390);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('画中画'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ElrcVideoGestures), findsNothing);
+        view.physicalSize = const Size(256, 144);
+        await tester.pumpAndSettle();
+        expect(find.byType(ElrcTimeline), findsNothing);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        native = false;
+        if (round != 1) {
+          await messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(const MethodCall('changed', false)),
+            null,
+          );
+        }
+        view.display.size =
+            view.physicalSize = round == 2 ? const Size(390, 840) : const Size(840, 390);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(find.byType(ElrcVideoGestures), findsOneWidget);
+        expect(find.byType(ElrcTimeline), findsOneWidget);
+        expect(find.byTooltip(round == 2 ? '全屏' : '退出全屏'), findsOneWidget);
+        final center = tester.getCenter(find.byType(ElrcVideoGestures));
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(ElrcTimeline), findsNothing);
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(ElrcTimeline), findsOneWidget);
+        if (round == 0) {
+          await tester.tap(find.byTooltip('锁定屏幕'));
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('解锁屏幕'), findsOneWidget);
+          await tester.tap(find.byTooltip('解锁屏幕'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        expect(video.playing.isEmpty, round.isEven);
+        expect(video.events, hasLength(1));
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'seek preview is cleared before native completion and requests collapse to last',
+    (tester) async {
+      final video = await _open(tester, ElrcSettings()..layout = 'single');
+      final pending = video.pendingSeek = Completer<void>();
+      ElrcTimeline slider() => tester.widget<ElrcTimeline>(find.byType(ElrcTimeline).first);
+      await tester.dragFrom(tester.getCenter(find.byType(ElrcVideoGestures)), const Offset(100, 0));
+      await tester.pump();
+      expect(find.byType(ElrcSeekHint), findsNothing);
+      slider().onSeek(27000);
+      slider().onSeek(38000);
+      await tester.pump();
+      expect(video.seeks, hasLength(1));
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(video.seeks, hasLength(2));
+      expect(video.positions[0], const Duration(seconds: 38));
+      final p = await tester.startGesture(tester.getCenter(find.byType(ElrcVideoGestures)));
+      await p.moveBy(const Offset(50, 0));
+      await p.moveBy(const Offset(50, 0));
+      await tester.pump();
+      expect(find.byType(ElrcSeekHint), findsOneWidget);
+      await p.cancel();
+      await tester.pumpAndSettle();
+      expect(find.byType(ElrcSeekHint), findsNothing);
+      expect(video.seeks, hasLength(2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
   test('time hints include a subpoint and use the last preceding timestamp', () {
     const marks = <PlayerMark>[
       (time: Duration(seconds: 5), title: '章节', text: '', subpoint: false),
@@ -189,7 +454,7 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       addTearDown(tester.view.display.resetSize);
       addTearDown(tester.view.reset);
-      final settings = ElrcSettings()..layout = 'focus';
+      final settings = ElrcSettings();
       final video = await _open(tester, settings);
       expect(video.playing, {0});
       expect(find.byTooltip('后退 10 秒'), findsNothing);

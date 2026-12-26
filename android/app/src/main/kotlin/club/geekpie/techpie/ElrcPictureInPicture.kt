@@ -48,6 +48,7 @@ internal class ElrcPictureInPicture(
         try {
             when (call.method) {
                 "supported" -> result.success(true)
+                "active" -> result.success(activity.isInPictureInPictureMode)
                 "enter" -> {
                     val ratio = call.argument<Double>("aspectRatio") ?: 16.0 / 9.0
                     aspect = Rational((ratio.coerceIn(0.42, 2.38) * 1000).toInt(), 1000)

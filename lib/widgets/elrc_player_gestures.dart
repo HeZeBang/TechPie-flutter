@@ -145,7 +145,23 @@ class ElrcVideoGestures extends StatefulWidget {
   State<ElrcVideoGestures> createState() => _ElrcVideoGesturesState();
 }
 
-class _ElrcVideoGesturesState extends State<ElrcVideoGestures> {
+class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindingObserver {
+  bool _interrupted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeMetrics() => _interrupted = true;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _interrupted = true;
+  }
+
   Offset _start = Offset.zero;
   bool _cancel = false;
   bool _left = false;
@@ -223,6 +239,7 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _target = null;
     unawaited(_restore());
     super.dispose();
@@ -233,39 +250,52 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> {
         builder: (context, constraints) {
           final size = constraints.biggest;
           final touch = widget.mobile && !widget.locked && widget.settings.gestures;
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.tap,
-            onSecondaryTapUp:
-                widget.mobile ? null : (details) => widget.menu(details.globalPosition),
-            onDoubleTapDown: touch
-                ? (details) =>
-                    _region = (details.localPosition.dx * 3 / size.width).floor().clamp(0, 2)
-                : null,
-            onDoubleTap: touch || !widget.mobile ? () => widget.doubleTap(_region) : null,
-            onLongPressStart: touch ? (_) => widget.hold(true) : null,
-            onLongPressEnd: touch ? (_) => widget.hold(false) : null,
-            onLongPressCancel: touch ? () => widget.hold(false) : null,
-            onHorizontalDragStart: touch
-                ? (details) {
-                    _start = details.localPosition;
-                    _cancel = false;
+          // An accepted drag can receive onHorizontalDragEnd even when the
+          // system cancelled the pointer (for example, the back gesture).
+          return Listener(
+            onPointerCancel: touch
+                ? (_) {
+                    _cancel = true;
+                    widget.finish(true);
                   }
                 : null,
-            onHorizontalDragUpdate: touch
-                ? (details) {
-                    final shift = details.localPosition - _start;
-                    _cancel = shift.dy.abs() > (size.height * .35).clamp(48.0, 100.0);
-                    final ms =
-                        90000 * widget.settings.sensitivity * (shift.dx / size.width).clamp(-1, 1);
-                    widget.scrub(Duration(milliseconds: ms.round()), _cancel);
-                  }
-                : null,
-            onHorizontalDragEnd: touch ? (_) => widget.finish(_cancel) : null,
-            onHorizontalDragCancel: touch ? () => widget.finish(true) : null,
-            onVerticalDragStart: touch ? (details) => _beginVertical(details, size) : null,
-            onVerticalDragUpdate: touch ? (details) => _adjust(details, size) : null,
-            child: widget.child,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.tap,
+              onSecondaryTapUp:
+                  widget.mobile ? null : (details) => widget.menu(details.globalPosition),
+              onDoubleTapDown: touch
+                  ? (details) =>
+                      _region = (details.localPosition.dx * 3 / size.width).floor().clamp(0, 2)
+                  : null,
+              onDoubleTap: touch || !widget.mobile ? () => widget.doubleTap(_region) : null,
+              onLongPressStart: touch ? (_) => widget.hold(true) : null,
+              onLongPressEnd: touch ? (_) => widget.hold(false) : null,
+              onLongPressCancel: touch ? () => widget.hold(false) : null,
+              onHorizontalDragStart: touch
+                  ? (details) {
+                      _start = details.localPosition;
+                      _interrupted = _cancel = false;
+                    }
+                  : null,
+              onHorizontalDragUpdate: touch
+                  ? (details) {
+                      if (_interrupted) return;
+                      final shift = details.localPosition - _start;
+                      _cancel = !(Offset.zero & size).contains(details.localPosition) ||
+                          shift.dy.abs() > (size.height * .35).clamp(48.0, 100.0);
+                      final ms = 90000 *
+                          widget.settings.sensitivity *
+                          (shift.dx / size.width).clamp(-1, 1);
+                      widget.scrub(Duration(milliseconds: ms.round()), _cancel);
+                    }
+                  : null,
+              onHorizontalDragEnd: touch ? (_) => widget.finish(_cancel || _interrupted) : null,
+              onHorizontalDragCancel: touch ? () => widget.finish(true) : null,
+              onVerticalDragStart: touch ? (details) => _beginVertical(details, size) : null,
+              onVerticalDragUpdate: touch ? (details) => _adjust(details, size) : null,
+              child: widget.child,
+            ),
           );
         },
       );

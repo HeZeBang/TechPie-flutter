@@ -9,21 +9,43 @@ import '../services/elrc_client.dart';
 /// Preview controllers never own the recording clock or write learning history.
 /// One failed preview is kept as a retryable tile without interrupting the main view.
 class ElrcPreviewBank {
-  ElrcPreviewBank(this.sources, this.onChanged);
+  ElrcPreviewBank(this.sources, this.onChanged, {this.hasAudio = _hasAudio});
 
   final List<ElrcSource> sources;
   final VoidCallback onChanged;
+  final bool Function(VideoPlayerController) hasAudio;
   final _slots = <int, _Slot>{};
+  final _silent = <int>{};
+  final _failedAudio = <int>{};
+  List<int> _priority = const [];
+  Set<int> _visible = const {};
   bool _disposed = false;
   VideoPlayerController? _primary;
   int _primaryIndex = 0;
   int _audio = 0;
   double _volume = 1;
   bool _running = true;
+  bool _syncing = false;
+  bool _dirty = false;
+  bool _force = false;
+  int _revision = 0;
 
   VideoPlayerController? operator [](int i) => _slots[i]?.ready == true ? _slots[i]!.video : null;
   bool failed(int i) => _slots[i]?.failed == true;
-  int get audio => this[_audio] != null ? _audio : _primaryIndex;
+  int get audio => _audio;
+
+  static bool _hasAudio(VideoPlayerController video) {
+    try {
+      final info = video.getMediaInfo();
+      // An unavailable track list (web or non-MDK backend) is inconclusive.
+      if (info == null || info.video?.isNotEmpty != true) return true;
+      if (info.audio?.isNotEmpty != true) return false;
+      if (video.getActiveAudioTracks()?.isEmpty == true) video.setAudioTracks([0]);
+    } catch (_) {
+      // The platform can still play audio without exposing metadata.
+    }
+    return true;
+  }
 
   static VideoPlayerController create(Uri source) => VideoPlayerController.networkUrl(
         source,
@@ -38,25 +60,67 @@ class ElrcPreviewBank {
     required int audioIndex,
     required double volume,
     required bool running,
+    Iterable<int> fallback = const [],
+    bool restoreAudio = false,
   }) {
     if (_disposed) return;
+    final changed = _primary != primary;
+    if (changed) {
+      clear();
+      if (!hasAudio(primary)) _silent.add(index);
+    }
     _primary = primary;
     _primaryIndex = index;
-    _audio = audioIndex;
+    _visible = visible.toSet();
+    _priority = {audioIndex, index, ...visible, ...fallback}.toList();
     _volume = volume;
+    final resume = !_running && running;
     _running = running;
-    final wanted = {...visible, audioIndex}..remove(index);
+    _route(restore: restoreAudio || resume);
+    sync(force: changed || resume);
+  }
+
+  // Only open a hidden fallback when every higher-priority audio source is
+  // unavailable. Keep the current working sound until its replacement is ready.
+  void _route({bool restore = false}) {
+    final primary = _primary;
+    if (_disposed || primary == null) return;
+    final candidates = _priority.where((i) => !_silent.contains(i) && !_failedAudio.contains(i));
+    final wanted = {..._visible, if (candidates.isNotEmpty) candidates.first}
+      ..remove(_primaryIndex);
+    _audio = candidates.firstWhere(
+      (i) => i == _primaryIndex || this[i] != null,
+      orElse: () => _primaryIndex,
+    );
+    if (_audio != _primaryIndex) wanted.add(_audio);
     for (final i in _slots.keys.toList()) {
       if (!wanted.contains(i)) _remove(i);
     }
     for (final i in wanted) {
       if (!_slots.containsKey(i)) unawaited(_open(i));
     }
-    sync(force: true);
+    final controllers = <int, VideoPlayerController>{
+      _primaryIndex: primary,
+      for (final entry in _slots.entries)
+        if (entry.value.ready) entry.key: entry.value.video,
+    };
+    final audible = controllers.remove(_audio);
+    void apply(VideoPlayerController video, double target) {
+      if (restore || video.value.volume != target) {
+        unawaited(video.setVolume(target).catchError((Object _) {}));
+      }
+    }
+
+    // Mute the old route before enabling another, even while seeks are pending.
+    for (final other in controllers.values) {
+      apply(other, 0);
+    }
+    if (audible != null) apply(audible, _running && !_silent.contains(_audio) ? _volume : 0);
   }
 
   void retry(int i) {
     if (!_disposed && failed(i)) {
+      _failedAudio.remove(i);
       _remove(i);
       unawaited(_open(i));
       onChanged();
@@ -74,7 +138,9 @@ class ElrcPreviewBank {
       if (_slots[i] != slot) return;
       await slot.creation.run(video.initialize).timeout(const Duration(seconds: 30));
       if (_slots[i] != slot || slot.failed) return;
+      if (!hasAudio(video)) _silent.add(i);
       slot.ready = true;
+      _route();
       sync(force: true);
       onChanged();
     } catch (_) {
@@ -86,76 +152,83 @@ class ElrcPreviewBank {
     if (_disposed || _slots[i] != slot || slot.failed) return;
     slot.failed = true;
     slot.ready = false;
+    _failedAudio.add(i);
     slot.close();
+    _route();
     sync(force: true);
     onChanged();
   }
 
   void _remove(int index) => _slots.remove(index)?.close();
 
-  /// A controller can be buffering when a second seek arrives. Coalesce rather
-  /// than interleave commands so its final frame always follows the newest seek.
+  // Share a single seek queue across previews. A newer discontinuity invalidates
+  // the rest of a pass. Ordinary playback ticks only request a fresh drift check.
   void sync({bool force = false}) {
-    final primary = _primary;
-    if (_disposed || primary == null || !primary.value.isInitialized) return;
-    final muted = audio != _primaryIndex || !_running;
-    final target = muted ? 0.0 : _volume;
-    if (primary.value.volume != target) {
-      unawaited(primary.setVolume(target).catchError((Object _) {}));
-    }
-    for (final entry in _slots.entries.toList()) {
-      final slot = entry.value;
-      if (!slot.ready) continue;
-      slot.force |= force;
-      slot.dirty = true;
-      if (!slot.busy) unawaited(_syncOne(entry.key, slot));
+    if (_disposed || _primary?.value.isInitialized != true) return;
+    _dirty = true;
+    _force |= force;
+    if (force) _revision++;
+    if (!_syncing) unawaited(_drain());
+  }
+
+  Future<void> _drain() async {
+    _syncing = true;
+    try {
+      while (_dirty && !_disposed && _primary != null) {
+        _dirty = false;
+        final force = _force;
+        _force = false;
+        final revision = _revision;
+        for (final entry in _slots.entries.toList()) {
+          if (revision != _revision) break;
+          if (!entry.value.ready || _slots[entry.key] != entry.value) continue;
+          try {
+            await _syncOne(entry.key, entry.value, revision, force);
+          } catch (_) {
+            _fail(entry.key, entry.value);
+          }
+        }
+      }
+    } finally {
+      _syncing = false;
     }
   }
 
-  Future<void> _syncOne(int index, _Slot slot) async {
+  Future<void> _syncOne(int index, _Slot slot, int revision, bool force) async {
     final video = slot.video;
-    bool current() => !_disposed && slot.ready && _slots[index] == slot && _primary != null;
-    slot.busy = true;
-    try {
-      while (current() && slot.dirty) {
-        slot.dirty = false;
-        final force = slot.force;
-        slot.force = false;
-        final source = _primary!.value;
-        final target =
-            source.position > video.value.duration ? video.value.duration : source.position;
-        final play =
-            _running && source.isPlaying && !source.isBuffering && target < video.value.duration;
-        if (!play && video.value.isPlaying) await video.pause();
-        if (!current()) return;
-        final volume = _running && index == audio ? _volume : 0.0;
-        if (video.value.volume != volume) await video.setVolume(volume);
-        if (!current()) return;
-        final drift = (video.value.position - target).inMilliseconds.abs();
-        if (video.value.isCompleted && target < video.value.duration) {
-          // MDK must be reopened before seeking away from a stopped end frame.
-          _remove(index);
-          unawaited(_open(index));
-          onChanged();
-          return;
-        }
-        if ((force && drift > 20) || drift > (play ? 450 : 120)) await video.seekTo(target);
-        if (!current()) return;
-        if (video.value.playbackSpeed != source.playbackSpeed) {
-          await video.setPlaybackSpeed(source.playbackSpeed);
-        }
-        if (!current()) return;
-        if (play && !video.value.isPlaying) await video.play();
-      }
-    } catch (_) {
-      _fail(index, slot);
-    } finally {
-      slot.busy = false;
+    bool current() => revision == _revision && slot.ready && _slots[index] == slot;
+    final source = _primary!.value;
+    final target = source.position > video.value.duration ? video.value.duration : source.position;
+    final play =
+        _running && source.isPlaying && !source.isBuffering && target < video.value.duration;
+    if (!play && video.value.isPlaying) await video.pause();
+    if (!current()) return;
+    if (video.value.isCompleted && target < video.value.duration) {
+      // MDK must be reopened before seeking away from a stopped end frame.
+      _remove(index);
+      _route();
+      onChanged();
+      return;
+    }
+    final drift = (video.value.position - target).inMilliseconds.abs();
+    if ((force && drift > 20) || drift > (play ? 450 : 120)) {
+      await video.seekTo(target);
+      if (!current()) return;
+    }
+    if (video.value.playbackSpeed != source.playbackSpeed) {
+      await video.setPlaybackSpeed(source.playbackSpeed);
+    }
+    if (current() && play && !video.value.isPlaying && _primary!.value.isPlaying && _running) {
+      await video.play();
     }
   }
 
   void clear() {
+    _revision++;
+    _dirty = _force = false;
     _primary = null;
+    _silent.clear();
+    _failedAudio.clear();
     for (final index in _slots.keys.toList()) {
       _remove(index);
     }
@@ -172,9 +245,6 @@ class _Slot {
   final VideoPlayerController video;
   final creation = FvpCreateCancellation();
   bool ready = false;
-  bool busy = false;
-  bool dirty = false;
-  bool force = false;
   bool failed = false;
   bool closed = false;
 
@@ -202,6 +272,7 @@ class ElrcCameraGrid extends StatefulWidget {
     required this.saveRatio,
     required this.resizable,
     required this.locked,
+    this.zoomable = false,
   });
 
   final List<int> indices;
@@ -217,13 +288,24 @@ class ElrcCameraGrid extends StatefulWidget {
   final void Function(double, double) saveRatio;
   final bool resizable;
   final bool locked;
+  final bool zoomable;
 
   @override
   State<ElrcCameraGrid> createState() => _ElrcCameraGridState();
 }
 
 class _ElrcCameraGridState extends State<ElrcCameraGrid> {
+  int? _zoom;
   double? _main;
+
+  @override
+  void didUpdateWidget(ElrcCameraGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.zoomable || !widget.indices.contains(_zoom) || widget.indices.length < 2) {
+      _zoom = null;
+    }
+  }
+
   double? _top;
 
   Widget _feed(int index) {
@@ -253,6 +335,57 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
       ),
     );
     if (widget.indices.length == 1) return frame;
+    if (widget.zoomable) {
+      final expanded = _zoom == index;
+      // Only change the framing. The controllers keep their clocks and audio.
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          frame,
+          Align(
+            alignment: Alignment.topLeft,
+            child: SafeArea(
+              bottom: false,
+              child: Tooltip(
+                message: expanded ? '恢复多画面' : '放大${widget.label(index)}',
+                child: Material(
+                  color: Colors.black54,
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    onTap: widget.locked
+                        ? null
+                        : () => setState(() => _zoom = expanded ? null : index),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            expanded ? Icons.zoom_in_map : Icons.zoom_out_map,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              expanded ? '恢复多画面' : widget.label(index),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -338,6 +471,7 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
   Widget build(BuildContext context) {
     final ids = widget.indices;
     if (ids.length == 1) return _feed(ids.first);
+    if (_zoom case final index?) return _feed(index);
     if (widget.grid) {
       return Row(
         children: [

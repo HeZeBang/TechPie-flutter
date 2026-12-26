@@ -47,6 +47,26 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test('a stale Android snapshot cannot revive an expanded or a replaced PiP session', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await pip.initialize();
+    expect(await enter(), isTrue);
+    final snapshot = Completer<bool>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'active') return snapshot.future;
+      return true;
+    });
+    final pending = pip.reconcileAndroid();
+    await event('changed', false);
+    snapshot.complete(true);
+    await pending;
+    expect(pip.active, isFalse);
+    expect(await enter(), isTrue);
+    messenger.setMockMethodCallHandler(channel, (call) async => false);
+    await pip.reconcileAndroid();
+    expect(pip.active, isFalse);
+  });
+
   test('desktop reuses the current player and sends no media location', () async {
     await pip.initialize();
     expect(pip.supported, isTrue);

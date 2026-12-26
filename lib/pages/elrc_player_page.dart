@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:fvp/fvp.dart' show FVPControllerExtensions, FvpCreateCancellation;
+import 'package:fvp/fvp.dart' show FvpCreateCancellation;
 import 'package:video_player/video_player.dart';
 
 import '../services/debug_logger.dart';
@@ -14,6 +14,7 @@ import '../services/elrc_pip.dart';
 import '../services/elrc_settings.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
+import '../widgets/elrc_directory_split.dart';
 import '../widgets/elrc_player_cameras.dart';
 import '../widgets/elrc_player_gestures.dart';
 import '../widgets/elrc_player_menus.dart';
@@ -82,7 +83,6 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   bool get _mobile => !isDesktop();
   double _volume = 1;
   double _lastVolume = 1;
-  double? _hover;
   Duration? _gestureStart;
   Duration? _nativeTime;
   bool _nativePlaying = false;
@@ -92,7 +92,6 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   String _captionChoice = 'both';
   List<int>? _picked;
   List<PlayerMark> _marks = const [];
-  int? _autoAudio;
 
   String _label(int i) => widget.sources[i].label;
   int _find(String label) => widget.sources.indexWhere((s) => s.label == label);
@@ -104,9 +103,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     return screen < 0 ? 0 : screen;
   }
 
-  bool get _singleOnly => _mobile && _portrait && !_wide;
   String get _layout {
-    if (widget.settings == null || _singleOnly || _pip.active) return 'single';
+    if (widget.settings == null || _pip.active) return 'single';
     return _settings.layout == 'auto' ? (_mobile && !_wide ? 'single' : 'focus') : _settings.layout;
   }
 
@@ -122,12 +120,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   int get _audio {
     final requested = _find(_settings.audio);
     if (requested >= 0) return requested;
-    if (_autoAudio case final index?) return index;
+    if (_pip.active && _pipActive) return _previews.audio;
     final panorama = _visible.where((i) => _label(i).contains('全景')).firstOrNull;
     return panorama ?? _selected;
   }
 
-  void _configurePreviews() {
+  void _configurePreviews({bool restoreAudio = false}) {
     final c = _controller;
     if (_closing || c == null || !c.value.isInitialized || _loading) return;
     _previews.configure(
@@ -135,6 +133,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       index: _selected,
       visible: _visible,
       audioIndex: _audio,
+      restoreAudio: restoreAudio,
+      fallback: widget.settings == null
+          ? const []
+          : Iterable<int>.generate(widget.sources.length).where((i) => !_unavailable.contains(i)),
       volume: _volume,
       running: !(_pip.active && _pip.usesNativePlayer),
     );
@@ -207,24 +209,81 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   Duration _resumePosition = Duration.zero;
   bool _resumePlaying = true;
 
+  bool _viewportPending = false;
+  bool _restoreViewport = false;
+  bool? _appliedRotation;
+  bool _appliedFullscreen = false;
+  final _materialsKey = GlobalKey();
+  final _materialsFocus = FocusScopeNode(debugLabel: 'Recording materials');
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final orientation = MediaQuery.orientationOf(context);
+    // This hook runs before the element is rebuilt. Do not notify the video
+    // controller, cross a platform channel or request another build here.
+    final size = MediaQuery.sizeOf(context);
     final phone = isPhoneDisplay(View.of(context));
-    if (!_closing && _phone != phone) {
-      _phone = phone;
-      unawaited(_configurePlayerRotation(phone));
+    if (!_pip.active && !_closing) {
+      _readViewport(size, phone);
     }
-    if (_phone && !_closing && _error == null && orientation != _orientation) {
-      _setFullscreen(orientation == Orientation.landscape);
+    _scheduleViewport();
+  }
+
+  void _readViewport(Size size, bool phone) {
+    if (size.isEmpty) return;
+    final orientation = size.width > size.height ? Orientation.landscape : Orientation.portrait;
+    _phone = phone;
+    _portrait = orientation == Orientation.portrait;
+    _wide = size.width >= 980 && !phone;
+    if (phone && _error == null && _orientation != orientation) {
+      final enter = !_portrait;
+      final editing = _materialsFocus.hasFocus &&
+          FocusManager.instance.primaryFocus?.context
+                  ?.findAncestorWidgetOfExactType<EditableText>() !=
+              null;
+      final keepPanel = enter && (_panel || editing);
+      _changeFullscreen(enter);
+      _panel = keepPanel;
     }
     _orientation = orientation;
-    _portrait = orientation == Orientation.portrait;
-    _wide = MediaQuery.sizeOf(context).width >= 980 && !_phone;
+  }
+
+  void _scheduleViewport({bool restore = false}) {
+    _restoreViewport |= restore;
+    if (_viewportPending || _closing) return;
+    _viewportPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _configurePreviews();
+      _viewportPending = false;
+      if (!mounted || _closing || _pip.active) return;
+      final restoring = _restoreViewport;
+      _restoreViewport = false;
+      if (restoring) {
+        final view = View.of(context);
+        final logical = view.physicalSize / view.devicePixelRatio;
+        // Query the live view again. PiP notifications and the last metrics
+        // update may be delivered in either order.
+        setState(() => _readViewport(logical, isPhoneDisplay(view)));
+      }
+      if (_appliedRotation != _phone) {
+        if (_phone || _appliedRotation == true) unawaited(_configurePlayerRotation(_phone));
+        _appliedRotation = _phone;
+      }
+      if (_appliedFullscreen != _fullscreen || (restoring && _mobile)) {
+        _appliedFullscreen = _fullscreen;
+        unawaited(_updateSystemUi(_fullscreen));
+      }
+      _configurePreviews(restoreAudio: restoring);
+      _scheduleHide();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (_closing || !mounted) return;
+    _cancelPreview();
+    if (_pip.active) unawaited(_pip.reconcileAndroid());
+    _scheduleViewport();
   }
 
   Future<void> _configurePlayerRotation(bool active) async {
@@ -269,27 +328,40 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     }
   }
 
-  void _setFullscreen(bool enabled) {
-    if (_fullscreen == enabled) return;
-    setState(() {
-      _fullscreen = enabled;
-      _controlsVisible = true;
-      _panel = _locked = false;
-      _gestureStart = null;
-      _hover = null;
-      // Rotating during a drag removes the slider before onChangeEnd fires.
-      if (!_controlling) _scrubbingMilliseconds = null;
-    });
+  void _clearPreview() {
+    _gestureStart = null;
+    _scrubbingMilliseconds = null;
+    _cancelScrub = false;
+  }
+
+  void _cancelPreview() {
+    if (_closing || !mounted || (_gestureStart == null && _scrubbingMilliseconds == null)) return;
+    setState(_clearPreview);
     _scheduleHide();
-    _configurePreviews();
-    unawaited(_updateSystemUi(enabled));
+  }
+
+  void _changeFullscreen(bool enabled) {
+    _fullscreen = enabled;
+    _controlsVisible = true;
+    _panel = _locked = false;
+    _clearPreview();
+  }
+
+  void _setFullscreen(bool enabled) {
+    if (_fullscreen == enabled || _closing) return;
+    setState(() => _changeFullscreen(enabled));
+    _scheduleViewport();
   }
 
   void _scheduleHide() {
     _hideTimer?.cancel();
-    if (!_fullscreen || _controller?.value.isPlaying != true) return;
+    if (_closing || _pip.active || !_fullscreen || _controller?.value.isPlaying != true) return;
     _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (_scrubbingMilliseconds == null && _controller?.value.isPlaying == true) {
+      if (mounted &&
+          !_closing &&
+          !_pip.active &&
+          _scrubbingMilliseconds == null &&
+          _controller?.value.isPlaying == true) {
         setState(() => _controlsVisible = false);
       }
     });
@@ -373,7 +445,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       _selected = index;
       _loadStage = switching ? '切换机位' : '初始化';
       _error = null;
-      _scrubbingMilliseconds = null;
+      _clearPreview();
     });
     if (previous != null) {
       await _disposeController(previous);
@@ -392,19 +464,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (identical(_creation, creation)) _creation = null;
     }
     if (!_isCurrent(controller)) return;
-    if (widget.settings != null) {
-      try {
-        final info = controller.getMediaInfo();
-        if (info != null && info.video?.isNotEmpty == true && (info.audio?.isEmpty ?? true)) {
-          _autoAudio = Iterable<int>.generate(widget.sources.length)
-              .where((i) => i != index && !_unavailable.contains(i))
-              .firstOrNull;
-        } else {
-          _autoAudio = null;
-        }
-      } catch (_) {
-        _autoAudio = null;
-      }
+    // Apply mute/volume before the first play, including on a camera switch.
+    if (controller.value.volume != _volume) {
+      await _runControl(controller, '恢复音量', () => controller.setVolume(_volume));
+      if (!_isCurrent(controller)) return;
     }
     await _speed();
     if (!_isCurrent(controller)) return;
@@ -437,7 +500,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       _resumePlaying = value.isPlaying;
       if (!_pip.active || !_pip.usesNativePlayer) widget.session?.sample(value);
       _pip.updatePlaying(value.isPlaying);
-      _previews.sync();
+      if (!_seeking) _previews.sync();
       if (!_controlsVisible && !value.isPlaying) _showControls();
     }
   }
@@ -522,7 +585,6 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (_isCurrent(controller)) {
         setState(() {
           _controlling = false;
-          _scrubbingMilliseconds = null;
         });
         _scheduleHide();
         _onPlaybackChanged();
@@ -561,24 +623,40 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     }
   }
 
+  Duration? _pendingSeek;
+  Duration? _seekTarget;
+  bool _seeking = false;
+
   Future<void> _seek(VideoPlayerController controller, double milliseconds) async {
-    if (!_isCurrent(controller) || _controlling) return;
-    widget.session?.seek();
-    final target = Duration(
+    if (!_isCurrent(controller) || !milliseconds.isFinite) return;
+    _cancelPreview();
+    if (_controlling && !_seeking) return;
+    _pendingSeek = Duration(
       milliseconds: milliseconds.round().clamp(0, controller.value.duration.inMilliseconds),
     );
-    // FVP emits completion when MDK has stopped. A seek on a stopped player
-    // updates the Flutter position but leaves the last frame on screen and
-    // starts playback at zero. Reopen only for a seek away from the end.
-    if (!kIsWeb && controller.value.isCompleted && target < controller.value.duration) {
-      _resumePosition = target;
-      _resumePlaying = false;
-      await _load(_selected);
-      return;
+    if (_seeking) return;
+    _seeking = true;
+    try {
+      while (_isCurrent(controller) && _pendingSeek != null) {
+        final target = _pendingSeek!;
+        _pendingSeek = null;
+        _seekTarget = target;
+        widget.session?.seek();
+        // A stopped MDK player needs reopening for a seek away from the end.
+        if (!kIsWeb && controller.value.isCompleted && target < controller.value.duration) {
+          _resumePosition = target;
+          _resumePlaying = false;
+          await _load(_selected);
+          return;
+        }
+        await _runControl(controller, '拖动进度', () => controller.seekTo(target));
+      }
+      if (_isCurrent(controller)) _previews.sync(force: true);
+    } finally {
+      _seeking = false;
+      _pendingSeek = null;
+      _seekTarget = null;
     }
-    _scrubbingMilliseconds = milliseconds;
-    await _runControl(controller, '拖动进度', () => controller.seekTo(target));
-    if (_isCurrent(controller)) _previews.sync(force: true);
   }
 
   @override
@@ -589,13 +667,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (widget.settings == null) _settings.dispose();
     widget.study?.removeListener(_refreshStudy);
     WidgetsBinding.instance.removeObserver(this);
+    _materialsFocus.dispose();
     _previews.dispose();
     _pip.dispose();
     _noticeTimer?.cancel();
     if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
     _hideTimer?.cancel();
-    if (_fullscreen) unawaited(_updateSystemUi(false));
-    if (_phone) unawaited(_configurePlayerRotation(false));
+    if (_appliedFullscreen) unawaited(_updateSystemUi(false));
+    if (_appliedRotation == true) unawaited(_configurePlayerRotation(false));
     _creation?.cancel();
     final controller = _controller;
     _controller = null;
@@ -624,7 +703,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final c = _controller;
     if (c == null) return;
     _info('${direction < 0 ? '后退' : '前进'} ${_settings.step} 秒');
-    _jump(c.value.position + Duration(seconds: direction * _settings.step));
+    _jump(
+      (_pendingSeek ?? _seekTarget ?? c.value.position) +
+          Duration(seconds: direction * _settings.step),
+    );
   }
 
   void _escape() {
@@ -726,20 +808,26 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _finishScrub(bool cancel) {
     if (_gestureStart == null || !mounted || _closing) return;
-    final target = _scrubbingMilliseconds;
-    setState(() {
-      _cancelScrub = false;
-      _gestureStart = null;
-      _scrubbingMilliseconds = null;
-    });
-    if (!cancel && target != null) _jump(Duration(milliseconds: target.round()));
+    final target = cancel || _cancelScrub ? null : _scrubbingMilliseconds;
+    setState(_clearPreview);
+    if (target != null) _jump(Duration(milliseconds: target.round()));
     _scheduleHide();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_closing || !mounted || !_mobile) return;
+    if (_closing || !mounted) return;
+    if (state != AppLifecycleState.resumed) {
+      _cancelPreview();
+      _hold(false);
+    }
+    if (!_mobile) {
+      if (state == AppLifecycleState.resumed) _scheduleViewport(restore: true);
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
+      if (_pip.active) unawaited(_pip.reconcileAndroid());
+      _scheduleViewport(restore: true);
       _background = false;
       if (!_pip.active && _resumeAfterBackground && _controller?.value.isPlaying == false) {
         _toggle();
@@ -757,6 +845,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   Future<void> _enterPip() async {
     if (_pipTransition || _pip.active || !_pip.supported) return;
+    _cancelPreview();
     _pipTransition = true;
     try {
       if (_fullscreen && isDesktop()) {
@@ -791,20 +880,32 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _pipChanged() {
     if (!mounted || _closing) return;
-    final changed = _pipActive != _pip.active;
-    setState(() => _pipActive = _pip.active);
+    final active = _pip.active;
+    final changed = _pipActive != active;
+    setState(() {
+      _pipActive = active;
+      if (changed) {
+        _clearPreview();
+        _controlsVisible = true;
+        _locked = _panel = false;
+      }
+    });
     if (!changed) return;
+    _hideTimer?.cancel();
+    _hold(false);
     final c = _controller;
-    if (c == null) return;
-    if (_pip.usesNativePlayer) {
-      if (_pipActive) {
+    if (_pip.usesNativePlayer && c != null) {
+      if (active) {
         if (c.value.isPlaying) _toggle();
       } else {
         unawaited(_restoreNative(c));
       }
     }
-    _configurePreviews();
-    if (!_pipActive) _showControls();
+    if (active) {
+      _configurePreviews();
+    } else {
+      _scheduleViewport(restore: true);
+    }
   }
 
   Future<void> _restoreNative(VideoPlayerController c) async {
@@ -823,11 +924,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       widget.sources,
       _visible,
       _settings,
-      _singleOnly,
     );
     if (selection == null || !mounted || _closing) return;
     setState(() => _picked = selection.indices);
-    if (!_singleOnly) _settings.layout = selection.layout;
+    _settings.layout = selection.layout;
     _settings.audio = selection.audio;
     _settings.camera = _label(selection.indices.first);
     if (_selected != selection.indices.first && !_loading) {
@@ -948,9 +1048,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       valueListenable: controller,
       builder: (context, value, _) {
         final duration = value.duration.inMilliseconds.toDouble();
-        final position = _scrubbingMilliseconds ?? value.position.inMilliseconds.toDouble();
+        final position = _scrubbingMilliseconds ??
+            (_pendingSeek ?? _seekTarget ?? value.position).inMilliseconds.toDouble();
         final slider = SizedBox(
-          height: 30,
+          height: 48,
           child: ElrcTimeline(
             duration: duration,
             position: position,
@@ -958,10 +1059,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             marks: _marks,
             onChanged: (ms) => setState(() => _scrubbingMilliseconds = ms),
             onSeek: (ms) => unawaited(_seek(controller, ms)),
-            enabled: !_controlling,
-            onHover: (ms) {
-              if (_marks.isNotEmpty && mounted) setState(() => _hover = ms);
-            },
+            enabled: !_controlling || _seeking,
+            onCancel: _cancelPreview,
           ),
         );
         Widget icon(IconData icon, String tooltip, VoidCallback? action) => IconButton(
@@ -1125,9 +1224,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
     final controller = _controller!;
     final pip = _pip.active;
-    final overlayOpen = _panel && _mobile && !_wide && _fullscreen;
+    final overlayOpen = _panel && _mobile && !_wide && !_portrait && _fullscreen;
     final visible = _controlsVisible && !_locked && !pip && !overlayOpen;
-    final scrub = _scrubbingMilliseconds ?? _hover;
+    final scrub = _scrubbingMilliseconds;
     final iosNative = pip && _pip.usesNativePlayer;
     final feed = ElrcCameraGrid(
       indices: _visible,
@@ -1136,8 +1235,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       error: _previews.failed,
       retry: _previews.retry,
       select: _select,
-      grid: _layout == 'grid',
-      cover: _settings.fitCover,
+      grid: _layout == 'grid' || (_mobile && _portrait && !_wide),
+      cover: _settings.fitCover && _visible.length == 1,
+      zoomable: _mobile && !_wide,
       mainRatio: _settings.mainRatio,
       topRatio: _settings.topRatio,
       saveRatio: (main, top) {
@@ -1169,7 +1269,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 tap: () {
                   if (_mobile) {
                     if (_controlsVisible) {
-                      setState(() => _controlsVisible = false);
+                      setState(() {
+                        _clearPreview();
+                        _controlsVisible = false;
+                      });
                     } else {
                       _showControls();
                     }
@@ -1199,7 +1302,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             if (_study.available && _settings.captions != 'off' && !iosNative)
               Positioned.fill(
                 right: overlayOpen ? _mobilePanelWidth(MediaQuery.sizeOf(context).width) : 0,
-                bottom: visible ? 74 + bottom : 0,
+                bottom: visible ? 92 + bottom : 0,
                 child: IgnorePointer(
                   ignoring: _locked || pip,
                   child: ValueListenableBuilder<VideoPlayerValue>(
@@ -1236,16 +1339,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                                 ranges: widget.session?.ranges ?? const [],
                                 onChanged: (_) {},
                                 onSeek: (_) {},
-                                onHover: (_) {},
                               ),
                             ),
                           ),
                   ),
                 ),
               ),
-            if (scrub != null &&
-                !pip &&
-                (_gestureStart != null || _marks.isNotEmpty || _hover != null))
+            if (scrub != null && !pip)
               ElrcSeekHint(
                 time: Duration(milliseconds: scrub.round()),
                 duration: controller.value.duration,
@@ -1285,7 +1385,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                       tooltip: _locked ? '解锁屏幕' : '锁定屏幕',
                       icon: Icon(_locked ? Icons.lock : Icons.lock_open),
                       onPressed: () {
-                        setState(() => _locked = !_locked);
+                        setState(() {
+                          _clearPreview();
+                          _locked = !_locked;
+                        });
                         _showControls();
                       },
                     ),
@@ -1330,15 +1433,19 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   Widget _materials({bool compact = false}) {
     final c = _controller;
     if (c == null || !_study.available) return const SizedBox.shrink();
-    return ValueListenableBuilder<VideoPlayerValue>(
-      valueListenable: c,
-      builder: (context, value, _) => _study.panel(
-        value.position,
-        (position) {
-          if (compact) setState(() => _panel = false);
-          _jump(position);
-        },
-        compact: compact,
+    return FocusScope(
+      key: _materialsKey,
+      node: _materialsFocus,
+      child: ValueListenableBuilder<VideoPlayerValue>(
+        valueListenable: c,
+        builder: (context, value, _) => _study.panel(
+          value.position,
+          (position) {
+            if (compact) setState(() => _panel = false);
+            _jump(position);
+          },
+          compact: compact,
+        ),
       ),
     );
   }
@@ -1357,9 +1464,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       );
     }
     if (!_study.available || !_panel || _pip.active) return video;
-    final compact = _mobile && !_wide;
     final media = MediaQuery.sizeOf(context);
-    final width = compact ? _mobilePanelWidth(media.width) : math.min(420.0, media.width * .4);
+    final vertical = media.height >= media.width;
+    final compact = !vertical && _mobile && !_wide;
+    final width = vertical
+        ? media.width
+        : compact
+            ? _mobilePanelWidth(media.width)
+            : math.min(420.0, media.width * .4);
     final panel = SizedBox(
       width: width.toDouble(),
       child: Material(
@@ -1371,7 +1483,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 children: [
                   const SizedBox(width: 12),
                   const Expanded(child: Text('学习资料', maxLines: 1, overflow: TextOverflow.ellipsis)),
-                  if (!compact)
+                  if (!compact && !vertical)
                     IconButton(
                       onPressed: () => setState(() => _panelLeft = !_panelLeft),
                       tooltip: _panelLeft ? '停靠右侧' : '停靠左侧',
@@ -1390,6 +1502,23 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         ),
       ),
     );
+    if (vertical) {
+      return LayoutBuilder(
+        builder: (context, box) {
+          final hide = box.maxHeight < 280;
+          final height = math.min(box.maxWidth * 9 / 16, box.maxHeight * .5);
+          return Column(
+            children: [
+              Offstage(
+                offstage: hide,
+                child: SizedBox(height: math.max(130.0, height), child: video),
+              ),
+              Expanded(child: panel),
+            ],
+          );
+        },
+      );
+    }
     if (compact) {
       return Stack(
         fit: StackFit.expand,
@@ -1420,76 +1549,70 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final showDirectory = _wide && _directory && widget.directory != null;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return SafeArea(
-      child: Row(
-        children: [
-          if (showDirectory) ...[
-            SizedBox(width: 270, child: widget.directory),
-            const VerticalDivider(width: 1),
-          ],
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!_lessonInAppBar && (!_study.available || isIos()))
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                    child: Text(
-                      widget.lessonTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                if (widget.sources.length > 1 && (!_study.available || _error != null))
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                    child: Row(
-                      children: [
-                        for (int index = 0; index < widget.sources.length; index++) ...[
-                          if (index > 0) const SizedBox(width: 8),
-                          ChoiceChip(
-                            label: Text(_label(index)),
-                            selected: index == _selected,
-                            onSelected: _loading || _controlling
-                                ? null
-                                : (selected) {
-                                    if (selected) _select(index);
-                                  },
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, box) {
-                      final video = _playbackArea();
-                      if (!_study.available || _error != null) return video;
-                      final short = box.maxHeight < 260;
-                      if (short && !keyboardOpen) return video;
-                      final max = math.max(140.0, box.maxHeight - 130);
-                      final desired =
-                          math.min(box.maxWidth * 9 / 16, box.maxHeight * (_wide ? .62 : .53));
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Keep the search field mounted while the keyboard
-                          // takes the space normally reserved for the video.
-                          Offstage(
-                            offstage: short,
-                            child: SizedBox(height: desired.clamp(130.0, max), child: video),
-                          ),
-                          Expanded(child: _materials()),
-                        ],
-                      );
-                    },
-                  ),
+      child: ElrcDirectorySplit(
+        settings: _settings,
+        directory: showDirectory ? widget.directory : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!_lessonInAppBar && (!_study.available || isIos()))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                child: Text(
+                  widget.lessonTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-              ],
+              ),
+            if (widget.sources.length > 1 && (!_study.available || _error != null))
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: Row(
+                  children: [
+                    for (int index = 0; index < widget.sources.length; index++) ...[
+                      if (index > 0) const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: Text(_label(index)),
+                        selected: index == _selected,
+                        onSelected: _loading || _controlling
+                            ? null
+                            : (selected) {
+                                if (selected) _select(index);
+                              },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final video = _playbackArea();
+                  if (!_study.available || _error != null) return video;
+                  final short = box.maxHeight < 260;
+                  if (short && !keyboardOpen) return video;
+                  final max = math.max(140.0, box.maxHeight - 130);
+                  final desired =
+                      math.min(box.maxWidth * 9 / 16, box.maxHeight * (_wide ? .62 : .53));
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Keep the search field mounted while the keyboard
+                      // takes the space normally reserved for the video.
+                      Offstage(
+                        offstage: short,
+                        child: SizedBox(height: desired.clamp(130.0, max), child: video),
+                      ),
+                      Expanded(child: _materials()),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

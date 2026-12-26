@@ -58,6 +58,36 @@ final class ElrcPip extends ChangeNotifier {
     }
   }
 
+  /// Expansion can race a viewport resize, backgrounding and the enter reply.
+  /// A newer native notification always wins over an in-flight snapshot.
+  Future<void> reconcileAndroid() async {
+    if (_disposed ||
+        !_active ||
+        _entering ||
+        _exiting ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        !identical(_owner, this)) {
+      return;
+    }
+    final revision = ++_revision;
+    try {
+      final active = await _channel.invokeMethod<bool>('active');
+      if (_disposed ||
+          revision != _revision ||
+          !identical(_owner, this) ||
+          _entering ||
+          _exiting ||
+          active == null) {
+        return;
+      }
+      _setActive(active);
+    } on MissingPluginException {
+      // Hosts predating the snapshot still send mode-change events.
+    } on PlatformException {
+      // An unavailable snapshot must not end a live system PiP session.
+    }
+  }
+
   void _setActive(bool value) {
     if (_active == value || _disposed) return;
     _active = value;

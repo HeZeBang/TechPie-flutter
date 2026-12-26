@@ -13,7 +13,6 @@ Future<CameraSelection?> showElrcCameras(
   List<ElrcSource> sources,
   List<int> visible,
   ElrcSettings settings,
-  bool singleOnly,
 ) {
   final indices = visible.toList();
   var layout = switch (indices.length) {
@@ -24,8 +23,8 @@ Future<CameraSelection?> showElrcCameras(
   var audio = settings.audio;
   final layouts = {
     'single': '仅主画面',
-    if (!singleOnly) 'dual': '双画面',
-    if (!singleOnly && sources.length >= 3) ...{'focus': '主画面 + 预览', 'grid': '同步平铺'},
+    if (sources.length >= 2) 'dual': '双画面',
+    if (sources.length >= 3) ...{'focus': '主画面 + 预览', 'grid': '同步平铺'},
   };
   void chooseLayout(String choice) {
     layout = choice;
@@ -66,7 +65,7 @@ Future<CameraSelection?> showElrcCameras(
             shrinkWrap: true,
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
             children: [
-              if (!singleOnly) ...[
+              if (sources.length >= 2) ...[
                 title('画面布局'),
                 Wrap(
                   spacing: 8,
