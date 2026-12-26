@@ -18,12 +18,15 @@
 
          D3D11_TEXTURE2D_DESC desc;
          rt->GetDesc(&desc);
-@@ -61,9 +65,22 @@
+@@ -61,9 +65,23 @@
              , [pflt_surface_desc = flt_surface_desc.get(), this](size_t width, size_t height) {
                  //printf("ObtainDescriptorCallback %llux%llu. shared_handle_ %p\n", width, height, shared_handle_); fflush(nullptr);
-                 //player.renderVideo(); // stutter
+-                //player.renderVideo(); // stutter
+-                scoped_lock lock(mtx);
++                // Flutter serializes texture acquisition on its raster thread.
++                // Render and copy here, never inside MDK's update callback.
++                renderVideo();
 +                const bool waitForCopy = copyDone && state() == State::Paused;
-                 scoped_lock lock(mtx);
                  ctx->CopyResource(tex.Get(), rt.Get());
 +                if (waitForCopy)
 +                    ctx->End(copyDone.Get());
@@ -41,12 +44,27 @@
                  return pflt_surface_desc;
              }));
          textureId = texRegistrar->RegisterTexture(flt_tex.get());
-@@ -94,6 +111,7 @@
+@@ -75,10 +93,10 @@
+         setRenderAPI(&ra);
+         setVideoSurfaceSize(desc.Width, desc.Height);
+-        setRenderCallback([this, texRegistrar](void*) {
+-            scoped_lock lock(mtx);
+-            renderVideo();
+-            texRegistrar->MarkTextureFrameAvailable(textureId);
++        setRenderCallback([id = textureId, texRegistrar](void*) {
++            // enqueue() can own MDK's render lock when it invokes us.
++            // Only signal Flutter. Calling renderVideo() here can deadlock.
++            texRegistrar->MarkTextureFrameAvailable(id);
+             });
+
+     }
+
+@@ -94,6 +112,6 @@
      ComPtr<ID3D11Texture2D> tex;
      ComPtr<ID3D11Texture2D> rt;
      ComPtr<ID3D11DeviceContext> ctx;
 +    ComPtr<ID3D11Query> copyDone;
-     mutex mtx;
+-    mutex mtx;
  };
 
 @@ -196,11 +214,14 @@
