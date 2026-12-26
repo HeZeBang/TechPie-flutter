@@ -46,6 +46,8 @@ class ElrcDirectory extends StatefulWidget {
 
 class _ElrcDirectoryState extends State<ElrcDirectory> {
   final _query = TextEditingController();
+  ElrcCourse? _selected;
+  final _full = <String>{};
   final _expanded = <String>{};
   final _data = <String, List<ElrcLesson>>{};
   final _errors = <String, ElrcException>{};
@@ -54,6 +56,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   void initState() {
     super.initState();
     if (widget.initial case final c?) {
+      _selected = c;
       _expanded.add(courseKey(c));
       unawaited(_expand(c));
     }
@@ -81,12 +84,14 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
     }
   }
 
-  void _toggle(ElrcCourse course) {
+  void _toggle(ElrcCourse course, bool wide) {
     final key = courseKey(course);
     setState(() {
-      if (_expanded.remove(key)) {
+      if (!wide && _expanded.remove(key)) {
+        _selected = null;
         widget.onSelected?.call(null);
       } else {
+        _selected = course;
         _expanded.add(key);
         widget.onSelected?.call(course);
         unawaited(_expand(course));
@@ -96,6 +101,106 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (!widget.compact && box.maxWidth >= 980) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: box.maxWidth * .34, child: _catalog(context, true)),
+              const VerticalDivider(width: 1),
+              Expanded(child: _details(context)),
+            ],
+          );
+        }
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: TpTokens.singleColumnMaxWidth),
+            child: _catalog(context, false),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _lesson(ElrcCourse c, ElrcLesson l) {
+    final key = lessonKey(c, l);
+    return _LessonRow(
+      key: ValueKey(key),
+      course: c,
+      lesson: l,
+      entry: widget.history.lookup(key),
+      directory: widget,
+      active: key == widget.active,
+      full: _full.contains(key),
+      toggle: () => setState(() {
+        if (!_full.remove(key)) _full.add(key);
+      }),
+    );
+  }
+
+  Widget _details(BuildContext context) {
+    final c = _selected;
+    final colors = context.tpColors;
+    if (c == null) {
+      return Center(child: Text('选择左侧课程查看课次和简介', style: TpTypography.itemMeta(colors)));
+    }
+    final id = courseKey(c);
+    final lessons = _data[id];
+    return ListenableBuilder(
+      listenable: widget.history,
+      builder: (context, _) => ListView.builder(
+        key: PageStorageKey('elrc.details.$id'),
+        primary: false,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 116),
+        itemCount: (lessons?.length ?? 0) + 1,
+        itemBuilder: (context, i) {
+          if (i > 0) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TpCard(padding: EdgeInsets.zero, child: _lesson(c, lessons![i - 1])),
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(c.name, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              if (lessons == null)
+                _status(c)
+              else
+                Text(
+                  lessons.isEmpty ? '暂无课次' : '共 ${lessons.length} 个课次',
+                  style: TpTypography.itemMeta(colors),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _status(ElrcCourse c) {
+    final id = courseKey(c);
+    final error = _errors[id];
+    return error != null
+        ? TextButton(
+            onPressed: error.needsLogin
+                ? widget.login
+                : () {
+                    unawaited(_expand(c));
+                    setState(() {});
+                  },
+            child: Text(
+              error.needsLogin ? '登录过期，重新登录' : '${error.message} · 重试',
+            ),
+          )
+        : _fetching.contains(id)
+            ? const LinearProgressIndicator(minHeight: 2)
+            : const SizedBox.shrink();
+  }
+
+  Widget _catalog(BuildContext context, bool wide) {
     final colors = context.tpColors;
     final text = _query.text.trim().toLowerCase();
     final visible = widget.courses.where(
@@ -113,14 +218,21 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
         for (final c in courses) {
           final id = courseKey(c);
           rows.add((c, null));
-          if (_expanded.contains(id)) {
+          if (!wide && _expanded.contains(id)) {
             for (final l in _data[id] ?? const <ElrcLesson>[]) {
               rows.add((c, l));
             }
           }
         }
         return ListView.builder(
-          key: PageStorageKey(widget.compact ? 'elrc.sidebar' : 'elrc.catalog'),
+          primary: wide ? false : null,
+          key: PageStorageKey(
+            wide
+                ? 'elrc.navigation'
+                : widget.compact
+                    ? 'elrc.sidebar'
+                    : 'elrc.catalog',
+          ),
           padding: EdgeInsets.fromLTRB(
             widget.compact ? 8 : 16,
             12,
@@ -167,29 +279,23 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
             final (c, l) = rows[index - 1];
             final id = courseKey(c);
             if (l != null) {
-              final key = lessonKey(c, l);
-              return _LessonRow(
-                key: ValueKey(key),
-                course: c,
-                lesson: l,
-                entry: widget.history.lookup(key),
-                directory: widget,
-                active: key == widget.active,
-              );
+              return _lesson(c, l);
             }
             final starred = stars.contains(id), expanded = _expanded.contains(id);
-            final error = _errors[id];
+            final selected = wide && _selected != null && courseKey(_selected!) == id;
             return Padding(
               key: ValueKey(id),
               padding: const EdgeInsets.only(top: 5),
               child: TpCard(
+                borderColor: selected ? colors.brandInk : null,
+                borderWidth: selected ? 1.5 : .75,
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
                     TpListRow(
                       title: c.name,
                       subtitle: c.description.isEmpty ? c.courseNo : c.description,
-                      onTap: () => _toggle(c),
+                      onTap: () => _toggle(c, wide),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -202,33 +308,24 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
                             ),
                             onPressed: () => widget.history.star(id),
                           ),
-                          AnimatedRotation(
-                            turns: expanded ? 0.5 : 0,
-                            duration: const Duration(milliseconds: 180),
-                            child: Icon(Icons.expand_more, size: 18, color: colors.textMuted),
-                          ),
+                          if (wide)
+                            Icon(
+                              Icons.chevron_right,
+                              size: 18,
+                              color: selected ? colors.brandInk : colors.textMuted,
+                            )
+                          else
+                            AnimatedRotation(
+                              turns: expanded ? 0.5 : 0,
+                              duration: const Duration(milliseconds: 180),
+                              child: Icon(Icons.expand_more, size: 18, color: colors.textMuted),
+                            ),
                         ],
                       ),
                     ),
                     AnimatedSize(
                       duration: const Duration(milliseconds: 180),
-                      child: !expanded
-                          ? const SizedBox.shrink()
-                          : error != null
-                              ? TextButton(
-                                  onPressed: error.needsLogin
-                                      ? widget.login
-                                      : () {
-                                          unawaited(_expand(c));
-                                          setState(() {});
-                                        },
-                                  child: Text(
-                                    error.needsLogin ? '登录过期，重新登录' : '${error.message} · 重试',
-                                  ),
-                                )
-                              : _fetching.contains(id)
-                                  ? const LinearProgressIndicator(minHeight: 2)
-                                  : const SizedBox.shrink(),
+                      child: wide || !expanded ? const SizedBox.shrink() : _status(c),
                     ),
                   ],
                 ),
@@ -249,12 +346,16 @@ class _LessonRow extends StatefulWidget {
     required this.entry,
     required this.directory,
     required this.active,
+    required this.full,
+    required this.toggle,
   });
   final ElrcCourse course;
   final ElrcLesson lesson;
   final ElrcWatch? entry;
   final ElrcDirectory directory;
   final bool active;
+  final bool full;
+  final VoidCallback toggle;
   @override
   State<_LessonRow> createState() => _LessonRowState();
 }
@@ -303,14 +404,34 @@ class _LessonRowState extends State<_LessonRow> {
     Widget summary() {
       final text = d.summary?.call(c, l)?.trim();
       if (text == null || text.isEmpty) return const SizedBox.shrink();
-      return Tooltip(
-        message: text,
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TpTypography.itemMeta(colors),
-        ),
+      return LayoutBuilder(
+        builder: (context, box) {
+          final style = TpTypography.itemMeta(colors).copyWith(height: 1.55);
+          final painter = TextPainter(
+            text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            locale: Localizations.maybeLocaleOf(context),
+            maxLines: 3,
+            ellipsis: '…',
+          )..layout(maxWidth: box.maxWidth);
+          final long = painter.didExceedMaxLines;
+          painter.dispose();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 8),
+              Text(
+                text,
+                maxLines: widget.full ? null : 3,
+                overflow: widget.full ? TextOverflow.visible : TextOverflow.ellipsis,
+                style: style,
+              ),
+              if (long)
+                TextButton(onPressed: widget.toggle, child: Text(widget.full ? '收起' : '展开全文')),
+            ],
+          );
+        },
       );
     }
 
@@ -332,22 +453,20 @@ class _LessonRowState extends State<_LessonRow> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      elrcDate(l),
-                      style: TpTypography.itemTitle(colors),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(elrcDate(l), style: TpTypography.itemTitle(colors)),
+                        if (entry != null)
+                          Text(
+                            '${entry.completed ? "已播完" : "上次 ${elrcTime(entry.position)}"} · 已看 ${(entry.progress * 100).round()}%',
+                            style: TpTypography.itemMeta(colors),
+                          ),
+                      ],
                     ),
-                    if (d.materials case final source?)
-                      ListenableBuilder(listenable: source, builder: (_, __) => summary())
-                    else
-                      summary(),
                     if (entry != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '${entry.completed ? "已播完" : "上次 ${elrcTime(entry.position)}"} · 已看 ${(entry.progress * 100).round()}%',
-                        style: TpTypography.itemMeta(colors),
-                      ),
                       const SizedBox(height: 5),
                       LinearProgressIndicator(
                         value: entry.progress,
@@ -355,6 +474,10 @@ class _LessonRowState extends State<_LessonRow> {
                         borderRadius: BorderRadius.circular(3),
                       ),
                     ],
+                    if (d.materials case final source?)
+                      ListenableBuilder(listenable: source, builder: (_, __) => summary())
+                    else
+                      summary(),
                   ],
                 ),
               ),

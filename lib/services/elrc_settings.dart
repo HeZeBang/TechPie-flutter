@@ -44,6 +44,11 @@ class ElrcSettings extends ChangeNotifier {
   double get holdSpeed =>
       _data['holdSpeed'] is num ? (_data['holdSpeed'] as num).clamp(1, 5).toDouble() : 3;
   set holdSpeed(double value) => _set('holdSpeed', value);
+  static const defaultDirectoryWidth = 270.0;
+  double get directoryWidth => _data['directoryWidth'] is num
+      ? (_data['directoryWidth'] as num).toDouble()
+      : defaultDirectoryWidth;
+  set directoryWidth(double value) => _set('directoryWidth', value);
   double get mainRatio =>
       _data['mainRatio'] is num ? (_data['mainRatio'] as num).clamp(0.2, 0.85).toDouble() : 2 / 3;
   set mainRatio(double value) => _set('mainRatio', value);

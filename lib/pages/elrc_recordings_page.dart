@@ -1090,7 +1090,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           child: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: TpTokens.singleColumnMaxWidth),
+              constraints: const BoxConstraints(maxWidth: 1440),
               child: PageRefreshIndicator(
                 onRefresh: _refreshCourses,
                 child: ElrcDirectory(
