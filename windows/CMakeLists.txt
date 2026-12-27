@@ -57,6 +57,7 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 include(cmake/fvp_paused_texture.cmake)
+include(cmake/webview_teardown.cmake)
 
 
 # === Installation ===
