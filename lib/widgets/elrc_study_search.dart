@@ -80,10 +80,12 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
         _index = index;
       });
       _queueSearch();
-    } on Object {
+    } on Object catch (error) {
       if (!mounted || token != _generation) return;
       setState(() {
-        _info = '读取课次或本地缓存失败';
+        _info = error is ElrcException
+            ? error.issue?.guidance ?? (error.needsLogin ? '登录已过期，请返回课程目录刷新。' : '课次读取失败')
+            : '读取课次或本地缓存失败';
         _retry = true;
       });
     }
@@ -142,8 +144,12 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
           _info = '已取消，可继续缓存剩余课次';
         } else if (widget.store.needsLogin) {
           _info = '登录已过期，请返回课程目录刷新。已缓存资料仍可检索。';
+        } else if ((widget.store.pageIssue ?? progress.issue) case final failure?) {
+          _info = failure.guidance;
         } else if (progress.unavailable) {
-          _info = '此版本未配置学习资料来源';
+          _info = ElrcStudyStore.missingConfig;
+        } else if (progress.partialConfig) {
+          _info = ElrcStudyStore.partialConfig;
         } else if (progress.errors > 0) {
           _info = '${progress.errors} 节未缓存完整，请重试';
         } else if (index.completeCount < _lessons.length) {

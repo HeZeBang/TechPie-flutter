@@ -39,11 +39,20 @@ class ElrcStudyIndex {
 }
 
 class ElrcBatchProgress {
-  const ElrcBatchProgress(this.done, this.total, this.errors, {this.unavailable = false});
+  const ElrcBatchProgress(
+    this.done,
+    this.total,
+    this.errors, {
+    this.unavailable = false,
+    this.partialConfig = false,
+    this.issue,
+  });
   final int done;
   final int total;
   final int errors;
   final bool unavailable;
+  final bool partialConfig;
+  final ElrcConnectionIssue? issue;
 }
 
 extension ElrcStudySearch on ElrcStudyStore {
@@ -94,6 +103,7 @@ extension ElrcStudySearch on ElrcStudyStore {
     final epoch = _epoch;
     var done = 0;
     var errors = 0;
+    var partialConfig = false;
     bool stop() => epoch != _epoch || cancelled();
     final saved = await index([course], lessons: lessons);
     for (final lesson in lessons) {
@@ -102,13 +112,19 @@ extension ElrcStudySearch on ElrcStudyStore {
         await _load(course, lesson, ElrcStudyKind.values, priority: 1, cancelled: stop);
         if (stop()) return;
         if (needsLogin) return;
-        if (unavailable(course, lesson)) {
+        final failure = issue(course, lesson);
+        if (failure != null) {
+          yield ElrcBatchProgress(done, lessons.length, errors + 1, issue: failure);
+          return;
+        }
+        if (missingAll(course, lesson)) {
           yield ElrcBatchProgress(done, lessons.length, errors, unavailable: true);
           return;
         }
+        partialConfig |= unavailable(course, lesson);
         if (!data(course, lesson).complete || writeError) errors++;
       }
-      yield ElrcBatchProgress(++done, lessons.length, errors);
+      yield ElrcBatchProgress(++done, lessons.length, errors, partialConfig: partialConfig);
     }
   }
 

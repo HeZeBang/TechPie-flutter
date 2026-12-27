@@ -140,6 +140,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _busy = false;
   bool _webVisible = false;
   bool _reviewFinished = false;
+  Timer? _pageDeadline;
   bool _sessionReloadRequired = false;
   bool _loginPresented = false;
   bool _linuxLoginOpen = false;
@@ -218,6 +219,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   void _releaseWebView() {
+    _pageDeadline?.cancel();
     if (_linuxLoginOpen) unawaited(dismissLinuxElrcLogin());
     // These pages sit above the tab navigator. A campus account change must
     // close them along with any transient dialog sitting on top of them.
@@ -366,7 +368,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _controller = controller;
       _client = client;
       setState(() {});
-      await controller.loadRequest(_reviewUri);
+      await _loadPage(controller, _reviewUri);
     } catch (_) {
       client.dispose();
       await disposeElrcWebView(controller);
@@ -423,6 +425,25 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     return uri.origin;
   }
 
+  Future<void> _loadPage(WebViewController controller, Uri uri) async {
+    _watchPage(controller);
+    try {
+      await controller.loadRequest(uri);
+    } catch (_) {
+      if (identical(_controller, controller)) _pageDeadline?.cancel();
+      rethrow;
+    }
+  }
+
+  void _watchPage(WebViewController controller) {
+    _pageDeadline?.cancel();
+    _pageDeadline = Timer(const Duration(seconds: 30), () {
+      if (mounted && identical(_controller, controller) && !_webVisible) {
+        _pageLoadFailed(ElrcConnectionIssue.pageTimeout);
+      }
+    });
+  }
+
   void _activate(String? url, {bool pageStarted = false}) {
     final uri = Uri.tryParse(url ?? '');
     if (uri == null) return;
@@ -434,6 +455,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (!mounted) return;
 
     final login = _isLogin(uri) && !isLinux();
+    if (login) {
+      // The user may need time to complete interactive sign-in.
+      _pageDeadline?.cancel();
+    } else if (pageStarted && _isSessionPage(uri) && _controller != null) {
+      _watchPage(_controller!);
+    }
     setState(() {
       _webVisible = login;
       if (login) {
@@ -455,6 +482,13 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (_isSessionPage(uri) && _isSessionPage(_activeUri)) {
       if (_reviewFinished) return;
       _reviewFinished = true;
+      _pageDeadline?.cancel();
+      _expectedMainFrameCancellations = 0;
+      _client?.pageReady();
+      _study?.pageIssue = null;
+      // A background navigation must not replace the store or invalidate
+      // the current relay while the player or material search owns it.
+      if (_playerRoute != null || _auxiliary != null) return;
       if (mounted) {
         setState(() => _webVisible = false);
         unawaited(_loadCourses());
@@ -462,6 +496,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       return;
     }
     if (_isLogin(uri) && _isLogin(_activeUri) && mounted) {
+      _pageDeadline?.cancel();
       if (isLinux()) {
         if (_linuxLoginOpen) return;
         if (!_loginPresented) {
@@ -489,23 +524,41 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       '${_safeUri(Uri.tryParse(error.url ?? ''))}',
     );
     if (error.isForMainFrame != true) return;
-    if (error.errorCode == 102 && _expectedMainFrameCancellations > 0) {
+    final cancelled = error.errorCode == 102 || (isApplePlatform() && error.errorCode == -999);
+    if (cancelled && _expectedMainFrameCancellations > 0) {
       _expectedMainFrameCancellations--;
       _trace('ignored expected replacement-navigation cancellation');
       return;
     }
-    _pageLoadFailed();
+    final timeout = error.errorType == WebResourceErrorType.timeout ||
+        (isApplePlatform() && error.errorCode == -1001) ||
+        error.errorCode == 408 ||
+        error.errorCode == 504;
+    _pageLoadFailed(timeout ? ElrcConnectionIssue.pageTimeout : ElrcConnectionIssue.page);
   }
 
-  void _pageLoadFailed() {
+  void _pageLoadFailed(ElrcConnectionIssue issue) {
     if (!mounted) return;
+    _pageDeadline?.cancel();
+    _reviewFinished = false;
+    final notify = _study?.pageIssue == null &&
+        (_playerRoute?.isCurrent == true || _auxiliary?.isCurrent == true);
+    _client?.pageFailed(issue);
+    _study?.pageIssue = issue;
     setState(() {
       _starting = false;
       _busy = false;
       _sessionReloadRequired = true;
-      _error = 'ELRC 页面加载失败';
-      if (!_isLogin(_activeUri)) _webVisible = false;
+      _error = issue.message;
+      _webVisible = false;
     });
+    if (notify) {
+      showAdaptiveFeedback(
+        context: context,
+        message: issue.guidance,
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
   }
 
   Future<void> _reloadReview() async {
@@ -526,14 +579,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _sessionReloadRequired = false;
     });
     try {
-      await controller.loadRequest(_reviewUri);
+      await _loadPage(controller, _reviewUri);
     } catch (_) {
       if (!mounted || !_authorized || request != _request) return;
-      setState(() {
-        _starting = false;
-        _sessionReloadRequired = true;
-        _error = 'ELRC 页面加载失败';
-      });
+      _pageLoadFailed(ElrcConnectionIssue.page);
     }
   }
 
@@ -582,7 +631,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           });
         }
       } else {
-        await controller.loadRequest(_loginUri);
+        await _loadPage(controller, _loginUri);
       }
     } catch (_) {
       if (!mounted || request != _request) return;
@@ -643,7 +692,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       }
       setState(() {
         _error = error.message;
-        _sessionReloadRequired = error.needsLogin;
+        _sessionReloadRequired = error.needsLogin || error.issue?.needsPageReload == true;
       });
     } catch (_) {
       if (!mounted || request != _request) return;
@@ -1172,9 +1221,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           children: [
             if (_controller case final controller?)
               Positioned.fill(
-                // macOS may suspend an offstage WKWebView during async fetches.
+                // Keep WKWebView attached behind the opaque directory on both
+                // Apple platforms while the authenticated bridge is in use.
                 child: Offstage(
-                  offstage: !_webVisible && !isMacOs(),
+                  offstage: !_webVisible && !isApplePlatform(),
                   child: ExcludeFocus(
                     excluding: !_webVisible,
                     child: IgnorePointer(

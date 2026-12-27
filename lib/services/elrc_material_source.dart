@@ -45,7 +45,10 @@ class ElrcMaterialSource {
         final item = await _resource(c, path, id, kind);
         if (ElrcStudyData.empty.withResource(kind, item).hasMaterial) return item;
       } on ElrcException catch (e) {
-        if (e.needsLogin) rethrow;
+        if (e.needsLogin || e.issue != null) {
+          _ids.remove(key);
+          rethrow;
+        }
         failure = e;
       } on FormatException catch (e) {
         // One camera may still be processing while the others are ready.

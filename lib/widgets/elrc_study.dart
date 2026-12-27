@@ -644,18 +644,22 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   Widget _status(bool noRows) {
     final waiting = _store.busy(_course, _lesson);
     final failed = _store.failed(_course, _lesson);
-    final unavailable = _store.unavailable(_course, _lesson);
+    final issue = _store.issue(_course, _lesson);
     final String message;
-    if (_store.writeError) {
+    if (_store.needsLogin && !_data.complete) {
+      message = '登录已过期，请返回课程目录刷新。已缓存资料仍可查看。';
+    } else if (issue != null) {
+      message = issue.guidance;
+    } else if (_store.writeError) {
       message = '资料暂时无法保存到设备';
     } else if (_tab == _Tab.notes && _query.isEmpty) {
       message = noRows ? '在想回看的位置添加时间书签' : '';
-    } else if (_store.needsLogin && !_data.complete) {
-      message = '登录已过期，请返回课程目录刷新。已缓存资料仍可查看。';
-    } else if (unavailable) {
-      message = '此版本未配置学习资料来源';
     } else if (failed.isNotEmpty) {
       message = '部分资料读取失败';
+    } else if (_store.unavailable(_course, _lesson) && !waiting) {
+      message = _store.missingAll(_course, _lesson)
+          ? ElrcStudyStore.missingConfig
+          : ElrcStudyStore.partialConfig;
     } else if (waiting) {
       message = noRows ? '正在读取学习资料…' : '';
     } else if (noRows) {
@@ -675,7 +679,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(message, style: TpTypography.itemMeta(context.tpColors)),
-          if (!waiting && !_store.needsLogin && failed.isNotEmpty)
+          if (!waiting && !_store.needsLogin && failed.isNotEmpty && issue?.needsPageReload != true)
             TextButton(
               onPressed: () => unawaited(_store.load(_course, _lesson)),
               child: const Text('重试'),

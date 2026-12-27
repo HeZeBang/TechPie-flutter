@@ -44,6 +44,46 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
+  testWidgets('a stalled WebView dispatch times out and page failure releases pending callers',
+      (tester) async {
+    final previous = WebViewPlatform.instance;
+    final browser = _Browser(responseData: (_) => {'description': '示例资料'});
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController());
+    addTearDown(client.dispose);
+    await client.initialize();
+    const course = ElrcCourse('示例课程', 'fixture');
+    Future<Object?> request() => client.readMaterial(course, '/fixture/text');
+    Matcher failsWith(ElrcConnectionIssue issue) =>
+        throwsA(isA<ElrcException>().having((e) => e.issue, 'issue', issue));
+
+    final stalled = browser.controller.stalled = Completer<void>();
+    final deadline = expectLater(request(), failsWith(ElrcConnectionIssue.timeout));
+    await tester.pump(const Duration(seconds: 26));
+    await deadline;
+    final pending = expectLater(request(), failsWith(ElrcConnectionIssue.page));
+    await tester.pump();
+    client.pageFailed(ElrcConnectionIssue.page);
+    await pending;
+    await expectLater(request(), failsWith(ElrcConnectionIssue.page));
+    stalled.complete();
+    browser.controller.stalled = null;
+    client.pageReady();
+    expect(await request(), {'description': '示例资料'});
+    for (final code in [408, 504, 503]) {
+      browser.controller.status = code;
+      await expectLater(
+        request(),
+        failsWith(
+          code == 503 ? ElrcConnectionIssue.network : ElrcConnectionIssue.timeout,
+        ),
+      );
+    }
+  });
+
   test('the web bridge separates text from images and blocks off-site requests', () async {
     final previous = WebViewPlatform.instance;
     final browser = _Browser(responseData: (uri) => {'description': '示例资料'});
@@ -520,7 +560,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS opens the recordings portal in an attached WebView',
+    'Apple keeps the portal attached and excludes hidden web content from the UI',
     (tester) async {
       final browser = _Browser();
       WebViewPlatform.instance = browser;
@@ -529,14 +569,47 @@ void main() {
 
       expect(find.text('正在连接课程录播…'), findsOneWidget);
       expect(browser.controller.loads.single.uri.toString(), _portal);
-      expect(find.byType(WebViewWidget, skipOffstage: false), findsOneWidget);
+      expect(find.byType(WebViewWidget), findsOneWidget);
+      final ignores =
+          find.ancestor(of: find.byType(WebViewWidget), matching: find.byType(IgnorePointer));
+      expect(tester.widgetList<IgnorePointer>(ignores).any((w) => w.ignoring), isTrue);
 
       browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
       await tester.pump();
       expect(find.text('登录课程录播'), findsOneWidget);
       expect(find.byType(WebViewWidget), findsOneWidget);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'the portal fails visibly on a missing navigation callback, without timing out sign-in',
+    (tester) async {
+      final browser = _Browser();
+      WebViewPlatform.instance = browser;
+      await _pumpRecordingsPage(tester);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 31));
+      expect(find.text('ELRC 页面加载超时'), findsOneWidget);
+      await tester.tap(find.text('重新加载'));
+      await tester.pump();
+      browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
+      await tester.pump(const Duration(minutes: 2));
+      expect(find.text('登录课程录播'), findsOneWidget);
+      expect(find.text('ELRC 页面加载超时'), findsNothing);
+      browser.delegate.pageStarted!(_portal);
+      browser.delegate.resourceError!(
+        const WebResourceError(
+          errorCode: -1001,
+          description: 'timeout',
+          isForMainFrame: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('ELRC 页面加载超时'), findsOneWidget);
+      expect(find.text('重新加载'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets(
@@ -1677,6 +1750,8 @@ class _Controller extends PlatformWebViewController {
 
   final Object? Function(Uri)? responseData;
   JavaScriptChannelParams? _channel;
+  Completer<void>? stalled;
+  int status = 200;
   final scripts = <String>[];
   final loads = <LoadRequestParams>[];
 
@@ -1690,6 +1765,7 @@ class _Controller extends PlatformWebViewController {
   Future<void> clearLocalStorage() async {}
   @override
   Future<void> runJavaScript(String javaScript) async {
+    if (stalled case final pending?) return pending.future;
     if (responseData == null || !javaScript.contains('TechPieElrc.postMessage')) return;
     scripts.add(javaScript);
     final id = RegExp(r'const id = (\d+);').firstMatch(javaScript)!.group(1)!;
@@ -1698,7 +1774,7 @@ class _Controller extends PlatformWebViewController {
       JavaScriptMessage(
         message: jsonEncode({
           'id': int.parse(id),
-          'status': 200,
+          'status': status,
           'body': javaScript.contains('response.blob()')
               ? base64Encode([1, 2, 3])
               : jsonEncode({'status': 0, 'data': responseData!(Uri.parse(url))}),

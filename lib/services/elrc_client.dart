@@ -78,11 +78,27 @@ class ElrcSource {
   final Uri uri;
 }
 
+/// Safe to display without exposing a response body or the failing URL.
+enum ElrcConnectionIssue {
+  page('ELRC 页面加载失败'),
+  pageTimeout('ELRC 页面加载超时'),
+  timeout('ELRC 请求超时'),
+  network('ELRC 网络连接失败');
+
+  const ElrcConnectionIssue(this.message);
+  final String message;
+
+  bool get needsPageReload => this == page || this == pageTimeout;
+  String get guidance => needsPageReload ? '$message，请返回课程目录重新加载。' : '$message，请检查网络后重试。';
+}
+
 class ElrcException implements Exception {
-  const ElrcException(this.message, {this.needsLogin = false});
+  const ElrcException(this.message, {this.needsLogin = false, this.issue});
+  ElrcException.connection(ElrcConnectionIssue issue) : this(issue.message, issue: issue);
 
   final String message;
   final bool needsLogin;
+  final ElrcConnectionIssue? issue;
 
   @override
   String toString() => message;
@@ -97,6 +113,19 @@ class ElrcClient {
   final _pending = <int, Completer<_Response>>{};
   var _requestId = 0;
   var _disposed = false;
+  ElrcConnectionIssue? _pageIssue;
+  static const _timeout = Duration(seconds: 25);
+
+  // A failed navigation cannot deliver messages for the previous document.
+  // Release its callers now, even when WKWebView never finishes evaluating JS.
+  void pageFailed(ElrcConnectionIssue issue) {
+    _pageIssue = issue;
+    for (final pending in _pending.values) {
+      if (!pending.isCompleted) pending.complete(_Response(0, '', issue));
+    }
+  }
+
+  void pageReady() => _pageIssue = null;
 
   Future<void> initialize() => webView.addJavaScriptChannel(
         'TechPieElrc',
@@ -406,16 +435,16 @@ class ElrcClient {
       referer ?? Uri.parse('$_origin/learn/videoreview?type=1'),
     );
     final responseBody = response.body.replaceFirst('\uFEFF', '');
+    if (response.status == 408 || response.status == 504) {
+      throw ElrcException.connection(ElrcConnectionIssue.timeout);
+    }
+    if (response.status == 0 || response.status == 429 || response.status >= 500) {
+      throw ElrcException.connection(ElrcConnectionIssue.network);
+    }
     if (response.status == 401 || responseBody.trimLeft().startsWith('<')) {
       throw const ElrcException('ELRC 登录已失效', needsLogin: true);
     }
     if (response.status == 403) throw const ElrcException('没有访问权限');
-    if (response.status == 0 ||
-        response.status == 408 ||
-        response.status == 429 ||
-        response.status >= 500) {
-      throw const ElrcException('ELRC 网络连接失败');
-    }
     if (response.status < 200 || response.status >= 300) {
       throw ElrcException('ELRC 请求失败（${response.status}）');
     }
@@ -475,6 +504,7 @@ class ElrcClient {
 
   Future<_Response> _send(Uri uri, Object? body, Uri referer, {bool image = false}) async {
     if (_disposed) throw const ElrcException('ELRC 页面已关闭');
+    if (_pageIssue case final issue?) throw ElrcException.connection(issue);
     final id = ++_requestId;
     final pending = _pending[id] = Completer<_Response>();
     final encodedBody = body == null ? null : jsonEncode(body);
@@ -496,16 +526,21 @@ class ElrcClient {
 '''
         : 'const text = await response.text();';
     try {
-      await webView.runJavaScript('''
-(async () => {
+      // The channel, not the script result (a Promise on WebKit), carries
+      // the response. The deadline also covers a stalled script dispatch.
+      final dispatch = webView.runJavaScript('''
+void (async () => {
   const id = $id;
   if (location.origin !== ${jsonEncode(_origin)}) {
     TechPieElrc.postMessage(JSON.stringify({id, status: 0, body: ''}));
     return;
   }
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), ${_timeout.inMilliseconds});
   try {
     const response = await fetch(${jsonEncode(uri.toString())}, {
       method: ${jsonEncode(body == null ? 'GET' : 'POST')},
+      signal: abort.signal,
       credentials: 'same-origin',
       redirect: 'error',
       cache: 'no-store',
@@ -518,23 +553,30 @@ class ElrcClient {
       ${encodedBody == null ? '' : 'body: ${jsonEncode(encodedBody)},'}
     });
     $readBody
-    TechPieElrc.postMessage(JSON.stringify({
-      id,
-      status: response.status,
-      body: text.length <= 4 * 1024 * 1024 ? text : ''
-    }));
+    const message = JSON.stringify({id, status: response.status, body: text});
+    TechPieElrc.postMessage(text.length <= 4 * 1024 * 1024 && message.length <= 5 * 1024 * 1024
+      ? message : JSON.stringify({id, status: 413, body: ''}));
   } catch (_) {
-    TechPieElrc.postMessage(JSON.stringify({id, status: 0, body: ''}));
+    TechPieElrc.postMessage(JSON.stringify({id, status: abort.signal.aborted ? 408 : 0, body: ''}));
+  } finally {
+    clearTimeout(timer);
   }
 })();
 ''');
-      return await pending.future.timeout(const Duration(seconds: 25));
+      unawaited(
+        dispatch.catchError((Object _) {
+          if (!pending.isCompleted) pending.complete(const _Response(0, ''));
+        }),
+      );
+      final result = await pending.future.timeout(_timeout);
+      if (result.issue case final issue?) throw ElrcException.connection(issue);
+      return result;
     } on TimeoutException {
-      throw const ElrcException('ELRC 请求超时');
+      throw ElrcException.connection(ElrcConnectionIssue.timeout);
     } on ElrcException {
       rethrow;
     } catch (_) {
-      throw const ElrcException('ELRC 网络连接失败');
+      throw ElrcException.connection(ElrcConnectionIssue.network);
     } finally {
       _pending.remove(id);
     }
@@ -550,7 +592,8 @@ class ElrcClient {
 }
 
 class _Response {
-  const _Response(this.status, this.body);
+  const _Response(this.status, this.body, [this.issue]);
+  final ElrcConnectionIssue? issue;
   final int status;
   final String body;
 }

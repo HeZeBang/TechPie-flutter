@@ -342,6 +342,82 @@ void main() {
     expect(store.data(_course, first).complete, isTrue);
   });
 
+  test('one omitted build field does not suppress available material in later lessons', () async {
+    final partial = create(
+      fetch: (c, l, k, s) async {
+        calls.add(k);
+        if (k == ElrcStudyKind.summary) throw const ElrcStudyUnavailable();
+        return _sample(k);
+      },
+    );
+    addTearDown(partial.dispose);
+    final result = await partial.cacheCourse(_course, [first, second], cancelled: () => false).last;
+    expect(result.done, 2);
+    expect(result.partialConfig, isTrue);
+    expect(result.unavailable, isFalse);
+    expect(partial.data(_course, second).marks, isNotEmpty);
+    expect(partial.data(_course, first).slides, isNotEmpty);
+    expect(calls, hasLength(8));
+  });
+
+  test('real request failure takes priority over missing config and stops a batch', () async {
+    var offline = true;
+    final partial = create(
+      fetch: (c, l, k, s) async {
+        calls.add(k);
+        if (k == ElrcStudyKind.summary) throw const ElrcStudyUnavailable();
+        if (offline) throw TimeoutException('sensitive request details');
+        return _sample(k);
+      },
+    );
+    addTearDown(partial.dispose);
+    final result = await partial.cacheCourse(_course, [first, second], cancelled: () => false).last;
+    expect(result.issue, ElrcConnectionIssue.timeout);
+    expect(result.unavailable, isFalse);
+    expect(partial.issue(_course, first), ElrcConnectionIssue.timeout);
+    expect(calls, [ElrcStudyKind.summary, ElrcStudyKind.knowledge]);
+    offline = false;
+    await partial.load(_course, first);
+    expect(partial.issue(_course, first), isNull);
+    expect(partial.failed(_course, first), isEmpty);
+    expect(partial.data(_course, first).marks, isNotEmpty);
+    expect(calls.where((k) => k == ElrcStudyKind.summary), hasLength(1));
+  });
+
+  testWidgets('page failure is explicit even in an unconfigured build', (tester) async {
+    late ElrcStudyStore missing;
+    await tester.runAsync(() async {
+      missing = create(fetch: (c, l, k, s) async => throw const ElrcStudyUnavailable());
+      await missing.load(_course, first);
+    });
+    addTearDown(missing.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ElrcStudyPanel(
+            store: missing,
+            course: _course,
+            lesson: first,
+            position: Duration.zero,
+            seek: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text(ElrcStudyStore.missingConfig), findsOneWidget);
+    missing.pageIssue = ElrcConnectionIssue.pageTimeout;
+    await tester.pump();
+    expect(find.textContaining('ELRC 页面加载超时'), findsOneWidget);
+    expect(find.text(ElrcStudyStore.missingConfig), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    missing.pageIssue = ElrcConnectionIssue.page;
+    await tester.pump();
+    expect(find.textContaining('ELRC 页面加载失败'), findsOneWidget);
+    missing.pageIssue = null;
+    await tester.pump();
+    expect(find.text(ElrcStudyStore.missingConfig), findsOneWidget);
+  });
+
   test('missing materials, adapter unavailable and request errors are distinct', () async {
     final none = create(fetch: (c, l, k, s) async => null);
     addTearDown(none.dispose);

@@ -24,10 +24,10 @@ String _key(ElrcCourse c, ElrcLesson l) => '${_courseKey(c)}_${_lessonKey(l)}';
 class _Entry {
   ElrcStudyData data = ElrcStudyData.empty;
   List<ElrcBookmark> notes = const [];
-  Set<ElrcStudyKind> failed = {};
+  final failed = <ElrcStudyKind, ElrcConnectionIssue?>{};
+  final missing = <ElrcStudyKind>{};
   Future<void>? reading;
   int loading = 0;
-  bool unavailable = false;
   bool liveSlides = false;
 }
 
@@ -74,6 +74,18 @@ class ElrcStudyStore extends ChangeNotifier {
   bool _closed = false;
   bool _writeError = false;
   bool _needsLogin = false;
+  ElrcConnectionIssue? _pageIssue;
+
+  ElrcConnectionIssue? get pageIssue => _pageIssue;
+
+  set pageIssue(ElrcConnectionIssue? value) {
+    if (_closed || _pageIssue == value) return;
+    _pageIssue = value;
+    _changed();
+  }
+
+  static const missingConfig = '当前安装包缺少 AI 资料配置，请使用已配置的版本。';
+  static const partialConfig = '当前安装包只启用了部分 AI 资料。';
   ElrcSettings settings = ElrcSettings();
 
   bool get closed => _closed;
@@ -97,8 +109,13 @@ class ElrcStudyStore extends ChangeNotifier {
   List<ElrcBookmark> bookmarks(ElrcCourse c, ElrcLesson l) =>
       _entries[_key(c, l)]?.notes ?? const [];
   bool busy(ElrcCourse c, ElrcLesson l) => (_entries[_key(c, l)]?.loading ?? 0) > 0;
-  bool unavailable(ElrcCourse c, ElrcLesson l) => _entries[_key(c, l)]?.unavailable ?? false;
-  Set<ElrcStudyKind> failed(ElrcCourse c, ElrcLesson l) => _entries[_key(c, l)]?.failed ?? const {};
+  bool unavailable(ElrcCourse c, ElrcLesson l) => _entries[_key(c, l)]?.missing.isNotEmpty ?? false;
+  bool missingAll(ElrcCourse c, ElrcLesson l) =>
+      _entries[_key(c, l)]?.missing.length == ElrcStudyKind.values.length;
+  Set<ElrcStudyKind> failed(ElrcCourse c, ElrcLesson l) =>
+      _entries[_key(c, l)]?.failed.keys.toSet() ?? const {};
+  ElrcConnectionIssue? issue(ElrcCourse c, ElrcLesson l) =>
+      _pageIssue ?? _entries[_key(c, l)]?.failed.values.nonNulls.firstOrNull;
 
   void _changed() {
     if (!_closed) notifyListeners();
@@ -215,7 +232,7 @@ class ElrcStudyStore extends ChangeNotifier {
   }
 
   Future<Uint8List?> slideImage(Uri uri) async {
-    if (_closed || _needsLogin) return null;
+    if (_closed || _needsLogin || _pageIssue != null) return null;
     final epoch = _epoch;
     try {
       final bytes = await _image(uri);
@@ -238,9 +255,11 @@ class ElrcStudyStore extends ChangeNotifier {
   /// Local snapshots retain slide descriptions and OCR, never signed links.
   /// Resolve the image addresses only when the PPT tab is shown.
   Future<void> refreshSlides(ElrcCourse c, ElrcLesson l, {bool force = false}) async {
-    if (_needsLogin || unavailable(c, l)) return;
     final e = _entries[_key(c, l)];
-    if (e == null || !force && (e.liveSlides || e.data.slides.isEmpty)) return;
+    if (_needsLogin || _pageIssue != null || e == null || e.missing.contains(ElrcStudyKind.ppt)) {
+      return;
+    }
+    if (!force && (e.liveSlides || e.data.slides.isEmpty)) return;
     await _load(c, l, const [ElrcStudyKind.ppt], priority: 2, refresh: true);
   }
 
@@ -259,18 +278,18 @@ class ElrcStudyStore extends ChangeNotifier {
     final dir = _bucket;
     bool valid() => epoch == _epoch && _entries[id] == e;
     e.loading++;
-    e.unavailable = false;
     try {
       await (e.reading ??= _hydrate(id, e));
       if (!valid()) return;
       _changed();
       var changed = false;
       for (final kind in kinds) {
-        if (!valid() || _needsLogin || cancelled?.call() == true) break;
-        if (!refresh && e.data.loaded.contains(kind) && !e.failed.contains(kind)) continue;
+        if (!valid() || _needsLogin || _pageIssue != null || cancelled?.call() == true) break;
+        if (e.missing.contains(kind)) continue;
+        if (!refresh && e.data.loaded.contains(kind) && !e.failed.containsKey(kind)) continue;
         final request = '$epoch/$id/${kind.name}';
         await _schedule(request, priority, () async {
-          if (!valid() || _needsLogin) return;
+          if (!valid() || _needsLogin || _pageIssue != null) return;
           try {
             final raw = await _fetch(c, l, kind, source);
             if (!valid()) return;
@@ -280,19 +299,25 @@ class ElrcStudyStore extends ChangeNotifier {
             if (kind == ElrcStudyKind.summary) _summaries[id] = e.data.summary;
             if (kind == ElrcStudyKind.ppt) e.liveSlides = true;
           } on ElrcStudyUnavailable {
-            e.unavailable = true;
+            // Configuration is per resource. A missing transcript must not
+            // prevent the other school-provided materials from loading.
+            e.missing.add(kind);
+            e.failed.remove(kind);
           } on ElrcException catch (error) {
             if (error.needsLogin) {
               if (valid()) _needsLogin = true;
             } else {
-              e.failed.add(kind);
+              e.failed[kind] = error.issue;
             }
+          } on TimeoutException {
+            e.failed[kind] = ElrcConnectionIssue.timeout;
           } on Object {
-            e.failed.add(kind);
+            e.failed[kind] = null;
           }
           if (valid()) _changed();
         });
-        if (e.unavailable) break;
+        // Do not multiply a connection timeout by the number of categories.
+        if (e.failed[kind] != null) break;
       }
       if (changed && valid()) {
         final full = e.data.complete;
