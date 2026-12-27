@@ -176,6 +176,13 @@ final class ElrcPip extends ChangeNotifier {
     unawaited(_invoke('playing', playing));
   }
 
+  Future<bool> seekNative(Duration position) async {
+    if (!usesNativePlayer || !_active || _exiting || _disposed || !identical(_owner, this)) {
+      return false;
+    }
+    return _invoke('seek', position.inMilliseconds);
+  }
+
   Future<void> exit() async {
     if (_disposed || !_supported || _exiting || (!_active && !_entering)) return;
     _exiting = true;

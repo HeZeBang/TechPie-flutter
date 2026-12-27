@@ -70,6 +70,7 @@ void main() {
   test('desktop reuses the current player and sends no media location', () async {
     await pip.initialize();
     expect(pip.supported, isTrue);
+    expect(await pip.seekNative(const Duration(seconds: 1)), isFalse);
     expect(await enter(audioSource: audio), isTrue);
     expect(pip.active, isTrue);
     expect(calls.last.arguments, {'playing': true, 'aspectRatio': 16 / 9});
@@ -131,9 +132,13 @@ void main() {
     expect(calls.last.arguments, containsPair('source', video.toString()));
     expect(calls.last.arguments, containsPair('audioSource', audio.toString()));
     expect(calls.last.arguments, containsPair('rect', [0, 0, 320, 180]));
+    expect(await pip.seekNative(const Duration(milliseconds: 54250)), isTrue);
+    expect(calls.last.method, 'seek');
+    expect(calls.last.arguments, 54250);
     await event('progress', {'position': 54000, 'playing': false});
     await event('changed', false);
     await event('progress', {'position': 56000, 'playing': true});
+    expect(await pip.seekNative(const Duration(seconds: 2)), isFalse);
     expect(events, ['active true', '54 false', 'active false']);
   });
 

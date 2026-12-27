@@ -35,6 +35,27 @@ final class ElrcPictureInPicture: NSObject {
         result(AVPictureInPictureController.isPictureInPictureSupported())
       case "enter":
         self.enter(call.arguments as? [String: Any] ?? [:], result)
+      case "seek":
+        guard self.active, !self.restoring, let player = self.layer?.player,
+              let ms = (call.arguments as? NSNumber)?.int64Value, ms >= 0 else {
+          result(false)
+          return
+        }
+        // Both the video and the selected audio belong to the same AVPlayerItem.
+        let time = CMTime(value: ms, timescale: 1000)
+        Task { @MainActor [weak self] in
+          guard let self, self.active, self.layer?.player === player else {
+            result(false)
+            return
+          }
+          let moved = await player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+          guard moved, self.active, self.layer?.player === player else {
+            result(false)
+            return
+          }
+          self.reportProgress()
+          result(true)
+        }
       case "exit":
         if let controller = self.controller, controller.isPictureInPictureActive {
           self.restoring = true
@@ -154,6 +175,13 @@ final class ElrcPictureInPicture: NSObject {
     guard controller === pip, let player = layer?.player else { return }
     timeout?.cancel()
     active = true
+    // The source layer was sized before the transition (possibly fullscreen).
+    // Keep it attached for AVKit, but let Flutter draw the inline placeholder
+    // and the rest of the page even if the user rotates the device.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer?.opacity = 0
+    CATransaction.commit()
     channel.invokeMethod("changed", arguments: true)
     pendingStart?(true)
     pendingStart = nil

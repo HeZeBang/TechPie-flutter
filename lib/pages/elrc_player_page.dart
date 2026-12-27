@@ -84,7 +84,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   double _volume = 1;
   double _lastVolume = 1;
   Duration? _gestureStart;
-  Duration? _nativeTime;
+  bool get _nativePip => _pip.active && _pip.usesNativePlayer;
+  bool get _windowPip => _pip.active && !_pip.usesNativePlayer;
+  final _nativeTime = ValueNotifier<Duration>(Duration.zero);
+  int _nativeSeek = 0;
+  Future<void>? _nativePause;
+  Orientation? _nativeFullscreen;
   bool _nativePlaying = false;
   Timer? _noticeTimer;
   String? _notice;
@@ -144,6 +149,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _settingsChanged() {
     if (!mounted || _closing) return;
+    if (_nativePip) {
+      _refreshStudy();
+      return;
+    }
     if (_cameraPreference != _settings.camera) {
       _cameraPreference = _settings.camera;
       final index = _preferred();
@@ -223,7 +232,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     // controller, cross a platform channel or request another build here.
     final size = MediaQuery.sizeOf(context);
     final phone = isPhoneDisplay(View.of(context));
-    if (!_pip.active && !_closing) {
+    if (!_windowPip && !_closing) {
       _readViewport(size, phone);
     }
     _scheduleViewport();
@@ -235,7 +244,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _phone = phone;
     _portrait = orientation == Orientation.portrait;
     _wide = size.width >= 980 && !phone;
-    if (phone && _error == null && _orientation != orientation) {
+    if (phone && !_nativePip && _error == null && _orientation != orientation) {
       final enter = !_portrait;
       final editing = _materialsFocus.hasFocus &&
           FocusManager.instance.primaryFocus?.context
@@ -254,7 +263,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _viewportPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _viewportPending = false;
-      if (!mounted || _closing || _pip.active) return;
+      if (!mounted || _closing || _windowPip) return;
       final restoring = _restoreViewport;
       _restoreViewport = false;
       if (restoring) {
@@ -401,7 +410,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       _resumeAfterBackground = false;
     };
     _pip.onNativeUpdate = (position, playing) {
-      _nativeTime = position;
+      if (_closing || !mounted) return;
+      _nativeTime.value = position;
       _nativePlaying = playing;
       final value = _controller?.value;
       if (value != null) {
@@ -670,6 +680,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _materialsFocus.dispose();
     _previews.dispose();
     _pip.dispose();
+    _nativeTime.dispose();
     _noticeTimer?.cancel();
     if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
     _hideTimer?.cancel();
@@ -696,7 +707,30 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _jump(Duration target) {
     final c = _controller;
-    if (c != null && !_loading) unawaited(_seek(c, target.inMilliseconds.toDouble()));
+    if (c == null || _loading) return;
+    if (_nativePip) {
+      final position = target < Duration.zero
+          ? Duration.zero
+          : target > c.value.duration
+              ? c.value.duration
+              : target;
+      unawaited(_seekNative(position));
+      return;
+    }
+    unawaited(_seek(c, target.inMilliseconds.toDouble()));
+  }
+
+  Future<void> _seekNative(Duration position) async {
+    final request = ++_nativeSeek;
+    widget.session?.seek();
+    final moved = await _pip.seekNative(position);
+    if (!moved && mounted && !_closing && _nativePip && request == _nativeSeek) {
+      showAdaptiveFeedback(
+        context: context,
+        message: '画中画跳转失败，请稍后重试',
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
   }
 
   void _step(int direction) {
@@ -844,7 +878,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   }
 
   Future<void> _enterPip() async {
-    if (_pipTransition || _pip.active || !_pip.supported) return;
+    if (_pipTransition || _pip.active || !_pip.supported || _controlling) return;
     _cancelPreview();
     _pipTransition = true;
     try {
@@ -857,7 +891,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       final box = _videoKey.currentContext?.findRenderObject() as RenderBox?;
       final rect = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
       final audio = _previews.audio;
-      _nativeTime = null;
+      _nativeTime.value = c.value.position;
       _nativePlaying = c.value.isPlaying;
       final success = await _pip.enter(
         source: widget.sources[_selected].uri,
@@ -888,6 +922,17 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         _clearPreview();
         _controlsVisible = true;
         _locked = _panel = false;
+        if (_nativePip) {
+          _nativeFullscreen = _fullscreen ? _orientation : null;
+          _changeFullscreen(false);
+        } else if (_pip.usesNativePlayer) {
+          final restore = _nativeFullscreen != null && _nativeFullscreen == _orientation;
+          // Keep the search panel visible if the keyboard is still open.
+          if ((restore || (_phone && !_portrait)) && !_materialsFocus.hasFocus) {
+            _changeFullscreen(true);
+          }
+          _nativeFullscreen = null;
+        }
       }
     });
     if (!changed) return;
@@ -896,7 +941,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final c = _controller;
     if (_pip.usesNativePlayer && c != null) {
       if (active) {
-        if (c.value.isPlaying) _toggle();
+        _scheduleViewport(restore: true);
+        // A quick return may arrive before the platform acknowledges pause.
+        if (c.value.isPlaying) _nativePause = _runControl(c, '暂停', c.pause);
       } else {
         unawaited(_restoreNative(c));
       }
@@ -909,13 +956,18 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   }
 
   Future<void> _restoreNative(VideoPlayerController c) async {
-    if (_nativeTime case final position?) await _seek(c, position.inMilliseconds.toDouble());
-    if (!_isCurrent(c)) return;
-    if (_background) {
-      _resumeAfterBackground = _nativePlaying;
-    } else if (_nativePlaying != c.value.isPlaying) {
-      _toggle();
-    }
+    _nativeSeek++;
+    final pause = _nativePause;
+    _nativePause = null;
+    if (pause != null) await pause;
+    if (!_isCurrent(c) || _nativePip) return;
+    await _seek(c, _nativeTime.value.inMilliseconds.toDouble());
+    if (!_isCurrent(c) || _nativePip) return;
+    if (_background) _resumeAfterBackground = _nativePlaying;
+    _resumePlaying = _nativePlaying;
+    // Apply the preferences the user changed while AVKit owned playback.
+    _settingsChanged();
+    if (_isCurrent(c) && !_background && _nativePlaying != c.value.isPlaying) _toggle();
   }
 
   Future<void> _chooseCameras() async {
@@ -955,9 +1007,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       context: context,
       position: RelativeRect.fromRect(point & const Size(1, 1), Offset.zero & box.size),
       items: [
-        if (widget.sources.length > 1) const PopupMenuItem(value: 'cameras', child: Text('画面与音源')),
+        if (!_nativePip && widget.sources.length > 1)
+          const PopupMenuItem(value: 'cameras', child: Text('画面与音源')),
         if (_study.available) const PopupMenuItem(value: 'bookmark', child: Text('添加时间书签')),
-        if (_pip.supported) const PopupMenuItem(value: 'pip', child: Text('画中画')),
+        if (_pip.supported) PopupMenuItem(value: 'pip', child: Text(_nativePip ? '返回播放器' : '画中画')),
         const PopupMenuItem(value: 'details', child: Text('视频详情')),
         PopupMenuItem(value: 'help', child: Text(_mobile ? '手势说明' : '快捷键说明')),
         const PopupMenuItem(value: 'settings', child: Text('录播设置')),
@@ -968,7 +1021,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       case 'cameras':
         await _chooseCameras();
       case 'pip':
-        await _enterPip();
+        if (_nativePip) {
+          await _pip.exit();
+        } else {
+          await _enterPip();
+        }
       case 'details':
         await showElrcDetails(
           context,
@@ -978,7 +1035,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
           (i) => i == _selected ? _controller : _previews[i],
         );
       case 'bookmark':
-        await _study.bookmark(context, _controller?.value.position ?? Duration.zero);
+        await _study.bookmark(
+          context,
+          _nativePip ? _nativeTime.value : _controller?.value.position ?? Duration.zero,
+        );
       case 'help':
         await showElrcHelp(context, _settings, mobile: _mobile);
       case 'settings':
@@ -1222,14 +1282,38 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       );
     }
 
+    if (_nativePip) {
+      return Material(
+        key: _videoKey,
+        color: Colors.black,
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: _pip.exit,
+              icon: const Icon(Icons.picture_in_picture_alt_outlined),
+              label: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('正在以画中画播放'),
+                  SizedBox(width: 12),
+                  Text('返回播放器', style: TextStyle(decoration: TextDecoration.underline)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final controller = _controller!;
-    final pip = _pip.active;
+    final pip = _windowPip;
     final overlayOpen = _panel && _mobile && !_wide && !_portrait && _fullscreen;
     final scrub = _scrubbingMilliseconds;
     final swiping = _gestureStart != null && scrub != null && !pip;
     final guide = swiping && _settings.scrubHints;
     final visible = _controlsVisible && !_locked && !pip && !overlayOpen && !swiping;
-    final iosNative = pip && _pip.usesNativePlayer;
     final feed = ElrcCameraGrid(
       indices: _visible,
       label: _label,
@@ -1259,9 +1343,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (iosNative)
-              const Center(child: Text('正在使用画中画', style: TextStyle(color: Colors.white)))
-            else if (pip)
+            if (pip)
               feed
             else
               ElrcVideoGestures(
@@ -1302,7 +1384,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 info: _info,
                 child: feed,
               ),
-            if (_study.available && _settings.captions != 'off' && !iosNative && !swiping)
+            if (_study.available && _settings.captions != 'off' && !swiping)
               Positioned.fill(
                 right: overlayOpen ? _mobilePanelWidth(MediaQuery.sizeOf(context).width) : 0,
                 bottom: visible ? 92 + bottom : 0,
@@ -1410,16 +1492,15 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (!iosNative)
-                        ValueListenableBuilder<VideoPlayerValue>(
-                          valueListenable: controller,
-                          builder: (context, value, _) => IconButton(
-                            tooltip: value.isPlaying ? '暂停' : '播放',
-                            onPressed: _toggle,
-                            color: Colors.white,
-                            icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
-                          ),
+                      ValueListenableBuilder<VideoPlayerValue>(
+                        valueListenable: controller,
+                        builder: (context, value, _) => IconButton(
+                          tooltip: value.isPlaying ? '暂停' : '播放',
+                          onPressed: _toggle,
+                          color: Colors.white,
+                          icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
                         ),
+                      ),
                       IconButton(
                         icon: const Icon(Icons.open_in_full),
                         color: Colors.white,
@@ -1439,19 +1520,20 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   Widget _materials({bool compact = false}) {
     final c = _controller;
     if (c == null || !_study.available) return const SizedBox.shrink();
+    Widget panel(Duration position) => _study.panel(
+          position,
+          (target) {
+            if (compact) setState(() => _panel = false);
+            _jump(target);
+          },
+          compact: compact,
+        );
     return FocusScope(
       key: _materialsKey,
       node: _materialsFocus,
-      child: ValueListenableBuilder<VideoPlayerValue>(
-        valueListenable: c,
-        builder: (context, value, _) => _study.panel(
-          value.position,
-          (position) {
-            if (compact) setState(() => _panel = false);
-            _jump(position);
-          },
-          compact: compact,
-        ),
+      child: ListenableBuilder(
+        listenable: _nativePip ? _nativeTime : c,
+        builder: (context, _) => panel(_nativePip ? _nativeTime.value : c.value.position),
       ),
     );
   }
@@ -1571,7 +1653,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-            if (widget.sources.length > 1 && (!_study.available || _error != null))
+            if (!_nativePip && widget.sources.length > 1 && (!_study.available || _error != null))
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -1596,9 +1678,15 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               child: LayoutBuilder(
                 builder: (context, box) {
                   final video = _playbackArea();
+                  if (_nativePip && !_study.available) {
+                    return Align(
+                      alignment: Alignment.topCenter,
+                      child: AspectRatio(aspectRatio: 16 / 9, child: video),
+                    );
+                  }
                   if (!_study.available || _error != null) return video;
                   final short = box.maxHeight < 260;
-                  if (short && !keyboardOpen) return video;
+                  if (short && !keyboardOpen && !_nativePip) return video;
                   final max = math.max(140.0, box.maxHeight - 130);
                   final desired =
                       math.min(box.maxWidth * 9 / 16, box.maxHeight * (_wide ? .62 : .53));
@@ -1608,8 +1696,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                       // Keep the search field mounted while the keyboard
                       // takes the space normally reserved for the video.
                       Offstage(
-                        offstage: short,
-                        child: SizedBox(height: desired.clamp(130.0, max), child: video),
+                        offstage: short && (keyboardOpen || box.maxHeight < 170),
+                        child: SizedBox(
+                          height: _nativePip && box.maxHeight < 360
+                              ? math.min(64.0, box.maxHeight * .3)
+                              : desired.clamp(130.0, max),
+                          child: video,
+                        ),
                       ),
                       Expanded(child: _materials()),
                     ],
@@ -1716,13 +1809,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) => PopScope<void>(
-        canPop: !_fullscreen && !_pip.active,
+        canPop: !_fullscreen && !_windowPip,
         onPopInvokedWithResult: _onPop,
         child: ElrcPlaybackKeys(
-          enabled: !_locked && !_loading && _error == null,
+          enabled: !_locked && !_loading && _error == null && !_nativePip,
           action: _key,
           hold: _hold,
-          child: _fullscreen || _pip.active
+          child: _fullscreen || _windowPip
               ? Theme(
                   data: ThemeData.dark(),
                   child: AnnotatedRegion<SystemUiOverlayStyle>(

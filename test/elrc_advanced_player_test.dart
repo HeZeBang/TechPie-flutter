@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,10 +9,12 @@ import 'package:techpie/pages/elrc_player_page.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_settings.dart';
+import 'package:techpie/services/elrc_study.dart' show ElrcStudyKind;
 import 'package:techpie/widgets/elrc_player_cameras.dart';
 import 'package:techpie/widgets/elrc_player_gestures.dart';
 import 'package:techpie/widgets/elrc_player_study.dart';
 import 'package:techpie/widgets/elrc_player_timeline.dart';
+import 'package:techpie/widgets/elrc_study.dart' show ElrcStudyPanel;
 import 'package:video_player/video_player.dart' show VideoPlayer, VideoPlayerController;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -352,6 +356,141 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'iOS PiP only replaces the video, follows native time and routes material seeks to AVKit',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(390, 844);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      const channel = MethodChannel('techpie/player_pip');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<void> progress(int ms, bool playing) => messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(
+              MethodCall('progress', {'position': ms, 'playing': playing}),
+            ),
+            null,
+          );
+      final original = VideoPlayerPlatform.instance;
+      final video = _Video();
+      VideoPlayerPlatform.instance = video;
+      addTearDown(() => VideoPlayerPlatform.instance = original);
+      const course = ElrcCourse('示例课堂', 'test');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: 'A',
+        week: '1',
+        weekDay: '2',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['test'],
+      );
+      final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('elrc-pip-')))!;
+      addTearDown(() => folder.delete(recursive: true));
+      late ElrcStudyStore store;
+      await tester.runAsync(() async {
+        store = ElrcStudyStore(
+          account: 'test',
+          root: folder,
+          image: (_) async => null,
+          fetch: (_, __, kind, ___) async => kind == ElrcStudyKind.knowledge
+              ? [
+                  {'chapterTitle': '示例章节', 'inPoint': 240000000},
+                ]
+              : null,
+        );
+        store.settings.phoneHelpSeen = true;
+        await store.load(course, lesson);
+      });
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ElrcPlayerPage(
+            logger: DebugLogger(),
+            courseName: course.name,
+            lessonTitle: lesson.title,
+            course: course,
+            lesson: lesson,
+            study: store,
+            settings: store.settings,
+            sources: [ElrcSource('屏幕画面', Uri.parse('http://127.0.0.1:8051/session/0'))],
+          ),
+        ),
+      );
+      // Playback, search focus and the follow indicator keep scheduling frames.
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+      }
+
+      await frame();
+      final panel = find.byType(ElrcStudyPanel);
+      final state = tester.state(panel);
+      expect(video.playing, {0});
+      await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+      await frame();
+      await tester.tap(find.text('画中画'));
+      await frame();
+      expect(find.text('正在以画中画播放'), findsOneWidget);
+      expect(find.byType(ElrcVideoGestures), findsNothing);
+      expect(find.text(course.name), findsOneWidget);
+      expect(tester.state(panel), same(state));
+      expect(video.playing, isEmpty);
+      await progress(16000, true);
+      await tester.pump();
+      expect(tester.widget<ElrcStudyPanel>(panel).position, const Duration(seconds: 16));
+      await tester.tap(find.text('示例章节'));
+      await frame();
+      expect(calls.last.method, 'seek');
+      expect(calls.last.arguments, 24000);
+      expect(video.seeks, isEmpty);
+      await progress(25000, true);
+      await tester.pump();
+      await tester.tap(find.byTooltip('搜索学习资料'));
+      await frame();
+      await tester.enterText(find.byType(TextField), '示例');
+      await tester.pump();
+      expect(find.text('示例章节'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭搜索'));
+      await frame();
+      await tester.tap(find.text('返回播放器'));
+      await frame();
+      expect(video.positions[0], const Duration(seconds: 25));
+      expect(video.playing, {0});
+      expect(tester.state(panel), same(state));
+      expect(find.byType(ElrcVideoGestures), findsOneWidget);
+
+      // Start in landscape fullscreen. The normal page and the materials
+      // must still be usable while the separate native window is active.
+      view.display.size = view.physicalSize = const Size(568, 320);
+      await frame();
+      await tester.tap(find.byTooltip('更多'));
+      await frame();
+      await tester.tap(find.text('画中画'));
+      await frame();
+      expect(find.text('正在以画中画播放'), findsOneWidget);
+      expect(panel, findsOneWidget);
+      await progress(41000, false);
+      await tester.tap(find.text('返回播放器'));
+      await frame();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      expect(video.positions[0], const Duration(seconds: 41));
+      expect(video.playing, isEmpty);
+      expect(video.events, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets(
