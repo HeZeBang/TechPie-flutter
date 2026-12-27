@@ -400,6 +400,7 @@ void main() {
   testWidgets('panel keeps subpoints, seek and compact tabs', (tester) async {
     await tester.runAsync(() => store.load(_course, first));
     Duration? sought;
+    final session = ElrcStudyPanelSession();
     Widget view(bool compact) => MaterialApp(
           home: Scaffold(
             body: SizedBox(
@@ -412,6 +413,7 @@ void main() {
                 position: Duration.zero,
                 seek: (t) => sought = t,
                 compact: compact,
+                session: session,
               ),
             ),
           ),
@@ -432,6 +434,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('幻灯片摘要'));
     expect(sought, const Duration(seconds: 6));
+    // The native PiP surface temporarily removes all the material widgets.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(view(false));
+    await tester.pumpAndSettle();
+    expect(find.text('幻灯片摘要'), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索学习资料'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '幻灯片');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(view(true));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '幻灯片');
+    expect(find.text('幻灯片摘要', findRichText: true), findsOneWidget);
   });
 
   testWidgets('settings align labels and stack controls at large text sizes', (tester) async {

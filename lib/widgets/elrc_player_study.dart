@@ -17,6 +17,7 @@ class PlayerStudy {
   final ElrcCourse? course;
   final ElrcLesson? lesson;
   final ElrcSettings settings;
+  final _panelSession = ElrcStudyPanelSession();
 
   bool get available => store != null && course != null && lesson != null;
   ElrcStudyData get _data => available ? store!.data(course!, lesson!) : ElrcStudyData.empty;
@@ -50,6 +51,7 @@ class PlayerStudy {
         position: position,
         seek: seek,
         compact: compact,
+        session: _panelSession,
       );
 
   Future<void> bookmark(BuildContext context, Duration position) => showElrcBookmarkEditor(

@@ -40,6 +40,12 @@ Future<void> showElrcBookmarkEditor(
   }
 }
 
+/// Retained only by this lesson's player while PiP removes the panel.
+class ElrcStudyPanelSession {
+  _Tab _tab = _Tab.knowledge;
+  TextEditingValue? _search;
+}
+
 class ElrcStudyPanel extends StatefulWidget {
   const ElrcStudyPanel({
     super.key,
@@ -49,6 +55,7 @@ class ElrcStudyPanel extends StatefulWidget {
     required this.position,
     required this.seek,
     this.compact = false,
+    this.session,
   });
   final ElrcStudyStore store;
   final ElrcCourse course;
@@ -56,6 +63,7 @@ class ElrcStudyPanel extends StatefulWidget {
   final Duration position;
   final ValueChanged<Duration> seek;
   final bool compact;
+  final ElrcStudyPanelSession? session;
 
   @override
   State<ElrcStudyPanel> createState() => _ElrcStudyPanelState();
@@ -95,6 +103,16 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   @override
   void initState() {
     super.initState();
+    final session = widget.session;
+    if (session != null &&
+        (!_compact || session._tab == _Tab.ppt || session._tab == _Tab.knowledge)) {
+      _tab = session._tab;
+      if (session._search case final value?) {
+        _search.value = value;
+        _query = value.text.trim().toLowerCase();
+        _searching = true;
+      }
+    }
     _listen(_store);
   }
 
@@ -148,6 +166,11 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
 
   @override
   void dispose() {
+    final session = widget.session;
+    if (session != null) {
+      session._tab = _tab;
+      session._search = _searching ? _search.value : null;
+    }
     _unlisten(_store);
     _resume?.cancel();
     _scroll.dispose();
