@@ -18,15 +18,13 @@ import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
-import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/blurred_app_bar.dart';
 import '../widgets/design_system/design_system.dart';
 import '../widgets/elrc_directory.dart';
 import '../widgets/elrc_history_view.dart';
+import '../widgets/elrc_recordings_toolbar.dart';
 import '../widgets/elrc_settings_sheet.dart';
 import '../widgets/elrc_study_search.dart';
-import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
 import 'elrc_player_page.dart';
@@ -1157,88 +1155,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final ready = _history != null && !_webVisible && !_starting;
     return Scaffold(
       backgroundColor: colors.canvas,
-      appBar: AdaptiveNavigationScaffold.adaptiveBar(
-        ios: () => IosNativeNavigationBar(
-          title: title,
-          leadingItems: const [
-            IosNativeNavigationBarItem(
-              id: 'back',
-              sfSymbol: 'chevron.left',
-              accessibilityLabel: '返回',
-              enabled: true,
-            ),
-          ],
-          trailingItems: [
-            if (ready)
-              IosNativeNavigationBarItem(
-                id: 'study',
-                sfSymbol: 'text.magnifyingglass',
-                accessibilityLabel: '检索学习资料',
-                enabled: !_busy,
-              ),
-            if (ready)
-              IosNativeNavigationBarItem(
-                id: 'history',
-                sfSymbol: 'clock.arrow.circlepath',
-                accessibilityLabel: '观看历史',
-                enabled: !_busy,
-              ),
-            if (ready)
-              IosNativeNavigationBarItem(
-                id: 'settings',
-                sfSymbol: 'gearshape',
-                accessibilityLabel: '录播设置',
-                enabled: !_busy,
-              ),
-            if (_supportsEmbeddedPlayback && !_webVisible && !_starting)
-              IosNativeNavigationBarItem(
-                id: 'refresh',
-                sfSymbol: 'arrow.clockwise',
-                accessibilityLabel: '刷新',
-                enabled: !_busy,
-              ),
-          ],
-          onItemPressed: (id) {
-            if (id == 'back') unawaited(Navigator.of(context).maybePop());
-            if (id == 'refresh') _retryCourses();
-            if (id == 'study') unawaited(_studySearch());
-            if (id == 'history') unawaited(_showHistory());
-            if (id == 'settings') unawaited(_showSettings());
-          },
-        ),
-        material: () => BlurredAppBar(
-          title: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          actions: [
-            if (ready)
-              IconButton(
-                tooltip: '检索学习资料',
-                icon: const Icon(TpIcons.search),
-                onPressed: _busy ? null : _studySearch,
-              ),
-            if (ready)
-              IconButton(
-                tooltip: '观看历史',
-                icon: const Icon(TpIcons.clock),
-                onPressed: _busy ? null : _showHistory,
-              ),
-            if (ready)
-              IconButton(
-                tooltip: '录播设置',
-                icon: const Icon(TpIcons.settings),
-                onPressed: _busy ? null : _showSettings,
-              ),
-            if (_supportsEmbeddedPlayback && !_webVisible && !_starting)
-              IconButton(
-                tooltip: '刷新',
-                onPressed: _busy ? null : _retryCourses,
-                icon: const Icon(TpIcons.refresh, size: TpTokens.iconM),
-              ),
-          ],
-        ),
+      appBar: elrcRecordingsToolbar(
+        context,
+        title: title,
+        ready: ready,
+        busy: _busy,
+        onStudy: _studySearch,
+        onHistory: _showHistory,
+        onSettings: _showSettings,
+        onRefresh: _supportsEmbeddedPlayback && !_webVisible && !_starting ? _retryCourses : null,
       ),
       body: SafeArea(
         top: false,
