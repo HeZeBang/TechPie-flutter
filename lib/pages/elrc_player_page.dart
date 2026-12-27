@@ -1225,8 +1225,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final controller = _controller!;
     final pip = _pip.active;
     final overlayOpen = _panel && _mobile && !_wide && !_portrait && _fullscreen;
-    final visible = _controlsVisible && !_locked && !pip && !overlayOpen;
     final scrub = _scrubbingMilliseconds;
+    final swiping = _gestureStart != null && scrub != null && !pip;
+    final guide = swiping && _settings.scrubHints;
+    final visible = _controlsVisible && !_locked && !pip && !overlayOpen && !swiping;
     final iosNative = pip && _pip.usesNativePlayer;
     final feed = ElrcCameraGrid(
       indices: _visible,
@@ -1300,7 +1302,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 info: _info,
                 child: feed,
               ),
-            if (_study.available && _settings.captions != 'off' && !iosNative)
+            if (_study.available && _settings.captions != 'off' && !iosNative && !swiping)
               Positioned.fill(
                 right: overlayOpen ? _mobilePanelWidth(MediaQuery.sizeOf(context).width) : 0,
                 bottom: visible ? 92 + bottom : 0,
@@ -1312,11 +1314,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   ),
                 ),
               ),
-            if (visible || _gestureStart != null)
+            if (visible || swiping)
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: 0,
+                bottom: guide ? 24 : 0,
                 child: SafeArea(
                   top: false,
                   bottom: _fullscreen,
@@ -1347,16 +1349,19 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 ),
               ),
             if (scrub != null && !pip)
-              ElrcSeekHint(
-                time: Duration(milliseconds: scrub.round()),
-                duration: controller.value.duration,
-                delta: _gestureStart == null
-                    ? null
-                    : Duration(milliseconds: scrub.round()) - _gestureStart!,
-                cancelled: _cancelScrub,
-                marks: _marks,
+              Padding(
+                padding: guide ? const EdgeInsets.fromLTRB(32, 48, 32, 54) : EdgeInsets.zero,
+                child: ElrcSeekHint(
+                  time: Duration(milliseconds: scrub.round()),
+                  duration: controller.value.duration,
+                  delta: _gestureStart == null
+                      ? null
+                      : Duration(milliseconds: scrub.round()) - _gestureStart!,
+                  cancelled: _cancelScrub,
+                  marks: _marks,
+                ),
               ),
-            if ((_temporary || _notice != null) && !pip)
+            if ((_temporary || _notice != null) && !pip && !swiping)
               IgnorePointer(
                 child: SafeArea(
                   child: Align(
@@ -1376,7 +1381,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   ),
                 ),
               ),
-            if (_mobile && _fullscreen && _controlsVisible && !pip && !overlayOpen)
+            if (_mobile && _fullscreen && _controlsVisible && !pip && !overlayOpen && !swiping)
               Align(
                 alignment: Alignment.centerLeft,
                 child: SafeArea(

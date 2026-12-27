@@ -81,6 +81,8 @@ class ElrcSettings extends ChangeNotifier {
   set fitCover(bool value) => _set('fitCover', value);
   bool get gestures => _data['gestures'] is bool ? (_data['gestures'] as bool) : true;
   set gestures(bool value) => _set('gestures', value);
+  bool get scrubHints => _data['scrubHints'] != false;
+  set scrubHints(bool value) => _set('scrubHints', value);
   bool get follow => _data['follow'] is bool ? (_data['follow'] as bool) : true;
   set follow(bool value) => _set('follow', value);
   bool get showMarks => _data['showMarks'] is bool ? (_data['showMarks'] as bool) : true;

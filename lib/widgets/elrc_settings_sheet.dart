@@ -236,6 +236,12 @@ class _SettingsView extends StatelessWidget {
                     ),
                     if (!isDesktop()) ...[
                       toggle('启用视频手势', s.gestures, (v) => s.gestures = v),
+                      toggle(
+                        '滑动分区提示',
+                        s.scrubHints,
+                        (v) => s.scrubHints = v,
+                        help: '横滑时标出慢速、快速和取消区域',
+                      ),
                       option(
                         '滑动灵敏度',
                         s.sensitivity,
@@ -280,7 +286,7 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
           (Icons.play_arrow_rounded, '中间双击', '播放 / 暂停'),
           (Icons.forward_rounded, '右侧双击', '前进 $step 秒'),
           (Icons.brightness_6_outlined, '左侧上下滑', '调节亮度'),
-          (Icons.swipe_rounded, '左右滑动', '调整进度'),
+          (Icons.swipe_rounded, '左右滑动', '上慢下快'),
           (Icons.volume_up_outlined, '右侧上下滑', '调节音量'),
         ]
       : <(IconData, String, String)>[
@@ -330,6 +336,10 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
                   ],
                 ),
               ),
+            if (mobile) ...[
+              const Text('横滑调整进度，滑到左右边缘松手取消，滑回画面可继续。用另一根手指点两次隐藏提示，可在录播设置中重新开启。'),
+              const SizedBox(height: 12),
+            ],
             Text('长按${mobile ? "画面" : " → "}临时 $rate×，松开恢复原速', textAlign: TextAlign.center),
             const SizedBox(height: 8),
             Text('可在录播设置中再次查看', style: TpTypography.itemMeta(context.tpColors)),

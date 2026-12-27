@@ -232,6 +232,45 @@ void main() {
   });
 
   testWidgets(
+    'fullscreen swipe leaves the second finger free to hide the guide or cancel',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewPadding = tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.display.resetSize);
+      addTearDown(tester.view.reset);
+      final settings = ElrcSettings();
+      final video = await _open(tester, settings);
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      final before = video.seeks.length;
+      final drag = await tester.startGesture(const Offset(84, 200), pointer: 10);
+      await drag.moveBy(const Offset(30, 0));
+      await drag.moveBy(const Offset(34, 0));
+      await tester.pump();
+      expect(find.byTooltip('退出全屏'), findsNothing);
+      expect(find.byType(ElrcTimeline), findsOneWidget);
+      expect(find.byType(ElrcSeekHint), findsOneWidget);
+      expect(tester.getTopLeft(find.text('隐藏提示')).dy, greaterThanOrEqualTo(47));
+      await tester.tap(find.text('隐藏提示'), pointer: 11);
+      await tester.pump();
+      await tester.tap(find.textContaining('确认隐藏'), pointer: 12);
+      await tester.pump();
+      expect(settings.scrubHints, isFalse);
+      expect(find.text('慢速'), findsNothing);
+      await drag.moveTo(const Offset(386, 240));
+      await tester.pump();
+      expect(find.text('松开取消跳转'), findsOneWidget);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(video.seeks, hasLength(before));
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'portrait fullscreen stacks feeds and fills the inset, inline stays horizontal',
     (tester) async {
       tester.view.devicePixelRatio = 1;
