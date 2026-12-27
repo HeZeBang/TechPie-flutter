@@ -1236,6 +1236,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       retry: _previews.retry,
       select: _select,
       grid: _layout == 'grid' || (_mobile && _portrait && !_wide),
+      gridDirection: _mobile && _portrait && _fullscreen ? Axis.vertical : Axis.horizontal,
       cover: _settings.fitCover && _visible.length == 1,
       zoomable: _mobile && !_wide,
       mainRatio: _settings.mainRatio,
@@ -1719,7 +1720,17 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
           child: _fullscreen || _pip.active
               ? Theme(
                   data: ThemeData.dark(),
-                  child: Scaffold(backgroundColor: Colors.black, body: _fullBody()),
+                  child: AnnotatedRegion<SystemUiOverlayStyle>(
+                    value: SystemUiOverlayStyle.light.copyWith(
+                      systemNavigationBarColor: Colors.black,
+                      systemNavigationBarDividerColor: Colors.black,
+                    ),
+                    child: Scaffold(
+                      backgroundColor: Colors.black,
+                      resizeToAvoidBottomInset: _panel,
+                      body: SizedBox.expand(child: _fullBody()),
+                    ),
+                  ),
                 )
               : Scaffold(appBar: _bar(), body: _normalBody()),
         ),

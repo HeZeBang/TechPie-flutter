@@ -232,6 +232,49 @@ void main() {
   });
 
   testWidgets(
+    'portrait fullscreen stacks feeds and fills the inset, inline stays horizontal',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewPadding = tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.display.resetSize);
+      addTearDown(tester.view.reset);
+      final settings = ElrcSettings()..layout = 'dual';
+      final video = await _open(tester, settings);
+
+      void checkFeeds(int count, Axis axis) {
+        final frames = tester.widgetList<VideoPlayer>(find.byType(VideoPlayer));
+        final centers = frames.map((f) => tester.getCenter(find.byWidget(f))).toList();
+        expect(centers, hasLength(count));
+        for (var i = 1; i < count; i++) {
+          final step = centers[i] - centers[i - 1];
+          expect(axis == Axis.horizontal ? step.dx : step.dy, greaterThan(0));
+          expect(axis == Axis.horizontal ? step.dy : step.dx, closeTo(0, 1));
+        }
+      }
+
+      checkFeeds(2, Axis.horizontal);
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      checkFeeds(2, Axis.vertical);
+      expect(tester.getRect(find.byType(ElrcVideoGestures)), const Rect.fromLTWH(0, 0, 390, 844));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(810));
+      settings.layout = 'grid';
+      await tester.pumpAndSettle();
+      checkFeeds(3, Axis.vertical);
+      await tester.tap(find.byTooltip('退出全屏'));
+      await tester.pumpAndSettle();
+      checkFeeds(3, Axis.horizontal);
+      tester.view.display.size = tester.view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      checkFeeds(3, Axis.horizontal);
+      expect(video.events, hasLength(3));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'explicit dual and triple portrait choices survive zoom and rotation',
     (tester) async {
       tester.view.devicePixelRatio = 1;

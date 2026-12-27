@@ -273,6 +273,7 @@ class ElrcCameraGrid extends StatefulWidget {
     required this.resizable,
     required this.locked,
     this.zoomable = false,
+    this.gridDirection = Axis.horizontal,
   });
 
   final List<int> indices;
@@ -282,6 +283,7 @@ class ElrcCameraGrid extends StatefulWidget {
   final ValueChanged<int> retry;
   final ValueChanged<int> select;
   final bool grid;
+  final Axis gridDirection;
   final bool cover;
   final double mainRatio;
   final double topRatio;
@@ -473,7 +475,9 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
     if (ids.length == 1) return _feed(ids.first);
     if (_zoom case final index?) return _feed(index);
     if (widget.grid) {
-      return Row(
+      return Flex(
+        direction: widget.gridDirection,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final id in ids)
             Expanded(child: Padding(padding: const EdgeInsets.all(1), child: _feed(id))),
