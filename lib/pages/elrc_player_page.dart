@@ -1323,6 +1323,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       select: _select,
       grid: _layout == 'grid' || (_mobile && _portrait && !_wide),
       gridDirection: _mobile && _portrait && _fullscreen ? Axis.vertical : Axis.horizontal,
+      showLabels: !swiping,
       cover: _settings.fitCover && _visible.length == 1,
       zoomable: _mobile && !_wide,
       mainRatio: _settings.mainRatio,

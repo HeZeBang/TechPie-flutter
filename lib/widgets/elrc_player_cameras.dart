@@ -274,6 +274,7 @@ class ElrcCameraGrid extends StatefulWidget {
     required this.locked,
     this.zoomable = false,
     this.gridDirection = Axis.horizontal,
+    this.showLabels = true,
   });
 
   final List<int> indices;
@@ -284,6 +285,7 @@ class ElrcCameraGrid extends StatefulWidget {
   final ValueChanged<int> select;
   final bool grid;
   final Axis gridDirection;
+  final bool showLabels;
   final bool cover;
   final double mainRatio;
   final double topRatio;
@@ -344,47 +346,48 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
         fit: StackFit.expand,
         children: [
           frame,
-          Align(
-            alignment: Alignment.topLeft,
-            child: SafeArea(
-              bottom: false,
-              child: Tooltip(
-                message: expanded ? '恢复多画面' : '放大${widget.label(index)}',
-                child: Material(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(8),
-                  child: InkWell(
-                    onTap: widget.locked
-                        ? null
-                        : () => setState(() => _zoom = expanded ? null : index),
+          if (widget.showLabels)
+            Align(
+              alignment: Alignment.topLeft,
+              child: SafeArea(
+                bottom: false,
+                child: Tooltip(
+                  message: expanded ? '恢复多画面' : '放大${widget.label(index)}',
+                  child: Material(
+                    color: Colors.black54,
                     borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            expanded ? Icons.zoom_in_map : Icons.zoom_out_map,
-                            size: 16,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 3),
-                          Flexible(
-                            child: Text(
-                              expanded ? '恢复多画面' : widget.label(index),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11, color: Colors.white),
+                    child: InkWell(
+                      onTap: widget.locked
+                          ? null
+                          : () => setState(() => _zoom = expanded ? null : index),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              expanded ? Icons.zoom_in_map : Icons.zoom_out_map,
+                              size: 16,
+                              color: Colors.white,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                expanded ? '恢复多画面' : widget.label(index),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11, color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
         ],
       );
     }
@@ -392,35 +395,36 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
       fit: StackFit.expand,
       children: [
         frame,
-        Positioned(
-          left: 6,
-          top: 6,
-          right: 6,
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: Material(
-              color: Colors.black54,
-              borderRadius: BorderRadius.circular(8),
-              child: InkWell(
-                onTap: !preview || widget.locked ? null : () => widget.select(index),
+        if (widget.showLabels)
+          Positioned(
+            left: 6,
+            top: 6,
+            right: 6,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Material(
+                color: Colors.black54,
                 borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  child: Text(
-                    '${preview ? '切为主画面 · ' : ''}${widget.label(index)}',
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
+                child: InkWell(
+                  onTap: !preview || widget.locked ? null : () => widget.select(index),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    child: Text(
+                      '${preview ? '切为主画面 · ' : ''}${widget.label(index)}',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

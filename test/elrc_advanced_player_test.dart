@@ -243,16 +243,19 @@ void main() {
       tester.view.viewPadding = tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
       addTearDown(tester.view.display.resetSize);
       addTearDown(tester.view.reset);
-      final settings = ElrcSettings();
+      final settings = ElrcSettings()..layout = 'grid';
       final video = await _open(tester, settings);
       await tester.tap(find.byTooltip('全屏'));
       await tester.pumpAndSettle();
+      expect(find.byTooltip('放大屏幕画面'), findsOneWidget);
       final before = video.seeks.length;
       final drag = await tester.startGesture(const Offset(84, 200), pointer: 10);
       await drag.moveBy(const Offset(30, 0));
       await drag.moveBy(const Offset(34, 0));
       await tester.pump();
       expect(find.byTooltip('退出全屏'), findsNothing);
+      expect(find.byTooltip('放大屏幕画面'), findsNothing);
+      expect(find.byType(VideoPlayer), findsNWidgets(3));
       expect(find.byType(ElrcTimeline), findsOneWidget);
       expect(find.byType(ElrcSeekHint), findsOneWidget);
       expect(tester.getTopLeft(find.text('隐藏提示')).dy, greaterThanOrEqualTo(47));
@@ -268,6 +271,8 @@ void main() {
       await drag.up();
       await tester.pumpAndSettle();
       expect(video.seeks, hasLength(before));
+      expect(find.byTooltip('放大屏幕画面'), findsOneWidget);
+      expect(video.events, hasLength(3));
       expect(find.byTooltip('退出全屏'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
