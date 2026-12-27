@@ -44,6 +44,7 @@ Future<void> showElrcBookmarkEditor(
 class ElrcStudyPanelSession {
   _Tab _tab = _Tab.knowledge;
   TextEditingValue? _search;
+  final _expandedSlides = <Duration>{};
 }
 
 class ElrcStudyPanel extends StatefulWidget {
@@ -484,7 +485,17 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
                   ExpansionTile(
                     title: Text('识别文字', style: detail),
                     tilePadding: EdgeInsets.zero,
-                    initiallyExpanded: _query.isNotEmpty,
+                    initiallyExpanded: _query.isNotEmpty ||
+                        widget.session?._expandedSlides.contains(item.time) == true,
+                    onExpansionChanged: (expanded) {
+                      // A search opens matching text without changing the user's choice.
+                      if (_query.isNotEmpty) return;
+                      if (expanded) {
+                        widget.session?._expandedSlides.add(item.time);
+                      } else {
+                        widget.session?._expandedSlides.remove(item.time);
+                      }
+                    },
                     children: [ElrcStudyText(item.ocr, style: detail)],
                   ),
               ],

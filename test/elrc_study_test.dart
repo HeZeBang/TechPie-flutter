@@ -434,11 +434,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('幻灯片摘要'));
     expect(sought, const Duration(seconds: 6));
+    await tester.ensureVisible(find.text('识别文字'));
+    await tester.tap(find.text('识别文字'));
+    await tester.pumpAndSettle();
+    expect(find.text('图像识别', findRichText: true), findsOneWidget);
     // The native PiP surface temporarily removes all the material widgets.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(view(false));
     await tester.pumpAndSettle();
     expect(find.text('幻灯片摘要'), findsOneWidget);
+    expect(find.text('图像识别', findRichText: true), findsOneWidget);
     await tester.tap(find.byTooltip('搜索学习资料'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '幻灯片');
