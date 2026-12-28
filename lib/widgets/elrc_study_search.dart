@@ -146,10 +146,6 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
           _info = '登录已过期，请返回课程目录刷新。已缓存资料仍可检索。';
         } else if ((widget.store.pageIssue ?? progress.issue) case final failure?) {
           _info = failure.guidance;
-        } else if (progress.unavailable) {
-          _info = ElrcStudyStore.missingConfig;
-        } else if (progress.partialConfig) {
-          _info = ElrcStudyStore.partialConfig;
         } else if (progress.errors > 0) {
           _info = '${progress.errors} 节未缓存完整，请重试';
         } else if (index.completeCount < _lessons.length) {

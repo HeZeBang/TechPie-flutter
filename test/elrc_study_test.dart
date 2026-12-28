@@ -80,9 +80,16 @@ class _FakeCampus implements ElrcClient {
     Object? body,
   }) async {
     final id = query?['contentId'] ?? query?['videoId'] ?? (body as Map)['contentid'];
-    requests.add('$path/$id');
+    final resource = switch (path) {
+      '/learn/v1/homepage/course/keywordAndAbstract' => 'overview',
+      '/rman/v1/intelligent/select/knowledge/summary' => 'chapters',
+      '/rman/v1/smart/voice/select' => 'speech',
+      '/rman/v1/entity/file/screenshot' => 'slides',
+      _ => throw StateError('Unexpected material route $path'),
+    };
+    requests.add('$resource/$id');
     if (expired) throw const ElrcException('expired', needsLogin: true);
-    if (path == 'slides') {
+    if (resource == 'slides') {
       return {
         'pageTotal': '2',
         'data': [
@@ -90,16 +97,19 @@ class _FakeCampus implements ElrcClient {
         ],
       };
     }
-    if (path == 'speech') {
-      expect((body as Map)['metadataType'], 'speech');
+    if (resource == 'speech') {
+      expect((body as Map)['metadataType'], 'model_sobey_smart_voice_');
       return {
         'data': [
           {'type': 'other'},
-          {'type': 'speech', ...(_sample(ElrcStudyKind.voice)! as Map<String, dynamic>)},
+          {
+            'type': 'model_sobey_smart_voice_',
+            ...(_sample(ElrcStudyKind.voice)! as Map<String, dynamic>),
+          },
         ],
       };
     }
-    if (path == 'chapters') return _sample(ElrcStudyKind.knowledge);
+    if (resource == 'chapters') return _sample(ElrcStudyKind.knowledge);
     return id == 'p' ? (malformed ? 'pending' : null) : _sample(ElrcStudyKind.summary);
   }
 
@@ -110,15 +120,9 @@ class _FakeCampus implements ElrcClient {
 void main() {
   final first = _lesson('1');
   final second = _lesson('2');
-  const routes = {
-    ElrcStudyKind.summary: 'overview',
-    ElrcStudyKind.knowledge: 'chapters',
-    ElrcStudyKind.voice: 'speech',
-    ElrcStudyKind.ppt: 'slides',
-  };
   test('campus adapter selects a camera per resource and paginates slides', () async {
     final campus = _FakeCampus();
-    final source = ElrcMaterialSource(campus, routes: routes, speechType: 'speech');
+    final source = ElrcMaterialSource(campus);
     for (final kind in ElrcStudyKind.values) {
       final raw = await source.fetch(_course, first, kind, '');
       final data = ElrcStudyData.empty.withResource(kind, raw);
@@ -137,7 +141,7 @@ void main() {
   test('an invalid preview falls back, while a missing selected camera is not cached as empty',
       () async {
     final campus = _FakeCampus()..malformed = true;
-    final source = ElrcMaterialSource(campus, routes: routes);
+    final source = ElrcMaterialSource(campus);
     expect(
       await source.fetch(_course, first, ElrcStudyKind.summary, ''),
       _sample(ElrcStudyKind.summary),
@@ -150,16 +154,10 @@ void main() {
     expect(campus.requests, hasLength(2));
   });
 
-  test('missing configuration and expired sessions are distinct from empty materials', () async {
+  test('expired sessions are distinct from empty materials', () async {
     final campus = _FakeCampus();
-    final empty = ElrcMaterialSource(campus, routes: const {});
-    await expectLater(
-      empty.fetch(_course, first, ElrcStudyKind.summary, ''),
-      throwsA(isA<ElrcStudyUnavailable>()),
-    );
-    expect(campus.lookups, 0);
     campus.expired = true;
-    final source = ElrcMaterialSource(campus, routes: routes);
+    final source = ElrcMaterialSource(campus);
     await expectLater(
       source.fetch(_course, first, ElrcStudyKind.summary, ''),
       throwsA(isA<ElrcException>().having((e) => e.needsLogin, 'login', true)),
@@ -234,7 +232,7 @@ void main() {
       () async {
     await store.load(_course, first);
     for (final error in [
-      const ElrcStudyUnavailable(),
+      const ElrcException('unavailable'),
       const ElrcException('expired', needsLogin: true),
     ]) {
       var notifications = 0;
@@ -342,30 +340,29 @@ void main() {
     expect(store.data(_course, first).complete, isTrue);
   });
 
-  test('one omitted build field does not suppress available material in later lessons', () async {
+  test('one failed request does not suppress available material in later lessons', () async {
     final partial = create(
       fetch: (c, l, k, s) async {
         calls.add(k);
-        if (k == ElrcStudyKind.summary) throw const ElrcStudyUnavailable();
+        if (k == ElrcStudyKind.summary) throw const ElrcException('failed');
         return _sample(k);
       },
     );
     addTearDown(partial.dispose);
     final result = await partial.cacheCourse(_course, [first, second], cancelled: () => false).last;
     expect(result.done, 2);
-    expect(result.partialConfig, isTrue);
-    expect(result.unavailable, isFalse);
+    expect(result.errors, 2);
     expect(partial.data(_course, second).marks, isNotEmpty);
     expect(partial.data(_course, first).slides, isNotEmpty);
     expect(calls, hasLength(8));
   });
 
-  test('real request failure takes priority over missing config and stops a batch', () async {
+  test('timeout stops the batch and retry preserves the loaded summary', () async {
     var offline = true;
     final partial = create(
       fetch: (c, l, k, s) async {
         calls.add(k);
-        if (k == ElrcStudyKind.summary) throw const ElrcStudyUnavailable();
+        if (k == ElrcStudyKind.summary) return _sample(k);
         if (offline) throw TimeoutException('sensitive request details');
         return _sample(k);
       },
@@ -373,7 +370,6 @@ void main() {
     addTearDown(partial.dispose);
     final result = await partial.cacheCourse(_course, [first, second], cancelled: () => false).last;
     expect(result.issue, ElrcConnectionIssue.timeout);
-    expect(result.unavailable, isFalse);
     expect(partial.issue(_course, first), ElrcConnectionIssue.timeout);
     expect(calls, [ElrcStudyKind.summary, ElrcStudyKind.knowledge]);
     offline = false;
@@ -384,10 +380,10 @@ void main() {
     expect(calls.where((k) => k == ElrcStudyKind.summary), hasLength(1));
   });
 
-  testWidgets('page failure is explicit even in an unconfigured build', (tester) async {
+  testWidgets('page failure takes priority over an empty lesson', (tester) async {
     late ElrcStudyStore missing;
     await tester.runAsync(() async {
-      missing = create(fetch: (c, l, k, s) async => throw const ElrcStudyUnavailable());
+      missing = create(fetch: (c, l, k, s) async => null);
       await missing.load(_course, first);
     });
     addTearDown(missing.dispose);
@@ -404,32 +400,26 @@ void main() {
         ),
       ),
     );
-    expect(find.text(ElrcStudyStore.missingConfig), findsOneWidget);
+    expect(find.text('学校暂未提供本节课的 AI 相关资料。'), findsOneWidget);
     missing.pageIssue = ElrcConnectionIssue.pageTimeout;
     await tester.pump();
     expect(find.textContaining('ELRC 页面加载超时'), findsOneWidget);
-    expect(find.text(ElrcStudyStore.missingConfig), findsNothing);
+    expect(find.text('学校暂未提供本节课的 AI 相关资料。'), findsNothing);
     expect(find.text('重试'), findsNothing);
     missing.pageIssue = ElrcConnectionIssue.page;
     await tester.pump();
     expect(find.textContaining('ELRC 页面加载失败'), findsOneWidget);
     missing.pageIssue = null;
     await tester.pump();
-    expect(find.text(ElrcStudyStore.missingConfig), findsOneWidget);
+    expect(find.text('学校暂未提供本节课的 AI 相关资料。'), findsOneWidget);
   });
 
-  test('missing materials, adapter unavailable and request errors are distinct', () async {
+  test('empty materials count as successfully loaded', () async {
     final none = create(fetch: (c, l, k, s) async => null);
     addTearDown(none.dispose);
     await none.load(_course, first);
     expect(none.data(_course, first).hasMaterial, isFalse);
     expect(none.data(_course, first).complete, isTrue);
-    final missing = create(fetch: (c, l, k, s) async => throw const ElrcStudyUnavailable());
-    addTearDown(missing.dispose);
-    // The first lesson already has a cached, successfully empty response.
-    await missing.load(_course, second);
-    expect(missing.unavailable(_course, second), isTrue);
-    expect(missing.failed(_course, second), isEmpty);
   });
 
   testWidgets('course search shows coverage and only caches the remaining resources on demand',

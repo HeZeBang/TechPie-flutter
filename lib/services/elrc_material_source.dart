@@ -2,29 +2,19 @@ import 'elrc_client.dart';
 import 'elrc_history.dart';
 import 'elrc_study.dart';
 
-/// Campus deployments supply their own read-only routes at build time.
-/// No host, cookies, user identifiers or media links belong in these values.
 class ElrcMaterialSource {
-  ElrcMaterialSource(
-    this.client, {
-    this.routes = const {
-      ElrcStudyKind.summary: String.fromEnvironment('ELRC_SUMMARY'),
-      ElrcStudyKind.knowledge: String.fromEnvironment('ELRC_KNOWLEDGE'),
-      ElrcStudyKind.voice: String.fromEnvironment('ELRC_VOICE'),
-      ElrcStudyKind.ppt: String.fromEnvironment('ELRC_PPT'),
-    },
-    this.speechType = const String.fromEnvironment('ELRC_SPEECH_TYPE'),
-  });
+  ElrcMaterialSource(this.client);
+
+  static const _summary = '/learn/v1/homepage/course/keywordAndAbstract';
+  static const _knowledge = '/rman/v1/intelligent/select/knowledge/summary';
+  static const _voice = '/rman/v1/smart/voice/select';
+  static const _ppt = '/rman/v1/entity/file/screenshot';
+  static const _speechType = 'model_sobey_smart_voice_';
+
   final ElrcClient client;
-  final Map<ElrcStudyKind, String> routes;
-  final String speechType;
   final _ids = <String, Map<String, String>>{};
 
   Future<Object?> fetch(ElrcCourse c, ElrcLesson l, ElrcStudyKind kind, String source) async {
-    final path = routes[kind];
-    if (path == null || path.isEmpty || (kind == ElrcStudyKind.voice && speechType.isEmpty)) {
-      throw const ElrcStudyUnavailable();
-    }
     if (c.courseId != l.courseId) throw const ElrcException('课次与课程不匹配');
     final key = lessonKey(c, l);
     final cameras = _ids[key] ??= await client.studyCameras(c, l);
@@ -42,7 +32,7 @@ class ElrcMaterialSource {
     Object? failure;
     for (final id in candidates) {
       try {
-        final item = await _resource(c, path, id, kind);
+        final item = await _resource(c, id, kind);
         if (ElrcStudyData.empty.withResource(kind, item).hasMaterial) return item;
       } on ElrcException catch (e) {
         if (e.needsLogin || e.issue != null) {
@@ -62,20 +52,20 @@ class ElrcMaterialSource {
     return null;
   }
 
-  Future<Object?> _resource(ElrcCourse c, String path, String id, ElrcStudyKind kind) async {
+  Future<Object?> _resource(ElrcCourse c, String id, ElrcStudyKind kind) async {
     switch (kind) {
       case ElrcStudyKind.summary:
-        return client.readMaterial(c, path, query: {'videoId': id});
+        return client.readMaterial(c, _summary, query: {'videoId': id});
       case ElrcStudyKind.knowledge:
-        return client.readMaterial(c, path, query: {'contentId': id, 'isGetCut': 'true'});
+        return client.readMaterial(c, _knowledge, query: {'contentId': id, 'isGetCut': 'true'});
       case ElrcStudyKind.voice:
-        final value =
-            await client.readMaterial(c, path, body: {'contentid': id, 'metadataType': speechType});
+        final value = await client
+            .readMaterial(c, _voice, body: {'contentid': id, 'metadataType': _speechType});
         if (value == null) return null;
         if (value case {'data': final List<Object?> rows}) {
           return rows
               .whereType<Map<String, dynamic>>()
-              .where((row) => row['type'] == speechType)
+              .where((row) => row['type'] == _speechType)
               .firstOrNull;
         }
         throw const FormatException('语音文本格式异常');
@@ -83,7 +73,7 @@ class ElrcMaterialSource {
         final slides = <Object?>[];
         for (var page = 1; page <= 100; page++) {
           final value = await client
-              .readMaterial(c, path, query: {'page': '$page', 'size': '100', 'contentId': id});
+              .readMaterial(c, _ppt, query: {'page': '$page', 'size': '100', 'contentId': id});
           if (value == null) return slides;
           if (value case {'data': final List<Object?> rows}) {
             slides.addAll(rows);

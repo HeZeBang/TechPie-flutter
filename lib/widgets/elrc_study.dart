@@ -139,9 +139,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   }
 
   void _requestSlides() {
-    if (_data.slides.isNotEmpty &&
-        !_store.busy(_course, _lesson) &&
-        !_store.failed(_course, _lesson).contains(ElrcStudyKind.ppt)) {
+    if (_data.slides.isNotEmpty && !_store.busy(_course, _lesson)) {
       unawaited(_store.refreshSlides(_course, _lesson));
     }
   }
@@ -656,10 +654,6 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
       message = noRows ? '在想回看的位置添加时间书签' : '';
     } else if (failed.isNotEmpty) {
       message = '部分资料读取失败';
-    } else if (_store.unavailable(_course, _lesson) && !waiting) {
-      message = _store.missingAll(_course, _lesson)
-          ? ElrcStudyStore.missingConfig
-          : ElrcStudyStore.partialConfig;
     } else if (waiting) {
       message = noRows ? '正在读取学习资料…' : '';
     } else if (noRows) {

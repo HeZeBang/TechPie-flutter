@@ -15,10 +15,6 @@ typedef ElrcStudyFetch = Future<Object?> Function(
 
 typedef ElrcSlideImage = Future<Uint8List?> Function(Uri uri);
 
-class ElrcStudyUnavailable implements Exception {
-  const ElrcStudyUnavailable();
-}
-
 String _text(Object? value) => value is String ? value.trim() : '';
 
 Map<String, dynamic> _map(Object? value) {
