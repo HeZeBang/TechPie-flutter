@@ -24,6 +24,7 @@ class _Video extends VideoPlayerPlatform {
   final playing = <int>{};
   final volumes = <int, double>{};
   final speeds = <int, double>{};
+  bool failPause = false;
   Completer<void>? pendingSeek;
   final seeks = <Duration>[];
   Completer<void>? previewPending;
@@ -66,6 +67,7 @@ class _Video extends VideoPlayerPlatform {
 
   @override
   Future<void> pause(int playerId) async {
+    if (failPause && playerId == 0) throw StateError('pause failed');
     playing.remove(playerId);
   }
 
@@ -101,7 +103,7 @@ class _Video extends VideoPlayerPlatform {
   }
 }
 
-Future<_Video> _open(WidgetTester tester, ElrcSettings settings) async {
+Future<_Video> _open(WidgetTester tester, ElrcSettings settings, {bool relay = false}) async {
   final original = VideoPlayerPlatform.instance;
   final video = _Video();
   VideoPlayerPlatform.instance = video;
@@ -115,8 +117,13 @@ Future<_Video> _open(WidgetTester tester, ElrcSettings settings) async {
         lessonTitle: '课次',
         settings: settings,
         sources: [
-          for (final label in ['屏幕画面', '全景画面', '教师画面'])
-            ElrcSource(label, Uri.https('example.org', '/$label')),
+          for (final (i, label) in ['屏幕画面', '全景画面', '教师画面'].indexed)
+            ElrcSource(
+              label,
+              relay
+                  ? Uri.parse('http://127.0.0.1:8051/demo/$i')
+                  : Uri.https('example.org', '/$label'),
+            ),
         ],
       ),
     ),
@@ -362,6 +369,102 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
   );
+
+  for (final scenario in [
+    'playing',
+    'paused',
+    'camera',
+    'audio',
+    'cancel',
+    'background',
+    'pause failure',
+  ]) {
+    final paused = scenario == 'paused';
+    testWidgets(
+      'iOS PiP handles $scenario during handoff',
+      (tester) async {
+        final view = tester.view;
+        view.devicePixelRatio = 1;
+        view.display.size = view.physicalSize = const Size(390, 844);
+        addTearDown(view.display.resetSize);
+        addTearDown(view.reset);
+        const channel = MethodChannel('techpie/player_pip');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final entered = Completer<bool>();
+        late Map<Object?, Object?> start;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'enter') {
+            start = call.arguments as Map<Object?, Object?>;
+            return entered.future;
+          }
+          return true;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final settings = ElrcSettings()..layout = 'dual';
+        final video = await _open(tester, settings, relay: true);
+        await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('画中画'));
+        await tester.pumpAndSettle();
+        expect(start['playing'], isTrue);
+        expect(video.playing, contains(0));
+        tester.widget<ElrcTimeline>(find.byType(ElrcTimeline).first).onSeek(37000);
+        await tester.pumpAndSettle();
+        if (paused) {
+          await tester.tap(find.byTooltip('暂停'));
+          await tester.pumpAndSettle();
+        }
+
+        Future<Object?> prepare(int id) async {
+          final response = await messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall('prepare', id)),
+            null,
+          );
+          return response == null ? null : channel.codec.decodeEnvelope(response);
+        }
+
+        final id = start['handoff'] as int;
+        expect(await prepare(id - 1), isNull);
+        if (scenario == 'camera') settings.camera = '教师画面';
+        if (scenario == 'audio') settings.audio = '屏幕画面';
+        if (scenario == 'background') {
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          entered.complete(false);
+          await tester.pumpAndSettle();
+          expect(video.playing, isEmpty);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+        if (scenario == 'cancel') entered.complete(false);
+        video.failPause = scenario == 'pause failure';
+        await tester.pumpAndSettle();
+        final actual = await prepare(id);
+        expect(await prepare(id), isNull);
+        if (!paused && scenario != 'playing') {
+          expect(actual, isNull);
+          if (!entered.isCompleted) entered.complete(false);
+          await tester.pumpAndSettle();
+          expect(video.playing, isNotEmpty);
+          if (scenario == 'camera') expect(video.playing, isNot(contains(0)));
+          expect(find.byTooltip('暂停'), findsOneWidget);
+          video.failPause = false;
+          await tester.pumpWidget(const SizedBox.shrink());
+          return;
+        }
+        expect(actual, containsPair('position', 37000));
+        expect(actual, containsPair('playing', !paused));
+        expect(video.playing, isEmpty);
+        // AVKit can decline after the handoff. Restore the latest intent.
+        entered.complete(false);
+        await tester.pumpAndSettle();
+        expect(video.playing.contains(0), !paused);
+        expect(video.positions[0], const Duration(seconds: 37));
+        expect(find.byType(ElrcVideoGestures), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
 
   testWidgets(
     'iOS PiP only replaces the video, follows native time and routes material seeks to AVKit',

@@ -223,6 +223,17 @@ class ElrcPreviewBank {
     }
   }
 
+  /// Stop the auxiliary audio too, even when its camera is not on screen.
+  /// Invalidate any in-flight sync before it can resume a paused preview.
+  Future<void> pauseForHandoff() async {
+    _running = false;
+    _revision++;
+    await Future.wait([
+      for (final slot in _slots.values)
+        if (slot.ready && slot.video.value.isPlaying) slot.video.pause(),
+    ]);
+  }
+
   void clear() {
     _revision++;
     _dirty = _force = false;

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+typedef ElrcPipPlayback = ({Duration position, bool playing, double speed, double volume});
+
 /// One instance for the lifetime of the visible recording player.
 ///
 /// Desktop and Android resize the existing window. iOS accepts only a local
@@ -17,6 +19,9 @@ final class ElrcPip extends ChangeNotifier {
   bool _disposed = false;
   bool? _playing;
   int _revision = 0;
+  static int _nextHandoff = 0;
+  int? _handoff;
+  Future<ElrcPipPlayback?> Function()? _prepare;
 
   bool get supported => _supported;
   bool get active => _active;
@@ -36,12 +41,32 @@ final class ElrcPip extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleCall(MethodCall call) async {
-    if (_disposed || !identical(_owner, this)) return;
+  Future<Object?> _handleCall(MethodCall call) async {
+    if (_disposed || !identical(_owner, this)) return null;
     switch (call.method) {
+      case 'prepare':
+        // AVKit may finish loading after a camera change, cancellation, or
+        // a new player opening on this channel. Only yield the current session.
+        final prepare = _prepare;
+        if (prepare == null || call.arguments != _handoff || _exiting || _active) return null;
+        _prepare = null;
+        final state = await prepare();
+        if (state == null ||
+            call.arguments != _handoff ||
+            _exiting ||
+            _disposed ||
+            !identical(_owner, this)) {
+          return null;
+        }
+        return {
+          'position': state.position.isNegative ? 0 : state.position.inMilliseconds,
+          'playing': state.playing,
+          'speed': state.speed.clamp(0.25, 5.0),
+          'volume': state.volume.clamp(0.0, 1.0),
+        };
       case 'changed':
         if (call.arguments case final bool enabled) {
-          if (enabled && (!_entering || _exiting)) return;
+          if (enabled && (!_entering || _exiting)) return null;
           _revision++;
           _setActive(enabled);
         }
@@ -56,6 +81,7 @@ final class ElrcPip extends ChangeNotifier {
       case 'dismissed':
         if (_active) onDismiss?.call();
     }
+    return null;
   }
 
   /// Expansion can race a viewport resize, backgrounding and the enter reply.
@@ -125,6 +151,7 @@ final class ElrcPip extends ChangeNotifier {
     required double speed,
     required double volume,
     required double aspectRatio,
+    Future<ElrcPipPlayback?> Function()? prepareNative,
   }) async {
     if (!_supported || _disposed || _entering || _exiting || !identical(_owner, this)) {
       return false;
@@ -139,6 +166,10 @@ final class ElrcPip extends ChangeNotifier {
       return false;
     }
     _entering = true;
+    if (usesNativePlayer && prepareNative != null) {
+      _handoff = ++_nextHandoff;
+      _prepare = prepareNative;
+    }
     _playing = playing;
     final revision = _revision;
     try {
@@ -146,6 +177,7 @@ final class ElrcPip extends ChangeNotifier {
         'aspectRatio': aspectRatio.isFinite && aspectRatio > 0 ? aspectRatio : 16 / 9,
         'playing': playing,
         if (usesNativePlayer) ...{
+          if (_handoff != null) 'handoff': _handoff!,
           'source': source.toString(),
           if (audioSource != null && audioSource != source) 'audioSource': audioSource.toString(),
           'position': position.isNegative ? 0 : position.inMilliseconds,
@@ -161,6 +193,8 @@ final class ElrcPip extends ChangeNotifier {
       return _active;
     } finally {
       _entering = false;
+      _handoff = null;
+      _prepare = null;
     }
   }
 
@@ -186,6 +220,8 @@ final class ElrcPip extends ChangeNotifier {
   Future<void> exit() async {
     if (_disposed || !_supported || _exiting || (!_active && !_entering)) return;
     _exiting = true;
+    _handoff = null;
+    _prepare = null;
     _revision++;
     try {
       if (await _invoke('exit')) _setActive(false);

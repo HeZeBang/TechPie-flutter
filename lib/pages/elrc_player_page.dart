@@ -89,6 +89,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   final _nativeTime = ValueNotifier<Duration>(Duration.zero);
   int _nativeSeek = 0;
   Future<void>? _nativePause;
+  VideoPlayerController? _yielding;
   Orientation? _nativeFullscreen;
   bool _nativePlaying = false;
   Timer? _noticeTimer;
@@ -143,13 +144,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
           ? const []
           : Iterable<int>.generate(widget.sources.length).where((i) => !_unavailable.contains(i)),
       volume: _volume,
-      running: !(_pip.active && _pip.usesNativePlayer),
+      running: !_nativePip && _yielding == null,
     );
   }
 
   void _settingsChanged() {
     if (!mounted || _closing) return;
-    if (_nativePip) {
+    if (_nativePip || _yielding != null) {
       _refreshStudy();
       return;
     }
@@ -877,6 +878,46 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     }
   }
 
+  // The inline player stays interactive while AVKit prepares its media.
+  // Freeze only the final handoff, after checking that the same feeds still own it.
+  Future<ElrcPipPlayback?> _prepareNative(VideoPlayerController c, int audio) async {
+    if (!_isCurrent(c) ||
+        _loading ||
+        _controlling ||
+        _scrubbingMilliseconds != null ||
+        _temporary ||
+        _previews.audio != audio) {
+      return null;
+    }
+    _nativePlaying = c.value.isPlaying;
+    setState(() {
+      _yielding = c;
+      _controlling = true;
+    });
+    try {
+      await Future.wait([
+        _previews.pauseForHandoff(),
+        if (_nativePlaying) c.pause(),
+      ]).timeout(const Duration(seconds: 3));
+      if (!_isCurrent(c) || _previews.audio != audio || c.value.isPlaying) return null;
+      _nativeTime.value = c.value.position;
+      return (
+        position: _nativeTime.value,
+        playing: _nativePlaying,
+        speed: c.value.playbackSpeed,
+        volume: _volume,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  void _endHandoff() {
+    final owner = _yielding;
+    _yielding = null;
+    if (owner != null && _isCurrent(owner)) _controlling = false;
+  }
+
   Future<void> _enterPip() async {
     if (_pipTransition || _pip.active || !_pip.supported || _controlling) return;
     _cancelPreview();
@@ -893,7 +934,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       final audio = _previews.audio;
       _nativeTime.value = c.value.position;
       _nativePlaying = c.value.isPlaying;
+      Future<ElrcPipPlayback?>? preparation;
       final success = await _pip.enter(
+        prepareNative: () => preparation = _prepareNative(c, audio),
         source: widget.sources[_selected].uri,
         audioSource: audio == _selected ? null : widget.sources[audio].uri,
         sourceRect: rect,
@@ -903,9 +946,26 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         volume: _volume,
         aspectRatio: c.value.aspectRatio,
       );
+      // The native timeout may race an asynchronous pause. Never let a late
+      // pause stop a player that has already resumed after cancellation.
+      if (preparation != null) await preparation;
+      if (_yielding != null && mounted && !_closing) {
+        setState(_endHandoff);
+        if (!success && _isCurrent(c)) {
+          _settingsChanged();
+          if (_background) {
+            _resumeAfterBackground = _nativePlaying;
+          } else if (_nativePlaying != c.value.isPlaying) {
+            _toggle();
+          }
+        }
+      }
       if (!success && _isCurrent(c)) {
         _info('当前设备无法打开画中画');
-        if (_background && c.value.isPlaying) _toggle();
+        if (_background && c.value.isPlaying) {
+          _resumeAfterBackground = true;
+          _toggle();
+        }
       }
     } finally {
       _pipTransition = false;
@@ -918,6 +978,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final changed = _pipActive != active;
     setState(() {
       _pipActive = active;
+      if (active) _endHandoff();
       if (changed) {
         _clearPreview();
         _controlsVisible = true;

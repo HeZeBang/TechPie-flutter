@@ -83,9 +83,38 @@ final class ElrcPictureInPicture: NSObject {
     return url
   }
 
+  private struct Playback: Sendable {
+    let position: Int64
+    let playing: Bool
+    let speed: Float
+    let volume: Float
+  }
+
+  // Ask only after the media is ready. Elapsed wall time does not account
+  // for buffering, seeks, or a pause while the second player was loading.
+  private func takePlayback(_ handoff: NSNumber) async -> Playback? {
+    await withCheckedContinuation { continuation in
+      channel.invokeMethod("prepare", arguments: handoff) { reply in
+        guard let state = reply as? [String: Any],
+              let position = state["position"] as? NSNumber,
+              let playing = state["playing"] as? Bool,
+              let speed = state["speed"] as? NSNumber,
+              let volume = state["volume"] as? NSNumber else {
+          continuation.resume(returning: nil)
+          return
+        }
+        continuation.resume(returning: Playback(
+          position: position.int64Value, playing: playing,
+          speed: speed.floatValue, volume: volume.floatValue
+        ))
+      }
+    }
+  }
+
   private func enter(_ args: [String: Any], _ result: @escaping FlutterResult) {
     guard AVPictureInPictureController.isPictureInPictureSupported(),
           pendingStart == nil, !active, let view = host?.view, view.window != nil,
+          let handoff = args["handoff"] as? NSNumber,
           let source = relay(args["source"]) else { result(false); return }
     let audio = relay(args["audioSource"])
     if args["audioSource"] != nil &&
@@ -93,10 +122,6 @@ final class ElrcPictureInPicture: NSObject {
       result(false)
       return
     }
-    let start = CACurrentMediaTime()
-    let seconds = (args["position"] as? NSNumber)?.doubleValue ?? 0
-    playing = args["playing"] as? Bool ?? false
-    speed = (args["speed"] as? NSNumber)?.floatValue ?? 1
     pendingStart = result
     restoring = false
     let timeout = DispatchWorkItem { [weak self] in
@@ -115,8 +140,7 @@ final class ElrcPictureInPicture: NSObject {
         try session.setCategory(.playback, mode: .moviePlayback)
         try session.setActive(true)
         let player = AVPlayer(playerItem: item)
-        player.volume = (args["volume"] as? NSNumber)?.floatValue ?? 1
-        if #available(iOS 16, *) { player.defaultRate = self.speed }
+        player.volume = 0
         let layer = AVPlayerLayer(player: player)
         self.layer = layer
         var frame = view.bounds
@@ -128,7 +152,6 @@ final class ElrcPictureInPicture: NSObject {
         }
         layer.frame = frame
         layer.videoGravity = .resizeAspect
-        view.layer.addSublayer(layer)
         guard let controller = AVPictureInPictureController(playerLayer: layer) else {
           self.finish()
           return
@@ -136,10 +159,17 @@ final class ElrcPictureInPicture: NSObject {
         self.controller = controller
         controller.delegate = self
         while item.status == .unknown { try await Task.sleep(nanoseconds: 80_000_000) }
+        try Task.checkCancellation()
         guard item.status == .readyToPlay else { self.finish(); return }
-        // Flutter continues to play until the new player is ready.
-        let elapsed = self.playing ? (CACurrentMediaTime() - start) * Double(self.speed) : 0
-        let target = CMTime(seconds: seconds / 1000 + elapsed, preferredTimescale: 1000)
+        let playback = await self.takePlayback(handoff)
+        try Task.checkCancellation()
+        guard let playback else { self.finish(); return }
+        self.playing = playback.playing
+        self.speed = playback.speed
+        player.volume = playback.volume
+        if #available(iOS 16, *) { player.defaultRate = self.speed }
+        view.layer.addSublayer(layer)
+        let target = CMTime(value: playback.position, timescale: 1000)
         let sought = await player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         try Task.checkCancellation()
         guard sought else { self.finish(); return }
