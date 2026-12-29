@@ -144,18 +144,19 @@ class MainActivity : FlutterActivity() {
         elrcOrientationListener?.disable()
     }
 
-    private fun setElrcOrientation(target: String) {
+    private fun setElrcOrientation(target: String, follow: Boolean = true) {
         if (!elrcPlayerActive || resources.configuration.smallestScreenWidthDp >= 600) return
         val desired = when (target) {
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> return
         }
+        clearElrcForcedOrientation()
         elrcForcedOrientation = desired
-        elrcForcedSensorZone = null
         if (requestedOrientation != desired) {
             requestedOrientation = desired
         }
+        if (!follow) return
         val listener = elrcOrientationListener ?: object : OrientationEventListener(this) {
             override fun onOrientationChanged(degrees: Int) {
                 val forced = elrcForcedOrientation ?: return
@@ -259,6 +260,16 @@ class MainActivity : FlutterActivity() {
                     } catch (error: RuntimeException) {
                         result.error("media_volume", "Media volume is unavailable on this route.", null)
                     }
+                }
+                "setOrientationLock" -> {
+                    val target = call.arguments as? String
+                    if (target == null) {
+                        clearElrcForcedOrientation()
+                        applyResponsiveOrientation(resources.configuration)
+                    } else {
+                        setElrcOrientation(target, follow = false)
+                    }
+                    result.success(null)
                 }
                 "setOrientation" -> {
                     val target = call.arguments as? String

@@ -165,6 +165,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _settingsChanged() {
     if (!mounted || _closing) return;
+    if (_manualFullscreen && _phone && !_pip.active) {
+      unawaited(_setRotationLock(_settings.followRotation ? null : _orientation));
+    }
     if (_nativePip || _yielding != null) {
       _refreshStudy();
       return;
@@ -225,6 +228,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   bool _fullscreen = false;
   bool _phone = false;
   Orientation? _orientation;
+  Orientation? _rotationLock;
+  bool _manualFullscreen = false;
   // On a landscape phone a separate two-line heading can leave no room for
   // the video after manually leaving fullscreen, especially with large text.
   bool get _lessonInAppBar => _phone && _orientation == Orientation.landscape;
@@ -267,7 +272,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _phone = phone;
     _portrait = orientation == Orientation.portrait;
     _wide = size.width >= 980 && !phone;
-    if (phone && !_nativePip && _error == null && _orientation != orientation) {
+    if (phone &&
+        !_nativePip &&
+        _error == null &&
+        _rotationLock == null &&
+        _orientation != orientation) {
       final enter = !_portrait;
       final editing = _materialsFocus.hasFocus &&
           FocusManager.instance.primaryFocus?.context
@@ -324,27 +333,64 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _scheduleViewport();
   }
 
+  List<DeviceOrientation> _directions(Orientation target) => target == Orientation.landscape
+      ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+      : const [DeviceOrientation.portraitUp];
+
+  Future<void> _stopDeviceRotation() async {
+    if (!isIos()) return;
+    try {
+      await _window.invokeMethod<void>('stopRotation');
+    } on MissingPluginException {
+      // Older builds do not install a physical orientation observer.
+    } on PlatformException {
+      _trace('屏幕旋转', '未能结束方向监听');
+    }
+  }
+
+  /// Only explicitly locked manual fullscreen narrows the allowed orientations.
+  /// iOS normally keeps all three directions available throughout this route.
+  Future<void> _setRotationLock(Orientation? target) async {
+    if (target == _rotationLock) return;
+    _rotationLock = target;
+    _orientationReleaseTimer?.cancel();
+    try {
+      if (isAndroid()) {
+        await _window.invokeMethod<void>('setOrientationLock', target?.name);
+      } else if (isIos() || isOhos()) {
+        if (target != null) {
+          await _stopDeviceRotation();
+          if (_closing || _rotationLock != target) return;
+          await SystemChrome.setPreferredOrientations(_directions(target));
+        } else {
+          await _configurePlayerRotation(_phone);
+        }
+      }
+    } on MissingPluginException {
+      // Still preserve fullscreen across metrics changes on an older runner.
+    } on PlatformException {
+      _trace('屏幕旋转', '系统未能调整方向锁定');
+    }
+  }
+
   Future<void> _requestOrientation(Orientation target) async {
     try {
       if (isIos() || isAndroid()) {
-        await _window.invokeMethod<void>(
-          'setOrientation',
-          target == Orientation.landscape ? 'landscape' : 'portrait',
-        );
-      } else if (isOhos()) {
-        _orientationReleaseTimer?.cancel();
-        await SystemChrome.setPreferredOrientations(
-          target == Orientation.landscape
-              ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-              : const [DeviceOrientation.portraitUp],
-        );
-        // Never leave phone orientation permanently locked after programmatic switch.
-        _orientationReleaseTimer = Timer(const Duration(milliseconds: 600), () {
-          if (mounted && !_closing && _phone) {
-            unawaited(_configurePlayerRotation(true));
-          }
-        });
+        final handled = await _window.invokeMethod<bool>('setOrientation', target.name);
+        if (handled != false) return;
+      } else if (!isOhos()) {
+        return;
       }
+      // iOS 15 and OHOS have no one-shot scene geometry request.
+      if (_closing || _rotationLock != null) return;
+      _orientationReleaseTimer?.cancel();
+      await SystemChrome.setPreferredOrientations(_directions(target));
+      if (_closing || _rotationLock != null) return;
+      _orientationReleaseTimer = Timer(const Duration(milliseconds: 600), () {
+        if (mounted && !_closing && _phone && _rotationLock == null) {
+          unawaited(_configurePlayerRotation(true));
+        }
+      });
     } on MissingPluginException {
       // An older runner can still expand or shrink the video within the app.
     } on PlatformException {
@@ -359,6 +405,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         // configuration change, so it needs the entire player route lifetime.
         await _android.invokeMethod<void>('setElrcPlayerActive', active);
       } else if (isIos() || isOhos()) {
+        if (!active) unawaited(_stopDeviceRotation());
         await SystemChrome.setPreferredOrientations([
           if (active || isIos()) DeviceOrientation.portraitUp,
           if (active) ...[DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
@@ -410,6 +457,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _changeFullscreen(bool enabled) {
     _fullscreen = enabled;
+    if (!enabled) _manualFullscreen = false;
     _controlsVisible = true;
     _panel = _locked = false;
     _stopSkipping();
@@ -422,8 +470,16 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         rotate && _phone && enabled && _portrait && _settings.fullscreenLandscape;
     final shouldRotatePortrait =
         rotate && _phone && !enabled && !_portrait && _settings.exitFullscreenPortrait;
-    setState(() => _changeFullscreen(enabled));
+    setState(() {
+      _changeFullscreen(enabled);
+      _manualFullscreen = enabled && rotate && _phone;
+    });
     _scheduleViewport();
+    if (_manualFullscreen && !_settings.followRotation) {
+      unawaited(_setRotationLock(shouldRotateLandscape ? Orientation.landscape : _orientation));
+      return;
+    }
+    unawaited(_setRotationLock(null));
     if (shouldRotateLandscape) {
       unawaited(_requestOrientation(Orientation.landscape));
     } else if (shouldRotatePortrait) {
@@ -1147,6 +1203,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       }
     });
     if (!changed) return;
+    if (active) {
+      unawaited(_setRotationLock(null));
+      unawaited(_stopDeviceRotation());
+    }
     _hideTimer?.cancel();
     _hold(false);
     final c = _controller;

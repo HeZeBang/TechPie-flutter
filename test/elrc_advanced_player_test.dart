@@ -609,6 +609,88 @@ void main() {
   );
 
   testWidgets(
+    'manual rotation lock applies to fullscreen only, responds to settings and releases on exit',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(390, 844);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const window = MethodChannel('techpie/player_fullscreen');
+      final requests = <(String, Object?)>[];
+      final masks = <List<Object?>>[];
+      messenger.setMockMethodCallHandler(window, (call) async {
+        if (call.method.contains('Orientation') || call.method == 'stopRotation') {
+          requests.add((call.method, call.arguments));
+        }
+        return null;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemChrome.setPreferredOrientations') {
+          masks.add(call.arguments as List<Object?>);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final settings = ElrcSettings()..followRotation = false;
+      await _open(tester, settings);
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      if (isIos()) {
+        expect(requests, contains(('stopRotation', null)));
+        expect(masks.last, ['DeviceOrientation.landscapeLeft', 'DeviceOrientation.landscapeRight']);
+      } else {
+        expect(requests, contains(('setOrientationLock', 'landscape')));
+      }
+
+      // Even a late, out-of-order viewport update must not exit manual mode.
+      view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      settings.followRotation = true;
+      await tester.pumpAndSettle();
+      if (isIos()) {
+        expect(masks.last, hasLength(3));
+      } else {
+        expect(requests.last, ('setOrientationLock', null));
+      }
+      view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('全屏'), findsOneWidget);
+
+      settings.followRotation = false;
+      settings.fullscreenLandscape = false;
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      if (isIos()) {
+        expect(masks.last, ['DeviceOrientation.portraitUp']);
+      } else {
+        expect(requests.last, ('setOrientationLock', 'portrait'));
+      }
+      await tester.tap(find.byTooltip('退出全屏'));
+      await tester.pumpAndSettle();
+      if (isIos()) {
+        expect(masks.last, hasLength(3));
+      } else {
+        expect(requests.last, ('setOrientationLock', null));
+      }
+      view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'PiP restore reattaches real controls after rotation, missing callbacks and resume',
     (tester) async {
       const channel = MethodChannel('techpie/player_pip');

@@ -6,6 +6,96 @@ import UIKit
 import UserNotifications
 import WidgetKit
 
+/// A geometry request selects an initial viewing direction. Keep both
+/// landscape orientations available and re-evaluate only on a physical turn.
+private final class ElrcPlayerRotation: NSObject {
+  private weak var host: FlutterViewController?
+  private var previous: UIDeviceOrientation?
+  private var observing = false
+  private var pending: DispatchWorkItem?
+
+  func request(_ target: String, host: FlutterViewController) {
+    stop()
+    self.host = host
+    let device = UIDevice.current
+    device.beginGeneratingDeviceOrientationNotifications()
+    observing = true
+    previous = physicalOrientation
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(deviceTurned(_:)),
+      name: UIDevice.orientationDidChangeNotification, object: device
+    )
+    if target == "portrait" {
+      rotate(to: .portrait)
+    } else {
+      switch previous {
+      case .landscapeRight: rotate(to: .landscapeLeft)
+      case .landscapeLeft: rotate(to: .landscapeRight)
+      default: rotate(to: .landscape)
+      }
+    }
+  }
+
+  private var physicalOrientation: UIDeviceOrientation? {
+    let value = UIDevice.current.orientation
+    switch value {
+    case .portrait, .landscapeLeft, .landscapeRight: return value
+    default: return nil
+    }
+  }
+
+  @objc private func deviceTurned(_ notification: Notification) {
+    guard let current = physicalOrientation, current != previous else { return }
+    let initial = previous == nil
+    previous = current
+    // The first reading after face-up/unknown is a baseline, not a turn.
+    guard !initial else { return }
+    pending?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.observing, self.physicalOrientation == current,
+        self.host?.presentedViewController == nil,
+        UIApplication.shared.applicationState == .active
+      else { return }
+      switch current {
+      case .portrait: self.rotate(to: .portrait)
+      case .landscapeLeft: self.rotate(to: .landscapeRight)
+      case .landscapeRight: self.rotate(to: .landscapeLeft)
+      default: break
+      }
+    }
+    pending = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+  }
+
+  private func rotate(to mask: UIInterfaceOrientationMask) {
+    guard let host, let scene = host.viewIfLoaded?.window?.windowScene else { return }
+    if #available(iOS 16.0, *) {
+      host.setNeedsUpdateOfSupportedInterfaceOrientations()
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in
+        // The system can decline a request during a scene transition.
+        // The actual viewport remains the source of truth for Flutter.
+      }
+    } else {
+      UIViewController.attemptRotationToDeviceOrientation()
+    }
+  }
+
+  func stop() {
+    pending?.cancel()
+    pending = nil
+    guard observing else { return }
+    observing = false
+    NotificationCenter.default.removeObserver(
+      self, name: UIDevice.orientationDidChangeNotification, object: nil
+    )
+    UIDevice.current.endGeneratingDeviceOrientationNotifications()
+    previous = nil
+    host = nil
+  }
+
+  deinit { stop() }
+}
+
 /// The Flutter HUD mirrors the standard media slider during a vertical pan.
 /// Attach it only while adjusting so hardware volume keys keep their system HUD.
 private final class ElrcMediaVolume {
@@ -371,12 +461,13 @@ final class ClassReminderBridge {
     self.platformChannel = platformChannel
 
     let mediaVolume = ElrcMediaVolume()
+    let rotation = ElrcPlayerRotation()
     let playerFullscreenChannel = FlutterMethodChannel(
       name: "techpie/player_fullscreen",
       binaryMessenger: registrar.messenger()
     )
     playerFullscreenChannel.setMethodCallHandler {
-      [weak window, weak flutterViewController] call, result in
+      [weak flutterViewController] call, result in
       switch call.method {
       case "mediaVolume":
         result(Double(AVAudioSession.sharedInstance().outputVolume))
@@ -391,6 +482,9 @@ final class ClassReminderBridge {
       case "endMediaVolume":
         mediaVolume.detach()
         result(nil)
+      case "stopRotation":
+        rotation.stop()
+        result(nil)
       case "setOrientation":
         guard let target = call.arguments as? String,
           target == "landscape" || target == "portrait"
@@ -404,18 +498,16 @@ final class ClassReminderBridge {
           )
           return
         }
-        DispatchQueue.main.async {
-          if #available(iOS 16.0, *), let scene = window?.windowScene {
-            let mask: UIInterfaceOrientationMask = target == "landscape" ? .landscapeRight : .portrait
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-            flutterViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            result(nil)
-          } else {
-            let value: UIInterfaceOrientation = target == "landscape" ? .landscapeRight : .portrait
-            UIDevice.current.setValue(value.rawValue, forKey: "orientation")
-            UIViewController.attemptRotationToDeviceOrientation()
-            result(nil)
-          }
+        guard let flutterViewController else {
+          result(FlutterError(code: "no_view", message: "Player scene unavailable", details: nil))
+          return
+        }
+        rotation.request(target, host: flutterViewController)
+        if #available(iOS 16.0, *) {
+          result(true)
+        } else {
+          // Flutter temporarily selects the requested mask on iOS 15.
+          result(false)
         }
       default:
         result(FlutterMethodNotImplemented)
