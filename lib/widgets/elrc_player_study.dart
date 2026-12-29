@@ -43,7 +43,13 @@ class PlayerStudy {
         fontSize: settings.subtitleSize,
       );
 
-  Widget panel(Duration position, ValueChanged<Duration> seek, {required bool compact}) =>
+  Widget panel(
+    Duration position,
+    ValueChanged<Duration> seek, {
+    required bool compact,
+    required Duration duration,
+    VoidCallback? onRelogin,
+  }) =>
       ElrcStudyPanel(
         store: store!,
         course: course!,
@@ -52,6 +58,8 @@ class PlayerStudy {
         seek: seek,
         compact: compact,
         session: _panelSession,
+        duration: duration,
+        onRelogin: onRelogin,
       );
 
   Future<void> bookmark(BuildContext context, Duration position) => showElrcBookmarkEditor(

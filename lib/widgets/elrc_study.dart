@@ -1,19 +1,25 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
 import '../services/elrc_client.dart';
 import '../services/elrc_study.dart';
 import '../theme/theme.dart';
 import 'adaptive_feedback.dart';
 import 'adaptive_text_input_dialog.dart';
-import 'design_system/tp_card.dart';
-import 'design_system/tp_segmented_control.dart';
+import 'design_system/design_system.dart';
 import 'elrc_study_captions.dart';
 
 export 'elrc_study_captions.dart' show ElrcStudyCaptions;
 export 'elrc_study_search.dart' show ElrcStudySearchPage;
+
+part 'elrc_study_follow.dart';
+part 'elrc_study_knowledge.dart';
+part 'elrc_study_rows.dart';
+part 'elrc_study_slides.dart';
 
 Future<void> showElrcBookmarkEditor(
   BuildContext context, {
@@ -22,7 +28,10 @@ Future<void> showElrcBookmarkEditor(
   required ElrcLesson lesson,
   required Duration position,
 }) async {
-  final prior = store.bookmarks(course, lesson).where((b) => b.time == position).firstOrNull;
+  final prior = store
+      .bookmarks(course, lesson)
+      .where((b) => b.time.inMilliseconds == position.inMilliseconds)
+      .firstOrNull;
   final text = await showAdaptiveTextInputDialog(
     context: context,
     title: '${prior == null ? '添加' : '编辑'}书签 · ${studyClock(position)}',
@@ -44,7 +53,17 @@ Future<void> showElrcBookmarkEditor(
 class ElrcStudyPanelSession {
   _Tab _tab = _Tab.knowledge;
   TextEditingValue? _search;
+  String? _keyword;
+  String? _source;
   final _expandedSlides = <Duration>{};
+  final _collapsed = <ElrcStudyMark>{};
+  final _offsets = <_Tab, _ReadingPosition>{};
+
+  void _clearReading() {
+    _offsets.clear();
+    _collapsed.clear();
+    _expandedSlides.clear();
+  }
 }
 
 class ElrcStudyPanel extends StatefulWidget {
@@ -57,6 +76,8 @@ class ElrcStudyPanel extends StatefulWidget {
     required this.seek,
     this.compact = false,
     this.session,
+    this.duration,
+    this.onRelogin,
   });
   final ElrcStudyStore store;
   final ElrcCourse course;
@@ -65,6 +86,8 @@ class ElrcStudyPanel extends StatefulWidget {
   final ValueChanged<Duration> seek;
   final bool compact;
   final ElrcStudyPanelSession? session;
+  final Duration? duration;
+  final VoidCallback? onRelogin;
 
   @override
   State<ElrcStudyPanel> createState() => _ElrcStudyPanelState();
@@ -76,51 +99,57 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   ElrcStudyStore get _store => widget.store;
   ElrcCourse get _course => widget.course;
   ElrcLesson get _lesson => widget.lesson;
-  ElrcStudyData get _data => _store.data(_course, _lesson);
-  List<ElrcBookmark> get _notes => _store.bookmarks(_course, _lesson);
-  bool get _following => _store.settings.follow;
   bool get _compact => widget.compact;
-
   final _search = TextEditingController();
-  final _collapsed = <ElrcStudyMark>{};
-  final _scroll = ScrollController(keepScrollOffset: false);
-  final _center = GlobalKey();
-  final _activeKey = GlobalKey();
-  String _query = '';
-  bool _searching = false;
+  final _searchCollapsed = <ElrcSlide>{};
+  late ElrcStudyPanelSession _session;
+  late ElrcStudyData _data;
+  late List<ElrcBookmark> _notes;
+  late bool _waiting;
+  late bool _failed;
+  ElrcConnectionIssue? _issue;
   _Tab _tab = _Tab.knowledge;
-  List<ElrcTimed>? _rows;
-  ElrcStudyData? _previous;
-  List<ElrcBookmark>? _previousNotes;
-  late String _source;
-  int _anchor = -1;
-  int _revision = 0;
-  int _focus = -1;
-  bool _manual = false;
-  Timer? _resume;
-  bool _summaryMatch = false;
+  String _query = '';
+  String? _keyword;
+  bool _searching = false;
   bool _searchSummaryOpen = true;
+  List<ElrcTimed>? _matches;
+  bool _summaryMatch = false;
+  int _revision = 0;
+  bool get _filtering => _query.isNotEmpty;
+  bool get _voiceTab => !_searching && _tab == _Tab.speech;
+  bool get _showSummary =>
+      (!_compact || _keyword != null) &&
+      (_data.summary.isNotEmpty || _data.keywords.isNotEmpty) &&
+      (!_filtering ? _tab == _Tab.knowledge : _keyword != null || _summaryMatch);
 
   @override
   void initState() {
     super.initState();
-    final session = widget.session;
-    if (session != null &&
-        (!_compact || session._tab == _Tab.ppt || session._tab == _Tab.knowledge)) {
-      _tab = session._tab;
-      if (session._search case final value?) {
-        _search.value = value;
-        _query = value.text.trim().toLowerCase();
-        _searching = true;
-      }
-    }
+    _restore();
     _listen(_store);
   }
 
+  void _restore() {
+    _session = widget.session ?? ElrcStudyPanelSession();
+    if (!_compact || _session._tab == _Tab.ppt || _session._tab == _Tab.knowledge) {
+      _tab = _session._tab;
+      _keyword = _session._keyword;
+      if (_session._search case final value?) {
+        _search.value = value;
+        _query = value.text.trim().toLowerCase();
+        _searching = true;
+      } else {
+        _query = _keyword?.toLowerCase() ?? '';
+      }
+    }
+  }
+
   void _listen(ElrcStudyStore store) {
-    _source = store.source;
     store.addListener(_updated);
     store.settings.addListener(_updated);
+    _read();
+    if (_tab == _Tab.ppt) _requestSlides();
   }
 
   void _unlisten(ElrcStudyStore store) {
@@ -128,18 +157,29 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     store.settings.removeListener(_updated);
   }
 
+  void _read() {
+    if (_session._source != _store.source) {
+      if (_session._source != null && _keyword != null) _resetSearch();
+      _session._source = _store.source;
+      _session._clearReading();
+      _revision++;
+    }
+    _data = _store.data(_course, _lesson);
+    _notes = _store.bookmarks(_course, _lesson);
+    _waiting = _store.busy(_course, _lesson);
+    _failed = _store.failed(_course, _lesson).isNotEmpty;
+    _issue = _store.issue(_course, _lesson);
+    _matches = null;
+  }
+
   void _updated() {
     if (!mounted) return;
-    if (_source != _store.source) {
-      _source = _store.source;
-      _resetRows();
-    }
+    setState(_read);
     if (_tab == _Tab.ppt) _requestSlides();
-    setState(() {});
   }
 
   void _requestSlides() {
-    if (_data.slides.isNotEmpty && !_store.busy(_course, _lesson)) {
+    if (_data.slides.isNotEmpty && !_waiting) {
       unawaited(_store.refreshSlides(_course, _lesson));
     }
   }
@@ -147,681 +187,370 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
   @override
   void didUpdateWidget(ElrcStudyPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_store != oldWidget.store) {
+    if (_lesson != oldWidget.lesson ||
+        _course != oldWidget.course ||
+        _store != oldWidget.store ||
+        widget.session != oldWidget.session) {
       _unlisten(oldWidget.store);
+      _resetSearch();
+      if (oldWidget.session == widget.session) {
+        _session._clearReading();
+        _session._search = null;
+        _session._keyword = null;
+      }
+      _restore();
       _listen(_store);
-    }
-    if (_lesson != oldWidget.lesson || _store != oldWidget.store) {
-      _search.clear();
-      _query = '';
-      _searching = false;
-      _collapsed.clear();
-      _resetRows();
     } else if (oldWidget.compact != _compact) {
       if (_compact && _tab != _Tab.ppt) _tab = _Tab.knowledge;
-      _resetRows();
+      _matches = null;
+      _revision++;
     }
   }
 
   @override
   void dispose() {
-    final session = widget.session;
-    if (session != null) {
-      session._tab = _tab;
-      session._search = _searching ? _search.value : null;
-    }
+    _session._tab = _tab;
+    _session._search = _searching ? _search.value : null;
+    _session._keyword = _keyword;
     _unlisten(_store);
-    _resume?.cancel();
-    _scroll.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  void _resetRows() {
-    _searchSummaryOpen = true;
-    _rows = null;
-    _anchor = -1;
-    _focus = -1;
+  void _resetSearch() {
+    _query = '';
+    _search.clear();
+    _searchCollapsed.clear();
+    _searching = false;
+    _keyword = null;
+    _matches = null;
     _revision++;
-  }
-
-  List<ElrcTimed> _items() {
-    final data = _data;
-    final notes = _notes;
-    if (_previous == data && _previousNotes == notes && _rows != null) return _rows!;
-    _previous = data;
-    _previousNotes = notes;
-    _summaryMatch = false;
-    if (_query.isNotEmpty) {
-      bool match(String s) => s.toLowerCase().contains(_query);
-      _summaryMatch = !_compact && (match(data.summary) || data.keywords.any(match));
-      return _rows = <ElrcTimed>[
-        for (final mark in data.marks)
-          if (mark.matches(_query)) mark,
-        if (!_compact)
-          for (final cue in data.speech)
-            if (cue.lines.values.any(match)) cue,
-        for (final slide in data.slides)
-          if (match(slide.ocr) || match(slide.description)) slide,
-        if (!_compact)
-          for (final note in notes)
-            if (match(note.note)) note,
-      ]..sort((a, b) => a.time.compareTo(b.time));
-    }
-    return _rows = switch (_tab) {
-      _Tab.knowledge => <ElrcTimed>[
-          for (final chapter in data.chapters) ...[
-            chapter,
-            if (!_collapsed.contains(chapter)) ...chapter.children,
-          ],
-        ],
-      _Tab.speech => data.speech,
-      _Tab.ppt => data.slides,
-      _Tab.notes => notes,
-    };
   }
 
   void _select(_Tab tab) {
     setState(() {
       _tab = tab;
-      _query = '';
-      _search.clear();
-      _searching = false;
-      _resetRows();
+      _resetSearch();
     });
     if (tab == _Tab.ppt) _requestSlides();
   }
 
-  void _locate() {
-    _manual = false;
-    _resume?.cancel();
+  void _filter(String text, {bool keyword = false}) {
     setState(() {
-      if (_searching) {
-        _query = '';
-        _search.clear();
-        _searching = false;
-        _rows = null;
-      }
-      final item = studyIndexAt(_items(), widget.position);
-      _jump(item);
+      _searchCollapsed.clear();
+      _query = text.trim().toLowerCase();
+      _keyword = keyword && _query.isNotEmpty ? text : null;
+      _matches = null;
+      _searchSummaryOpen = true;
+      _revision++;
     });
   }
 
-  // Anchor the two lazy slivers on the requested item. Unlike approximate
-  // pixel offsets this works for distant cues and variable-height PPT cards.
-  void _jump(int index) {
-    _focus = index;
-    _anchor = index;
-    _revision++;
-  }
+  void _toggleSearchSummary() => setState(() => _searchSummaryOpen = !_searchSummaryOpen);
 
-  void _pauseFollow() {
-    _manual = true;
-    _resume?.cancel();
-    _resume = Timer(const Duration(seconds: 5), () {
-      if (mounted) _manual = false;
-    });
-  }
-
-  void _follow(int index) {
-    if (_focus == index) return;
-    final first = _focus < 0;
-    _focus = index;
-    if (!_following || _manual || _searching || index < 0) return;
-    if (first && index == 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _focus != index || _manual || !_following || _searching) return;
-      final ctx = _activeKey.currentContext;
-      if (ctx != null) {
-        unawaited(
-          Scrollable.ensureVisible(
-            ctx,
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 230),
-            curve: Curves.easeOut,
-            alignment: 0.16,
-          ),
-        );
-      } else {
-        setState(() => _jump(index));
+  void _toggleSlide(ElrcSlide item) {
+    setState(() {
+      if (_filtering) {
+        if (!_searchCollapsed.add(item)) _searchCollapsed.remove(item);
+      } else if (!_session._expandedSlides.add(item.time)) {
+        _session._expandedSlides.remove(item.time);
       }
     });
   }
 
-  Widget _summary() {
-    final colors = context.tpColors;
-    final data = _data;
-    final open = _summaryMatch ? _searchSummaryOpen : _store.settings.summaryExpanded;
-    if (_compact ||
-        (data.summary.isEmpty && data.keywords.isEmpty) ||
-        (_query.isNotEmpty && !_summaryMatch)) {
-      return const SizedBox.shrink();
+  void _toggleChapter(ElrcStudyMark chapter) {
+    setState(() {
+      if (!_session._collapsed.add(chapter)) _session._collapsed.remove(chapter);
+    });
+  }
+
+  List<ElrcTimed> _items() {
+    if (_filtering) {
+      if (_matches != null) return _matches!;
+      bool match(String s) => s.toLowerCase().contains(_query);
+      _summaryMatch = match(_data.summary) || _data.keywords.any(match);
+      if (_keyword != null) {
+        return _matches = [
+          for (final chapter in _data.chapters)
+            if (chapter.matches(_query) || chapter.children.any((p) => p.matches(_query))) chapter,
+        ];
+      }
+      return _matches = <ElrcTimed>[
+        for (final mark in _data.marks)
+          if (mark.matches(_query)) mark,
+        if (!_compact)
+          for (final cue in _data.speech)
+            if (cue.lines.values.any(match)) cue,
+        for (final slide in _data.slides)
+          if (match(slide.ocr) || match(slide.description)) slide,
+        if (!_compact)
+          for (final note in _notes)
+            if (match(note.note)) note,
+      ]..sort((a, b) => a.time.compareTo(b.time));
     }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
-      child: TpCard(
-        borderColor: colors.divider,
+    return switch (_tab) {
+      _Tab.knowledge => _data.chapters,
+      _Tab.speech => _data.speech,
+      _Tab.ppt => _data.slides,
+      _Tab.notes => _notes,
+    };
+  }
+
+  void _bookmark(Duration time) => unawaited(
+        showElrcBookmarkEditor(
+          context,
+          store: _store,
+          course: _course,
+          lesson: _lesson,
+          position: time,
+        ),
+      );
+
+  Widget _tools() {
+    final tabs = _compact ? const [_Tab.knowledge, _Tab.ppt] : _Tab.values;
+    final colors = context.tpColors;
+    final font = MediaQuery.textScalerOf(context).scale(13);
+    return Material(
+      color: colors.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Semantics(
-              expanded: open,
-              button: true,
-              child: InkWell(
-                onTap: () {
-                  if (_summaryMatch) {
-                    setState(() => _searchSummaryOpen = !open);
-                  } else {
-                    _store.settings.summaryExpanded = !open;
-                  }
-                },
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  padding: const EdgeInsets.only(left: 14, right: 6),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text('本节概要', style: TpTypography.cardTitle(colors))),
-                      Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Icon(open ? Icons.expand_less : Icons.expand_more, size: 20),
-                      ),
-                    ],
+            Row(
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      // The segmented control owns horizontal drags. Fit all
+                      // labels into the row and preserve the tap target height
+                      // instead of hiding the last tabs in a competing scroller.
+                      final width = math.max(box.maxWidth, tabs.length * (font * 3 + 14));
+                      final scale = width / math.max(1.0, box.maxWidth);
+                      final height = math.max(38 * scale, 16 + font * 1.55);
+                      return FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SizedBox(
+                          width: width,
+                          child: TpSegmentedControl(
+                            height: height,
+                            semanticLabel: '学习资料',
+                            value: tabs.indexOf(_tab),
+                            segments:
+                                _compact ? const ['要点', 'PPT'] : const ['要点', '语音', 'PPT', '书签'],
+                            onChanged: (i) => _select(tabs[i]),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              ),
-            ),
-            AnimatedSize(
-              alignment: Alignment.topLeft,
-              duration: const Duration(milliseconds: 180),
-              child: !open
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (data.summary.isNotEmpty)
-                            ElrcStudyText(
-                              data.summary,
-                              style: TpTypography.itemMeta(colors).copyWith(
-                                fontSize: 14,
-                                height: 1.6,
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                          if (data.keywords.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final word in data.keywords)
-                                    InkWell(
-                                      onTap: () {
-                                        _search.text = word;
-                                        setState(() {
-                                          _searching = true;
-                                          _query = word.toLowerCase();
-                                          _resetRows();
-                                        });
-                                      },
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: colors.brandSoft,
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 9,
-                                            vertical: 6,
-                                          ),
-                                          child: Text(
-                                            word,
-                                            style: TpTypography.badge(colors.brandInk),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: _searching ? '关闭搜索' : '搜索学习资料',
+                  icon: Icon(_searching ? TpIcons.close : TpIcons.search, size: 18),
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.surfaceSubtle,
+                    foregroundColor: colors.textSecondary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(TpTokens.radiusS),
                     ),
+                    minimumSize: const Size.square(38),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () {
+                    if (_searching) {
+                      _select(_tab);
+                    } else {
+                      _search.text = _keyword ?? '';
+                      _searching = true;
+                      _filter(_search.text);
+                    }
+                  },
+                ),
+              ],
             ),
+            if (_searching)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _search,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: '搜索学习资料',
+                        border: InputBorder.none,
+                      ),
+                      onChanged: _filter,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      _search.clear();
+                      _filter('');
+                    },
+                    child: const Text('清除'),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
     );
   }
 
-  Widget _row(ElrcTimed item, bool active) {
-    final colors = context.tpColors;
-    final nested = item is ElrcStudyMark && item.subpoint;
-    final style = TpTypography.itemTitle(colors).copyWith(
-      fontSize: nested ? 13 : 14,
-      color: active ? colors.brandInk : colors.textPrimary,
-    );
-    final detail = TpTypography.itemMeta(colors).copyWith(color: colors.textSecondary);
-    final text = switch (item) {
-      ElrcStudyMark() => item.title,
-      ElrcSpeech() => item.lines['source'] ?? item.lines.values.first,
-      ElrcSlide() => 'PPT · ${_data.slides.indexOf(item) + 1}',
-      ElrcBookmark() => item.note,
-      _ => '',
-    };
-    return Material(
-      color: active ? colors.brandSoft : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => widget.seek(item.time),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(nested ? 22 : 10, 10, 8, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    studyClock(item.time),
-                    style: TpTypography.cardMeta(colors).copyWith(color: colors.brandInk),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: ElrcStudyText(text, style: style)),
-                  if (item is ElrcStudyMark && item.children.isNotEmpty && _query.isEmpty)
-                    _button(_collapsed.contains(item) ? '展开子要点' : '收起子要点',
-                        _collapsed.contains(item) ? Icons.expand_more : Icons.expand_less, () {
-                      _pauseFollow();
-                      setState(() {
-                        if (!_collapsed.add(item)) _collapsed.remove(item);
-                        _rows = null;
-                      });
-                    }),
-                  if (item is ElrcBookmark)
-                    PopupMenuButton<String>(
-                      tooltip: '管理书签',
-                      onSelected: (action) {
-                        if (action == 'edit') {
-                          unawaited(
-                            showElrcBookmarkEditor(
-                              context,
-                              store: _store,
-                              course: _course,
-                              lesson: _lesson,
-                              position: item.time,
-                            ),
-                          );
-                        } else {
-                          unawaited(_store.saveBookmark(_course, _lesson, item.time, null));
-                        }
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'edit', child: Text('编辑书签')),
-                        PopupMenuItem(value: 'delete', child: Text('删除书签')),
-                      ],
-                    ),
-                ],
-              ),
-              if (item is ElrcStudyMark && item.text.isNotEmpty)
-                ElrcStudyText(item.text, style: detail),
-              if (item is ElrcSpeech)
-                for (final line in item.lines.values.toSet())
-                  if (line != text) ElrcStudyText(line, style: detail),
-              if (item is ElrcSlide) ...[
-                if (item.image != null)
-                  _SlideImage(
-                    key: ObjectKey(item),
-                    image: () => _store.slideImage(item.image!),
-                    retry: () => unawaited(_store.refreshSlides(_course, _lesson, force: true)),
-                  ),
-                if (item.description.isNotEmpty) ElrcStudyText(item.description, style: detail),
-                if (item.ocr.isNotEmpty)
-                  ExpansionTile(
-                    title: Text('识别文字', style: detail),
-                    tilePadding: EdgeInsets.zero,
-                    initiallyExpanded: _query.isNotEmpty ||
-                        widget.session?._expandedSlides.contains(item.time) == true,
-                    onExpansionChanged: (expanded) {
-                      // A search opens matching text without changing the user's choice.
-                      if (_query.isNotEmpty) return;
-                      if (expanded) {
-                        widget.session?._expandedSlides.add(item.time);
-                      } else {
-                        widget.session?._expandedSlides.remove(item.time);
-                      }
-                    },
-                    children: [ElrcStudyText(item.ocr, style: detail)],
-                  ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _button(String tooltip, IconData icon, VoidCallback action) {
-    return IconButton(
-      tooltip: tooltip,
-      icon: Icon(icon, size: 19),
-      color: context.tpColors.textSecondary,
-      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      onPressed: action,
-    );
-  }
-
-  Widget _playbackAction(
-    String label,
-    String tooltip,
-    IconData icon,
-    VoidCallback action, {
-    bool? selected,
-  }) {
-    final colors = context.tpColors;
-    return Semantics(
-      toggled: selected,
-      child: Tooltip(
-        message: tooltip,
-        excludeFromSemantics: true,
-        child: TextButton.icon(
-          onPressed: action,
-          style: TextButton.styleFrom(
-            backgroundColor: selected == true ? colors.brandSoft : null,
-            foregroundColor: selected == true ? colors.brandInk : colors.textSecondary,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(0, 36),
-          ),
-          icon: Icon(icon, size: 18),
-          label: Text(label, semanticsLabel: tooltip),
-        ),
-      ),
-    );
-  }
-
-  Widget _tools(double width) {
-    final tabs = _compact ? const [_Tab.knowledge, _Tab.ppt] : _Tab.values;
-    final colors = context.tpColors;
-    final font = MediaQuery.textScalerOf(context).scale(14);
-    final notes = _tab == _Tab.notes;
-    final short = width < 200 + 10 * font + (notes ? 40 : 0);
-    final searchButton = _button(
-      _searching ? '关闭搜索' : '搜索学习资料',
-      _searching ? Icons.close : Icons.search,
-      () {
-        if (_searching) {
-          _select(_tab);
-        } else {
-          setState(() => _searching = true);
-        }
-      },
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(7, 6, 7, 3),
-      child: _searching
-          ? Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _search,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      hintText: '搜索学习资料',
-                      border: InputBorder.none,
-                    ),
-                    onChanged: (value) => setState(() {
-                      _query = value.trim().toLowerCase();
-                      _resetRows();
-                    }),
-                  ),
-                ),
-                searchButton,
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: (width - 14).clamp(tabs.length * (4 * font + 12), double.infinity),
-                    child: TpSegmentedControl(
-                      height: font * 1.5 + 17,
-                      value: tabs.indexOf(_tab),
-                      segments:
-                          _compact ? const ['知识要点', 'PPT'] : const ['知识要点', '语音文本', 'PPT', '书签'],
-                      onChanged: (i) => _select(tabs[i]),
-                    ),
-                  ),
-                ),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (width >= 150 + 8 * font + (notes ? 40 : 0))
-                      Text('  ${_items().length} 条', style: TpTypography.cardMeta(colors)),
-                    if (!_compact && _tab == _Tab.notes)
-                      _button(
-                        '添加时间书签',
-                        Icons.bookmark_add_outlined,
-                        () => unawaited(
-                          showElrcBookmarkEditor(
-                            context,
-                            store: _store,
-                            course: _course,
-                            lesson: _lesson,
-                            position: widget.position,
-                          ),
-                        ),
-                      ),
-                    _playbackAction(
-                      short ? '跟随' : '跟随播放',
-                      _following ? '暂停跟随播放' : '跟随播放',
-                      _following ? Icons.play_circle : Icons.play_circle_outline,
-                      () {
-                        _store.settings.follow = !_following;
-                        if (_following) _locate();
-                      },
-                      selected: _following,
-                    ),
-                    _playbackAction(short ? '当前' : '定位当前', '定位当前时间', Icons.gps_fixed, _locate),
-                    searchButton,
-                  ],
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _status(bool noRows) {
-    final waiting = _store.busy(_course, _lesson);
-    final failed = _store.failed(_course, _lesson);
-    final issue = _store.issue(_course, _lesson);
-    final String message;
-    if (_store.needsLogin && !_data.complete) {
-      message = '登录已过期，请返回课程目录刷新。已缓存资料仍可查看。';
-    } else if (issue != null) {
-      message = issue.guidance;
-    } else if (_store.writeError) {
-      message = '资料暂时无法保存到设备';
-    } else if (_tab == _Tab.notes && _query.isEmpty) {
-      message = noRows ? '在想回看的位置添加时间书签' : '';
-    } else if (failed.isNotEmpty) {
-      message = '部分资料读取失败';
-    } else if (waiting) {
-      message = noRows ? '正在读取学习资料…' : '';
-    } else if (noRows) {
-      message = _query.isNotEmpty
-          ? '没有匹配的条目'
-          : !_data.hasMaterial
-              ? '学校暂未提供本节课的 AI 相关资料。'
-              : '学校暂未提供这类资料';
-    } else {
-      message = '';
-    }
-    if (message.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Wrap(
-        alignment: WrapAlignment.center,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(message, style: TpTypography.itemMeta(context.tpColors)),
-          if (!waiting && !_store.needsLogin && failed.isNotEmpty && issue?.needsPageReload != true)
-            TextButton(
-              onPressed: () => unawaited(_store.load(_course, _lesson)),
-              child: const Text('重试'),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _list() {
-    final rows = _items();
-    final focus = studyIndexAt(rows, widget.position);
-    _follow(focus);
-    // The summary and status precede row 0. The upward delegate addresses
-    // them after all the rows above a distant seek target.
-    Widget row(int i) {
-      if (i < 0) return Column(children: [_summary(), _status(rows.isEmpty)]);
-      return KeyedSubtree(
-        key: i == focus ? _activeKey : ObjectKey(rows[i]),
-        child: _row(rows[i], i == focus),
+  Widget? _status(bool empty) {
+    final notes = _tab == _Tab.notes && !_filtering;
+    if (_store.writeError) {
+      return const TpStateCard.error(
+        title: '资料暂时无法保存到设备',
+        compact: true,
+        primaryActionLabel: null,
       );
     }
+    if (notes) {
+      return empty
+          ? const TpStateCard.empty(
+              title: '在想回看的位置添加时间书签',
+              compact: true,
+            )
+          : null;
+    }
+    if (_store.needsLogin || _issue != null || _failed && !_waiting) {
+      final mustLogin = _store.needsLogin || _issue?.needsPageReload == true;
+      return TpStateCard.error(
+        title: '学习资料加载失败',
+        compact: true,
+        message: _store.needsLogin
+            ? '登录已过期，请重新登录。已缓存资料仍可查看。'
+            : _issue?.guidance ?? '部分资料读取失败，已缓存资料仍可查看。',
+        primaryActionLabel: mustLogin ? (widget.onRelogin == null ? null : '重新登录') : '重试加载',
+        primaryActionIcon: mustLogin ? TpIcons.login : TpIcons.refresh,
+        primaryActionSfSymbol: mustLogin ? 'person.crop.circle' : 'arrow.clockwise',
+        onPrimaryAction: mustLogin
+            ? widget.onRelogin
+            : _waiting
+                ? null
+                : () => unawaited(_store.load(_course, _lesson)),
+        secondaryActionLabel: mustLogin || widget.onRelogin == null ? null : '重新登录',
+        secondaryActionIcon: TpIcons.login,
+        secondaryActionSfSymbol: 'person.crop.circle',
+        onSecondaryAction: widget.onRelogin,
+      );
+    }
+    if (!empty) return null;
+    if (_waiting) return _StudySkeleton(tab: _tab, showSummary: !_showSummary && !_compact);
+    if (_filtering) {
+      return const TpStateCard.empty(title: '没有匹配的条目', compact: true);
+    }
+    return TpStateCard.empty(
+      title: !_data.hasMaterial ? '学校暂未提供本节 AI 资料' : '学校暂未提供这类资料',
+      message: '你仍可正常观看录播并添加个人时间书签。',
+      compact: true,
+      primaryActionLabel: '添加时间书签',
+      primaryActionIcon: TpIcons.add,
+      primaryActionSfSymbol: 'plus',
+      onPrimaryAction: () => _bookmark(widget.position),
+      secondaryActionLabel: '刷新检查',
+      secondaryActionIcon: TpIcons.refresh,
+      secondaryActionSfSymbol: 'arrow.clockwise',
+      onSecondaryAction: () => unawaited(_store.load(_course, _lesson, refresh: true)),
+    );
+  }
 
-    final split = _anchor.clamp(-1, rows.length - 1);
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notice) {
-        if (notice is UserScrollNotification ||
-            notice is ScrollStartNotification && notice.dragDetails != null) {
-          _pauseFollow();
-        }
-        return false;
+  Widget _list(double height) {
+    final rows = _items();
+    final time = _voiceTab ? widget.position - _captionDelay : widget.position;
+    final focus = _filtering ? -1 : studyIndexAt(rows, time);
+    final current = focus < 0 ? null : rows[focus];
+    final point = current is ElrcStudyMark && !_session._collapsed.contains(current)
+        ? studyIndexAt(current.children, time)
+        : -1;
+    final status = _status(rows.isEmpty && (!_showSummary || _keyword != null || _waiting));
+    final grouped = _voiceTab && rows.isNotEmpty && status == null;
+    Widget list = _StudyViewport(
+      key: ValueKey(_revision),
+      count: rows.length,
+      position: widget.position,
+      following: _store.settings.follow,
+      focus: focus,
+      subpoint: point,
+      memory: _filtering || _searching || _tab == _Tab.notes
+          ? null
+          : _session._offsets.putIfAbsent(_tab, _ReadingPosition.new),
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_showSummary) _summary(),
+          if (status != null) _inset(status),
+        ],
+      ),
+      row: (i, marker) {
+        final item = rows[i];
+        return switch (item) {
+          ElrcStudyMark() => _inset(_chapter(item, i, focus == i, marker)),
+          ElrcSpeech() => grouped
+              ? _speech(item, focus == i && time < item.end)
+              : _inset(TpCard(child: _speech(item, false))),
+          ElrcBookmark() => _inset(_note(item)),
+          ElrcSlide() => _inset(_slide(item, i, focus == i)),
+          _ => const SizedBox.shrink(),
+        };
       },
-      child: CustomScrollView(
-        key: ValueKey(_revision),
-        controller: _scroll,
-        center: _center,
-        slivers: [
-          if (split >= 0)
-            SliverList.builder(itemCount: split + 1, itemBuilder: (_, i) => row(split - i - 1)),
-          SliverList.builder(
-            key: _center,
-            itemCount: rows.length - split,
-            itemBuilder: (_, i) => row(split + i),
-          ),
+    );
+    if (grouped) list = TpCard(child: list);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      child: Column(
+        children: [
+          if (!_filtering && (_voiceTab || _tab == _Tab.notes))
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: height * .46),
+              child: SingleChildScrollView(
+                primary: false,
+                child: _voiceTab
+                    ? Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _languages(),
+                      )
+                    : _noteHeader(),
+              ),
+            ),
+          Expanded(child: list),
         ],
       ),
     );
   }
 
+  Widget _inset(Widget child) => Padding(
+        padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
+        child: child,
+      );
+
   @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: LayoutBuilder(
-        builder: (context, size) {
-          return Column(
+  Widget build(BuildContext context) => Material(
+        color: context.tpColors.canvas,
+        child: LayoutBuilder(
+          builder: (context, size) => Column(
             children: [
               ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: size.maxHeight * .75),
-                child: SingleChildScrollView(primary: false, child: _tools(size.maxWidth)),
+                constraints: BoxConstraints(maxHeight: size.maxHeight * .7),
+                child: SingleChildScrollView(primary: false, child: _tools()),
               ),
-              if (size.maxHeight >= 8 && _store.busy(_course, _lesson))
-                const LinearProgressIndicator(minHeight: 1),
-              Expanded(child: _list()),
+              Expanded(child: LayoutBuilder(builder: (_, panel) => _list(panel.maxHeight))),
             ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _SlideImage extends StatefulWidget {
-  const _SlideImage({super.key, required this.image, required this.retry});
-  final Future<Uint8List?> Function() image;
-  final VoidCallback retry;
-
-  @override
-  State<_SlideImage> createState() => _SlideImageState();
-}
-
-class _SlideImageState extends State<_SlideImage> {
-  late final _image = widget.image();
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List?>(
-      future: _image,
-      builder: (context, result) {
-        if (result.connectionState != ConnectionState.done) {
-          return const AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Center(child: CircularProgressIndicator.adaptive()),
-          );
-        }
-        Widget retry() => TextButton(onPressed: widget.retry, child: const Text('重新加载图片'));
-        final bytes = result.data;
-        if (bytes == null) return retry();
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Tooltip(
-            message: '放大查看',
-            child: InkWell(
-              onTap: () => unawaited(
-                showDialog<void>(
-                  context: context,
-                  builder: (context) => Dialog.fullscreen(
-                    backgroundColor: Colors.black,
-                    child: SafeArea(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          InteractiveViewer(
-                            maxScale: 8,
-                            child: Image.memory(
-                              bytes,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => retry(),
-                            ),
-                          ),
-                          Positioned(
-                            right: 8,
-                            top: 8,
-                            child: IconButton(
-                              tooltip: '关闭预览',
-                              color: Colors.white,
-                              onPressed: () => Navigator.pop(context),
-                              icon: const Icon(Icons.close),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.memory(
-                  bytes,
-                  fit: BoxFit.contain,
-                  cacheWidth: 720,
-                  errorBuilder: (_, __, ___) => retry(),
-                ),
-              ),
-            ),
           ),
-        );
-      },
-    );
-  }
+        ),
+      );
 }
+
+Duration _motion(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180);
+
+// Bypass the render object entirely when motion is off. A zero-duration
+// AnimatedSize can notify its listener synchronously during sliver layout.
+Widget _fold(BuildContext context, {required Widget child}) =>
+    MediaQuery.disableAnimationsOf(context)
+        ? child
+        : AnimatedSize(alignment: Alignment.topLeft, duration: _motion(context), child: child);

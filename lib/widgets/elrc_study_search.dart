@@ -5,7 +5,12 @@ import 'package:flutter/material.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_study.dart';
 import '../theme/theme.dart';
+import 'adaptive_navigation_scaffold.dart';
+import 'adaptive_select.dart';
+import 'blurred_app_bar.dart';
 import 'design_system/tp_card.dart';
+import 'elrc_study_captions.dart';
+import 'ios/ios_native_navigation_bar.dart';
 
 class ElrcStudySearchPage extends StatefulWidget {
   const ElrcStudySearchPage({
@@ -27,6 +32,25 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
   late ElrcCourse? _selected = widget.courses.contains(widget.selected) ? widget.selected : null;
   final _search = TextEditingController();
   final _matches = <ElrcStudyHit>[];
+  final _hits = <ElrcStudyHit>[];
+  String _type = '全部';
+
+  bool _accept(ElrcStudyHit hit) => switch (_type) {
+        '全部' => true,
+        '要点' => const {'概要', '知识要点', '子要点'}.contains(hit.kind),
+        '语音' => hit.kind == '语音文本',
+        _ => hit.kind == _type,
+      };
+
+  void _filter(String type) {
+    setState(() {
+      _type = type;
+      _matches
+        ..clear()
+        ..addAll(_hits.where(_accept));
+    });
+  }
+
   List<ElrcLesson> _lessons = const [];
   ElrcStudyIndex? _index;
   Timer? _delay;
@@ -67,6 +91,8 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
       _info = null;
       _retry = false;
       _index = null;
+      _searching = false;
+      _hits.clear();
       _matches.clear();
     });
     try {
@@ -97,6 +123,7 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
     final query = _search.text.trim();
     final index = _index;
     setState(() {
+      _hits.clear();
       _matches.clear();
       _searching = query.isNotEmpty && index != null;
     });
@@ -109,6 +136,8 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
     try {
       await for (final hit in widget.store.search(index, query, cancelled: stale)) {
         if (stale()) return;
+        _hits.add(hit);
+        if (!_accept(hit)) continue;
         _matches.add(hit);
         if (_matches.length == 1 || _matches.length % 50 == 0) setState(() {});
       }
@@ -189,31 +218,86 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
         _lessons.isNotEmpty &&
         index.completeCount < _lessons.length;
     return TpCard(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+      padding: const EdgeInsets.all(TpTokens.space3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DropdownButtonHideUnderline(
-            child: DropdownButton<ElrcCourse>(
-              value: _selected,
-              isExpanded: true,
-              hint: Text('全部课程', style: TpTypography.cardTitle(colors)),
-              items: [
-                const DropdownMenuItem(child: Text('全部课程')),
-                for (final course in widget.courses)
-                  DropdownMenuItem(
-                    value: course,
-                    child: Text(
-                      [course.name, course.description].where((s) => s.isNotEmpty).join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+          AdaptiveSelect(
+            value: _selected == null ? 'all' : widget.courses.indexOf(_selected!).toString(),
+            width: double.infinity,
+            placeholder: '全部课程',
+            accessibilityLabel: '检索范围',
+            iosTint: colors.brandInk,
+            enabled: !_running && !_opening,
+            options: [
+              const AdaptiveSelectOption(value: 'all', label: '全部课程'),
+              for (final (i, course) in widget.courses.indexed)
+                AdaptiveSelectOption(
+                  value: i.toString(),
+                  label: [course.name, course.description].where((s) => s.isNotEmpty).join(' · '),
+                ),
+            ],
+            onChanged: (v) => unawaited(_select(v == 'all' ? null : widget.courses[int.parse(v)])),
+          ),
+          const SizedBox(height: TpTokens.space2),
+          TextField(
+            controller: _search,
+            onChanged: (_) => _queueSearch(),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: colors.surfaceSubtle,
+              prefixIcon: const Icon(TpIcons.search),
+              hintText: '搜索概要、要点、语音、PPT 和书签',
+              hintMaxLines: 1,
+              border: OutlineInputBorder(
+                borderSide: BorderSide.none,
+                borderRadius: BorderRadius.circular(TpTokens.radiusS),
+              ),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(TpIcons.close),
+                      tooltip: '清空搜索',
+                      onPressed: () {
+                        _search.clear();
+                        _queueSearch();
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space2),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final type in const ['全部', '要点', 'PPT', '语音', '书签'])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Semantics(
+                      selected: _type == type,
+                      child: TextButton(
+                        onPressed: () => _filter(type),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          foregroundColor: _type == type ? colors.onBrand : colors.textSecondary,
+                          backgroundColor: _type == type ? colors.brand : colors.surfaceSubtle,
+                          shape: const StadiumBorder(),
+                          textStyle: TpTypography.badge(colors.textSecondary),
+                        ),
+                        child: Text(type),
+                      ),
                     ),
                   ),
               ],
-              onChanged: _running || _opening ? null : (c) => unawaited(_select(c)),
             ),
           ),
-          if (index == null && !_retry) const LinearProgressIndicator(minHeight: 2),
+          if (index == null && !_retry || _searching || _opening)
+            LinearProgressIndicator(
+              minHeight: 2,
+              value: MediaQuery.disableAnimationsOf(context) ? 0 : null,
+            ),
           if (index != null)
             Text(
               _selected == null
@@ -230,10 +314,7 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
-                icon: Icon(
-                  _running ? Icons.stop_circle_outlined : Icons.cloud_download_outlined,
-                  size: 18,
-                ),
+                icon: Icon(_running ? TpIcons.close : TpIcons.download, size: 18),
                 onPressed: _running
                     ? (_cancelled ? null : () => setState(() => _cancelled = true))
                     : _retry
@@ -247,6 +328,7 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
                           : (_progress?.errors ?? 0) > 0
                               ? '重试未完成的课次'
                               : '缓存本课程全部 AI 资料',
+                  style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
                 ),
               ),
             ),
@@ -256,12 +338,81 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
     );
   }
 
+  Widget _result(ElrcStudyHit item) {
+    final colors = context.tpColors;
+    final query = _search.text.trim();
+    final start = item.text.toLowerCase().indexOf(query.toLowerCase());
+    // Keep a short amount of context so the match stays on screen, even for
+    // a page of OCR. Do not split a Unicode surrogate pair at the boundary.
+    var cut = start > 24 ? start - 12 : 0;
+    if (cut > 0 && (item.text.codeUnitAt(cut) & 0xfc00) == 0xdc00) cut--;
+    final body = cut > 0 ? '…${item.text.substring(cut)}' : item.text;
+    final clock = studyClock(item.time);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: TpCard(
+        onTap: () => unawaited(_open(item)),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '${item.course.name} · ${item.lessonTitle}',
+                  style: TpTypography.cardMeta(colors),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: colors.brandSoft,
+                    borderRadius: BorderRadius.circular(TpTokens.radiusXs),
+                  ),
+                  child: Text(
+                    '$clock · ${item.kind}',
+                    semanticsLabel: '跳转到 $clock，${item.kind}',
+                    style: TpTypography.badge(colors.brandInk),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ElrcStudyText(
+              body,
+              query: query,
+              style:
+                  TpTypography.itemMeta(colors).copyWith(color: colors.textSecondary, height: 1.55),
+              maxLines: 3,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     return Scaffold(
       backgroundColor: colors.canvas,
-      appBar: AppBar(title: const Text('检索学习资料')),
+      appBar: AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
+          title: '检索学习资料',
+          leadingItems: const [
+            IosNativeNavigationBarItem(
+              id: 'back',
+              sfSymbol: 'chevron.left',
+              accessibilityLabel: '返回',
+            ),
+          ],
+          onItemPressed: (_) => unawaited(Navigator.of(context).maybePop()),
+        ),
+        material: () => const BlurredAppBar(title: Text('检索学习资料')),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -275,38 +426,14 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        TextField(
-                          controller: _search,
-                          onChanged: (_) => _queueSearch(),
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: colors.surface,
-                            prefixIcon: const Icon(Icons.search),
-                            hintText: '搜索概要、要点、语音、PPT 和书签',
-                            border: OutlineInputBorder(
-                              borderSide: BorderSide.none,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            suffixIcon: _search.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    icon: const Icon(Icons.close),
-                                    tooltip: '清空搜索',
-                                    onPressed: () {
-                                      _search.clear();
-                                      _queueSearch();
-                                    },
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
                         _scope(),
-                        const SizedBox(height: 14),
-                        if (_searching || _opening) const LinearProgressIndicator(minHeight: 2),
                         if (_search.text.trim().isNotEmpty && !_searching && _index != null)
-                          Text(
-                            _matches.isEmpty ? '已缓存的资料中没有匹配结果' : '找到 ${_matches.length} 条结果',
-                            style: TpTypography.cardMeta(colors),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              _matches.isEmpty ? '已缓存的资料中没有匹配结果' : '找到 ${_matches.length} 条结果',
+                              style: TpTypography.cardMeta(colors),
+                            ),
                           ),
                       ],
                     ),
@@ -314,40 +441,7 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
                 ),
                 SliverList.builder(
                   itemCount: _matches.length,
-                  itemBuilder: (_, i) {
-                    final item = _matches[i];
-                    final start =
-                        item.text.toLowerCase().indexOf(_search.text.trim().toLowerCase());
-                    final body = start > 32 ? '…${item.text.substring(start - 24)}' : item.text;
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                      child: TpCard(
-                        onTap: () => unawaited(_open(item)),
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${item.course.name} · ${item.lessonTitle}',
-                              style: TpTypography.cardMeta(colors),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '${studyClock(item.time)} · ${item.kind}',
-                              style: TpTypography.badge(colors.brandInk),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              body,
-                              style: TpTypography.itemTitle(colors),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+                  itemBuilder: (_, i) => _result(_matches[i]),
                 ),
               ],
             ),

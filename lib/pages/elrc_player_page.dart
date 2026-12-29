@@ -43,6 +43,7 @@ class ElrcPlayerPage extends StatefulWidget {
     this.directory,
     this.takeFailureStatus,
     this.onPlaybackError,
+    this.onRelogin,
   });
 
   final String courseName;
@@ -57,6 +58,7 @@ class ElrcPlayerPage extends StatefulWidget {
   final Widget? directory;
   final int? Function(int index)? takeFailureStatus;
   final VoidCallback? onPlaybackError;
+  final VoidCallback? onRelogin;
 
   @override
   State<ElrcPlayerPage> createState() => _ElrcPlayerPageState();
@@ -440,7 +442,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _logger = widget.logger;
     if (_mobile) unawaited(_levels.refresh());
     _resumePosition = widget.session?.initialPosition ?? Duration.zero;
-    _settings = widget.settings ?? ElrcSettings();
+    _settings = widget.settings ?? widget.study?.settings ?? ElrcSettings();
     _cameraPreference = _settings.camera;
     _settings.addListener(_settingsChanged);
     _previews = ElrcPreviewBank(widget.sources, () {
@@ -723,7 +725,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     unawaited(_levels.close());
     widget.session?.finish();
     _settings.removeListener(_settingsChanged);
-    if (widget.settings == null) _settings.dispose();
+    if (widget.settings == null && widget.study == null) _settings.dispose();
     widget.study?.removeListener(_refreshStudy);
     WidgetsBinding.instance.removeObserver(this);
     _materialsFocus.dispose();
@@ -1648,6 +1650,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             _jump(target);
           },
           compact: compact,
+          duration: c.value.duration,
+          onRelogin: widget.onRelogin,
         );
     return FocusScope(
       key: _materialsKey,

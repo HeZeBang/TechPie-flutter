@@ -241,9 +241,11 @@ class ElrcStudyStore extends ChangeNotifier {
     await _load(c, l, const [ElrcStudyKind.summary], priority: 0);
   }
 
-  Future<void> load(ElrcCourse c, ElrcLesson l) async {
+  /// Empty responses are cached too. An explicit check for newly published
+  /// material must bypass them, while an ordinary retry keeps successful data.
+  Future<void> load(ElrcCourse c, ElrcLesson l, {bool refresh = false}) async {
     _pinned = _key(c, l);
-    await _load(c, l, ElrcStudyKind.values, priority: 2);
+    await _load(c, l, ElrcStudyKind.values, priority: 2, refresh: refresh);
   }
 
   /// Local snapshots retain slide descriptions and OCR, never signed links.

@@ -281,7 +281,8 @@ class ElrcStudyData {
     }
     return ElrcStudyData._(
       summary: overview == null ? summary : _text(overview['description']),
-      keywords: overview == null ? keywords : _keywords(overview['keyword']),
+      keywords:
+          overview == null ? keywords : _keywords(overview['keywords'] ?? overview['keyword']),
       chapters: kind == ElrcStudyKind.knowledge ? ElrcStudyMark._parse(value) : chapters,
       speech: cues,
       slides: kind == ElrcStudyKind.ppt ? ElrcSlide._parse(value) : slides,
@@ -296,6 +297,7 @@ class ElrcStudyData {
           .split(RegExp('[,，、;；]'))
           .map((v) => v.trim())
           .where((v) => v.isNotEmpty)
+          .toSet()
           .toList();
     }
     return _list(value)
