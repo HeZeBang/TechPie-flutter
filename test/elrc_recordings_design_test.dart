@@ -688,7 +688,7 @@ void main() {
       view.viewInsets = const FakeViewPadding(bottom: 300);
       await frame();
       expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
-      expect(find.text('图的遍历'), findsOneWidget);
+      expect(find.text('图的遍历', findRichText: true), findsOneWidget);
       view.resetViewInsets();
       await frame();
       expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '遍历');
@@ -1326,9 +1326,13 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  for (final search in [false, true]) {
+  for (final (label, pageType) in [
+    ('观看历史', ElrcHistoryView),
+    ('收藏课次', ElrcFavoritesView),
+    ('检索学习资料', ElrcStudySearchPage),
+  ]) {
     testWidgets(
-      'changing campus accounts closes the ${search ? 'material search' : 'watch history'}',
+      'changing campus accounts closes the $label page',
       (tester) async {
         final previous = WebViewPlatform.instance;
         final browser = _Browser(
@@ -1360,16 +1364,16 @@ void main() {
         browser.delegate.pageStarted!(_portal);
         browser.delegate.pageFinished!(_portal);
         await tester.pumpAndSettle();
-        if (search) {
+        if (pageType == ElrcStudySearchPage) {
           await tester.tap(find.byTooltip('更多操作'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('检索学习资料'));
         } else {
-          await tester.tap(find.byTooltip('观看历史'));
+          await tester.tap(find.byTooltip(label));
         }
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
-        final page = find.byType(search ? ElrcStudySearchPage : ElrcHistoryView);
+        final page = find.byType(pageType);
         expect(page, findsOneWidget);
         auth.idsNode.setAccount(null);
         await tester.pump();
@@ -1432,11 +1436,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('课程列表 · 40 门'), findsOneWidget);
-      expect(find.byType(TpListRow).evaluate().length, lessThan(courseCount));
+      expect(find.byType(TpCard).evaluate().length, lessThan(courseCount));
       expect(find.text('Course 40'), findsNothing);
       await tester.enterText(find.byType(TextField), 'CODE40');
       await tester.pumpAndSettle();
-      expect(find.byType(TpListRow), findsOneWidget);
+      expect(find.byType(TpCard), findsOneWidget);
 
       await tester.tap(find.text('Course 40'));
       await tester.pumpAndSettle();

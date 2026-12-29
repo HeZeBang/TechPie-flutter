@@ -59,6 +59,7 @@ class IosNativeNavigationBar extends StatelessWidget implements PreferredSizeWid
     this.subtitle,
     this.leadingItems = const [],
     this.trailingItems = const [],
+    this.trailingMaxWidth,
     this.selectionMode = false,
     this.largeTitleMode = false,
     this.onTitlePressed,
@@ -70,6 +71,9 @@ class IosNativeNavigationBar extends StatelessWidget implements PreferredSizeWid
   final String? subtitle;
   final List<IosNativeNavigationBarItem> leadingItems;
   final List<IosNativeNavigationBarItem> trailingItems;
+
+  /// Optional space for a known, fixed number of icon-only buttons on small phones.
+  final double? trailingMaxWidth;
   final bool selectionMode;
   final bool largeTitleMode;
   final VoidCallback? onTitlePressed;
@@ -273,7 +277,8 @@ class IosNativeNavigationBar extends StatelessWidget implements PreferredSizeWid
     }
     return ConstrainedBox(
       constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width * 0.4,
+        maxWidth: (identical(items, trailingItems) ? trailingMaxWidth : null) ??
+            MediaQuery.sizeOf(context).width * 0.4,
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,

@@ -7,8 +7,7 @@ import 'package:flutter/cupertino.dart';
 /// takes the touch, so a tab or button only responds outside its icon. Chrome
 /// below iOS 26 therefore draws these glyphs instead. Unknown names fall back
 /// to a neutral glyph rather than to a native view.
-IconData cupertinoGlyphFor(String sfSymbol) =>
-    _glyphs[sfSymbol] ?? CupertinoIcons.circle;
+IconData cupertinoGlyphFor(String sfSymbol) => _glyphs[sfSymbol] ?? CupertinoIcons.circle;
 
 const _glyphs = <String, IconData>{
   'arrow.clockwise': CupertinoIcons.arrow_clockwise,
@@ -55,6 +54,8 @@ const _glyphs = <String, IconData>{
   'rectangle.portrait.and.arrow.right': CupertinoIcons.square_arrow_right,
   'slider.horizontal.3': CupertinoIcons.slider_horizontal_3,
   'square.and.arrow.down': CupertinoIcons.square_arrow_down,
+  'star': CupertinoIcons.star,
+  'star.fill': CupertinoIcons.star_fill,
   'square.grid.2x2': CupertinoIcons.square_grid_2x2,
   'trash': CupertinoIcons.trash,
   'video': CupertinoIcons.videocam,

@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ui' show AppExitResponse;
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
+
 import 'elrc_client.dart';
 import 'elrc_settings.dart';
 
@@ -20,12 +23,15 @@ String elrcTime(int ms) {
   return '${d.inHours > 0 ? "${d.inHours}:" : ""}${pad(d.inMinutes % 60)}:${pad(d.inSeconds % 60)}';
 }
 
-String elrcDate(ElrcLesson l) {
+String elrcDate(ElrcLesson l, {bool compact = false}) {
   final raw = l.weekDate.trim();
   if (raw.isEmpty) return l.title;
   final date = DateTime.tryParse(raw.replaceAll('/', '-'));
   final day = int.tryParse(l.weekDay) ?? date?.weekday;
   final weekday = day != null && day >= 1 && day <= 7 ? '星期${"一二三四五六日"[day - 1]}' : l.weekDay;
+  if (compact && date != null) {
+    return '${date.month}/${date.day} ${weekday.replaceFirst("星期", "周")} · ${l.section}节';
+  }
   return [
     if (date != null) '${date.month}月${date.day}日' else if (raw.isNotEmpty) raw,
     weekday,
@@ -34,9 +40,99 @@ String elrcDate(ElrcLesson l) {
   ].join(' · ');
 }
 
-class ElrcWatch {
+/// Some semesters are returned newest first. Use the actual teaching week,
+/// weekday and period, keeping the server order for indistinguishable slots.
+List<ElrcLesson> _chronologicalLessons(List<ElrcLesson> lessons) {
+  final digits = RegExp(r'\d+');
+  int value(String text) => int.tryParse(digits.firstMatch(text)?.group(0) ?? '') ?? 0;
+  int day(ElrcLesson lesson) {
+    final raw = lesson.weekDay.trim();
+    if (raw.isEmpty) return 0;
+    final index = '一二三四五六日天'.indexOf(raw[raw.length - 1]);
+    return index < 0 ? value(raw) : (index + 1).clamp(1, 7);
+  }
+
+  final rows = [
+    for (final (i, l) in lessons.indexed)
+      (week: value(l.week), day: day(l), section: value(l.section), i: i, lesson: l),
+  ]..sort((a, b) {
+      if (a.week != b.week) return a.week.compareTo(b.week);
+      if (a.day != b.day) return a.day.compareTo(b.day);
+      if (a.section != b.section) return a.section.compareTo(b.section);
+      return a.i.compareTo(b.i);
+    });
+  return [for (final row in rows) row.lesson];
+}
+
+/// Shared by the directory, player sidebar and search. Compute the ordering
+/// and opaque IDs once, even when resuming before the directory is visible.
+class ElrcCourseLessons extends UnmodifiableListView<ElrcLesson> {
+  ElrcCourseLessons._(this.course, Map<String, ElrcLesson> rows)
+      : byId = Map.unmodifiable(rows),
+        ids = List.unmodifiable(rows.keys),
+        super(rows.values.toList(growable: false));
+
+  final String course;
+  final Map<String, ElrcLesson> byId;
+  final List<String> ids;
+}
+
+/// Only catalogue identifiers and display metadata are persisted. In
+/// particular, a saved item never supplies a URL or authorizes playback.
+abstract interface class ElrcRecordingRef {
+  String get id;
+  String get course;
+  String get name;
+  String get title;
+  int? get number;
+}
+
+class ElrcFavorite implements ElrcRecordingRef {
+  const ElrcFavorite._(this.id, this.course, this.name, this.code, this.title, this.number);
+
+  @override
+  final String id;
+  @override
+  final String course;
+  @override
+  final String name;
+  final String code;
+  @override
+  final String title;
+  @override
+  final int number;
+
+  Map<String, Object> toJson() => {
+        'id': id,
+        'course': course,
+        'name': name,
+        'code': code,
+        'title': title,
+        'number': number,
+      };
+
+  factory ElrcFavorite._read(Map<String, dynamic> item) {
+    final result = ElrcFavorite._(
+      item['id'] as String,
+      item['course'] as String,
+      item['name'] as String,
+      item['code'] as String,
+      item['title'] as String,
+      item['number'] as int,
+    );
+    if (result.id.isEmpty || result.course.isEmpty || result.number <= 0) {
+      throw const FormatException();
+    }
+    return result;
+  }
+}
+
+class ElrcWatch implements ElrcRecordingRef {
   ElrcWatch(this.id, this.course, this.name, this.title);
+  @override
   final String id, course, name, title;
+  @override
+  int? number;
   int at = 0, position = 0, duration = 0, elapsed = 0;
   bool completed = false;
   final ranges = <(int, int)>[];
@@ -62,6 +158,7 @@ class ElrcWatch {
         'course': course,
         'name': name,
         'title': title,
+        if (number != null) 'number': number,
         'at': at,
         'position': position,
         'duration': duration,
@@ -78,6 +175,7 @@ class ElrcWatch {
       item['name'] as String,
       item['title'] as String,
     )
+      ..number = item['number'] is int ? item['number'] as int : null
       ..at = item['at'] as int
       ..position = item['position'] as int
       ..duration = item['duration'] as int
@@ -115,7 +213,17 @@ class ElrcHistory extends ChangeNotifier {
         _interrupted = _saved;
       }
     } catch (_) {/* Leave malformed data isolated to this account. */}
-    favorites.addAll(_prefs.getStringList('$_storageKey.stars') ?? []);
+    // The old .stars entries were course IDs. They cannot identify a lesson.
+    try {
+      for (final raw in _prefs.getStringList(_favoritesKey) ?? const <String>[]) {
+        try {
+          final item = ElrcFavorite._read(jsonDecode(raw) as Map<String, dynamic>);
+          _favorites[item.id] = item;
+        } catch (_) {
+          continue;
+        }
+      }
+    } catch (_) {/* Isolate corrupt preferences from watch history. */}
     settings.addListener(_settingsChanged);
   }
   static final _instances = <String, ElrcHistory>{};
@@ -125,12 +233,46 @@ class ElrcHistory extends ChangeNotifier {
     if (cached != null && identical(cached._prefs, prefs)) return cached;
     return _instances[account] = ElrcHistory(account, prefs);
   }
+
   final String account;
   final SharedPreferences _prefs;
   final ElrcSettings settings;
   String get _storageKey => 'elrc.v1.$account.history';
   final _items = <String, ElrcWatch>{};
-  final favorites = <String>{};
+  String get _favoritesKey => '$_storageKey.lessonStars';
+  final _favorites = <String, ElrcFavorite>{};
+  // Insertion order is the time added, independent of the device clock.
+  Iterable<ElrcFavorite> get favorites => _favorites.values.toList(growable: false).reversed;
+  int get favoriteCount => _favorites.length;
+  bool isFavorite(String id) => _favorites.containsKey(id);
+  final _numbers = <String, int>{};
+  int? numberOf(ElrcRecordingRef item) => _numbers[item.id] ?? item.number;
+
+  int? lessonCount(String course) {
+    final value = _prefs.get('$_storageKey.count.$course');
+    return value is int && value >= 0 ? value : null;
+  }
+
+  /// Record only real, playable catalogue entries. Week numbers can have
+  /// gaps and the course list itself does not include lesson counts.
+  ElrcCourseLessons catalogue(ElrcCourse c, List<ElrcLesson> lessons) {
+    final course = courseKey(c);
+    if (lessons is ElrcCourseLessons && lessons.course == course) return lessons;
+    final result = ElrcCourseLessons._(course, {
+      for (final lesson in _chronologicalLessons(lessons))
+        if (lesson.courseId == c.courseId) lessonKey(c, lesson): lesson,
+    });
+    if (lessonCount(course) != result.length) {
+      unawaited(
+        _prefs.setInt('$_storageKey.count.$course', result.length).catchError((_) => false),
+      );
+    }
+    for (final (i, id) in result.ids.indexed) {
+      _numbers[id] = i + 1;
+    }
+    return result;
+  }
+
   String? _saved, _interrupted;
   ElrcSession? _active;
   ElrcWatch? get interrupted => settings.reminders ? _items[_interrupted] : null;
@@ -141,10 +283,31 @@ class ElrcHistory extends ChangeNotifier {
     if (!settings.reminders) dismiss();
   }
 
-  void star(String key) {
-    if (!favorites.add(key)) favorites.remove(key);
+  void toggleFavorite(ElrcCourse course, ElrcLesson lesson, {required int number}) {
+    if (lesson.courseId != course.courseId || number <= 0) return;
+    final id = lessonKey(course, lesson);
+    if (_favorites.remove(id) == null) {
+      _favorites[id] = ElrcFavorite._(
+        id,
+        courseKey(course),
+        course.name,
+        course.courseNo ?? lesson.courseNo,
+        elrcDate(lesson),
+        number,
+      );
+    }
+    _saveFavorites();
+  }
+
+  void removeFavorite(String id) {
+    if (_favorites.remove(id) != null) _saveFavorites();
+  }
+
+  void _saveFavorites() {
     unawaited(
-      _prefs.setStringList('$_storageKey.stars', favorites.toList()).catchError((_) => false),
+      _prefs
+          .setStringList(_favoritesKey, _favorites.values.map(jsonEncode).toList())
+          .catchError((_) => false),
     );
     notifyListeners();
   }
@@ -187,6 +350,7 @@ class ElrcHistory extends ChangeNotifier {
     _active?.finish();
     final id = lessonKey(course, lesson);
     final w = _items[id] ?? ElrcWatch(id, courseKey(course), course.name, elrcDate(lesson));
+    w.number = _numbers[id] ?? w.number;
     return _active = ElrcSession._(this, w, target, clock);
   }
 }

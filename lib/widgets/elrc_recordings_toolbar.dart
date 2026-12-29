@@ -13,12 +13,20 @@ PreferredSizeWidget elrcRecordingsToolbar(
   required bool ready,
   required bool busy,
   required VoidCallback onStudy,
+  required VoidCallback onFavorites,
+  int favoriteCount = 0,
   required VoidCallback onHistory,
   required VoidCallback onSettings,
   required VoidCallback? onRefresh,
 }) {
   final actions = {
     if (ready) ...{
+      'favorites': (
+        label: '收藏课次',
+        icon: TpIcons.star,
+        symbol: favoriteCount > 0 ? 'star.fill' : 'star',
+        run: onFavorites,
+      ),
       'history': (
         label: '观看历史',
         icon: TpIcons.clock,
@@ -35,13 +43,12 @@ PreferredSizeWidget elrcRecordingsToolbar(
     if (!busy && context.mounted) actions[id]?.run();
   }
 
-  final width = MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal;
-  // Keep only Watch History and More directly visible; secondary actions
-  // (study search, settings, refresh) live inside the More menu.
-  final direct = ready && width >= 260 ? 1 : 0;
+  // Keep both personal lists visible. The overflow menu owns secondary actions.
+  final direct = ready ? 2 : 0;
   return AdaptiveNavigationScaffold.adaptiveBar(
     ios: () => IosNativeNavigationBar(
       title: title,
+      trailingMaxWidth: 3 * 44 + 2 * 4,
       leadingItems: const [
         IosNativeNavigationBarItem(id: 'back', sfSymbol: 'chevron.left', accessibilityLabel: '返回'),
       ],
@@ -86,7 +93,16 @@ PreferredSizeWidget elrcRecordingsToolbar(
           for (final action in actions.values.take(count))
             IconButton(
               tooltip: action.label,
-              icon: Icon(action.icon),
+              icon: action.icon == TpIcons.star && favoriteCount > 0
+                  ? Badge(
+                      backgroundColor: context.tpColors.brand,
+                      textColor: context.tpColors.onBrand,
+                      textStyle:
+                          TpTypography.badge(context.tpColors.onBrand).copyWith(fontSize: 10),
+                      label: Text(favoriteCount > 99 ? '99+' : '$favoriteCount'),
+                      child: Icon(action.icon),
+                    )
+                  : Icon(action.icon),
               onPressed: busy ? null : action.run,
             ),
           if (actions.length > count)

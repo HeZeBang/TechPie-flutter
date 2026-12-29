@@ -8,7 +8,7 @@ void main() {
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final width in [320.0, 900.0]) {
       testWidgets(
-        'recording actions keep only history and more on $platform ($width)',
+        'recordings show favorites to the left of history and more on $platform ($width)',
         (tester) async {
           debugUsesIosLiquidGlass = false;
           addTearDown(() {
@@ -29,6 +29,7 @@ void main() {
                         title: '课程录播',
                         ready: true,
                         busy: false,
+                        onFavorites: () => calls.add('favorites'),
                         onStudy: () => calls.add('study'),
                         onHistory: () => calls.add('history'),
                         onSettings: () => calls.add('settings'),
@@ -44,6 +45,11 @@ void main() {
             expect(scroll.position.maxScrollExtent, 0);
           }
           final ios = platform == TargetPlatform.iOS;
+          final star = ios ? find.byIcon(CupertinoIcons.star) : find.byTooltip('收藏课次');
+          final history = ios ? find.byIcon(CupertinoIcons.clock) : find.byTooltip('观看历史');
+          final more = ios ? find.byIcon(CupertinoIcons.ellipsis) : find.byTooltip('更多操作');
+          expect(tester.getCenter(star).dx, lessThan(tester.getCenter(history).dx));
+          expect(tester.getCenter(history).dx, lessThan(tester.getCenter(more).dx));
           if (ios) {
             expect(find.byIcon(CupertinoIcons.circle), findsNothing);
             expect(find.byIcon(CupertinoIcons.search), findsNothing);
@@ -54,14 +60,15 @@ void main() {
             expect(find.byTooltip('刷新'), findsNothing);
             expect(find.byTooltip('观看历史'), findsOneWidget);
           }
-          await tester.tap(ios ? find.byIcon(CupertinoIcons.clock) : find.byTooltip('观看历史'));
+          await tester.tap(star);
+          await tester.tap(history);
           for (final label in ['检索学习资料', '录播设置', '刷新']) {
             await tester.tap(ios ? find.byIcon(CupertinoIcons.ellipsis) : find.byTooltip('更多操作'));
             await tester.pumpAndSettle();
             await tester.tap(find.text(label));
             await tester.pumpAndSettle();
           }
-          expect(calls, ['history', 'study', 'settings', 'refresh']);
+          expect(calls, ['favorites', 'history', 'study', 'settings', 'refresh']);
           await tester.tap(ios ? find.byIcon(CupertinoIcons.back) : find.byType(BackButton));
           await tester.pumpAndSettle();
           expect(find.text('home'), findsOneWidget);

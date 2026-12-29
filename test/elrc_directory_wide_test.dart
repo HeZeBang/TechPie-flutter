@@ -68,15 +68,13 @@ void main() {
     expect(loads, 0);
     await tester.tap(find.text(a.name));
     await tester.pump();
-    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byType(TpSkeletonList), findsOneWidget);
     loading.complete(lessons);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 300));
     expect(preloads, inExclusiveRange(0, lessons.length));
-    expect(find.text('短文'), findsOneWidget);
-    expect(find.text('展开全文'), findsOneWidget);
-    await tester.tap(find.text('展开全文'));
-    await tester.pumpAndSettle();
+    expect(find.text('展开全文'), findsNothing);
+    expect(find.text('第 1 周'), findsOneWidget);
     expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
     expect(opened, 0);
     await tester.enterText(find.byType(TextField), 'Bet');
@@ -90,9 +88,8 @@ void main() {
     await tester.tap(find.text(a.name));
     await tester.pumpAndSettle();
     expect(loads, 2);
-    await tester.tap(find.text('收起'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<Text>(find.text(long)).maxLines, 3);
+    expect(find.text('收起'), findsNothing);
+    expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
     await tester.binding.setSurfaceSize(const Size(480, 760));
     await tester.pumpAndSettle();
     expect(find.byType(ListView), findsOneWidget);
@@ -131,6 +128,89 @@ void main() {
     await tester.tap(handle);
     await tester.pumpAndSettle();
     expect(settings.directoryWidth, 270);
+  });
+
+  testWidgets('only visible courses warm their real counts, two at a time', (tester) async {
+    final courses = [for (var i = 0; i < 40; i++) ElrcCourse('Course $i', '$i')];
+    final requests = <String, Completer<List<ElrcLesson>>>{};
+    var synopses = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ElrcDirectory(
+            courses: courses,
+            history: ElrcHistory('warmup', prefs),
+            lessons: (course) {
+              final pending = Completer<List<ElrcLesson>>();
+              requests[course.courseId] = pending;
+              return pending.future;
+            },
+            preload: (_, __) async => synopses++,
+            open: (_, __, ___) {},
+          ),
+        ),
+      ),
+    );
+    expect(requests, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    expect(requests.keys, ['0', '1']);
+    requests['0']!.complete([
+      ElrcLesson(
+        courseId: '0',
+        courseNo: 'A',
+        week: '7',
+        weekDay: '3',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['a'],
+      ),
+    ]);
+    await tester.pumpAndSettle();
+    expect(requests.keys, ['0', '1', '2']);
+    expect(find.text('已看 0 / 1 讲'), findsOneWidget);
+    expect(find.text('第 7 周'), findsNothing);
+    expect(synopses, 0);
+    await tester.tap(find.text('Course 0'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('第 7 周'), findsOneWidget);
+    expect(synopses, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    requests['1']!.complete([]);
+    requests['2']!.complete([]);
+    await tester.pump();
+    expect(requests.length, 3);
+  });
+
+  testWidgets('lesson errors offer retry and login and recover to an empty state', (tester) async {
+    var attempts = 0, logins = 0;
+    const course = ElrcCourse('Alpha', 'a');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ElrcDirectory(
+            initial: course,
+            courses: const [course],
+            history: ElrcHistory('errors', prefs),
+            lessons: (_) async {
+              if (attempts++ == 0) throw const ElrcException('登录已失效', needsLogin: true);
+              return const [];
+            },
+            login: () => logins++,
+            open: (_, __, ___) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TpStateCard), findsOneWidget);
+    await tester.tap(find.text('重新登录'));
+    expect(logins, 1);
+    await tester.tap(find.text('重试加载'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.text('暂无课次'), findsOneWidget);
+    expect(find.text('登录已失效'), findsNothing);
   });
 
   testWidgets(
