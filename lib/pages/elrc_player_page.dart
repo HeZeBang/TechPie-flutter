@@ -18,6 +18,7 @@ import '../widgets/elrc_directory_split.dart';
 import '../widgets/elrc_player_cameras.dart';
 import '../widgets/elrc_player_gestures.dart';
 import '../widgets/elrc_player_menus.dart';
+import '../widgets/elrc_player_route.dart';
 import '../widgets/elrc_player_study.dart';
 import '../widgets/elrc_player_timeline.dart';
 import '../widgets/elrc_settings_sheet.dart';
@@ -231,6 +232,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    registerElrcVideoBounds(context, _videoKey);
     // This hook runs before the element is rebuilt. Do not notify the video
     // controller, cross a platform channel or request another build here.
     final size = MediaQuery.sizeOf(context);
