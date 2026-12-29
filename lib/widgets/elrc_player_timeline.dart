@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/theme.dart';
 import 'elrc_player_study.dart';
 
 String playerTime(Duration time) {
@@ -26,6 +27,19 @@ PlayerMark? markAt(List<PlayerMark> marks, Duration position) {
   return low == 0 ? null : marks[low - 1];
 }
 
+/// Shared by the slider and the fast half of the video surface.
+class ElrcTrackGeometry {
+  ElrcTrackGeometry(double width, EdgeInsets insets)
+      : left = math.min(width / 3, insets.left + 16),
+        right = math.min(width / 3, insets.right + 16),
+        _width = width;
+
+  final double left;
+  final double right;
+  final double _width;
+  double get length => math.max(1, _width - left - right);
+}
+
 /// A tap near a chapter selects it. A drag always keeps its exact value.
 class ElrcTimeline extends StatefulWidget {
   const ElrcTimeline({
@@ -38,6 +52,8 @@ class ElrcTimeline extends StatefulWidget {
     required this.onSeek,
     this.onCancel,
     this.enabled = true,
+    this.emphasized = false,
+    this.bookmarks = const [],
   });
 
   final double duration;
@@ -48,6 +64,8 @@ class ElrcTimeline extends StatefulWidget {
   final ValueChanged<double> onSeek;
   final VoidCallback? onCancel;
   final bool enabled;
+  final bool emphasized;
+  final List<Duration> bookmarks;
 
   @override
   State<ElrcTimeline> createState() => _ElrcTimelineState();
@@ -55,6 +73,7 @@ class ElrcTimeline extends StatefulWidget {
 
 class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver {
   int? _pointer;
+  Size? _viewSize;
   double? _start;
   double? _hoverX;
   bool _drag = false;
@@ -73,7 +92,10 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
   }
 
   @override
-  void didChangeMetrics() => _reset();
+  void didChangeMetrics() {
+    final view = View.of(context);
+    if (_viewSize != view.physicalSize / view.devicePixelRatio) _reset();
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -109,10 +131,18 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
-        final left = math.min(width / 3, insets.left + 16);
-        final right = math.min(width / 3, insets.right + 16);
-        final length = math.max(1.0, width - left - right);
-        final track = _WatchTrack(widget.duration, widget.ranges, widget.marks, left, right);
+        final geometry = ElrcTrackGeometry(width, insets);
+        final length = geometry.length;
+        final track = _WatchTrack(
+          widget.duration,
+          widget.ranges,
+          widget.marks,
+          geometry.left,
+          geometry.right,
+          widget.bookmarks,
+          widget.emphasized,
+          context.tpColors.successGreen,
+        );
         final hover = _hoverX == null ? null : track.nearest(_hoverX!, length);
         final cardWidth = math.min(276.0, width);
         return Stack(
@@ -136,6 +166,8 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
                         if (_pointer != null) return;
                         if (_hoverX != null) setState(() => _hoverX = null);
                         _pointer = event.pointer;
+                        final view = View.of(context);
+                        _viewSize = view.physicalSize / view.devicePixelRatio;
                         _start = event.localPosition.dx;
                         _drag = false;
                         _cancelled = false;
@@ -145,9 +177,8 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
                   final start = _start;
                   if (_pointer != event.pointer || start == null) return;
                   if ((event.localPosition.dx - start).abs() > 2) _drag = true;
-                  if (event.localPosition.dy < -24 || event.localPosition.dy > box.maxHeight + 24) {
-                    _reset();
-                  }
+                  // Once the slider owns a drag, vertical travel anywhere on
+                  // screen is harmless. OS cancellation is still respected.
                 },
                 onPointerCancel: (event) {
                   if (_pointer != event.pointer) return;
@@ -167,7 +198,8 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
                       thumbColor: Colors.white,
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
                       overlayColor: Colors.white24,
-                      trackHeight: 4,
+                      trackHeight: 5,
+                      activeTrackColor: context.tpColors.brandInk,
                       padding: EdgeInsets.zero,
                     ),
                     child: Slider(
@@ -226,7 +258,10 @@ class _MarkCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         key: const ValueKey('elrc-mark-card'),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(
+          color: Colors.black87,
+          borderRadius: BorderRadius.circular(TpTokens.radiusS),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -235,7 +270,11 @@ class _MarkCard extends StatelessWidget {
               '${playerTime(mark.time)}${count > 1 ? '  ·  附近 $count 个要点' : ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Color(0xffffd443), fontSize: 12),
+              style: const TextStyle(
+                color: TpTokens.bookmarkGold,
+                fontSize: 12,
+                fontFeatures: TpTypography.tabularFigures,
+              ),
             ),
             Text(
               mark.title,
@@ -257,7 +296,19 @@ class _MarkCard extends StatelessWidget {
 }
 
 class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
-  const _WatchTrack(this.duration, this.ranges, this.marks, this.left, this.right);
+  const _WatchTrack(
+    this.duration,
+    this.ranges,
+    this.marks,
+    this.left,
+    this.right,
+    this.bookmarks,
+    this.emphasized,
+    this.watchedColor,
+  );
+  final List<Duration> bookmarks;
+  final bool emphasized;
+  final Color watchedColor;
   final double duration;
   final List<(int, int)> ranges;
   final List<PlayerMark> marks;
@@ -313,34 +364,94 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
     required TextDirection textDirection,
   }) {
     final rect = getPreferredRect(parentBox: parentBox, offset: offset, sliderTheme: sliderTheme);
+    if (duration <= 0 || rect.isEmpty) return;
     final canvas = context.canvas;
-    final paint = Paint()..color = Colors.white38;
+    final paint = Paint();
     final y = rect.center.dy;
-    canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(3)), paint);
-    if (duration <= 0) return;
-    double x(int ms) => rect.left + rect.width * (ms / duration).clamp(0, 1);
-    paint.color = const Color(0xff48dbb9);
-    for (final (start, end) in ranges) {
-      canvas.drawRect(Rect.fromLTRB(x(start), rect.top, x(end), rect.bottom), paint);
-    }
-    if (ranges.isEmpty) {
-      // Use a subdued progress indicator until the first watched range is available.
-      paint.color = Colors.white60;
-      canvas.drawRect(Rect.fromLTRB(rect.left, rect.top, thumbCenter.dx, rect.bottom), paint);
-    }
-    // Paint outlines first so overlapping markers form a continuous gold
-    // group. Each time remains independently addressable by proximity.
-    for (final outline in [true, false]) {
-      paint.color = outline ? Colors.black54 : const Color(0xffffd443);
-      for (final mark in visible) {
-        final radius = mark.subpoint ? 2.25 : 3.5;
-        canvas.drawCircle(
-          Offset(x(mark.time.inMilliseconds), y),
-          radius + (outline ? 1 : 0),
-          paint,
-        );
+    double x(num ms) => rect.left + rect.width * (ms / duration).clamp(0, 1);
+    final boundaries = <double>{
+      0,
+      for (final mark in visible)
+        if (!mark.subpoint) mark.time.inMilliseconds.toDouble(),
+      duration,
+    }.toList()
+      ..sort();
+    // A shared clipping path keeps watched ranges and both kinds of ticks
+    // exactly flush with the segment, including when the track expands.
+    final outline = Path();
+    double activeStart = 0, activeEnd = duration;
+    Rect? activeRect;
+    for (var i = 1; i < boundaries.length; i++) {
+      final start = boundaries[i - 1], end = boundaries[i];
+      final active = thumbCenter.dx >= x(start) && (thumbCenter.dx < x(end) || end == duration);
+      final height = active && emphasized ? 9.0 : 5.0;
+      final segment = Rect.fromLTRB(
+        x(start) + (start == 0 ? 0 : 1.75),
+        y - height / 2,
+        x(end) - (end == duration ? 0 : 1.75),
+        y + height / 2,
+      );
+      if (active) {
+        activeStart = start;
+        activeEnd = end;
+        activeRect = segment;
       }
+      if (segment.isEmpty) continue;
+      final round = Radius.circular(height / 2);
+      const inner = Radius.circular(1);
+      outline.addRRect(
+        RRect.fromRectAndCorners(
+          segment,
+          topLeft: start == 0 ? round : inner,
+          bottomLeft: start == 0 ? round : inner,
+          topRight: end == duration ? round : inner,
+          bottomRight: end == duration ? round : inner,
+        ),
+      );
     }
+    canvas.save();
+    canvas.clipPath(outline);
+    final track = Rect.fromLTRB(rect.left, y - 4.5, rect.right, y + 4.5);
+    canvas.drawRect(track, paint..color = Colors.white.withValues(alpha: .30));
+    canvas.drawRect(
+      Rect.fromLTRB(track.left, track.top, thumbCenter.dx, track.bottom),
+      paint..color = Colors.white70,
+    );
+    paint.color = watchedColor.withValues(alpha: .65);
+    for (final (start, end) in ranges) {
+      canvas.drawRect(Rect.fromLTRB(x(start), track.top, x(end), track.bottom), paint);
+    }
+    if (activeRect != null && thumbCenter.dx > activeRect.left && !activeRect.isEmpty) {
+      canvas.drawRect(
+        Rect.fromLTRB(activeRect.left, activeRect.top, thumbCenter.dx, activeRect.bottom),
+        paint..color = sliderTheme.activeTrackColor!,
+      );
+    }
+
+    void tick(Duration time, double width, Color color) {
+      final ms = time.inMilliseconds;
+      if (ms < 0 || ms > duration) return;
+      // A point at an exact chapter boundary belongs just inside that chapter.
+      final boundary = boundaries.contains(ms.toDouble());
+      final center = boundary
+          ? (ms == duration ? x(ms) - width / 2 : x(ms) + width / 2 + (ms == 0 ? 0 : 1.75))
+          : x(ms);
+      canvas.drawRect(
+        Rect.fromCenter(center: Offset(center, y), width: width, height: track.height),
+        paint..color = color,
+      );
+    }
+
+    for (final point in visible) {
+      if (!point.subpoint) continue;
+      final ms = point.time.inMilliseconds;
+      final highlighted = ms >= activeStart && (ms < activeEnd || activeEnd == duration);
+      tick(point.time, 1.5, Colors.white.withValues(alpha: highlighted ? .92 : .32));
+    }
+    for (final time in bookmarks) {
+      tick(time, 2.5, TpTokens.bookmarkGold);
+    }
+    canvas.restore();
   }
 }
 
@@ -351,63 +462,116 @@ class ElrcSeekHint extends StatelessWidget {
     required this.duration,
     required this.marks,
     this.delta,
+    this.slow,
     this.cancelled = false,
   });
 
   final Duration time;
   final Duration duration;
   final Duration? delta;
+  final bool? slow;
   final bool cancelled;
   final List<PlayerMark> marks;
 
   @override
   Widget build(BuildContext context) {
-    final mark = markAt(marks, time);
-    final change = delta;
-    return IgnorePointer(
-      child: Center(
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
-          constraints: const BoxConstraints(maxWidth: 380),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(12)),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: SizedBox(
-              width: 260,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (cancelled)
-                    const Text('松开取消跳转', style: TextStyle(color: Colors.amber, fontSize: 15))
-                  else ...[
-                    Text(
-                      '${change == null ? '' : '${change.isNegative ? '−' : '+'}${change.inSeconds.abs()} 秒  ·  '}${playerTime(time)} / ${playerTime(duration)}',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                    ),
-                    if (mark != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '●  ${mark.title}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xffffd443), fontSize: 14),
-                      ),
-                      if (mark.text.isNotEmpty)
-                        Text(
-                          mark.text,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                    ],
-                  ],
-                ],
-              ),
+    if (cancelled) {
+      return Center(
+        heightFactor: 1,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.tpColors.dangerRed,
+            borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+          ),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(TpIcons.undo, size: 17, color: Colors.white),
+                SizedBox(width: 6),
+                Text('松开取消跳转', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+              ],
             ),
           ),
         ),
-      ),
+      );
+    }
+    final current = markAt(marks, time);
+    PlayerMark? chapter;
+    for (final mark in marks) {
+      if (mark.time > time) break;
+      if (!mark.subpoint) chapter = mark;
+    }
+    final trail = [
+      if (chapter != null) chapter.title,
+      if (current != null && current.subpoint) current.title,
+    ].join('  ›  ');
+    final change = delta;
+    const number = TextStyle(
+      color: Colors.white,
+      fontFeatures: TpTypography.tabularFigures,
+      fontWeight: FontWeight.w600,
+      fontSize: 16,
+    );
+    final card = BoxDecoration(
+      color: Colors.black.withValues(alpha: .72),
+      border: Border.all(color: Colors.white24),
+      borderRadius: BorderRadius.circular(TpTokens.radiusS),
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Flexible(
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 360),
+            decoration: card,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(playerTime(time), style: number),
+                      if (change != null)
+                        Text(
+                          '  ${change.isNegative ? '−' : '+'}${change.inSeconds.abs()} 秒',
+                          style: number.copyWith(color: TpTokens.bookmarkGold, fontSize: 13),
+                        ),
+                      Text(
+                        '  /  ${playerTime(duration)}',
+                        style: number.copyWith(color: Colors.white70, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                if (trail.isNotEmpty)
+                  Text(
+                    trail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (slow != null)
+          Container(
+            margin: const EdgeInsets.only(left: 8),
+            decoration: card.copyWith(borderRadius: BorderRadius.circular(TpTokens.radiusPill)),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text(
+              slow! ? '慢速调整' : '快速调整',
+              style:
+                  const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -59,6 +59,27 @@ abstract final class TpIcons {
   static const IconData sortAsc = LucideIcons.arrow_up_down;
   static const IconData userCheck = LucideIcons.user_check;
 
+  // Recording player.
+  static const IconData play = LucideIcons.play;
+  static const IconData pause = LucideIcons.pause;
+  static const IconData volume = LucideIcons.volume_2;
+  static const IconData muted = LucideIcons.volume_x;
+  static const IconData fastForward = LucideIcons.chevrons_right;
+  static const IconData fullscreen = LucideIcons.maximize;
+  static const IconData fullscreenExit = LucideIcons.minimize;
+  static const IconData pictureInPicture = LucideIcons.picture_in_picture_2;
+  static const IconData captions = LucideIcons.captions;
+  static const IconData captionsOff = LucideIcons.captions_off;
+  static const IconData unlock = LucideIcons.lock_open;
+  static const IconData bookmark = LucideIcons.bookmark;
+  static const IconData addBookmark = LucideIcons.bookmark_plus;
+  static const IconData arrowLeft = LucideIcons.arrow_left;
+  static const IconData arrowRight = LucideIcons.arrow_right;
+  static const IconData speed = LucideIcons.gauge;
+  static const IconData zoomIn = LucideIcons.zoom_in;
+  static const IconData zoomOut = LucideIcons.zoom_out;
+  static const IconData sidebarRight = LucideIcons.panel_right;
+
   // Account, privacy & settings.
   static const IconData login = LucideIcons.log_in;
   static const IconData logout = LucideIcons.log_out;

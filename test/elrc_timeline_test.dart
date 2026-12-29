@@ -1,5 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/widgets/elrc_player_timeline.dart';
 
@@ -81,9 +84,9 @@ void main() {
     expect(changes.last, 35000);
   });
 
-  testWidgets('cancel, outside release and background never commit a seek', (tester) async {
+  testWidgets('system cancel and background never commit a seek', (tester) async {
     final rect = await mount(tester);
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < 2; i++) {
       final drag = await tester.startGesture(rect.center);
       await drag.moveBy(const Offset(50, 0));
       await tester.pump();
@@ -91,12 +94,8 @@ void main() {
       if (i == 0) {
         await drag.cancel();
       } else {
-        if (i == 1) {
-          await drag.moveBy(const Offset(0, -80));
-        } else {
-          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-        }
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await drag.up();
       }
       await tester.pump();
@@ -106,5 +105,146 @@ void main() {
     await tester.tapAt(rect.center);
     await tester.pump();
     expect(seeks, [50000]);
+  });
+
+  testWidgets('leaving either vertical edge and inset-only metrics keep the slider active',
+      (tester) async {
+    final rect = await mount(tester);
+    for (final dy in [-225.0, 225.0]) {
+      final drag = await tester.startGesture(rect.center);
+      await drag.moveBy(const Offset(40, 0));
+      await tester.pump();
+      final before = changes.last;
+      await drag.moveBy(Offset(0, dy));
+      tester.binding.handleMetricsChanged();
+      await tester.pump();
+      await drag.moveBy(const Offset(80, 0));
+      await drag.up();
+      await tester.pump();
+      expect(seeks.last, closeTo(before + 20000, 1));
+    }
+    expect(cancelled, 0);
+    expect(seeks, hasLength(2));
+  });
+
+  testWidgets('the cancel pill completely removes time, offset, chapter and speed', (tester) async {
+    Future<void> hint(bool cancelled) => tester.pumpWidget(
+          MaterialApp(
+            home: Material(
+              child: Center(
+                child: SizedBox(
+                  width: 330,
+                  child: ElrcSeekHint(
+                    time: const Duration(minutes: 3),
+                    duration: const Duration(minutes: 12),
+                    marks: const [
+                      (time: Duration.zero, title: '第一章', text: '', subpoint: false),
+                      (time: Duration(minutes: 2), title: '小节', text: '', subpoint: true),
+                    ],
+                    delta: const Duration(seconds: 7),
+                    cancelled: cancelled,
+                    slow: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+    await hint(false);
+    final labels = ['03:00', '12:00', '+7 秒', '第一章  ›  小节', '慢速调整'];
+    for (final label in labels) {
+      expect(find.textContaining(label), findsOneWidget);
+    }
+    await hint(true);
+    for (final label in labels) {
+      expect(find.textContaining(label), findsNothing);
+    }
+    expect(find.text('松开取消跳转'), findsOneWidget);
+    expect(find.byType(Text), findsOneWidget);
+  });
+
+  testWidgets('chapter gaps are transparent and both tick types are flush in 9 and 5 dp segments',
+      (tester) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Center(
+            child: RepaintBoundary(
+              key: key,
+              child: SizedBox(
+                width: 432,
+                height: 48,
+                child: ElrcTimeline(
+                  duration: 100000,
+                  position: 10000,
+                  emphasized: true,
+                  marks: const [
+                    (time: Duration.zero, title: '第一章', text: '', subpoint: false),
+                    (time: Duration(seconds: 25), title: '第一点', text: '', subpoint: true),
+                    (time: Duration(seconds: 50), title: '第二章', text: '', subpoint: false),
+                    (time: Duration(seconds: 75), title: '第二点', text: '', subpoint: true),
+                  ],
+                  bookmarks: const [Duration(seconds: 35), Duration(seconds: 85)],
+                  ranges: const [],
+                  onChanged: changes.add,
+                  onSeek: seeks.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final data = await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 4);
+      try {
+        return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      } finally {
+        image.dispose();
+      }
+    });
+    int pixel(int x, int y) => data!.getUint32((y * 432 * 4 + x) * 4);
+    int alpha(int x, int y) => pixel(x, y) & 255;
+    // Four device pixels per logical unit make 1.5, 2.5 and 3.5 dp exact.
+    const row = 24 * 4;
+    expect(
+      [
+        for (var x = 210 * 4; x < 222 * 4; x++)
+          if (alpha(x, row) == 0) x,
+      ],
+      hasLength(14),
+    );
+    for (final (x, height) in [(116, 36), (156, 36), (316, 20), (356, 20)]) {
+      final filled = [
+        for (var y = 0; y < 48 * 4; y++)
+          if (alpha(x * 4, y) > 0) y,
+      ];
+      expect(filled, hasLength(height), reason: 'x = $x');
+      expect(filled.first, row - height ~/ 2);
+      expect(filled.last, row + height ~/ 2 - 1);
+    }
+    expect(alpha(116 * 4, row), greaterThan(alpha(316 * 4, row)));
+    for (final center in [116, 316]) {
+      final base = alpha((center - 3) * 4, row);
+      expect(
+        [
+          for (var x = center * 4 - 8; x < center * 4 + 8; x++)
+            if (alpha(x, row) > base) x,
+        ],
+        hasLength(6),
+      );
+    }
+    for (final center in [156, 356]) {
+      expect(
+        [
+          for (var x = center * 4 - 8; x < center * 4 + 8; x++)
+            if (pixel(x, row) == 0xfbbf24ff) x,
+        ],
+        hasLength(10),
+      );
+    }
   });
 }

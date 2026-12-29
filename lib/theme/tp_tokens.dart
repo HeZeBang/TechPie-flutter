@@ -15,6 +15,7 @@ abstract final class TpTokens {
   static const successGreen = successGreenDark;
   static const warningAmberLight = Color(0xFFB45309);
   static const warningAmberDark = Color(0xFFF59E0B);
+  static const bookmarkGold = Color(0xFFFBBF24);
   static const dangerDark = Color(0xFFFF453A);
 
   // Neutral grouped surfaces.
