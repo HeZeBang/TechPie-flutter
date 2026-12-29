@@ -223,6 +223,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   bool _restoreViewport = false;
   bool? _appliedRotation;
   bool _appliedFullscreen = false;
+  Size? _metricsSize;
+  Timer? _orientationReleaseTimer;
   final _materialsKey = GlobalKey();
   final _materialsFocus = FocusScopeNode(debugLabel: 'Recording materials');
 
@@ -241,6 +243,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   void _readViewport(Size size, bool phone) {
     if (size.isEmpty) return;
+    _metricsSize = size;
     final orientation = size.width > size.height ? Orientation.landscape : Orientation.portrait;
     _phone = phone;
     _portrait = orientation == Orientation.portrait;
@@ -291,9 +294,43 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   @override
   void didChangeMetrics() {
     if (_closing || !mounted) return;
-    _cancelPreview();
+    final view = View.maybeOf(context);
+    final logical = view == null ? null : view.physicalSize / view.devicePixelRatio;
+    final resized = logical != null &&
+        _metricsSize != null &&
+        ((logical.width - _metricsSize!.width).abs() > 1 ||
+            (logical.height - _metricsSize!.height).abs() > 1);
+    if (resized) _cancelPreview();
     if (_pip.active) unawaited(_pip.reconcileAndroid());
     _scheduleViewport();
+  }
+
+  Future<void> _requestOrientation(Orientation target) async {
+    try {
+      if (isIos() || isAndroid()) {
+        await _window.invokeMethod<void>(
+          'setOrientation',
+          target == Orientation.landscape ? 'landscape' : 'portrait',
+        );
+      } else if (isOhos()) {
+        _orientationReleaseTimer?.cancel();
+        await SystemChrome.setPreferredOrientations(
+          target == Orientation.landscape
+              ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+              : const [DeviceOrientation.portraitUp],
+        );
+        // Never leave phone orientation permanently locked after programmatic switch.
+        _orientationReleaseTimer = Timer(const Duration(milliseconds: 600), () {
+          if (mounted && !_closing && _phone) {
+            unawaited(_configurePlayerRotation(true));
+          }
+        });
+      }
+    } on MissingPluginException {
+      // An older runner can still expand or shrink the video within the app.
+    } on PlatformException {
+      _trace('屏幕旋转', '系统未能切换屏幕方向');
+    }
   }
 
   Future<void> _configurePlayerRotation(bool active) async {
@@ -357,10 +394,19 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _clearPreview();
   }
 
-  void _setFullscreen(bool enabled) {
+  void _setFullscreen(bool enabled, {bool rotate = true}) {
     if (_fullscreen == enabled || _closing) return;
+    final shouldRotateLandscape =
+        rotate && _phone && enabled && _portrait && _settings.fullscreenLandscape;
+    final shouldRotatePortrait =
+        rotate && _phone && !enabled && !_portrait && _settings.exitFullscreenPortrait;
     setState(() => _changeFullscreen(enabled));
     _scheduleViewport();
+    if (shouldRotateLandscape) {
+      unawaited(_requestOrientation(Orientation.landscape));
+    } else if (shouldRotatePortrait) {
+      unawaited(_requestOrientation(Orientation.portrait));
+    }
   }
 
   void _scheduleHide() {
@@ -429,7 +475,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     unawaited(_pip.initialize());
     if (isMacOs() || isLinux()) {
       _window.setMethodCallHandler((call) async {
-        if (call.method == 'exited' && mounted) _setFullscreen(false);
+        if (call.method == 'exited' && mounted) _setFullscreen(false, rotate: false);
       });
     }
     unawaited(_load(_preferred()));
@@ -548,7 +594,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       unawaited(_load(fallback));
       return;
     }
-    _setFullscreen(false);
+    _setFullscreen(false, rotate: false);
     setState(() {
       _controller = null;
       _loadStage = null;
@@ -683,6 +729,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _pip.dispose();
     _nativeTime.dispose();
     _noticeTimer?.cancel();
+    _orientationReleaseTimer?.cancel();
     if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
     _hideTimer?.cancel();
     if (_appliedFullscreen) unawaited(_updateSystemUi(false));
@@ -1060,24 +1107,27 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (!_loading && _selected != index) unawaited(_load(index));
   }
 
-  Future<void> _menu([Offset? point]) async {
-    if (_locked || !mounted) return;
-    final box = Overlay.of(context).context.findRenderObject()! as RenderBox;
-    point ??= Offset(box.size.width - 20, 50);
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(point & const Size(1, 1), Offset.zero & box.size),
-      items: [
+  List<({String value, String label, String symbol})> get _menuEntries => [
         if (!_nativePip && widget.sources.length > 1)
-          const PopupMenuItem(value: 'cameras', child: Text('画面与音源')),
-        if (_study.available) const PopupMenuItem(value: 'bookmark', child: Text('添加时间书签')),
-        if (_pip.supported) PopupMenuItem(value: 'pip', child: Text(_nativePip ? '返回播放器' : '画中画')),
-        const PopupMenuItem(value: 'details', child: Text('视频详情')),
-        PopupMenuItem(value: 'help', child: Text(_mobile ? '手势说明' : '快捷键说明')),
-        const PopupMenuItem(value: 'settings', child: Text('录播设置')),
-      ],
-    );
-    if (!mounted || _closing) return;
+          (value: 'cameras', label: '画面与音源', symbol: 'video'),
+        if (_study.available) (value: 'bookmark', label: '添加时间书签', symbol: 'bookmark'),
+        if (_pip.supported)
+          (
+            value: 'pip',
+            label: _nativePip ? '返回播放器' : '画中画',
+            symbol: _nativePip ? 'pip.exit' : 'pip.enter',
+          ),
+        (value: 'details', label: '视频详情', symbol: 'info.circle'),
+        (
+          value: 'help',
+          label: _mobile ? '手势说明' : '快捷键说明',
+          symbol: 'questionmark.circle',
+        ),
+        (value: 'settings', label: '录播设置', symbol: 'gearshape'),
+      ];
+
+  Future<void> _runMenuAction(String? choice) async {
+    if (_locked || !mounted || _closing || choice == null) return;
     switch (choice) {
       case 'cameras':
         await _chooseCameras();
@@ -1106,6 +1156,21 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         await showElrcSettings(context, _settings);
     }
     if (mounted && !_closing) _showControls();
+  }
+
+  Future<void> _menu([Offset? point]) async {
+    if (_locked || !mounted) return;
+    final box = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    point ??= Offset(box.size.width - 20, 50);
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(point & const Size(1, 1), Offset.zero & box.size),
+      items: [
+        for (final entry in _menuEntries)
+          PopupMenuItem(value: entry.value, child: Text(entry.label)),
+      ],
+    );
+    await _runMenuAction(choice);
   }
 
   Future<void> _choose<T>(
@@ -1833,21 +1898,29 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 sfSymbol: 'sidebar.left',
                 accessibilityLabel: '切换课程目录',
               ),
-            const IosNativeNavigationBarItem(
+            IosNativeNavigationBarItem(
               id: 'more',
               sfSymbol: 'ellipsis',
               accessibilityLabel: '更多',
+              enabled: !_locked,
+              menuItems: [
+                for (final item in _menuEntries)
+                  IosNativeNavigationBarMenuItem(
+                    value: item.value,
+                    title: item.label,
+                    sfSymbol: item.symbol,
+                  ),
+              ],
             ),
           ],
           onItemPressed: (id) {
-            if (id == 'more') {
-              unawaited(_menu());
-            } else if (id == 'directory') {
+            if (id == 'directory') {
               setState(() => _directory = !_directory);
-            } else {
+            } else if (id == 'back') {
               _close();
             }
           },
+          onMenuSelected: (_, value) => unawaited(_runMenuAction(value)),
         )
       : AppBar(
           leading: BackButton(onPressed: _close),

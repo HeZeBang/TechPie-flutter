@@ -19,13 +19,13 @@ PreferredSizeWidget elrcRecordingsToolbar(
 }) {
   final actions = {
     if (ready) ...{
-      'study': (label: '检索学习资料', icon: TpIcons.search, symbol: 'magnifyingglass', run: onStudy),
       'history': (
         label: '观看历史',
         icon: TpIcons.clock,
         symbol: 'clock.arrow.circlepath',
         run: onHistory
       ),
+      'study': (label: '检索学习资料', icon: TpIcons.search, symbol: 'magnifyingglass', run: onStudy),
       'settings': (label: '录播设置', icon: TpIcons.settings, symbol: 'gearshape', run: onSettings),
     },
     if (onRefresh != null)
@@ -36,9 +36,9 @@ PreferredSizeWidget elrcRecordingsToolbar(
   }
 
   final width = MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal;
-  // iOS caps each side at 40% of the viewport. Keep only search and More
-  // visible, moving search into the menu too on very narrow surfaces.
-  final direct = ready && width < 260 ? 0 : 1;
+  // Keep only Watch History and More directly visible; secondary actions
+  // (study search, settings, refresh) live inside the More menu.
+  final direct = ready && width >= 260 ? 1 : 0;
   return AdaptiveNavigationScaffold.adaptiveBar(
     ios: () => IosNativeNavigationBar(
       title: title,
@@ -53,7 +53,7 @@ PreferredSizeWidget elrcRecordingsToolbar(
             accessibilityLabel: item.value.label,
             enabled: !busy,
           ),
-        if (ready)
+        if (actions.length > direct)
           IosNativeNavigationBarItem(
             id: 'more',
             sfSymbol: 'ellipsis',
@@ -79,7 +79,7 @@ PreferredSizeWidget elrcRecordingsToolbar(
       onMenuSelected: (_, value) => select(value),
     ),
     material: () {
-      final count = width < 400 ? direct : actions.length;
+      final count = direct;
       return BlurredAppBar(
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [

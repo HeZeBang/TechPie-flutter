@@ -247,23 +247,20 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TpCard(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    child: TextField(
-                      controller: _query,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
-                        border: InputBorder.none,
-                        prefixIcon: const Icon(TpIcons.search, size: 18),
-                        suffixIcon: _query.text.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: '清除搜索',
-                                onPressed: () => setState(_query.clear),
-                                icon: const Icon(TpIcons.close, size: 18),
-                              ),
-                      ),
+                  TextField(
+                    controller: _query,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
+                      prefixIcon: const Icon(TpIcons.search, size: TpTokens.iconS),
+                      suffixIcon: _query.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清除搜索',
+                              onPressed: () => setState(_query.clear),
+                              icon: const Icon(TpIcons.close, size: TpTokens.iconS),
+                            ),
                     ),
                   ),
                   Padding(

@@ -184,6 +184,7 @@ final class ClassReminderBridge {
 @objc class AppDelegate: FlutterAppDelegate {
   private var ecardDeepLinkChannel: FlutterMethodChannel?
   private var platformChannel: FlutterMethodChannel?
+  private var playerFullscreenChannel: FlutterMethodChannel?
   private var recordingPip: ElrcPictureInPicture?
   private var pendingEcardRoute: String?
   private var ecardFeedback: EcardFeedback?
@@ -324,6 +325,45 @@ final class ClassReminderBridge {
       }
     }
     self.platformChannel = platformChannel
+
+    let playerFullscreenChannel = FlutterMethodChannel(
+      name: "techpie/player_fullscreen",
+      binaryMessenger: registrar.messenger()
+    )
+    playerFullscreenChannel.setMethodCallHandler {
+      [weak window, weak flutterViewController] call, result in
+      switch call.method {
+      case "setOrientation":
+        guard let target = call.arguments as? String,
+          target == "landscape" || target == "portrait"
+        else {
+          result(
+            FlutterError(
+              code: "bad_args",
+              message: "Expected landscape or portrait.",
+              details: nil
+            )
+          )
+          return
+        }
+        DispatchQueue.main.async {
+          if #available(iOS 16.0, *), let scene = window?.windowScene {
+            let mask: UIInterfaceOrientationMask = target == "landscape" ? .landscapeRight : .portrait
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            flutterViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            result(nil)
+          } else {
+            let value: UIInterfaceOrientation = target == "landscape" ? .landscapeRight : .portrait
+            UIDevice.current.setValue(value.rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+            result(nil)
+          }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.playerFullscreenChannel = playerFullscreenChannel
 
     let deepLinkChannel = FlutterMethodChannel(
       name: "techpie/ecard_deep_link",

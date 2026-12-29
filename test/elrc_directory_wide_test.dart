@@ -6,6 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_history.dart';
 import 'package:techpie/services/elrc_settings.dart';
+import 'package:techpie/services/storage_service.dart';
+import 'package:techpie/services/theme_service.dart';
+import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:techpie/widgets/elrc_directory.dart';
 import 'package:techpie/widgets/elrc_directory_split.dart';
 
@@ -129,4 +132,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.directoryWidth, 270);
   });
+
+  testWidgets(
+    'directory course search uses a single-layer themed field without a TpCard wrapper on iOS',
+    (tester) async {
+      final storage = StorageService(prefs);
+      final themeService = ThemeService(storage);
+      for (final theme in [themeService.lightTheme, themeService.darkTheme]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: ElrcDirectory(
+                courses: const [ElrcCourse('Alpha', 'a')],
+                history: ElrcHistory('test', prefs),
+                lessons: (_) async => const [],
+                open: (_, __, ___) {},
+              ),
+            ),
+          ),
+        );
+        final field = find.byType(TextField);
+        expect(field, findsOneWidget);
+        expect(find.ancestor(of: field, matching: find.byType(TpCard)), findsNothing);
+        final decoration = tester.widget<TextField>(field).decoration!;
+        expect(decoration.border, isNull);
+        expect(decoration.enabledBorder, isNull);
+        expect(decoration.focusedBorder, isNull);
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 }

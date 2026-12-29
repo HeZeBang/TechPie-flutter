@@ -1360,7 +1360,13 @@ void main() {
         browser.delegate.pageStarted!(_portal);
         browser.delegate.pageFinished!(_portal);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip(search ? '检索学习资料' : '观看历史'));
+        if (search) {
+          await tester.tap(find.byTooltip('更多操作'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('检索学习资料'));
+        } else {
+          await tester.tap(find.byTooltip('观看历史'));
+        }
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         final page = find.byType(search ? ElrcStudySearchPage : ElrcHistoryView);

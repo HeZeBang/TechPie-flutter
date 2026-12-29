@@ -96,4 +96,35 @@ void main() {
     expect(finishes, [true]);
     expect(find.text('隐藏提示'), findsNothing);
   });
+
+  testWidgets('spurious metrics callbacks without resize do not cancel an active scrub',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    addTearDown(tester.view.reset);
+    settings = ElrcSettings()..sensitivity = 1;
+    final drag = await start(tester, width: 400);
+    expect(find.text('慢速'), findsOneWidget);
+    expect(find.text('隐藏提示'), findsOneWidget);
+
+    // Simulate iOS firing didChangeMetrics with identical logical dimensions.
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    expect(finishes, isEmpty);
+    expect(find.text('慢速'), findsOneWidget);
+
+    final before = changes.last.$1;
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(changes.last.$1, greaterThan(before));
+    expect(finishes, isEmpty);
+
+    // An actual viewport resize (e.g. rotation) must still cancel cleanly.
+    tester.view.physicalSize = const Size(800, 400);
+    await tester.pump();
+    expect(finishes, [true]);
+    expect(find.text('慢速'), findsNothing);
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
 }

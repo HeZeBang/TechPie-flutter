@@ -1,20 +1,25 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:flutter/cupertino.dart' show CupertinoActionSheet, CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/pages/elrc_player_page.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_settings.dart';
 import 'package:techpie/services/elrc_study.dart' show ElrcStudyKind;
+import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/elrc_player_cameras.dart';
 import 'package:techpie/widgets/elrc_player_gestures.dart';
 import 'package:techpie/widgets/elrc_player_study.dart';
 import 'package:techpie/widgets/elrc_player_timeline.dart';
+import 'package:techpie/widgets/elrc_settings_sheet.dart';
 import 'package:techpie/widgets/elrc_study.dart' show ElrcStudyPanel;
+import 'package:techpie/widgets/ios/ios_native_navigation_bar.dart';
 import 'package:video_player/video_player.dart' show VideoPlayer, VideoPlayerController;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -796,5 +801,160 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'iOS player top-right more button uses native navigation bar menuItems instead of Material showMenu',
+    (tester) async {
+      debugUsesIosLiquidGlass = false;
+      addTearDown(() => debugUsesIosLiquidGlass = false);
+      tester.view.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.display.resetSize);
+      addTearDown(tester.view.reset);
+
+      final settings = ElrcSettings();
+      await _open(tester, settings);
+      final bar = tester.widget<IosNativeNavigationBar>(find.byType(IosNativeNavigationBar));
+      final more = bar.trailingItems.firstWhere((item) => item.id == 'more');
+      expect(
+        more.menuItems.map((e) => e.value),
+        containsAll(['cameras', 'details', 'help', 'settings']),
+      );
+      expect(find.byIcon(CupertinoIcons.circle), findsNothing);
+
+      await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+      await tester.pumpAndSettle();
+      expect(find.byType(CupertinoActionSheet), findsOneWidget);
+      expect(find.byType(PopupMenuItem<String>), findsNothing);
+      await tester.tap(find.text('录播设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('课程录播设置'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      debugUsesIosLiquidGlass = true;
+      settings.fitCover = !settings.fitCover;
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(CNPopupMenuButton), findsOneWidget);
+      debugUsesIosLiquidGlass = false;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 600));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'mobile fullscreen orientation settings control rotation without locking subsequent physical rotation',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(390, 844);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+
+      const fullscreenChannel = MethodChannel('techpie/player_fullscreen');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final orientationRequests = <String>[];
+      messenger.setMockMethodCallHandler(fullscreenChannel, (call) async {
+        if (call.method == 'setOrientation') {
+          orientationRequests.add(call.arguments as String);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(fullscreenChannel, null));
+
+      final settings = ElrcSettings(storage: prefs);
+      expect(settings.fullscreenLandscape, isTrue);
+      expect(settings.exitFullscreenPortrait, isTrue);
+      await _open(tester, settings);
+
+      // Default portrait -> tap fullscreen requests landscape.
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      expect(orientationRequests, ['landscape']);
+      view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+
+      // Default landscape fullscreen -> tap exit fullscreen requests portrait.
+      await tester.tap(find.byTooltip('退出全屏'));
+      await tester.pumpAndSettle();
+      expect(orientationRequests, ['landscape', 'portrait']);
+      view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('全屏'), findsOneWidget);
+
+      // Subsequent physical rotation must still enter and exit fullscreen freely.
+      view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('全屏'), findsOneWidget);
+
+      // Disable both auto-rotation preferences and verify persistence + no rotation calls.
+      settings.fullscreenLandscape = false;
+      settings.exitFullscreenPortrait = false;
+      expect(ElrcSettings(storage: prefs).fullscreenLandscape, isFalse);
+      expect(ElrcSettings(storage: prefs).exitFullscreenPortrait, isFalse);
+      orientationRequests.clear();
+
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      expect(orientationRequests, isEmpty);
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+
+      view.physicalSize = const Size(844, 390);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('退出全屏'));
+      await tester.pumpAndSettle();
+      expect(orientationRequests, isEmpty);
+      expect(find.byTooltip('全屏'), findsOneWidget);
+
+      // Verify settings sheet exposes both options on mobile.
+      unawaited(showElrcSettings(tester.element(find.byType(ElrcPlayerPage)), settings));
+      await tester.pumpAndSettle();
+      expect(find.text('竖屏点击全屏后'), findsOneWidget);
+      expect(find.text('保持竖屏'), findsOneWidget);
+      expect(find.text('退出横屏全屏后自动回归竖屏'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'spurious didChangeMetrics during horizontal drag keeps ElrcPlayerPage scrub preview alive',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(390, 844);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+
+      final settings = ElrcSettings();
+      final video = await _open(tester, settings);
+      final before = video.seeks.length;
+      final drag = await tester.startGesture(const Offset(100, 220), pointer: 21);
+      await drag.moveBy(const Offset(30, 0));
+      await drag.moveBy(const Offset(30, 0));
+      await tester.pump();
+      expect(find.byType(ElrcSeekHint), findsOneWidget);
+      expect(find.text('慢速'), findsOneWidget);
+
+      tester.binding.handleMetricsChanged();
+      await tester.pump();
+      expect(find.byType(ElrcSeekHint), findsOneWidget);
+      expect(find.text('慢速'), findsOneWidget);
+
+      await drag.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(video.seeks, hasLength(before + 1));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 }

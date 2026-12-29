@@ -177,6 +177,19 @@ class _SettingsView extends StatelessWidget {
                     ),
                     option('音源', s.audio, cameras, (v) => s.audio = v),
                     toggle('铺满画面', s.fitCover, (v) => s.fitCover = v, help: '可能裁切课件边缘'),
+                    if (!isDesktop()) ...[
+                      option<bool>(
+                        '竖屏点击全屏后',
+                        s.fullscreenLandscape,
+                        const {true: '自动横屏', false: '保持竖屏'},
+                        (v) => s.fullscreenLandscape = v,
+                      ),
+                      toggle(
+                        '退出横屏全屏后自动回归竖屏',
+                        s.exitFullscreenPortrait,
+                        (v) => s.exitFullscreenPortrait = v,
+                      ),
+                    ],
                     TextButton(
                       onPressed: () {
                         s.mainRatio = 2 / 3;

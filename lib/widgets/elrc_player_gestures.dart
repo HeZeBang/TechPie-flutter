@@ -149,6 +149,11 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   Offset? _last;
   double _milliseconds = 0;
   bool _confirm = false;
+  int? _candidatePointer;
+  int? _dragPointer;
+  Size? _dragViewSize;
+  Size? _dragBoxSize;
+  bool _resizeCancelScheduled = false;
 
   double _edge(Size size) => (size.width * .08).clamp(20.0, 48.0);
 
@@ -176,16 +181,24 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
     widget.scrub(Duration(milliseconds: _milliseconds.round()), cancel);
   }
 
+  void _clearDragState() {
+    _last = null;
+    _dragPointer = null;
+    _dragViewSize = null;
+    _dragBoxSize = null;
+    _resizeCancelScheduled = false;
+  }
+
   void _finish(bool cancel) {
     if (_last == null) return;
-    setState(() => _last = null);
+    setState(_clearDragState);
     widget.finish(cancel);
   }
 
   @override
   void didUpdateWidget(ElrcVideoGestures oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.mobile || widget.locked || !widget.settings.gestures) _last = null;
+    if (!widget.mobile || widget.locked || !widget.settings.gestures) _clearDragState();
   }
 
   @override
@@ -195,7 +208,17 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   }
 
   @override
-  void didChangeMetrics() => _finish(true);
+  void didChangeMetrics() {
+    if (_last == null || !mounted) return;
+    final view = View.maybeOf(context);
+    final startSize = _dragViewSize;
+    if (view == null || startSize == null) return;
+    final logical = view.physicalSize / view.devicePixelRatio;
+    if ((logical.width - startSize.width).abs() > 1 ||
+        (logical.height - startSize.height).abs() > 1) {
+      _finish(true);
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -290,13 +313,35 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
         builder: (context, constraints) {
           final size = constraints.biggest;
           final touch = widget.mobile && !widget.locked && widget.settings.gestures;
+          if (_last != null &&
+              _dragBoxSize != null &&
+              !_resizeCancelScheduled &&
+              ((size.width - _dragBoxSize!.width).abs() > 1 ||
+                  (size.height - _dragBoxSize!.height).abs() > 1)) {
+            _resizeCancelScheduled = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _resizeCancelScheduled = false;
+              if (mounted) _finish(true);
+            });
+          }
           // An accepted drag can receive onHorizontalDragEnd even when the
           // system cancelled the pointer (for example, the back gesture).
           return Stack(
             fit: StackFit.passthrough,
             children: [
               Listener(
-                onPointerCancel: touch ? (_) => _finish(true) : null,
+                onPointerDown: touch
+                    ? (event) {
+                        if (_last == null) _candidatePointer = event.pointer;
+                      }
+                    : null,
+                onPointerCancel: touch
+                    ? (event) {
+                        if (_dragPointer == null || event.pointer == _dragPointer) {
+                          _finish(true);
+                        }
+                      }
+                    : null,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.tap,
@@ -315,6 +360,12 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
                           _milliseconds = 0;
                           _confirm = false;
                           _cancel = false;
+                          _dragPointer = _candidatePointer;
+                          _dragBoxSize = size;
+                          final view = View.maybeOf(context);
+                          _dragViewSize =
+                              view == null ? null : view.physicalSize / view.devicePixelRatio;
+                          _resizeCancelScheduled = false;
                           setState(() => _last = details.localPosition);
                         }
                       : null,

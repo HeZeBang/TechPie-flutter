@@ -17,6 +17,7 @@ import android.os.Looper
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
+import android.view.OrientationEventListener
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -41,6 +42,9 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private val apkUpdate by lazy { ApkUpdateBridge(this) }
     private var elrcPlayerActive = false
+    private var elrcForcedOrientation: Int? = null
+    private var elrcForcedSensorZone: Int? = null
+    private var elrcOrientationListener: OrientationEventListener? = null
     private var elrcPip: ElrcPictureInPicture? = null
     private var previousSystemBarsBehavior: Int? = null
 
@@ -99,7 +103,7 @@ class MainActivity : FlutterActivity() {
         // onConfigurationChanged. Other phone pages stay portrait-only.
         val target = when {
             config.smallestScreenWidthDp >= 600 -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            elrcPlayerActive -> ActivityInfo.SCREEN_ORIENTATION_USER
+            elrcPlayerActive -> elrcForcedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_USER
             else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         if (requestedOrientation != target) {
@@ -107,10 +111,64 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun sensorZone(degrees: Int): Int? = when {
+        degrees == OrientationEventListener.ORIENTATION_UNKNOWN -> null
+        degrees <= 25 || degrees >= 335 -> 0
+        degrees in 65..115 -> 90
+        degrees in 155..205 -> 180
+        degrees in 245..295 -> 270
+        else -> null
+    }
+
+    private fun clearElrcForcedOrientation() {
+        elrcForcedOrientation = null
+        elrcForcedSensorZone = null
+        elrcOrientationListener?.disable()
+    }
+
+    private fun setElrcOrientation(target: String) {
+        if (!elrcPlayerActive || resources.configuration.smallestScreenWidthDp >= 600) return
+        val desired = when (target) {
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> return
+        }
+        elrcForcedOrientation = desired
+        elrcForcedSensorZone = null
+        if (requestedOrientation != desired) {
+            requestedOrientation = desired
+        }
+        val listener = elrcOrientationListener ?: object : OrientationEventListener(this) {
+            override fun onOrientationChanged(degrees: Int) {
+                val forced = elrcForcedOrientation ?: return
+                val zone = sensorZone(degrees) ?: return
+                val matchesForced = (forced == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT && zone == 0) ||
+                    (forced == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE && (zone == 90 || zone == 270))
+                val initial = elrcForcedSensorZone
+                if (initial == null) {
+                    if (matchesForced) {
+                        clearElrcForcedOrientation()
+                        applyResponsiveOrientation(resources.configuration)
+                    } else {
+                        elrcForcedSensorZone = zone
+                    }
+                } else if (matchesForced || zone != initial) {
+                    clearElrcForcedOrientation()
+                    applyResponsiveOrientation(resources.configuration)
+                }
+            }
+        }.also { elrcOrientationListener = it }
+        if (listener.canDetectOrientation()) {
+            listener.enable()
+        }
+    }
+
     private var pendingCalendarImport: PendingCalendarImport? = null
     private val calendarImportExecutor = Executors.newSingleThreadExecutor()
 
     override fun onDestroy() {
+        clearElrcForcedOrientation()
+        elrcOrientationListener = null
         calendarImportExecutor.shutdown()
         super.onDestroy()
     }
@@ -157,12 +215,31 @@ class MainActivity : FlutterActivity() {
                 "shareFile" -> handleShareCampusFile(call, result)
                 "setElrcPlayerActive" -> {
                     elrcPlayerActive = call.arguments == true
+                    if (!elrcPlayerActive) clearElrcForcedOrientation()
                     applyResponsiveOrientation(resources.configuration)
                     result.success(null)
                 }
                 "setElrcFullscreen" -> {
                     setElrcFullscreen(call.arguments == true)
                     result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLAYER_FULLSCREEN_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setOrientation" -> {
+                    val target = call.arguments as? String
+                    if (target == "landscape" || target == "portrait") {
+                        setElrcOrientation(target)
+                        result.success(null)
+                    } else {
+                        result.error("bad_args", "Expected landscape or portrait.", null)
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -631,6 +708,7 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val PLATFORM_CHANNEL = "techpie/platform"
+        const val PLAYER_FULLSCREEN_CHANNEL = "techpie/player_fullscreen"
         val SCOPE_REGEX = Regex("^[a-z0-9_-]{1,32}$")
         const val CALENDAR_IMPORTER_CHANNEL = "techpie/calendar_importer"
         const val ECARD_BIND_CHANNEL = "techpie/ecard_bind"

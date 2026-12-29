@@ -98,4 +98,8 @@ class ElrcSettings extends ChangeNotifier {
   set summaryExpanded(bool value) => _set('summaryExpanded', value);
   bool get reminders => _data['reminders'] is bool ? (_data['reminders'] as bool) : true;
   set reminders(bool value) => _set('reminders', value);
+  bool get fullscreenLandscape => _data['fullscreenLandscape'] != false;
+  set fullscreenLandscape(bool value) => _set('fullscreenLandscape', value);
+  bool get exitFullscreenPortrait => _data['exitFullscreenPortrait'] != false;
+  set exitFullscreenPortrait(bool value) => _set('exitFullscreenPortrait', value);
 }

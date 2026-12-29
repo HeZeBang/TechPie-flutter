@@ -165,4 +165,87 @@ void main() {
     expect(calls.last.method, 'dispose');
     pip = ElrcPip();
   });
+
+  test('iOS prepare handoff is single-use, clamps values and rejects stale or exited sessions',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final start = Completer<bool>();
+    late Map<Object?, Object?> args;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'enter') {
+        args = call.arguments as Map<Object?, Object?>;
+        return start.future;
+      }
+      return true;
+    });
+    await pip.initialize();
+
+    Future<Object?> invokePrepare(int id) async {
+      final reply = await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('prepare', id)),
+        null,
+      );
+      return reply == null ? null : channel.codec.decodeEnvelope(reply);
+    }
+
+    final entering = pip.enter(
+      source: video,
+      sourceRect: const Rect.fromLTWH(0, 0, 320, 180),
+      position: const Duration(seconds: 5),
+      playing: true,
+      speed: 1,
+      volume: 1,
+      aspectRatio: 16 / 9,
+      prepareNative: () async => (
+        position: const Duration(milliseconds: -50),
+        playing: false,
+        speed: 9.0,
+        volume: 2.5,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final handoff = args['handoff'] as int;
+    expect(await invokePrepare(handoff - 1), isNull);
+    expect(
+      await invokePrepare(handoff),
+      {'position': 0, 'playing': false, 'speed': 5.0, 'volume': 1.0},
+    );
+    expect(await invokePrepare(handoff), isNull);
+    start.complete(true);
+    expect(await entering, isTrue);
+
+    final secondStart = Completer<bool>();
+    final pausedPrepare = Completer<ElrcPipPlayback?>();
+    await pip.exit();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'enter') {
+        args = call.arguments as Map<Object?, Object?>;
+        return secondStart.future;
+      }
+      return true;
+    });
+    final secondEnter = pip.enter(
+      source: video,
+      sourceRect: const Rect.fromLTWH(0, 0, 320, 180),
+      position: Duration.zero,
+      playing: true,
+      speed: 1,
+      volume: 1,
+      aspectRatio: 16 / 9,
+      prepareNative: () => pausedPrepare.future,
+    );
+    await Future<void>.delayed(Duration.zero);
+    final secondHandoff = args['handoff'] as int;
+    final pendingPrepare = invokePrepare(secondHandoff);
+    await pip.exit();
+    pausedPrepare.complete(
+      (position: const Duration(seconds: 3), playing: true, speed: 1.0, volume: 1.0),
+    );
+    expect(await pendingPrepare, isNull);
+    secondStart.complete(false);
+    expect(await secondEnter, isFalse);
+  });
 }
