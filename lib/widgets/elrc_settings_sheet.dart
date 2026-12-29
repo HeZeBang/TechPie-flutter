@@ -1,9 +1,14 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import 'adaptive_feedback.dart';
+import 'adaptive_select.dart';
 import 'design_system/design_system.dart';
+import 'elrc_speed_sheet.dart';
 
 Future<void> showElrcSettings(BuildContext context, ElrcSettings settings) =>
     showModalBottomSheet<void>(
@@ -11,6 +16,8 @@ Future<void> showElrcSettings(BuildContext context, ElrcSettings settings) =>
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
+      sheetAnimationStyle:
+          MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
       constraints: const BoxConstraints(maxWidth: 560),
       builder: (context) => FractionallySizedBox(heightFactor: .87, child: _SettingsView(settings)),
     );
@@ -45,7 +52,7 @@ class _SettingsView extends StatelessWidget {
       message = '未能完成操作，请稍后重试';
     }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      showAdaptiveFeedback(context: context, message: message);
     }
   }
 
@@ -63,22 +70,38 @@ class _SettingsView extends StatelessWidget {
             child: Column(children: children),
           ),
         );
-    Widget setting(String label, Widget Function(bool) buildControl, {String? help}) =>
+    Widget setting(
+      String label,
+      Widget Function(bool) buildControl, {
+      String? help,
+      bool enabled = true,
+    }) =>
         LayoutBuilder(
           builder: (context, bounds) {
             final stacked = bounds.maxWidth < 80 + MediaQuery.textScalerOf(context).scale(16) * 14;
             final control = buildControl(stacked);
             return ListTile(
+              enabled: enabled,
               contentPadding: inset,
               title: Text(label),
               subtitle: stacked
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [if (help != null) Text(help), control],
+                      children: [
+                        if (help != null)
+                          Text(
+                            help,
+                            style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                          ),
+                        control,
+                      ],
                     )
                   : help == null
                       ? null
-                      : Text(help),
+                      : Text(
+                          help,
+                          style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                        ),
               trailing: stacked ? null : control,
             );
           },
@@ -87,35 +110,59 @@ class _SettingsView extends StatelessWidget {
       String label,
       T value,
       Map<T, String> choices,
-      ValueChanged<T> changed,
-    ) =>
+      ValueChanged<T> changed, {
+      bool enabled = true,
+    }) =>
         setting(
           label,
-          (stacked) => DropdownButtonHideUnderline(
-            child: DropdownButton<T>(
-              isExpanded: stacked,
-              itemHeight: null,
-              value: choices.containsKey(value) ? value : null,
-              hint: Text(value.toString(), overflow: TextOverflow.ellipsis),
-              items: [
-                for (final e in choices.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value)),
-              ],
-              onChanged: (v) {
-                if (v != null) changed(v);
-              },
-            ),
+          enabled: enabled,
+          (stacked) => AdaptiveSelect(
+            enabled: enabled,
+            accessibilityLabel: label,
+            width: stacked ? double.infinity : 144,
+            value: value.toString(),
+            placeholder: value.toString(),
+            options: [
+              for (final entry in choices.entries)
+                AdaptiveSelectOption(value: entry.key.toString(), label: entry.value),
+            ],
+            onChanged: (key) {
+              if (enabled) changed(choices.keys.firstWhere((v) => v.toString() == key));
+            },
           ),
         );
-    Widget toggle(String title, bool value, ValueChanged<bool> onChanged, {String? help}) =>
+    Widget toggle(
+      String title,
+      bool value,
+      ValueChanged<bool> onChanged, {
+      String? help,
+      bool enabled = true,
+    }) =>
         SwitchListTile.adaptive(
           contentPadding: inset,
           title: Text(title),
           subtitle: help == null ? null : Text(help),
           value: value,
-          onChanged: onChanged,
+          onChanged: enabled ? onChanged : null,
         );
-    const rates = <double>[.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+    Widget step() => option(
+          isDesktop() ? '快进和快退' : '双击快进 / 后退步长',
+          s.step,
+          {
+            for (final n in [5, 10, 15, 20, 30, 60]) n: '$n 秒',
+          },
+          (v) => s.step = v,
+          enabled: isDesktop() || s.gestures,
+        );
+    Widget hold() => option(
+          '长按临时速度',
+          s.holdSpeed,
+          {
+            for (final r in <double>[1.5, 2, 2.5, 3, 4, 5]) r: '$r×',
+          },
+          (v) => s.holdSpeed = v,
+          enabled: isDesktop() || s.gestures,
+        );
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) => Column(
@@ -128,7 +175,7 @@ class _SettingsView extends StatelessWidget {
                 IconButton(
                   tooltip: '关闭',
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(TpIcons.close),
                 ),
               ],
             ),
@@ -140,28 +187,17 @@ class _SettingsView extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 children: [
                   group('播放', [
-                    option(
+                    setting(
                       '播放速度',
-                      s.speed,
-                      {for (final r in rates) r: '$r×'},
-                      (v) => s.speed = v,
+                      (_) => TextButton(
+                        onPressed: () => showElrcSpeed(context, s),
+                        child: Text(
+                          '${s.speed.toStringAsFixed(2)}×',
+                          style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                        ),
+                      ),
                     ),
-                    option(
-                      '长按临时速度',
-                      s.holdSpeed,
-                      {
-                        for (final r in <double>[1.5, 2, 2.5, 3, 4, 5]) r: '$r×',
-                      },
-                      (v) => s.holdSpeed = v,
-                    ),
-                    option(
-                      '快进和快退',
-                      s.step,
-                      {
-                        for (final n in [5, 10, 15, 20, 30, 60]) n: '$n 秒',
-                      },
-                      (v) => s.step = v,
-                    ),
+                    if (isDesktop()) ...[hold(), step()],
                     option('默认主画面', s.camera, cameras, (v) => s.camera = v),
                     option(
                       '画面布局',
@@ -189,6 +225,12 @@ class _SettingsView extends StatelessWidget {
                         s.exitFullscreenPortrait,
                         (v) => s.exitFullscreenPortrait = v,
                       ),
+                      toggle(
+                        '手动全屏后仍响应旋转',
+                        s.followRotation,
+                        (v) => s.followRotation = v,
+                        help: '转动手机可自然切换横竖屏',
+                      ),
                     ],
                     TextButton(
                       onPressed: () {
@@ -198,6 +240,33 @@ class _SettingsView extends StatelessWidget {
                       child: const Text('重置画面比例'),
                     ),
                   ]),
+                  if (!isDesktop())
+                    group('手势与触感', [
+                      toggle('启用视频手势', s.gestures, (v) => s.gestures = v),
+                      toggle(
+                        '横滑分区虚线',
+                        s.scrubHints,
+                        (v) => s.scrubHints = v,
+                        help: '横滑时用虚线分隔慢速和快速区域',
+                        enabled: s.gestures,
+                      ),
+                      toggle(
+                        '播放器触觉反馈',
+                        s.haptics,
+                        (v) => s.haptics = v,
+                        help: '经过要点、连续点按和调整倍速时轻震',
+                        enabled: s.gestures,
+                      ),
+                      step(),
+                      hold(),
+                      option(
+                        '滑动灵敏度',
+                        s.sensitivity,
+                        <double, String>{.5: '低', 1: '标准', 1.5: '高'},
+                        (v) => s.sensitivity = v,
+                        enabled: s.gestures,
+                      ),
+                    ]),
                   group('字幕与资料', [
                     option(
                       '字幕',
@@ -220,17 +289,17 @@ class _SettingsView extends StatelessWidget {
                           IconButton(
                             tooltip: '提前 0.5 秒',
                             onPressed: () => s.subtitleOffset = s.subtitleOffset - .5,
-                            icon: const Icon(Icons.remove),
+                            icon: const Icon(TpIcons.minus),
                           ),
                           IconButton(
                             tooltip: '重置偏移',
                             onPressed: () => s.subtitleOffset = 0,
-                            icon: const Icon(Icons.restart_alt),
+                            icon: const Icon(TpIcons.reset),
                           ),
                           IconButton(
                             tooltip: '延后 0.5 秒',
                             onPressed: () => s.subtitleOffset = s.subtitleOffset + .5,
-                            icon: const Icon(Icons.add),
+                            icon: const Icon(TpIcons.add),
                           ),
                         ],
                       ),
@@ -247,37 +316,22 @@ class _SettingsView extends StatelessWidget {
                       (v) => s.reminders = v,
                       help: '仅在录播意外中断后提示',
                     ),
-                    if (!isDesktop()) ...[
-                      toggle('启用视频手势', s.gestures, (v) => s.gestures = v),
-                      toggle(
-                        '滑动分区提示',
-                        s.scrubHints,
-                        (v) => s.scrubHints = v,
-                        help: '横滑时标出慢速、快速和取消区域',
-                      ),
-                      option(
-                        '滑动灵敏度',
-                        s.sensitivity,
-                        <double, String>{.5: '低', 1: '标准', 1.5: '高'},
-                        (v) => s.sensitivity = v,
-                      ),
-                    ],
                     ListTile(
                       contentPadding: inset,
-                      title: Text(isDesktop() ? '快捷键说明' : '手势说明'),
-                      trailing: const Icon(Icons.help_outline),
+                      title: Text(isDesktop() ? '快捷键说明' : '重新查看手势教学'),
+                      trailing: const Icon(TpIcons.help),
                       onTap: () => showElrcHelp(context, s, mobile: !isDesktop()),
                     ),
                   ]),
                   if (s.clearCache != null)
                     ListTile(
                       title: const Text('清除学习资料缓存'),
-                      leading: const Icon(Icons.cleaning_services_outlined),
+                      leading: const Icon(TpIcons.delete),
                       onTap: () => _action(context, false),
                     ),
                   ListTile(
                     title: const Text('恢复默认设置'),
-                    leading: const Icon(Icons.restart_alt),
+                    leading: const Icon(TpIcons.reset),
                     onTap: () => _action(context, true),
                   ),
                 ],
@@ -293,75 +347,148 @@ class _SettingsView extends StatelessWidget {
 Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required bool mobile}) {
   final step = settings.step;
   final rate = settings.holdSpeed.toStringAsFixed(settings.holdSpeed % 1 == 0 ? 0 : 1);
-  final items = mobile
-      ? <(IconData, String, String)>[
-          (Icons.replay_rounded, '左侧双击', '后退 $step 秒'),
-          (Icons.play_arrow_rounded, '中间双击', '播放 / 暂停'),
-          (Icons.forward_rounded, '右侧双击', '前进 $step 秒'),
-          (Icons.brightness_6_outlined, '左侧上下滑', '调节亮度'),
-          (Icons.swipe_rounded, '左右滑动', '上慢下快'),
-          (Icons.volume_up_outlined, '右侧上下滑', '调节音量'),
-        ]
-      : <(IconData, String, String)>[
-          (Icons.space_bar, '空格', '播放 / 暂停'),
-          (Icons.swap_horiz, '← / →', '前后 $step 秒'),
-          (Icons.volume_up_outlined, '↑ / ↓', '调节音量'),
-          (Icons.fullscreen, 'F / Enter', '切换全屏'),
-          (Icons.volume_off_outlined, 'M', '静音'),
-          (Icons.closed_caption_outlined, 'S', '开关字幕'),
-        ];
-  return showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      scrollable: true,
-      title: Text(mobile ? '视频手势' : '快捷键说明'),
-      content: SizedBox(
-        width: 410,
-        child: Column(
+  final reduced = MediaQuery.disableAnimationsOf(context);
+  if (!mobile) {
+    return showDialog<void>(
+      context: context,
+      animationStyle: reduced ? AnimationStyle.noAnimation : null,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('快捷键说明'),
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final row in [0, 3])
+            for (final item in [
+              ('空格', '播放 / 暂停'),
+              ('← / →', '前后 $step 秒'),
+              ('↑ / ↓', '调节音量'),
+              ('F / Enter', '切换全屏'),
+              ('M', '静音'),
+              ('S', '开关字幕'),
+              ('长按 →', '临时 $rate×，松开恢复原速'),
+            ])
               Padding(
-                padding: const EdgeInsets.only(bottom: 18),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final item in items.skip(row).take(3))
-                      Expanded(
-                        child: Column(
-                          children: [
-                            Icon(item.$1, color: context.tpColors.brandInk),
-                            const SizedBox(height: 6),
-                            Text(
-                              item.$2,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.labelLarge,
-                            ),
-                            Text(
-                              item.$3,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
+                    Expanded(
+                      child: Text(item.$1, style: TextStyle(color: context.tpColors.brandInk)),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        item.$2,
+                        style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
                       ),
+                    ),
                   ],
                 ),
               ),
-            if (mobile) ...[
-              const Text('横滑调整进度，滑到左右边缘松手取消，滑回画面可继续。用另一根手指点两次隐藏提示，可在录播设置中重新开启。'),
-              const SizedBox(height: 12),
-            ],
-            Text('长按${mobile ? "画面" : " → "}临时 $rate×，松开恢复原速', textAlign: TextAlign.center),
-            const SizedBox(height: 8),
             Text('可在录播设置中再次查看', style: TpTypography.itemMeta(context.tpColors)),
           ],
         ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('知道了'))],
       ),
-      actions: [
-        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('知道了')),
-      ],
+    );
+  }
+
+  final dark = TpColors.dark();
+  return showGeneralDialog<void>(
+    context: context,
+    barrierColor: Colors.transparent,
+    transitionDuration: reduced ? Duration.zero : const Duration(milliseconds: 180),
+    pageBuilder: (context, _, __) => BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+      child: Material(
+        color: dark.canvas.withValues(alpha: .9),
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        '快捷播放手势',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleLarge
+                            ?.copyWith(color: dark.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    for (final item in [
+                      (TpIcons.swapColumns, '上慢下快', '横滑调进度。上半区慢速微调，下半区快速跳转，滑到左右边缘松手取消。'),
+                      (TpIcons.reset, '双击连点', '左侧双击后退 $step 秒，右侧双击前进 $step 秒，连续点按可累加。中间双击播放或暂停。'),
+                      (TpIcons.sortAsc, '左右上下滑', '左侧上下滑调亮度，右侧上下滑调系统音量。'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: TpCard(
+                          color: dark.surface,
+                          borderColor: Colors.white24,
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(item.$1, color: dark.textPrimary, size: 20),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      item.$2,
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        color: dark.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                item.$3,
+                                style: TextStyle(
+                                  color: dark.textSecondary,
+                                  fontFeatures: TpTypography.tabularFigures,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    Text(
+                      '长按画面临时 $rate×，松开恢复原速。可在录播设置中再次查看。',
+                      style: TextStyle(
+                        color: dark.textSecondary,
+                        fontFeatures: TpTypography.tabularFigures,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: dark.textPrimary,
+                        foregroundColor: dark.canvas,
+                      ),
+                      onPressed: () {
+                        settings.phoneHelpSeen = true;
+                        Navigator.pop(context);
+                      },
+                      child: const Text('知道了'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     ),
   );
 }

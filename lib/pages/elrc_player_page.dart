@@ -187,11 +187,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _helpScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _closing || ModalRoute.of(context)?.isCurrent == false) return;
-      if (_mobile) {
-        _settings.phoneHelpSeen = true;
-      } else {
-        _settings.desktopHelpSeen = true;
-      }
+      if (!_mobile) _settings.desktopHelpSeen = true;
       unawaited(showElrcHelp(context, _settings, mobile: _mobile));
     });
   }
@@ -1209,17 +1205,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (result != null && mounted && !_closing) apply(result);
   }
 
-  void _chooseSpeed() => unawaited(
-        _choose<double>(
-          '播放倍速',
-          {
-            for (final speed in const <double>[.5, .75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3])
-              speed: prettyRate(speed),
-          },
-          _settings.speed,
-          (speed) => _settings.speed = speed,
-        ),
-      );
+  void _chooseSpeed() => unawaited(showElrcSpeed(context, _settings));
 
   void _chooseCaptions() => unawaited(
         _choose<String>(

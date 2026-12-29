@@ -4,7 +4,11 @@ import 'package:video_player/video_player.dart';
 
 import '../services/elrc_client.dart';
 import '../services/elrc_settings.dart';
+import '../theme/theme.dart';
+import 'design_system/design_system.dart';
 import 'elrc_player_timeline.dart';
+
+export 'elrc_speed_sheet.dart' show showElrcSpeed;
 
 typedef CameraSelection = ({List<int> indices, String layout, String audio});
 
@@ -14,50 +18,60 @@ Future<CameraSelection?> showElrcCameras(
   List<int> visible,
   ElrcSettings settings,
 ) {
-  final indices = visible.toList();
-  var layout = switch (indices.length) {
-    1 => 'single',
-    2 => 'dual',
-    _ => settings.layout == 'grid' ? 'grid' : 'focus'
-  };
-  var audio = settings.audio;
-  final layouts = {
+  // Keep the complete order while previewing smaller layouts, so switching
+  // back before applying restores the user's camera combinations.
+  final order = {...visible, for (var i = 0; i < sources.length; i++) i}.toList();
+  var layout = visible.length <= 1
+      ? 'single'
+      : settings.layout == 'grid'
+          ? 'grid'
+          : 'focus';
+  var dual = visible.length == 2;
+  int getCount() => layout == 'single'
+      ? 1
+      : (sources.length == 2 || (layout == 'focus' && dual))
+          ? 2
+          : 3;
+  var audio = sources.any((source) => source.label == settings.audio) ? settings.audio : '';
+  const layouts = {
     'single': '仅主画面',
-    if (sources.length >= 2) 'dual': '双画面',
-    if (sources.length >= 3) ...{'focus': '主画面 + 预览', 'grid': '同步平铺'},
+    'focus': '主画面 + 预览',
+    'grid': '同步平铺',
   };
-  void chooseLayout(String choice) {
-    layout = choice;
-    final n = choice == 'single'
-        ? 1
-        : choice == 'dual'
-            ? 2
-            : 3;
-    for (var i = 0; i < sources.length && indices.length < n; i++) {
-      if (!indices.contains(i)) indices.add(i);
-    }
-    if (indices.length > n) indices.removeRange(n, indices.length);
-  }
 
   return showModalBottomSheet<CameraSelection>(
     context: context,
     showDragHandle: true,
+    sheetAnimationStyle:
+        MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
     useSafeArea: true,
     isScrollControlled: true,
-    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .9),
+    constraints: BoxConstraints(maxWidth: 600, maxHeight: MediaQuery.sizeOf(context).height * .9),
     builder: (context) => StatefulBuilder(
       builder: (context, update) {
+        final colors = context.tpColors;
+        Widget pill(String label, bool selected, VoidCallback onPressed) => Semantics(
+              selected: selected,
+              child: TextButton(
+                onPressed: onPressed,
+                style: TextButton.styleFrom(
+                  backgroundColor: selected ? colors.brand : colors.surfaceSubtle,
+                  foregroundColor: selected ? colors.onBrand : colors.textSecondary,
+                ),
+                child: Text(label),
+              ),
+            );
         Widget title(String label) => Padding(
               padding: const EdgeInsets.only(top: 12, bottom: 6),
               child: Text(label, style: Theme.of(context).textTheme.titleMedium),
             );
-        Widget cameraChoice(int slot, int index) => ChoiceChip(
-              label: Text(sources[index].label),
-              selected: indices[slot] == index,
-              onSelected: (_) => update(() {
-                final previous = indices.indexOf(index);
-                if (previous >= 0) indices[previous] = indices[slot];
-                indices[slot] = index;
+        Widget cameraChoice(int slot, int index) => pill(
+              sources[index].label,
+              order[slot] == index,
+              () => update(() {
+                final previous = order.indexOf(index);
+                order[previous] = order[slot];
+                order[slot] = index;
               }),
             );
         return SafeArea(
@@ -67,19 +81,38 @@ Future<CameraSelection?> showElrcCameras(
             children: [
               if (sources.length >= 2) ...[
                 title('画面布局'),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final entry in layouts.entries)
-                      ChoiceChip(
-                        label: Text(entry.value),
-                        selected: layout == entry.key,
-                        onSelected: (_) => update(() => chooseLayout(entry.key)),
-                      ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final stacked = box.maxWidth < MediaQuery.textScalerOf(context).scale(13) * 21;
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final entry in layouts.entries)
+                          SizedBox(
+                            width: stacked ? box.maxWidth : (box.maxWidth - 16) / 3,
+                            child: _LayoutButton(
+                              layout: entry.key,
+                              label: entry.value,
+                              selected: layout == entry.key,
+                              dual: sources.length == 2 || (entry.key == 'focus' && dual),
+                              onTap: () => update(() => layout = entry.key),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
+                if (layout == 'focus' && sources.length > 2)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      pill('双画面', dual, () => update(() => dual = true)),
+                      pill('三画面', !dual, () => update(() => dual = false)),
+                    ],
+                  ),
               ],
-              for (int slot = 0; slot < indices.length; slot++) ...[
+              for (int slot = 0; slot < getCount(); slot++) ...[
                 title(slot == 0 ? '主画面' : '画面 ${slot + 1}'),
                 Wrap(
                   spacing: 8,
@@ -93,10 +126,10 @@ Future<CameraSelection?> showElrcCameras(
                 spacing: 8,
                 children: [
                   for (final label in {'', ...sources.map((s) => s.label)})
-                    ChoiceChip(
-                      label: Text(label.isEmpty ? '自动' : label),
-                      selected: label == audio,
-                      onSelected: (_) => update(() => audio = label),
+                    pill(
+                      label.isEmpty ? '自动' : label,
+                      label == audio,
+                      () => update(() => audio = label),
                     ),
                 ],
               ),
@@ -104,7 +137,11 @@ Future<CameraSelection?> showElrcCameras(
               FilledButton(
                 onPressed: () => Navigator.pop<CameraSelection>(
                   context,
-                  (indices: indices, layout: layout, audio: audio),
+                  (
+                    indices: order.take(getCount()).toList(),
+                    layout: layout == 'focus' && getCount() == 2 ? 'dual' : layout,
+                    audio: audio
+                  ),
                 ),
                 child: const Text('应用'),
               ),
@@ -114,6 +151,84 @@ Future<CameraSelection?> showElrcCameras(
       },
     ),
   );
+}
+
+class _LayoutButton extends StatelessWidget {
+  const _LayoutButton({
+    required this.layout,
+    required this.label,
+    required this.selected,
+    required this.dual,
+    required this.onTap,
+  });
+  final String layout;
+  final String label;
+  final bool selected;
+  final bool dual;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final ink = selected ? colors.brandInk : colors.textSecondary;
+    Widget pane({int flex = 1, bool main = false}) => Expanded(
+          flex: flex,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(TpTokens.radiusBar),
+              color: main ? ink : ink.withValues(alpha: .55),
+            ),
+          ),
+        );
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: TpCard(
+        onTap: onTap,
+        enablePressScale: !MediaQuery.disableAnimationsOf(context),
+        color: selected ? colors.brandSoft : colors.surfaceSubtle,
+        borderColor: selected ? colors.brandInk : colors.border,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+        child: Column(
+          children: [
+            SizedBox(
+              width: 60,
+              height: 32,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 3,
+                children: [
+                  pane(flex: layout == 'focus' ? 2 : 1, main: true),
+                  if (layout == 'focus')
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 3,
+                        children: [pane(), if (!dual) pane()],
+                      ),
+                    ),
+                  if (layout == 'grid') ...[pane(), if (!dual) pane()],
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: ink,
+                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> showElrcDetails(
@@ -192,7 +307,14 @@ Future<void> showElrcDetails(
                       Expanded(
                         child: Text(entry.key, style: Theme.of(context).textTheme.bodySmall),
                       ),
-                      Flexible(flex: 2, child: Text(entry.value, textAlign: TextAlign.end)),
+                      Flexible(
+                        flex: 2,
+                        child: Text(
+                          entry.value,
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -261,7 +383,7 @@ class ElrcSkipButton extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Transform.flip(flipX: forward, child: const Icon(Icons.replay, size: 26)),
+              Transform.flip(flipX: forward, child: const Icon(TpIcons.reset, size: 26)),
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: SizedBox(
@@ -272,6 +394,7 @@ class ElrcSkipButton extends StatelessWidget {
                       '$seconds',
                       style: const TextStyle(
                         fontSize: 10,
+                        fontFeatures: TpTypography.tabularFigures,
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
                       ),
@@ -315,7 +438,7 @@ class ElrcVolumeControl extends StatelessWidget {
                       value: volume,
                       color: Colors.white,
                       backgroundColor: Colors.white30,
-                      borderRadius: BorderRadius.circular(3),
+                      borderRadius: BorderRadius.circular(TpTokens.radiusBar),
                     ),
                   ),
                 ),

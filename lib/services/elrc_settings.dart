@@ -39,8 +39,12 @@ class ElrcSettings extends ChangeNotifier {
     _save();
   }
 
-  double get speed => _data['speed'] is num ? (_data['speed'] as num).clamp(0.25, 5).toDouble() : 1;
-  set speed(double value) => _set('speed', value);
+  // One tick is 0.05×. Normalize legacy rates as well as new selections.
+  static double normalizeSpeed(double value) =>
+      value.isFinite ? (value.clamp(.5, 3) * 20).round() / 20 : 1;
+  double get speed =>
+      _data['speed'] is num ? normalizeSpeed((_data['speed'] as num).toDouble()) : 1;
+  set speed(double value) => _set('speed', normalizeSpeed(value));
   double get holdSpeed =>
       _data['holdSpeed'] is num ? (_data['holdSpeed'] as num).clamp(1, 5).toDouble() : 3;
   set holdSpeed(double value) => _set('holdSpeed', value);
@@ -81,8 +85,12 @@ class ElrcSettings extends ChangeNotifier {
   set fitCover(bool value) => _set('fitCover', value);
   bool get gestures => _data['gestures'] is bool ? (_data['gestures'] as bool) : true;
   set gestures(bool value) => _set('gestures', value);
-  bool get scrubHints => _data['scrubHints'] != false;
-  set scrubHints(bool value) => _set('scrubHints', value);
+  bool get scrubHints => _data['scrubDividers'] == true;
+  set scrubHints(bool value) => _set('scrubDividers', value);
+  bool get haptics => _data['haptics'] != false;
+  set haptics(bool value) => _set('haptics', value);
+  bool get followRotation => _data['followRotation'] != false;
+  set followRotation(bool value) => _set('followRotation', value);
   bool get follow => _data['follow'] is bool ? (_data['follow'] as bool) : true;
   set follow(bool value) => _set('follow', value);
   bool get showMarks => _data['showMarks'] is bool ? (_data['showMarks'] as bool) : true;
@@ -94,7 +102,7 @@ class ElrcSettings extends ChangeNotifier {
       _data['desktopHelpSeen'] is bool ? (_data['desktopHelpSeen'] as bool) : false;
   set desktopHelpSeen(bool value) => _set('desktopHelpSeen', value);
   bool get summaryExpanded =>
-      _data['summaryExpanded'] is bool ? (_data['summaryExpanded'] as bool) : true;
+      _data['summaryExpanded'] is bool ? (_data['summaryExpanded'] as bool) : false;
   set summaryExpanded(bool value) => _set('summaryExpanded', value);
   bool get reminders => _data['reminders'] is bool ? (_data['reminders'] as bool) : true;
   set reminders(bool value) => _set('reminders', value);
