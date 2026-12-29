@@ -194,7 +194,21 @@ class IosNativeNavigationBar extends StatelessWidget implements PreferredSizeWid
                   centerMiddle: true,
                   middleSpacing: 8,
                   leading: leadingItems.isNotEmpty ? _actions(context, leadingItems) : null,
-                  middle: largeTitleMode ? null : _titleControl(titleWidget),
+                  middle: largeTitleMode
+                      ? null
+                      : _titleControl(
+                          subtitle == null || subtitle!.isEmpty
+                              ? titleWidget
+                              : LayoutBuilder(
+                                  builder: (context, box) => FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(maxWidth: box.maxWidth),
+                                      child: titleWidget,
+                                    ),
+                                  ),
+                                ),
+                        ),
                   trailing: trailingItems.isNotEmpty ? _actions(context, trailingItems) : null,
                 ),
               ),

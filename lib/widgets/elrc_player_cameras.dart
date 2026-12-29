@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:fvp/fvp.dart';
 import 'package:video_player/video_player.dart';
 
 import '../services/elrc_client.dart';
+import '../theme/theme.dart';
 
 /// Preview controllers never own the recording clock or write learning history.
 /// One failed preview is kept as a retryable tile without interrupting the main view.
@@ -286,6 +288,7 @@ class ElrcCameraGrid extends StatefulWidget {
     this.zoomable = false,
     this.gridDirection = Axis.horizontal,
     this.showLabels = true,
+    this.topControlsExtent = 0,
   });
 
   final List<int> indices;
@@ -297,6 +300,7 @@ class ElrcCameraGrid extends StatefulWidget {
   final bool grid;
   final Axis gridDirection;
   final bool showLabels;
+  final double topControlsExtent;
   final bool cover;
   final double mainRatio;
   final double topRatio;
@@ -332,7 +336,7 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
           child: IconButton(
             onPressed: widget.locked ? null : () => widget.retry(index),
             tooltip: '重新加载${widget.label(index)}',
-            icon: const Icon(Icons.refresh, color: Colors.white),
+            icon: const Icon(TpIcons.refresh, color: Colors.white),
           ),
         );
       }
@@ -350,93 +354,96 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
       ),
     );
     if (widget.indices.length == 1) return frame;
-    if (widget.zoomable) {
-      final expanded = _zoom == index;
-      // Only change the framing. The controllers keep their clocks and audio.
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          frame,
-          if (widget.showLabels)
-            Align(
-              alignment: Alignment.topLeft,
-              child: SafeArea(
-                bottom: false,
-                child: Tooltip(
-                  message: expanded ? '恢复多画面' : '放大${widget.label(index)}',
-                  child: Material(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(8),
-                    child: InkWell(
-                      onTap: widget.locked
-                          ? null
-                          : () => setState(() => _zoom = expanded ? null : index),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              expanded ? Icons.zoom_in_map : Icons.zoom_out_map,
-                              size: 16,
-                              color: Colors.white,
-                            ),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                expanded ? '恢复多画面' : widget.label(index),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11, color: Colors.white),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+    final expanded = _zoom == index;
+    final first = widget.indices.first == index;
+    final touchesLeft = expanded || first || (widget.grid && widget.gridDirection == Axis.vertical);
+    final touchesTop = expanded ||
+        first ||
+        (widget.grid ? widget.gridDirection == Axis.horizontal : widget.indices[1] == index);
+    // Each tile has its own letterboxing. Only an outer edge also intersects
+    // a display cutout; applying SafeArea to every tile shifts interior labels.
+    return LayoutBuilder(
+      builder: (context, box) {
+        final size = box.biggest;
+        final safe = MediaQuery.paddingOf(context);
+        final content = applyBoxFit(
+          widget.cover ? BoxFit.cover : BoxFit.contain,
+          Size(360 * controller.value.aspectRatio, 360),
+          size,
+        ).destination;
+        final left = math.max((size.width - content.width) / 2, touchesLeft ? safe.left : 0.0);
+        final top = math.max(
+          (size.height - content.height) / 2,
+          touchesTop ? safe.top + widget.topControlsExtent : 0.0,
+        );
+        final radius = BorderRadius.circular(TpTokens.radiusXs);
+        final String text;
+        final VoidCallback? action;
+        if (widget.zoomable) {
+          text = expanded ? '恢复多画面' : widget.label(index);
+          action = () => setState(() => _zoom = expanded ? null : index);
+        } else {
+          text = '${preview ? '切为主画面 · ' : ''}${widget.label(index)}';
+          action = preview ? () => widget.select(index) : null;
+        }
+        final label = Material(
+          color: Colors.black54,
+          borderRadius: radius,
+          child: InkWell(
+            onTap: widget.locked ? null : action,
+            borderRadius: radius,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 7, vertical: widget.zoomable ? 9 : 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.zoomable) ...[
+                    Icon(
+                      expanded ? TpIcons.zoomOut : TpIcons.zoomIn,
+                      size: 16,
+                      color: Colors.white,
                     ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        frame,
-        if (widget.showLabels)
-          Positioned(
-            left: 6,
-            top: 6,
-            right: 6,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: Material(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(8),
-                child: InkWell(
-                  onTap: !preview || widget.locked ? null : () => widget.select(index),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
                     child: Text(
-                      '${preview ? '切为主画面 · ' : ''}${widget.label(index)}',
-                      overflow: TextOverflow.ellipsis,
+                      text,
                       maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: Colors.white,
                         fontSize: 11,
+                        color: Colors.white,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-      ],
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            frame,
+            if (widget.showLabels && size.width > left + 36 && size.height > top + 18)
+              Positioned(
+                left: left + 6,
+                top: top + 6,
+                right: (size.width - content.width) / 2 + 6,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: KeyedSubtree(
+                    key: ValueKey('elrc-feed-label-$index'),
+                    child: widget.zoomable
+                        ? Tooltip(message: expanded ? text : '放大$text', child: label)
+                        : label,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -475,8 +482,10 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
             child: Container(
               width: vertical ? 3 : 36,
               height: vertical ? 36 : 3,
-              decoration:
-                  BoxDecoration(color: Colors.white30, borderRadius: BorderRadius.circular(3)),
+              decoration: BoxDecoration(
+                color: Colors.white30,
+                borderRadius: BorderRadius.circular(TpTokens.radiusBar),
+              ),
             ),
           ),
         ),
@@ -494,8 +503,10 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
         direction: widget.gridDirection,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final id in ids)
-            Expanded(child: Padding(padding: const EdgeInsets.all(1), child: _feed(id))),
+          for (final id in ids) ...[
+            if (id != ids.first) const SizedBox.square(dimension: 2),
+            Expanded(child: _feed(id)),
+          ],
         ],
       );
     }

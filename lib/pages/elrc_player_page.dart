@@ -17,6 +17,8 @@ import '../theme/theme.dart';
 import '../utils/haptics.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
+import '../widgets/adaptive_navigation_scaffold.dart';
+import '../widgets/blurred_app_bar.dart';
 import '../widgets/elrc_directory_split.dart';
 import '../widgets/elrc_player_cameras.dart';
 import '../widgets/elrc_player_feedback.dart';
@@ -509,7 +511,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   Widget _fullscreenButton() => IconButton(
         tooltip: _fullscreen ? '退出全屏' : '全屏',
         onPressed: () => _setFullscreen(!_fullscreen),
-        icon: Icon(_fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+        icon: Icon(_fullscreen ? TpIcons.fullscreenExit : TpIcons.fullscreen),
       );
 
   @override
@@ -1360,7 +1362,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               ListTile(
                 title: Text(entry.value),
                 selected: entry.key == current,
-                trailing: entry.key == current ? const Icon(Icons.check) : null,
+                trailing: entry.key == current ? const Icon(TpIcons.check) : null,
                 onTap: () => Navigator.pop(context, entry.key),
               ),
           ],
@@ -1381,8 +1383,142 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         ),
       );
 
+  bool get _landscapeControls => _fullscreen && !_portrait && !_pip.active;
+
+  ThemeData get _videoTheme {
+    final current = context.tpColors;
+    final standard =
+        current.brand == TpTokens.techRedLight || current.brand == TpTokens.techRedDark;
+    final colors =
+        current.isDark ? current : TpColors.dark(accent: standard ? null : current.brand);
+    return ThemeData.dark().copyWith(
+      colorScheme: colors.toColorScheme(),
+      iconTheme: const IconThemeData(color: Colors.white, size: 22),
+      extensions: [colors],
+    );
+  }
+
+  Widget _topControls() => DecoratedBox(
+        key: const ValueKey('elrc-top-gradient'),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.black87, Colors.black54, Colors.transparent],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 2, 6, 14),
+            child: SizedBox(
+              height: 48,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final showNames =
+                      box.maxWidth >= 675 && MediaQuery.textScalerOf(context).scale(13) < 19;
+                  Widget action(IconData icon, String title, VoidCallback onTap) {
+                    if (!showNames) {
+                      return IconButton(
+                        tooltip: title,
+                        onPressed: onTap,
+                        icon: Icon(icon, size: 20),
+                      );
+                    }
+                    return TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 9),
+                        minimumSize: const Size(44, 44),
+                      ),
+                      onPressed: onTap,
+                      icon: Icon(icon, size: 17),
+                      label: Text(title, style: const TextStyle(fontSize: 13)),
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      IconButton(
+                        tooltip: '返回',
+                        onPressed: () => _setFullscreen(false),
+                        icon: const Icon(TpIcons.chevronLeft, size: 26),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '${widget.courseName} · ${widget.lessonTitle}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                            fontFeatures: TpTypography.tabularFigures,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: box.maxWidth * .63),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              if (widget.sources.length > 1)
+                                action(
+                                  TpIcons.recordings,
+                                  '机位 · ${_label(_selected)}',
+                                  _chooseCameras,
+                                ),
+                              if (_study.available)
+                                action(
+                                  _settings.captions == 'off'
+                                      ? TpIcons.captionsOff
+                                      : TpIcons.captions,
+                                  '字幕',
+                                  _chooseCaptions,
+                                ),
+                              if (_pip.supported)
+                                action(TpIcons.pictureInPicture, '画中画', _enterPip),
+                              if (_study.available)
+                                action(
+                                  TpIcons.course,
+                                  '资料',
+                                  () => setState(() => _panel = !_panel),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(tooltip: '更多', onPressed: _menu, icon: const Icon(TpIcons.more)),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _centerPlay(VideoPlayerController controller) => ValueListenableBuilder<VideoPlayerValue>(
+        valueListenable: controller,
+        builder: (context, value, _) => IconButton(
+          key: const ValueKey('elrc-center-play'),
+          tooltip: value.isPlaying ? '暂停' : '播放',
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.black45,
+            foregroundColor: Colors.white,
+            minimumSize: const Size.square(60),
+          ),
+          iconSize: 30,
+          icon: Icon(value.isPlaying ? TpIcons.pause : TpIcons.play),
+          onPressed: _controlling ? null : _toggle,
+        ),
+      );
+
   Widget _controls(VideoPlayerController controller) {
     final desktop = isDesktop();
+    final landscape = _landscapeControls;
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: controller,
       builder: (context, value, _) {
@@ -1413,12 +1549,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         final actions = LayoutBuilder(
           builder: (context, box) {
             final wide = box.maxWidth >= 640;
+            final mark = markAt(_marks, Duration(milliseconds: position.round()));
             final tools = [
-              if (_study.available && _fullscreen)
-                icon(Icons.menu_book_outlined, '资料', () => setState(() => _panel = !_panel)),
-              if (widget.sources.length > 1 &&
-                  (_fullscreen || desktop || _wide || _study.available))
-                icon(Icons.video_settings_outlined, '选择画面', _loading ? null : _chooseCameras),
+              if (_study.available && _fullscreen && !landscape)
+                icon(TpIcons.course, '资料', () => setState(() => _panel = !_panel)),
               TextButton(
                 style: TextButton.styleFrom(
                   foregroundColor: Colors.white,
@@ -1430,17 +1564,26 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
                 ),
               ),
-              if (_study.available)
+              if (widget.sources.length > 1 &&
+                  (_fullscreen || desktop || _wide || _study.available || isIos()))
+                if (landscape && wide)
+                  TextButton.icon(
+                    onPressed: _chooseCameras,
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    icon: const Icon(TpIcons.recordings, size: 17),
+                    label: const Text('机位'),
+                  )
+                else
+                  icon(TpIcons.recordings, '选择画面', _loading ? null : _chooseCameras),
+              if (_study.available && !landscape)
                 icon(
-                  _settings.captions == 'off'
-                      ? Icons.closed_caption_off_outlined
-                      : Icons.closed_caption,
+                  _settings.captions == 'off' ? TpIcons.captionsOff : TpIcons.captions,
                   '字幕',
                   _chooseCaptions,
                 ),
               if (desktop)
                 icon(
-                  _volume == 0 ? Icons.volume_off : Icons.volume_up,
+                  _volume == 0 ? TpIcons.muted : TpIcons.volume,
                   _volume == 0 ? '取消静音' : '静音',
                   () => _key(LogicalKeyboardKey.keyM),
                 ),
@@ -1451,12 +1594,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 ),
               if (_study.available && desktop && wide)
                 icon(
-                  Icons.bookmark_add_outlined,
+                  TpIcons.addBookmark,
                   '添加时间书签',
                   () => unawaited(_study.bookmark(context, value.position)),
                 ),
-              if (_pip.supported && desktop && wide)
-                icon(Icons.picture_in_picture_alt, '画中画', _enterPip),
+              if (_pip.supported && desktop && wide && !landscape)
+                icon(TpIcons.pictureInPicture, '画中画', _enterPip),
             ];
             final indicator = SizedBox(
               width: box.maxWidth < 400 ? 78 : 110,
@@ -1473,16 +1616,30 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             );
             return Row(
               children: [
-                icon(
-                  value.isPlaying ? Icons.pause : Icons.play_arrow,
-                  value.isPlaying ? '暂停' : '播放',
-                  _controlling ? null : _toggle,
-                ),
+                if (landscape) const SizedBox(width: 16),
+                if (!landscape)
+                  icon(
+                    value.isPlaying ? TpIcons.pause : TpIcons.play,
+                    value.isPlaying ? '暂停' : '播放',
+                    _controlling ? null : _toggle,
+                  ),
                 if (desktop && box.maxWidth >= 380) ...[
                   ElrcSkipButton(seconds: _settings.step, forward: false, action: () => _step(-1)),
                   ElrcSkipButton(seconds: _settings.step, forward: true, action: () => _step(1)),
                 ],
                 if (box.maxWidth >= 230) indicator,
+                if (landscape && mark != null && box.maxWidth >= 480)
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(
+                        '·  ${mark.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ),
+                  ),
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerRight,
@@ -1492,8 +1649,20 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                     ),
                   ),
                 ),
-                if (_fullscreen && box.maxWidth >= 200) icon(Icons.more_horiz, '更多', _menu),
-                _fullscreenButton(),
+                if (_fullscreen && !landscape && box.maxWidth >= 200)
+                  icon(TpIcons.more, '更多', _menu),
+                if (landscape && wide && MediaQuery.textScalerOf(context).scale(14) < 19)
+                  Tooltip(
+                    message: '退出全屏',
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      onPressed: () => _setFullscreen(false),
+                      icon: const Icon(TpIcons.fullscreenExit, size: 18),
+                      label: const Text('退出全屏'),
+                    ),
+                  )
+                else
+                  _fullscreenButton(),
               ],
             );
           },
@@ -1501,10 +1670,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         return Material(
           color: Colors.transparent,
           child: Theme(
-            data: ThemeData.dark().copyWith(
-              iconTheme: const IconThemeData(color: Colors.white, size: 22),
-              extensions: [context.tpColors],
-            ),
+            data: _videoTheme,
             child: DefaultTextStyle(
               style: const TextStyle(
                 color: Colors.white,
@@ -1517,16 +1683,16 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (!desktop) slider,
+                      if (!desktop || landscape) slider,
                       SizedBox(height: 44, child: _scrubbingMilliseconds == null ? actions : null),
-                      if (desktop) slider,
+                      if (desktop && !landscape) slider,
                     ],
                   ),
                   if (_scrubbingMilliseconds case final scrub?)
                     Positioned(
                       left: 16,
                       right: 16,
-                      bottom: desktop ? 40 : 84,
+                      bottom: desktop && !landscape ? 40 : 84,
                       child: IgnorePointer(child: _seekHint(controller, scrub)),
                     ),
                 ],
@@ -1562,7 +1728,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.error_outline, size: 40),
+                const Icon(TpIcons.alertCircle, size: 40),
                 const SizedBox(height: 12),
                 Text('视频加载失败', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
@@ -1594,7 +1760,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             child: TextButton.icon(
               style: TextButton.styleFrom(foregroundColor: Colors.white),
               onPressed: _pip.exit,
-              icon: const Icon(Icons.picture_in_picture_alt_outlined),
+              icon: const Icon(TpIcons.pictureInPicture),
               label: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1627,6 +1793,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       grid: _layout == 'grid' || (_mobile && _portrait && !_wide),
       gridDirection: _mobile && _portrait && _fullscreen ? Axis.vertical : Axis.horizontal,
       showLabels: scrub == null && skip == null,
+      topControlsExtent: _landscapeControls && visible ? 50 : 0,
       cover: _settings.fitCover && _visible.length == 1,
       zoomable: _mobile && !_wide,
       mainRatio: _settings.mainRatio,
@@ -1706,6 +1873,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   ),
                 ),
               ),
+            if (_landscapeControls && visible && scrub == null) ...[
+              Positioned(left: 0, right: 0, top: 0, child: _topControls()),
+              Center(child: _centerPlay(controller)),
+            ],
             if (visible || swiping)
               Positioned(
                 left: 0,
@@ -1785,9 +1956,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 child: SafeArea(
                   child: Padding(
                     padding: const EdgeInsets.all(8),
-                    child: IconButton.filledTonal(
+                    child: IconButton(
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black45,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.square(44),
+                      ),
                       tooltip: _locked ? '解锁屏幕' : '锁定屏幕',
-                      icon: Icon(_locked ? Icons.lock : Icons.lock_open),
+                      icon: Icon(_locked ? TpIcons.lock : TpIcons.unlock),
                       onPressed: () {
                         setState(() {
                           _clearPreview();
@@ -1804,7 +1980,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 alignment: Alignment.bottomRight,
                 child: Material(
                   color: Colors.black54,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(TpTokens.radiusS),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -1814,11 +1990,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                           tooltip: value.isPlaying ? '暂停' : '播放',
                           onPressed: _toggle,
                           color: Colors.white,
-                          icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
+                          icon: Icon(value.isPlaying ? TpIcons.pause : TpIcons.play),
                         ),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.open_in_full),
+                        icon: const Icon(TpIcons.fullscreen),
                         color: Colors.white,
                         onPressed: _pip.exit,
                         tooltip: '返回播放器',
@@ -1881,7 +2057,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final panel = SizedBox(
       width: width.toDouble(),
       child: Material(
-        color: compact ? const Color(0xd91b1b1e) : const Color(0xff191a1d),
+        color: _videoTheme.colorScheme.surface.withValues(alpha: compact ? .92 : 1),
         child: SafeArea(
           child: Column(
             children: [
@@ -1893,11 +2069,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                     IconButton(
                       onPressed: () => setState(() => _panelLeft = !_panelLeft),
                       tooltip: _panelLeft ? '停靠右侧' : '停靠左侧',
-                      icon: Icon(_panelLeft ? Icons.vertical_split : Icons.view_sidebar_outlined),
+                      icon: Icon(_panelLeft ? TpIcons.sidebar : TpIcons.sidebarRight),
                     ),
                   IconButton(
                     tooltip: '收起资料',
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(TpIcons.close),
                     onPressed: () => setState(() => _panel = false),
                   ),
                 ],
@@ -1961,7 +2137,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!_lessonInAppBar && (!_study.available || isIos()))
+            if (!_lessonInAppBar && !_study.available && !isIos())
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                 child: Text(
@@ -1971,7 +2147,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-            if (!_nativePip && widget.sources.length > 1 && (!_study.available || _error != null))
+            if (!_nativePip &&
+                widget.sources.length > 1 &&
+                ((!_study.available && (!isIos() || _lessonInAppBar)) || _error != null))
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
@@ -2072,9 +2250,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     );
   }
 
-  PreferredSizeWidget _bar() => isIos()
-      ? IosNativeNavigationBar(
+  PreferredSizeWidget _bar() => AdaptiveNavigationScaffold.adaptiveBar(
+        ios: () => IosNativeNavigationBar(
           title: _appBarTitle,
+          subtitle: _lessonInAppBar ? null : widget.lessonTitle,
           leadingItems: const [
             IosNativeNavigationBarItem(
               id: 'back',
@@ -2112,8 +2291,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             }
           },
           onMenuSelected: (_, value) => unawaited(_runMenuAction(value)),
-        )
-      : AppBar(
+        ),
+        material: () => BlurredAppBar(
           leading: BackButton(onPressed: _close),
           title: _header(),
           actions: [
@@ -2121,17 +2300,18 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               IconButton(
                 tooltip: _directory ? '收起课程目录' : '展开课程目录',
                 onPressed: () => setState(() => _directory = !_directory),
-                icon: const Icon(Icons.view_sidebar_outlined),
+                icon: const Icon(TpIcons.sidebarRight),
               ),
             if (isDesktop())
               IconButton(
                 tooltip: '录播设置',
                 onPressed: () => unawaited(showElrcSettings(context, _settings)),
-                icon: const Icon(Icons.settings_outlined),
+                icon: const Icon(TpIcons.settings),
               ),
-            IconButton(tooltip: '更多', onPressed: _menu, icon: const Icon(Icons.more_horiz)),
+            IconButton(tooltip: '更多', onPressed: _menu, icon: const Icon(TpIcons.more)),
           ],
-        );
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => PopScope<void>(
@@ -2143,7 +2323,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
           hold: _hold,
           child: _fullscreen || _windowPip
               ? Theme(
-                  data: ThemeData.dark(),
+                  data: _videoTheme,
                   child: AnnotatedRegion<SystemUiOverlayStyle>(
                     value: SystemUiOverlayStyle.light.copyWith(
                       systemNavigationBarColor: Colors.black,

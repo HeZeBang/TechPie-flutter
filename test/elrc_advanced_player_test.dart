@@ -609,6 +609,77 @@ void main() {
   );
 
   testWidgets(
+    'landscape gradients reach the glass and each feed label tracks its own visible video',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(844, 390);
+      view.viewPadding = view.padding = const FakeViewPadding(left: 54, right: 54, bottom: 21);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      final settings = ElrcSettings()..layout = 'grid';
+      final video = await _open(tester, settings);
+      Rect box(String key) => tester.getRect(find.byKey(ValueKey(key)));
+      final upper = box('elrc-top-gradient');
+      final lower = box('elrc-bottom-gradient');
+      expect(upper.topLeft, Offset.zero);
+      expect(upper.right, 844);
+      expect(lower.bottomLeft, const Offset(0, 390));
+      expect(lower.bottomRight, const Offset(844, 390));
+      expect(box('elrc-center-play').center, const Offset(422, 195));
+      expect(tester.getTopLeft(find.byTooltip('返回')).dx, greaterThanOrEqualTo(54));
+      expect(tester.getTopLeft(find.byTooltip('锁定屏幕')).dx, greaterThanOrEqualTo(54));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(369));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, lessThanOrEqualTo(790));
+      for (var i = 0; i < 3; i++) {
+        final surface = tester.getRect(find.byType(VideoPlayer).at(i));
+        final tag = box('elrc-feed-label-$i');
+        expect(tag.top, closeTo(surface.top + 6, 1));
+        expect(tag.left, closeTo(i == 0 ? 60 : surface.left + 6, 1));
+      }
+      await tester.tap(find.byKey(const ValueKey('elrc-center-play')));
+      await tester.pumpAndSettle();
+      expect(video.playing, isEmpty);
+      await tester.tap(find.byTooltip('锁定屏幕'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('elrc-top-gradient')), findsNothing);
+      expect(find.byKey(const ValueKey('elrc-center-play')), findsNothing);
+      await tester.tap(find.byTooltip('解锁屏幕'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('elrc-center-play')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'iOS shows a single two-line navigation title directly above the video',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(320, 568);
+      view.padding = view.viewPadding = const FakeViewPadding(top: 47, bottom: 32);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _open(tester, ElrcSettings());
+      final bar = find.byType(IosNativeNavigationBar);
+      expect(tester.widget<IosNativeNavigationBar>(bar).title, '课程');
+      expect(tester.widget<IosNativeNavigationBar>(bar).subtitle, '课次');
+      expect(find.text('课次'), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.text('课次')), findsOneWidget);
+      final video = tester.getRect(find.byType(ElrcVideoGestures));
+      expect(video.top, closeTo(tester.getBottomLeft(bar).dy, 1));
+      expect(video.left, 0);
+      expect(video.right, 320);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
     'manual rotation lock applies to fullscreen only, responds to settings and releases on exit',
     (tester) async {
       final view = tester.view;
@@ -713,7 +784,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('更多'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('画中画'));
+        await tester.tap(find.widgetWithText(PopupMenuItem<String>, '画中画'));
         await tester.pumpAndSettle();
         expect(find.byType(ElrcVideoGestures), findsNothing);
         view.physicalSize = const Size(256, 144);
@@ -735,7 +806,10 @@ void main() {
         expect(find.byType(ElrcVideoGestures), findsOneWidget);
         expect(find.byType(ElrcTimeline), findsOneWidget);
         expect(find.byTooltip(round == 2 ? '全屏' : '退出全屏'), findsOneWidget);
-        final center = tester.getCenter(find.byType(ElrcVideoGestures));
+        // The center button now takes single taps. Exercise bare video within
+        // the middle third so this still tests the restored gesture detector.
+        final surface = tester.getRect(find.byType(ElrcVideoGestures));
+        final center = surface.center + Offset(surface.width * .1, 0);
         await tester.tapAt(center);
         await tester.pump(const Duration(milliseconds: 400));
         expect(find.byType(ElrcTimeline), findsNothing);
