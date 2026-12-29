@@ -35,6 +35,10 @@ class PlayerStudy {
         ]
       : const [];
 
+  List<Duration> get bookmarkTimes => available
+      ? [for (final bookmark in store!.bookmarks(course!, lesson!)) bookmark.time]
+      : const [];
+
   Widget captions(Duration position) => ElrcStudyCaptions(
         data: _data,
         position: position,

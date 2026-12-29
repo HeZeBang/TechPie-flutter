@@ -248,7 +248,7 @@ void main() {
   });
 
   testWidgets(
-    'fullscreen swipe leaves the second finger free to hide the guide or cancel',
+    'fullscreen swipe keeps the bottom hint clear and hides all targets when cancelled',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.display.size = tester.view.physicalSize = const Size(390, 844);
@@ -270,16 +270,18 @@ void main() {
       expect(find.byType(VideoPlayer), findsNWidgets(3));
       expect(find.byType(ElrcTimeline), findsOneWidget);
       expect(find.byType(ElrcSeekHint), findsOneWidget);
-      expect(tester.getTopLeft(find.text('隐藏提示')).dy, greaterThanOrEqualTo(47));
-      await tester.tap(find.text('隐藏提示'), pointer: 11);
-      await tester.pump();
-      await tester.tap(find.textContaining('确认隐藏'), pointer: 12);
+      expect(find.text('隐藏提示'), findsNothing);
+      expect(find.text('慢速调整'), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(ElrcSeekHint)).dy, greaterThan(600));
+      await tester.tapAt(const Offset(200, 100), pointer: 11);
       await tester.pump();
       expect(settings.scrubHints, isFalse);
-      expect(find.text('慢速'), findsNothing);
       await drag.moveTo(const Offset(386, 240));
       await tester.pump();
       expect(find.text('松开取消跳转'), findsOneWidget);
+      expect(find.text('慢速调整'), findsNothing);
+      expect(find.byType(ElrcTimeline), findsNothing);
+      expect(find.byKey(const ValueKey('elrc-cancel-right')), findsOneWidget);
       await drag.up();
       await tester.pumpAndSettle();
       expect(video.seeks, hasLength(before));
@@ -781,6 +783,104 @@ void main() {
   );
 
   testWidgets(
+    'side double tap enters a timed burst, coalesces native seeks and honors the haptic switch',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(390, 844);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      const channel = MethodChannel('techpie/feedback');
+      final pulses = <double>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map<Object?, Object?>;
+        final pulse = (args['pulses'] as List<Object?>).single as Map<Object?, Object?>;
+        pulses.add(pulse['intensity']! as double);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final settings = ElrcSettings();
+      final video = await _open(tester, settings);
+      final pending = video.pendingSeek = Completer<void>();
+      final area = tester.getRect(find.byType(ElrcVideoGestures));
+      final right = area.centerRight - const Offset(42, 0);
+      final left = area.centerLeft + const Offset(42, 0);
+      Future<void> tap(Offset point) async {
+        await tester.tapAt(point);
+        await tester.pump(const Duration(milliseconds: 90));
+      }
+
+      await tap(right);
+      await tap(right);
+      expect(find.text('+10 秒'), findsOneWidget);
+      expect(find.text('→ 00:10'), findsOneWidget);
+      expect(find.byKey(const ValueKey('elrc-skip-progress')), findsOneWidget);
+      for (var i = 2; i <= 5; i++) {
+        await tap(right);
+        expect(find.text('+${i * 10} 秒'), findsOneWidget);
+      }
+      expect(video.seeks, [const Duration(seconds: 10)]);
+      expect(pulses, [.3, .5, .65, .78, .78]);
+      await tap(left);
+      expect(find.text('−10 秒'), findsOneWidget);
+      expect(find.text('→ 00:40'), findsOneWidget);
+      expect(pulses.last, .30);
+      pending.complete();
+      await tester.pump(const Duration(milliseconds: 950));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('elrc-skip-progress')), findsNothing);
+      expect(video.seeks, [const Duration(seconds: 10), const Duration(seconds: 40)]);
+
+      settings.haptics = false;
+      await tester.pump();
+      await tap(right);
+      await tap(right);
+      expect(find.text('+10 秒'), findsOneWidget);
+      expect(pulses, hasLength(6));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'right pan reports system media volume and never changes decoder gain',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(390, 844);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      const channel = MethodChannel('techpie/player_fullscreen');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final writes = <double>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'mediaVolume') return .32;
+        if (call.method == 'setMediaVolume') {
+          writes.add(call.arguments as double);
+          return .52;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final video = await _open(tester, ElrcSettings());
+      final volumes = Map.of(video.volumes);
+      expect(writes, isEmpty);
+      final area = tester.getRect(find.byType(ElrcVideoGestures));
+      final finger = await tester.startGesture(area.centerRight - const Offset(42, 0));
+      await finger.moveBy(const Offset(0, -28));
+      await finger.moveBy(Offset(0, -area.height * .2));
+      await finger.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(writes.last, closeTo(.52, .01));
+      expect(find.text('52%'), findsOneWidget);
+      expect(video.volumes, volumes);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
     'portrait uses one feed and the center double tap toggles pause',
     (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -936,17 +1036,18 @@ void main() {
       final settings = ElrcSettings();
       final video = await _open(tester, settings);
       final before = video.seeks.length;
-      final drag = await tester.startGesture(const Offset(100, 220), pointer: 21);
+      final area = tester.getRect(find.byType(ElrcVideoGestures));
+      final drag = await tester.startGesture(area.topLeft + const Offset(100, 70), pointer: 21);
       await drag.moveBy(const Offset(30, 0));
       await drag.moveBy(const Offset(30, 0));
       await tester.pump();
       expect(find.byType(ElrcSeekHint), findsOneWidget);
-      expect(find.text('慢速'), findsOneWidget);
+      expect(find.text('慢速调整'), findsOneWidget);
 
       tester.binding.handleMetricsChanged();
       await tester.pump();
       expect(find.byType(ElrcSeekHint), findsOneWidget);
-      expect(find.text('慢速'), findsOneWidget);
+      expect(find.text('慢速调整'), findsOneWidget);
 
       await drag.moveBy(const Offset(60, 0));
       await tester.pump();

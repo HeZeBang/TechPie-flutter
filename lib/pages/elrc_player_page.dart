@@ -13,10 +13,13 @@ import '../services/elrc_history.dart';
 import '../services/elrc_pip.dart';
 import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
+import '../theme/theme.dart';
+import '../utils/haptics.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/elrc_directory_split.dart';
 import '../widgets/elrc_player_cameras.dart';
+import '../widgets/elrc_player_feedback.dart';
 import '../widgets/elrc_player_gestures.dart';
 import '../widgets/elrc_player_menus.dart';
 import '../widgets/elrc_player_route.dart';
@@ -85,6 +88,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   bool _portrait = true;
   bool _wide = false;
   bool _cancelScrub = false;
+  bool _slowScrub = false;
   bool get _mobile => !isDesktop();
   double _volume = 1;
   double _lastVolume = 1;
@@ -97,12 +101,18 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   VideoPlayerController? _yielding;
   Orientation? _nativeFullscreen;
   bool _nativePlaying = false;
+  ElrcSkip? _skip;
+  Timer? _skipTimer;
+  Timer? _tickTimer;
+  Duration? _directStart;
+  (ElrcLevel, double)? _level;
   Timer? _noticeTimer;
   String? _notice;
   late String _cameraPreference;
   String _captionChoice = 'both';
   List<int>? _picked;
   List<PlayerMark> _marks = const [];
+  List<Duration> _bookmarkTimes = const [];
 
   String _label(int i) => widget.sources[i].label;
   int _find(String label) => widget.sources.indexWhere((s) => s.label == label);
@@ -179,7 +189,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         if (mounted && !_closing) unawaited(_study.load());
       });
     }
-    if (mounted && !_closing) setState(() => _marks = _study.marks);
+    setState(() {
+      _marks = _study.marks;
+      _bookmarkTimes = _study.bookmarkTimes;
+      if (!_settings.gestures) {
+        if (_gestureStart != null) _clearPreview();
+        _stopSkipping();
+      }
+    });
   }
 
   void _firstVisit() {
@@ -378,6 +395,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   }
 
   void _clearPreview() {
+    _tickTimer?.cancel();
+    _directStart = null;
     _gestureStart = null;
     _scrubbingMilliseconds = null;
     _cancelScrub = false;
@@ -393,6 +412,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _fullscreen = enabled;
     _controlsVisible = true;
     _panel = _locked = false;
+    _stopSkipping();
     _clearPreview();
   }
 
@@ -451,6 +471,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _study = PlayerStudy(widget.study, widget.course, widget.lesson, _settings);
     _studyGeneration = widget.study?.generation;
     _marks = _study.marks;
+    _bookmarkTimes = _study.bookmarkTimes;
     widget.study?.addListener(_refreshStudy);
     WidgetsBinding.instance.addObserver(this);
     _pip.addListener(_pipChanged);
@@ -733,6 +754,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _pip.dispose();
     _nativeTime.dispose();
     _noticeTimer?.cancel();
+    _tickTimer?.cancel();
+    _skipTimer?.cancel();
     _orientationReleaseTimer?.cancel();
     if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
     _hideTimer?.cancel();
@@ -785,14 +808,35 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     }
   }
 
-  void _step(int direction) {
+  void _step(int direction, {bool gesture = false}) {
     final c = _controller;
-    if (c == null) return;
-    _info('${direction < 0 ? '后退' : '前进'} ${_settings.step} 秒');
-    _jump(
-      (_pendingSeek ?? _seekTarget ?? c.value.position) +
-          Duration(seconds: direction * _settings.step),
+    if (c == null || _closing || _loading || (_controlling && !_seeking)) return;
+    final position = _pendingSeek ?? _seekTarget ?? c.value.position;
+    if (!gesture) {
+      _info('${direction < 0 ? '后退' : '前进'} ${_settings.step} 秒');
+      _jump(position + Duration(seconds: direction * _settings.step));
+      return;
+    }
+    final skip = ElrcSkip.next(
+      previous: _skip,
+      direction: direction,
+      step: _settings.step,
+      position: position,
+      duration: c.value.duration,
     );
+    if (skip == null) return;
+    _skipTimer?.cancel();
+    setState(() => _skip = skip);
+    _skipTimer = Timer(ElrcSkip.window, () {
+      if (mounted && !_closing) setState(() => _skip = null);
+    });
+    if (_settings.gestures && _settings.haptics) unawaited(AppHaptics.recordingSkip(skip.count));
+    _jump(skip.target);
+  }
+
+  void _stopSkipping() {
+    _skipTimer?.cancel();
+    _skip = null;
   }
 
   void _escape() {
@@ -851,12 +895,22 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _info(_volume == 0 ? '静音' : '音量  ${(_volume * 100).round()}%');
   }
 
-  void _info(String value) {
+  void _info(String value) => _showNotice(message: value);
+
+  void _showNotice({String? message, (ElrcLevel, double)? level}) {
     if (!mounted || _closing) return;
     _noticeTimer?.cancel();
-    setState(() => _notice = value);
+    setState(() {
+      _notice = message;
+      _level = level;
+    });
     _noticeTimer = Timer(const Duration(milliseconds: 950), () {
-      if (mounted) setState(() => _notice = null);
+      if (mounted && !_closing) {
+        setState(() {
+          _notice = null;
+          _level = null;
+        });
+      }
     });
   }
 
@@ -879,16 +933,58 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     unawaited(_speed());
   }
 
-  void _scrub(Duration delta, bool cancel) {
+  void _tick(double? from, double to) {
+    if (from == null ||
+        !_mobile ||
+        !_settings.gestures ||
+        !_settings.haptics ||
+        _marks.isEmpty ||
+        _tickTimer?.isActive == true) {
+      return;
+    }
+    final before = markAt(_marks, Duration(milliseconds: from.round()));
+    final after = markAt(_marks, Duration(milliseconds: to.round()));
+    if (before == after) return;
+    // A single pointer sample may cross many marks during a fast sweep.
+    unawaited(AppHaptics.play(AppHaptics.selection, fallback: HapticFeedback.selectionClick));
+    _tickTimer = Timer(const Duration(milliseconds: 45), () {});
+  }
+
+  void _previewSlider(double ms) {
+    _tick(_scrubbingMilliseconds, ms);
+    _directStart ??= _pendingSeek ?? _seekTarget ?? _controller?.value.position;
+    setState(() => _scrubbingMilliseconds = ms);
+  }
+
+  Widget _seekHint(VideoPlayerController controller, double scrub) {
+    final start = _gestureStart ?? _directStart;
+    final target = Duration(milliseconds: scrub.round());
+    return ElrcSeekHint(
+      time: target,
+      duration: controller.value.duration,
+      delta: start == null ? null : target - start,
+      cancelled: _cancelScrub,
+      slow: _gestureStart == null ? null : _slowScrub,
+      marks: _marks,
+    );
+  }
+
+  void _scrub(Duration delta, bool cancel, bool slow) {
     final c = _controller;
     if (c == null || _controlling) return;
-    _gestureStart ??= c.value.position;
+    _gestureStart ??= _pendingSeek ?? _seekTarget ?? c.value.position;
+    final target = (_gestureStart! + delta)
+        .inMilliseconds
+        .toDouble()
+        .clamp(0.0, c.value.duration.inMilliseconds.toDouble());
+    if (!cancel && !_cancelScrub) {
+      _tick(_scrubbingMilliseconds ?? _gestureStart!.inMilliseconds.toDouble(), target);
+    }
     setState(() {
+      _stopSkipping();
+      _slowScrub = slow;
       _cancelScrub = cancel;
-      _scrubbingMilliseconds = (_gestureStart! + delta)
-          .inMilliseconds
-          .toDouble()
-          .clamp(0.0, c.value.duration.inMilliseconds.toDouble());
+      _scrubbingMilliseconds = target;
     });
   }
 
@@ -904,6 +1000,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_closing || !mounted) return;
     if (state != AppLifecycleState.resumed) {
+      if (_skip != null) setState(_stopSkipping);
       _cancelPreview();
       _hold(false);
     }
@@ -1033,6 +1130,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (active) _endHandoff();
       if (changed) {
         _clearPreview();
+        _stopSkipping();
         _controlsVisible = true;
         _locked = _panel = false;
         if (_nativePip) {
@@ -1238,7 +1336,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             position: position,
             ranges: widget.session?.ranges ?? const [],
             marks: _marks,
-            onChanged: (ms) => setState(() => _scrubbingMilliseconds = ms),
+            bookmarks: _bookmarkTimes,
+            emphasized: _scrubbingMilliseconds != null,
+            onChanged: _previewSlider,
             onSeek: (ms) => unawaited(_seek(controller, ms)),
             enabled: !_controlling || _seeking,
             onCancel: _cancelPreview,
@@ -1265,7 +1365,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   minimumSize: const Size(44, 40),
                 ),
                 onPressed: _chooseSpeed,
-                child: Text(prettyRate(_settings.speed)),
+                child: Text(
+                  prettyRate(_settings.speed),
+                  style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                ),
               ),
               if (_study.available)
                 icon(
@@ -1338,16 +1441,34 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         return Material(
           color: Colors.transparent,
           child: Theme(
-            data: ThemeData.dark()
-                .copyWith(iconTheme: const IconThemeData(color: Colors.white, size: 22)),
+            data: ThemeData.dark().copyWith(
+              iconTheme: const IconThemeData(color: Colors.white, size: 22),
+              extensions: [context.tpColors],
+            ),
             child: DefaultTextStyle(
-              style: const TextStyle(color: Colors.white, fontSize: 13),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontFeatures: TpTypography.tabularFigures,
+              ),
+              child: Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  if (!desktop) slider,
-                  SizedBox(height: 44, child: actions),
-                  if (desktop) slider,
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!desktop) slider,
+                      SizedBox(height: 44, child: _scrubbingMilliseconds == null ? actions : null),
+                      if (desktop) slider,
+                    ],
+                  ),
+                  if (_scrubbingMilliseconds case final scrub?)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: desktop ? 40 : 84,
+                      child: IgnorePointer(child: _seekHint(controller, scrub)),
+                    ),
                 ],
               ),
             ),
@@ -1433,8 +1554,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final overlayOpen = _panel && _mobile && !_wide && !_portrait && _fullscreen;
     final scrub = _scrubbingMilliseconds;
     final swiping = _gestureStart != null && scrub != null && !pip;
-    final guide = swiping && _settings.scrubHints;
-    final visible = _controlsVisible && !_locked && !pip && !overlayOpen && !swiping;
+    final skip = !pip && scrub == null && !overlayOpen && !_locked ? _skip : null;
+    final visible =
+        _controlsVisible && !_locked && !pip && !overlayOpen && !swiping && skip == null;
     final feed = ElrcCameraGrid(
       indices: _visible,
       label: _label,
@@ -1444,7 +1566,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       select: _select,
       grid: _layout == 'grid' || (_mobile && _portrait && !_wide),
       gridDirection: _mobile && _portrait && _fullscreen ? Axis.vertical : Axis.horizontal,
-      showLabels: !swiping,
+      showLabels: scrub == null && skip == null,
       cover: _settings.fitCover && _visible.length == 1,
       zoomable: _mobile && !_wide,
       mainRatio: _settings.mainRatio,
@@ -1474,7 +1596,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 settings: _settings,
                 volume: _volume,
                 levels: _levels,
+                skipping: skip != null,
+                onLevel: (kind, amount) => _showNotice(level: (kind, amount)),
+                duration: controller.value.duration,
+                timelinePadding: MediaQuery.paddingOf(context),
                 tap: () {
+                  if (_skip != null) setState(_stopSkipping);
                   if (_mobile) {
                     if (_controlsVisible) {
                       setState(() {
@@ -1496,7 +1623,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   } else if (region == 1) {
                     _toggle();
                   } else {
-                    _step(region - 1);
+                    _step(region - 1, gesture: true);
                   }
                 },
                 menu: _menu,
@@ -1523,70 +1650,76 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: guide ? 24 : 0,
-                child: SafeArea(
-                  top: false,
-                  bottom: _fullscreen,
-                  child: DecoratedBox(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.transparent, Colors.black54, Colors.black87],
-                      ),
+                bottom: 0,
+                child: DecoratedBox(
+                  key: const ValueKey('elrc-bottom-gradient'),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black54, Colors.black87],
                     ),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    bottom: _fullscreen,
                     child: visible
                         ? _controls(controller)
                         : IgnorePointer(
-                            child: SizedBox(
-                              height: 30,
-                              child: ElrcTimeline(
-                                duration: controller.value.duration.inMilliseconds.toDouble(),
-                                position: scrub ?? 0,
-                                marks: _marks,
-                                ranges: widget.session?.ranges ?? const [],
-                                onChanged: (_) {},
-                                onSeek: (_) {},
-                              ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                                  child: _seekHint(controller, scrub!),
+                                ),
+                                if (!_cancelScrub)
+                                  SizedBox(
+                                    height: 30,
+                                    child: ElrcTimeline(
+                                      duration: controller.value.duration.inMilliseconds.toDouble(),
+                                      position: scrub,
+                                      marks: _marks,
+                                      bookmarks: _bookmarkTimes,
+                                      ranges: widget.session?.ranges ?? const [],
+                                      emphasized: true,
+                                      onChanged: (_) {},
+                                      onSeek: (_) {},
+                                    ),
+                                  )
+                                else
+                                  const SizedBox(height: 14),
+                              ],
                             ),
                           ),
                   ),
                 ),
               ),
-            if (scrub != null && !pip)
-              Padding(
-                padding: guide ? const EdgeInsets.fromLTRB(32, 48, 32, 54) : EdgeInsets.zero,
-                child: ElrcSeekHint(
-                  time: Duration(milliseconds: scrub.round()),
-                  duration: controller.value.duration,
-                  delta: _gestureStart == null
-                      ? null
-                      : Duration(milliseconds: scrub.round()) - _gestureStart!,
-                  cancelled: _cancelScrub,
-                  marks: _marks,
-                ),
-              ),
-            if ((_temporary || _notice != null) && !pip && !swiping)
-              IgnorePointer(
-                child: SafeArea(
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: Container(
-                      margin: const EdgeInsets.all(10),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.black87,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Text(
-                        _temporary ? '快进  ${prettyRate(_settings.holdSpeed)}' : _notice!,
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
-                      ),
+            if (skip != null) ElrcSkipOverlay(skip: skip, duration: controller.value.duration),
+            if ((_temporary || _notice != null || _level != null) &&
+                !pip &&
+                scrub == null &&
+                skip == null)
+              SafeArea(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: ElrcPlayerHud(
+                      level: _level,
+                      holdSpeed: _temporary ? _settings.holdSpeed : null,
+                      message: _notice,
                     ),
                   ),
                 ),
               ),
-            if (_mobile && _fullscreen && _controlsVisible && !pip && !overlayOpen && !swiping)
+            if (_mobile &&
+                _fullscreen &&
+                _controlsVisible &&
+                !pip &&
+                !overlayOpen &&
+                scrub == null &&
+                skip == null)
               Align(
                 alignment: Alignment.centerLeft,
                 child: SafeArea(

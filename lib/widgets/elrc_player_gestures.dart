@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
+import '../theme/theme.dart';
+import 'elrc_player_timeline.dart';
 
 /// Key repeats from the OS must not also skip while the right arrow is held.
 class ElrcPlaybackKeys extends StatefulWidget {
@@ -116,6 +118,9 @@ class ElrcVideoGestures extends StatefulWidget {
     required this.mobile,
     required this.locked,
     required this.settings,
+    required this.duration,
+    this.timelinePadding = EdgeInsets.zero,
+    this.skipping = false,
     required this.volume,
     this.levels,
     this.onLevel,
@@ -132,6 +137,9 @@ class ElrcVideoGestures extends StatefulWidget {
   final bool mobile;
   final bool locked;
   final ElrcSettings settings;
+  final Duration duration;
+  final EdgeInsets timelinePadding;
+  final bool skipping;
   final double volume;
   final ElrcPlayerLevels? levels;
   final void Function(ElrcLevel level, double value)? onLevel;
@@ -139,7 +147,7 @@ class ElrcVideoGestures extends StatefulWidget {
   final ValueChanged<int> doubleTap;
   final ValueChanged<Offset> menu;
   final ValueChanged<bool> hold;
-  final void Function(Duration delta, bool cancel) scrub;
+  final void Function(Duration delta, bool cancel, bool slow) scrub;
   final void Function(bool cancel) finish;
   final ValueChanged<double> setVolume;
   final ValueChanged<String> info;
@@ -152,14 +160,13 @@ class ElrcVideoGestures extends StatefulWidget {
 class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindingObserver {
   Offset? _last;
   double _milliseconds = 0;
-  bool _confirm = false;
   int? _candidatePointer;
   int? _dragPointer;
   Size? _dragViewSize;
   Size? _dragBoxSize;
   bool _resizeCancelScheduled = false;
 
-  double _edge(Size size) => (size.width * .08).clamp(20.0, 48.0);
+  double _edge(Size size) => (size.width * .06).clamp(18.0, 48.0);
 
   void _move(Offset position, Size size) {
     final last = _last;
@@ -172,17 +179,20 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
     final fraction = upper == (position.dy < mid)
         ? (upper ? 1.0 : 0.0)
         : (mid - (upper ? last.dy : position.dy)) / (position.dy - last.dy).abs();
-    final rate = 45000 * fraction + 135000 * (1 - fraction);
+    final track = ElrcTrackGeometry(
+      (size.width - widget.timelinePadding.horizontal).clamp(1.0, double.infinity),
+      MediaQuery.systemGestureInsetsOf(context),
+    );
+    final fine = 45000 * widget.settings.sensitivity / size.width;
+    final fast = widget.duration.inMilliseconds / track.length;
     final dx = position.dx.clamp(0.0, size.width) - last.dx.clamp(0.0, size.width);
-    _milliseconds += dx / size.width * rate * widget.settings.sensitivity;
-    final cancel = !(Offset.zero & size).contains(position) ||
-        position.dx < edge ||
-        position.dx >= size.width - edge;
+    _milliseconds += dx * (fine * fraction + fast * (1 - fraction));
+    final cancel = position.dx < edge || position.dx >= size.width - edge;
     final repaint = cancel != _cancel || upper != (position.dy < mid);
     _cancel = cancel;
     _last = position;
     if (repaint) setState(() {});
-    widget.scrub(Duration(milliseconds: _milliseconds.round()), cancel);
+    widget.scrub(Duration(milliseconds: _milliseconds.round()), cancel, position.dy < mid);
   }
 
   void _clearDragState() {
@@ -202,7 +212,10 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   @override
   void didUpdateWidget(ElrcVideoGestures oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.mobile || widget.locked || !widget.settings.gestures) _clearDragState();
+    if (!widget.mobile || widget.locked || !widget.settings.gestures) {
+      _clearDragState();
+      widget.levels?.cancel();
+    }
   }
 
   @override
@@ -226,7 +239,10 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _finish(true);
+    if (state != AppLifecycleState.resumed) {
+      _finish(true);
+      widget.levels?.cancel();
+    }
   }
 
   Offset _start = Offset.zero;
@@ -276,6 +292,8 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
         builder: (context, constraints) {
           final size = constraints.biggest;
           final touch = widget.mobile && !widget.locked && widget.settings.gestures;
+          final continuing = touch && widget.skipping;
+          int region(Offset point) => (point.dx * 3 / size.width).floor().clamp(0, 2);
           if (_last != null &&
               _dragBoxSize != null &&
               !_resizeCancelScheduled &&
@@ -307,21 +325,29 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
                     : null,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: widget.tap,
+                  onTapDown:
+                      continuing ? (details) => _region = region(details.localPosition) : null,
+                  onTap: () {
+                    if (continuing && _region != 1) {
+                      widget.doubleTap(_region);
+                    } else {
+                      widget.tap();
+                    }
+                  },
                   onSecondaryTapUp:
                       widget.mobile ? null : (details) => widget.menu(details.globalPosition),
-                  onDoubleTapDown: touch
-                      ? (details) =>
-                          _region = (details.localPosition.dx * 3 / size.width).floor().clamp(0, 2)
+                  onDoubleTapDown: touch && !continuing
+                      ? (details) => _region = region(details.localPosition)
                       : null,
-                  onDoubleTap: touch || !widget.mobile ? () => widget.doubleTap(_region) : null,
+                  onDoubleTap: (!continuing && touch) || !widget.mobile
+                      ? () => widget.doubleTap(_region)
+                      : null,
                   onLongPressStart: touch ? (_) => widget.hold(true) : null,
                   onLongPressEnd: touch ? (_) => widget.hold(false) : null,
                   onLongPressCancel: touch ? () => widget.hold(false) : null,
                   onHorizontalDragStart: touch
                       ? (details) {
                           _milliseconds = 0;
-                          _confirm = false;
                           _cancel = false;
                           _dragPointer = _candidatePointer;
                           _dragBoxSize = size;
@@ -348,9 +374,7 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
                 Positioned.fill(
                   child: Listener(
                     behavior: HitTestBehavior.opaque,
-                    child: widget.settings.scrubHints
-                        ? _guide(size, position.dy < size.height / 2)
-                        : null,
+                    child: _guide(size, position),
                   ),
                 ),
             ],
@@ -358,110 +382,51 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
         },
       );
 
-  Widget _guide(Size size, bool slow) {
-    final edge = _edge(size);
-    Widget label(String text, bool active) => FittedBox(
-          fit: BoxFit.scaleDown,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: active ? Colors.white : Colors.black54,
-              borderRadius: BorderRadius.circular(6),
+  Widget _guide(Size size, Offset position) {
+    if (!_cancel) {
+      if (!widget.settings.scrubHints) return const SizedBox.shrink();
+      return const CustomPaint(
+        key: ValueKey('elrc-scrub-divider'),
+        painter: _ScrubDivider(),
+      );
+    }
+    final left = position.dx < size.width / 2;
+    final edge = left ? Alignment.centerLeft : Alignment.centerRight;
+    final color = context.tpColors.dangerRed;
+    return Align(
+      alignment: edge,
+      child: SizedBox(
+        width: _edge(size) * 2,
+        height: size.height,
+        child: DecoratedBox(
+          key: ValueKey(left ? 'elrc-cancel-left' : 'elrc-cancel-right'),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: edge,
+              end: -edge,
+              colors: [color.withValues(alpha: .68), color.withValues(alpha: 0)],
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                text,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: active ? Colors.black : Colors.white,
-                  fontSize: 13,
-                  height: 1.2,
-                ),
-              ),
-            ),
-          ),
-        );
-    Widget side() => SizedBox(
-          width: edge,
-          child: ColoredBox(
-            color: _cancel ? Colors.white54 : Colors.white24,
-            child: Center(child: label('取\n消', _cancel)),
-          ),
-        );
-    return Row(
-      children: [
-        side(),
-        Expanded(
-          child: Column(
-            children: [
-              Expanded(
-                child: ColoredBox(
-                  color: slow && !_cancel ? Colors.white24 : Colors.white10,
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: SafeArea(
-                      bottom: false,
-                      child: SizedBox(
-                        height: 48,
-                        child: Row(
-                          children: [
-                            const SizedBox(width: 4),
-                            Flexible(child: label('慢速', slow && !_cancel)),
-                            Expanded(
-                              flex: 3,
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: Colors.white,
-                                    backgroundColor: Colors.black87,
-                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                                    minimumSize: const Size(48, 40),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                  ),
-                                  onPressed: () {
-                                    if (_last == null) return;
-                                    if (!_confirm) {
-                                      setState(() => _confirm = true);
-                                    } else {
-                                      widget.settings.scrubHints = false;
-                                      setState(() => _confirm = false);
-                                    }
-                                  },
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      _confirm ? '确认隐藏\n可在录播设置中重新开启' : '隐藏提示',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(fontSize: 13, height: 1.2),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: ColoredBox(
-                  color: !slow && !_cancel ? Colors.white24 : Colors.white10,
-                  child: Align(
-                    alignment: Alignment.bottomCenter,
-                    child: SafeArea(top: false, child: label('快速', !slow && !_cancel)),
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
-        side(),
-      ],
+      ),
     );
   }
+}
+
+class _ScrubDivider extends CustomPainter {
+  const _ScrubDivider();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..strokeWidth = 1
+      ..color = Colors.white24;
+    final y = size.height / 2;
+    for (double x = 0; x < size.width; x += 10) {
+      canvas.drawLine(Offset(x, y), Offset((x + 5).clamp(0, size.width), y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScrubDivider oldDelegate) => false;
 }
