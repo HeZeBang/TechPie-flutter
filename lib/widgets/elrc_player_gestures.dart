@@ -119,7 +119,6 @@ class ElrcVideoGestures extends StatefulWidget {
     required this.locked,
     required this.settings,
     required this.duration,
-    this.timelinePadding = EdgeInsets.zero,
     this.skipping = false,
     required this.volume,
     this.levels,
@@ -138,7 +137,6 @@ class ElrcVideoGestures extends StatefulWidget {
   final bool locked;
   final ElrcSettings settings;
   final Duration duration;
-  final EdgeInsets timelinePadding;
   final bool skipping;
   final double volume;
   final ElrcPlayerLevels? levels;
@@ -179,8 +177,10 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
     final fraction = upper == (position.dy < mid)
         ? (upper ? 1.0 : 0.0)
         : (mid - (upper ? last.dy : position.dy)) / (position.dy - last.dy).abs();
+    // Inline playback already sits inside SafeArea. Only subtract the insets
+    // that are still visible here, just like the sibling timeline does.
     final track = ElrcTrackGeometry(
-      (size.width - widget.timelinePadding.horizontal).clamp(1.0, double.infinity),
+      (size.width - MediaQuery.paddingOf(context).horizontal).clamp(1.0, double.infinity),
       MediaQuery.systemGestureInsetsOf(context),
     );
     final fine = 45000 * widget.settings.sensitivity / size.width;

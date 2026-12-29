@@ -1629,7 +1629,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 ],
                 if (box.maxWidth >= 230) indicator,
                 if (landscape && mark != null && box.maxWidth >= 480)
-                  Flexible(
+                  Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(left: 8),
                       child: Text(
@@ -1672,11 +1672,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
           child: Theme(
             data: _videoTheme,
             child: DefaultTextStyle(
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 13,
-                fontFeatures: TpTypography.tabularFigures,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontFeatures: TpTypography.tabularFigures,
+                  ),
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
@@ -1826,7 +1826,6 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 skipping: skip != null,
                 onLevel: (kind, amount) => _showNotice(level: (kind, amount)),
                 duration: controller.value.duration,
-                timelinePadding: MediaQuery.paddingOf(context),
                 tap: () {
                   if (_skip != null) setState(_stopSkipping);
                   if (_mobile) {
@@ -1879,6 +1878,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             ],
             if (visible || swiping)
               Positioned(
+                // Hiding the landscape header changes the order of Stack
+                // children. Keep the active slider and its pointer together.
+                key: const ValueKey('elrc-controls-layer'),
                 left: 0,
                 right: 0,
                 bottom: 0,

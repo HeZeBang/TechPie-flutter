@@ -108,7 +108,12 @@ class _Video extends VideoPlayerPlatform {
   }
 }
 
-Future<_Video> _open(WidgetTester tester, ElrcSettings settings, {bool relay = false}) async {
+Future<_Video> _open(
+  WidgetTester tester,
+  ElrcSettings settings, {
+  bool relay = false,
+  PlayerStudy? study,
+}) async {
   final original = VideoPlayerPlatform.instance;
   final video = _Video();
   VideoPlayerPlatform.instance = video;
@@ -120,6 +125,9 @@ Future<_Video> _open(WidgetTester tester, ElrcSettings settings, {bool relay = f
         logger: DebugLogger(),
         courseName: '课程',
         lessonTitle: '课次',
+        study: study?.store,
+        course: study?.course,
+        lesson: study?.lesson,
         settings: settings,
         sources: [
           for (final (i, label) in ['屏幕画面', '全景画面', '教师画面'].indexed)
@@ -288,6 +296,43 @@ void main() {
       expect(find.byTooltip('放大屏幕画面'), findsOneWidget);
       expect(video.events, hasLength(3));
       expect(find.byTooltip('退出全屏'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'fast scrubbing follows the same visible rail inline and in fullscreen with side insets',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(440, 844);
+      view.padding = view.viewPadding = const FakeViewPadding(left: 20, right: 20);
+      view.systemGestureInsets = const FakeViewPadding(left: 8, right: 10);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      final video = await _open(tester, ElrcSettings()..fullscreenLandscape = false);
+      for (final fullscreen in [false, true]) {
+        if (fullscreen) {
+          await tester.tap(find.byTooltip('全屏'));
+          await tester.pumpAndSettle();
+        }
+        final surface = tester.getRect(find.byType(ElrcVideoGestures));
+        expect(surface.width, fullscreen ? 440 : 400);
+        expect(tester.getSize(find.byType(ElrcTimeline)).width, 400);
+        final drag = await tester.startGesture(surface.centerLeft + const Offset(80, 12));
+        await drag.moveBy(const Offset(30, 0));
+        // 400 minus 32 of rail padding and 18 of gesture insets leaves 350.
+        // One fifth of that length must move a 120 second video by 24 seconds.
+        await drag.moveBy(const Offset(70, 0));
+        await tester.pump();
+        final hint = tester.widget<ElrcSeekHint>(find.byType(ElrcSeekHint));
+        expect(hint.slow, isFalse);
+        expect(hint.delta, const Duration(seconds: 24));
+        await drag.cancel();
+        await tester.pumpAndSettle();
+        expect(video.seeks, isEmpty);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
@@ -936,6 +981,109 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'timeline pulses on point crossings, coalesces fast sweeps and respects the haptic setting',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(844, 390);
+      view.padding = view.viewPadding = const FakeViewPadding(left: 54, right: 54, bottom: 21);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+      const course = ElrcCourse('课程', 'demo');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: 'A',
+        week: '1',
+        weekDay: '1',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['points'],
+      );
+      final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('elrc-ticks-')))!;
+      addTearDown(() => folder.delete(recursive: true));
+      late ElrcStudyStore store;
+      await tester.runAsync(() async {
+        store = ElrcStudyStore(
+          account: 'test',
+          root: folder,
+          image: (_) async => null,
+          fetch: (_, __, kind, ___) async => kind == ElrcStudyKind.knowledge
+              ? [
+                  {
+                    'chapterTitle': '概览',
+                    'inPoint': 0,
+                    'knowledgePoints': [
+                      for (final second in [10, 20, 30])
+                        {'title': '要点 ${second}s', 'inPoint': second * 10000000},
+                    ],
+                  },
+                ]
+              : null,
+        );
+        await store.load(course, lesson);
+        await store.saveBookmark(course, lesson, const Duration(seconds: 15), '复习');
+      });
+      addTearDown(store.dispose);
+      const channel = MethodChannel('techpie/feedback');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final pulses = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        pulses.add((call.arguments as Map<Object?, Object?>)['id']! as String);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final video = await _open(
+        tester,
+        store.settings,
+        study: PlayerStudy(store, course, lesson, store.settings),
+      );
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, closeTo(790, 1));
+      final timeline = find.byType(ElrcTimeline);
+      expect(tester.widget<ElrcTimeline>(timeline).bookmarks, [const Duration(seconds: 15)]);
+      final rect = tester.getRect(timeline);
+      Offset at(int second) => rect.centerLeft + Offset(16 + (rect.width - 32) * second / 120, 0);
+      final active = tester.state(timeline);
+      final drag = await tester.startGesture(at(2));
+      await tester.pump();
+      await drag.moveTo(at(8));
+      await tester.pump();
+      expect(tester.state(timeline), same(active));
+      expect(tester.widget<ElrcTimeline>(timeline).position, closeTo(8000, 1));
+      expect(pulses, isEmpty);
+      await drag.moveTo(at(12));
+      await tester.pump();
+      expect(pulses, ['selection']);
+      await drag.moveTo(at(33));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(pulses, hasLength(1));
+      await drag.moveTo(at(17));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(pulses, hasLength(2));
+      store.settings.haptics = false;
+      await tester.pump();
+      await drag.moveTo(at(37));
+      await tester.pump();
+      expect(tester.widget<ElrcTimeline>(timeline).position, closeTo(37000, 1));
+      expect(pulses, hasLength(2));
+      await drag.cancel();
+      await tester.pump();
+      expect(video.seeks, isEmpty);
+      final next = await tester.startGesture(at(2));
+      await tester.pump();
+      await next.moveTo(at(24) - const Offset(0, 180));
+      await tester.pump();
+      await next.moveTo(at(40) - const Offset(0, 205));
+      await tester.pump();
+      await next.up();
+      await tester.pumpAndSettle();
+      expect(video.seeks.single.inMilliseconds, closeTo(40000, 1));
+      expect(pulses, hasLength(2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
   );
 
   testWidgets(
