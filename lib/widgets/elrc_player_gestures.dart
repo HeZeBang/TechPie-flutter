@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:screen_brightness/screen_brightness.dart';
 
+import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
 
 /// Key repeats from the OS must not also skip while the right arrow is held.
@@ -117,6 +117,8 @@ class ElrcVideoGestures extends StatefulWidget {
     required this.locked,
     required this.settings,
     required this.volume,
+    this.levels,
+    this.onLevel,
     required this.tap,
     required this.doubleTap,
     required this.menu,
@@ -131,6 +133,8 @@ class ElrcVideoGestures extends StatefulWidget {
   final bool locked;
   final ElrcSettings settings;
   final double volume;
+  final ElrcPlayerLevels? levels;
+  final void Function(ElrcLevel level, double value)? onLevel;
   final VoidCallback tap;
   final ValueChanged<int> doubleTap;
   final ValueChanged<Offset> menu;
@@ -229,82 +233,41 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   bool _cancel = false;
   bool _left = false;
   int _region = 1;
-  int _generation = 0;
-  double _initial = .5;
-  double? _brightness;
-  bool _changedBrightness = false;
-  bool _brightnessUnavailable = false;
-  Future<void>? _adjusting;
-  double? _target;
-  final _screen = ScreenBrightness.instance;
+  double _initialVolume = 1;
 
   void _beginVertical(DragStartDetails details, Size size) {
     _start = details.localPosition;
     _left = _start.dx < size.width / 2;
-    _initial = _left ? _brightness ?? .5 : widget.volume;
-    final generation = ++_generation;
-    if (_left && _brightness == null && !_brightnessUnavailable) {
-      unawaited(_readBrightness(generation));
-    }
-  }
-
-  Future<void> _readBrightness(int generation) async {
-    try {
-      final value = await _screen.application;
-      if (mounted && generation == _generation && _brightness == null) _initial = value;
-    } catch (_) {
-      _brightnessUnavailable = true;
-    }
-  }
-
-  Future<void> _applyBrightness() async {
-    try {
-      while (mounted && _target != null) {
-        final target = _target!;
-        _target = null;
-        await _screen.setApplicationScreenBrightness(target);
-        _changedBrightness = true;
+    _initialVolume = widget.volume;
+    final levels = widget.levels;
+    if (levels == null || (!_left && !levels.systemVolume)) return;
+    levels.begin(_left ? ElrcLevel.brightness : ElrcLevel.volume, (level, value) {
+      if (!mounted) return;
+      if (value == null) {
+        widget.info(level == ElrcLevel.brightness ? '当前设备不支持调节亮度' : '请使用设备音量键调节');
+      } else if (widget.onLevel != null) {
+        widget.onLevel!(level, value);
+      } else {
+        final name = level == ElrcLevel.brightness ? '亮度' : '系统音量';
+        widget.info('$name  ${(value * 100).round()}%');
       }
-    } catch (_) {
-      _brightnessUnavailable = true;
-      if (mounted) widget.info('当前设备不支持调节亮度');
-    } finally {
-      _adjusting = null;
-    }
+    });
   }
 
   void _adjust(DragUpdateDetails details, Size size) {
-    final target =
-        (_initial - (details.localPosition.dy - _start.dy) / size.height).clamp(0.0, 1.0);
-    if (_left) {
-      if (_brightnessUnavailable) {
-        widget.info('当前设备不支持调节亮度');
-        return;
-      }
-      _brightness = _target = target.clamp(.02, 1.0);
-      _adjusting ??= _applyBrightness();
-      widget.info('亮度  ${(_brightness! * 100).round()}%');
+    if (size.height <= 0) return;
+    final offset = (_start.dy - details.localPosition.dy) / size.height;
+    if (!_left && widget.levels?.systemVolume != true) {
+      widget.setVolume((_initialVolume + offset).clamp(0.0, 1.0));
     } else {
-      widget.setVolume(target);
-    }
-  }
-
-  Future<void> _restore() async {
-    await _adjusting;
-    if (_changedBrightness) {
-      try {
-        await _screen.resetApplicationScreenBrightness();
-      } catch (_) {
-        // The native brightness override is scoped to the application.
-      }
+      widget.levels?.update(offset);
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _target = null;
-    unawaited(_restore());
+    widget.levels?.cancel();
     super.dispose();
   }
 
@@ -375,6 +338,8 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
                   onHorizontalDragCancel: touch ? () => _finish(true) : null,
                   onVerticalDragStart: touch ? (details) => _beginVertical(details, size) : null,
                   onVerticalDragUpdate: touch ? (details) => _adjust(details, size) : null,
+                  onVerticalDragEnd: touch ? (_) => unawaited(widget.levels?.finish()) : null,
+                  onVerticalDragCancel: touch ? () => widget.levels?.cancel() : null,
                   child: widget.child,
                 ),
               ),

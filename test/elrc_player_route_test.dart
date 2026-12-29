@@ -65,7 +65,9 @@ void main() {
     'other platforms keep adaptive navigation',
     (tester) async {
       expect(
-          elrcPlayerRoute<void>(builder: (_) => const SizedBox()), isA<MaterialPageRoute<void>>());
+        elrcPlayerRoute<void>(builder: (_) => const SizedBox()),
+        isA<MaterialPageRoute<void>>(),
+      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );

@@ -1,8 +1,52 @@
+import AVFoundation
 import AppIntents
 import Flutter
+import MediaPlayer
 import UIKit
 import UserNotifications
 import WidgetKit
+
+/// The Flutter HUD mirrors the standard media slider during a vertical pan.
+/// Attach it only while adjusting so hardware volume keys keep their system HUD.
+private final class ElrcMediaVolume {
+  private var view: MPVolumeView?
+  private var removal: DispatchWorkItem?
+
+  func adjust(_ volume: Double, in host: UIView) -> Double? {
+    guard volume.isFinite, host.window != nil else { return nil }
+    let control: MPVolumeView
+    if let view, view.superview === host {
+      control = view
+    } else {
+      detach()
+      control = MPVolumeView(frame: CGRect(x: -240, y: 0, width: 200, height: 44))
+      control.accessibilityElementsHidden = true
+      host.addSubview(control)
+      control.layoutIfNeeded()
+      view = control
+    }
+    removal?.cancel()
+    let cleanup = DispatchWorkItem { [weak self] in self?.detach() }
+    removal = cleanup
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: cleanup)
+    // Fixed-volume routes may omit or disable the slider. There is no
+    // writable AVAudioSession.outputVolume and no player-gain fallback.
+    guard let slider = control.subviews.compactMap({ $0 as? UISlider }).first,
+      slider.isEnabled
+    else { return nil }
+    slider.setValue(Float(max(0, min(1, volume))), animated: false)
+    slider.sendActions(for: .valueChanged)
+    slider.sendActions(for: .touchUpInside)
+    return Double(slider.value)
+  }
+
+  func detach() {
+    removal?.cancel()
+    removal = nil
+    view?.removeFromSuperview()
+    view = nil
+  }
+}
 
 final class LocalReminderNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
   static let shared = LocalReminderNotificationDelegate()
@@ -326,6 +370,7 @@ final class ClassReminderBridge {
     }
     self.platformChannel = platformChannel
 
+    let mediaVolume = ElrcMediaVolume()
     let playerFullscreenChannel = FlutterMethodChannel(
       name: "techpie/player_fullscreen",
       binaryMessenger: registrar.messenger()
@@ -333,6 +378,19 @@ final class ClassReminderBridge {
     playerFullscreenChannel.setMethodCallHandler {
       [weak window, weak flutterViewController] call, result in
       switch call.method {
+      case "mediaVolume":
+        result(Double(AVAudioSession.sharedInstance().outputVolume))
+      case "setMediaVolume":
+        guard let target = call.arguments as? NSNumber, let host = flutterViewController?.view,
+          let actual = mediaVolume.adjust(target.doubleValue, in: host)
+        else {
+          result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+          return
+        }
+        result(actual)
+      case "endMediaVolume":
+        mediaVolume.detach()
+        result(nil)
       case "setOrientation":
         guard let target = call.arguments as? String,
           target == "landscape" || target == "portrait"

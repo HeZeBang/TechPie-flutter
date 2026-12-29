@@ -11,6 +11,7 @@ import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
 import '../services/elrc_pip.dart';
+import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
@@ -66,6 +67,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   late final ElrcPreviewBank _previews;
   late final PlayerStudy _study;
   final _pip = ElrcPip();
+  final _levels = ElrcPlayerLevels();
   final _videoKey = GlobalKey();
   final _unavailable = <int>{};
   bool _pipTransition = false;
@@ -436,6 +438,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   void initState() {
     super.initState();
     _logger = widget.logger;
+    if (_mobile) unawaited(_levels.refresh());
     _resumePosition = widget.session?.initialPosition ?? Duration.zero;
     _settings = widget.settings ?? ElrcSettings();
     _cameraPreference = _settings.camera;
@@ -717,6 +720,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   @override
   void dispose() {
     _closing = true;
+    unawaited(_levels.close());
     widget.session?.finish();
     _settings.removeListener(_settingsChanged);
     if (widget.settings == null) _settings.dispose();
@@ -906,6 +910,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       return;
     }
     if (state == AppLifecycleState.resumed) {
+      unawaited(_levels.refresh());
       if (_pip.active) unawaited(_pip.reconcileAndroid());
       _scheduleViewport(restore: true);
       _background = false;
@@ -1466,6 +1471,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 locked: _locked,
                 settings: _settings,
                 volume: _volume,
+                levels: _levels,
                 tap: () {
                   if (_mobile) {
                     if (_controlsVisible) {

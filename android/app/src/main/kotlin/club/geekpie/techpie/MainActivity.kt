@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -38,6 +39,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     private val apkUpdate by lazy { ApkUpdateBridge(this) }
@@ -109,6 +111,22 @@ class MainActivity : FlutterActivity() {
         if (requestedOrientation != target) {
             requestedOrientation = target
         }
+    }
+
+    // Reading the active route's actual media stream also accounts for hardware
+    // keys, headphones and Bluetooth devices with different step counts.
+    private fun mediaVolume(target: Double? = null): Double {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val stream = AudioManager.STREAM_MUSIC
+        val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) audio.getStreamMinVolume(stream) else 0
+        val max = audio.getStreamMaxVolume(stream)
+        check(max > min)
+        if (target != null) {
+            check(!audio.isVolumeFixed && target.isFinite())
+            val index = min + (target.coerceIn(0.0, 1.0) * (max - min)).roundToInt()
+            if (index != audio.getStreamVolume(stream)) audio.setStreamVolume(stream, index, 0)
+        }
+        return ((audio.getStreamVolume(stream) - min).toDouble() / (max - min)).coerceIn(0.0, 1.0)
     }
 
     private fun sensorZone(degrees: Int): Int? = when {
@@ -232,6 +250,16 @@ class MainActivity : FlutterActivity() {
             PLAYER_FULLSCREEN_CHANNEL,
         ).setMethodCallHandler { call, result ->
             when (call.method) {
+                "mediaVolume", "setMediaVolume" -> {
+                    try {
+                        val target = if (call.method == "setMediaVolume") {
+                            (call.arguments as Number).toDouble()
+                        } else null
+                        result.success(mediaVolume(target))
+                    } catch (error: RuntimeException) {
+                        result.error("media_volume", "Media volume is unavailable on this route.", null)
+                    }
+                }
                 "setOrientation" -> {
                     val target = call.arguments as? String
                     if (target == "landscape" || target == "portrait") {
