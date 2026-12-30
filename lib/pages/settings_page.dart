@@ -1156,6 +1156,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
       AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
+        expandable: false,
         builder: (context, contentPadding) => Padding(
           padding: EdgeInsets.only(bottom: contentPadding.bottom),
           child: Column(
@@ -1272,57 +1273,39 @@ class _SettingsBodyState extends State<_SettingsBody> {
       AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        builder: (context, contentPadding) {
+        expandable: true,
+        title: '选择主题色',
+        scrollBuilder: (context, scrollController, contentPadding) {
           final colors = context.tpColors;
           final brightness = Theme.of(context).brightness;
-          final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
-          return ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            child: Padding(
-              padding: EdgeInsets.only(bottom: contentPadding.bottom),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                    child: Text(
-                      '选择主题色',
-                      style: TpTypography.cardTitle(colors),
-                    ),
+          return ListView.builder(
+            controller: scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(bottom: contentPadding.bottom),
+            itemCount: AppColorScheme.values.length,
+            itemBuilder: (context, index) {
+              final scheme = AppColorScheme.values[index];
+              return TpCell(
+                leading: _ColorSwatchDot(
+                  color: themeService.previewColorForScheme(
+                    scheme,
+                    brightness,
                   ),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final scheme in AppColorScheme.values)
-                            TpCell(
-                              leading: _ColorSwatchDot(
-                                color: themeService.previewColorForScheme(
-                                  scheme,
-                                  brightness,
-                                ),
-                              ),
-                              title: themeService.colorSchemeLabel(scheme),
-                              trailing: themeService.colorScheme == scheme
-                                  ? Icon(
-                                      TpIcons.check,
-                                      size: TpTokens.iconS,
-                                      color: colors.brandInk,
-                                    )
-                                  : null,
-                              onTap: () {
-                                unawaited(themeService.setColorScheme(scheme));
-                                Navigator.pop(context);
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
+                title: themeService.colorSchemeLabel(scheme),
+                trailing: themeService.colorScheme == scheme
+                    ? Icon(
+                        TpIcons.check,
+                        size: TpTokens.iconS,
+                        color: colors.brandInk,
+                      )
+                    : null,
+                onTap: () {
+                  unawaited(themeService.setColorScheme(scheme));
+                  Navigator.pop(context);
+                },
+              );
+            },
           );
         },
       ),

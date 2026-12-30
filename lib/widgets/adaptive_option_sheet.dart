@@ -172,32 +172,65 @@ Future<T?> showAdaptiveOptionSheet<T>({
     );
   }
 
+  final bool useExpandable = options.length > 6;
   return TpBottomSheet.show<T>(
     context: context,
     useRootNavigator: true,
     title: title,
     subtitle: message != null && message.isNotEmpty ? message : null,
     showCloseButton: true,
-    builder: (BuildContext sheetContext) {
-      final TpColors colors = sheetContext.tpColors;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          for (var i = 0; i < options.length; i++)
-            TpCell(
-              title: options[i].label,
-              showDivider: i < options.length - 1,
-              trailing: options[i].value == selectedValue
-                  ? Icon(
-                      TpIcons.check,
-                      size: TpTokens.iconS,
-                      color: colors.brandInk,
-                    )
-                  : null,
-              onTap: () => Navigator.of(sheetContext).pop(options[i].value),
-            ),
-        ],
-      );
-    },
+    expandable: useExpandable,
+    scrollBuilder: useExpandable
+        ? (BuildContext sheetContext, ScrollController scrollController) {
+            final TpColors colors = sheetContext.tpColors;
+            return ListView.builder(
+              controller: scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                TpTokens.space4,
+                TpTokens.space1,
+                TpTokens.space4,
+                TpBottomSheet.contentBottomPaddingOf(sheetContext),
+              ),
+              itemCount: options.length,
+              itemBuilder: (_, int i) => TpCell(
+                title: options[i].label,
+                showDivider: i < options.length - 1,
+                trailing: options[i].value == selectedValue
+                    ? Icon(
+                        TpIcons.check,
+                        size: TpTokens.iconS,
+                        color: colors.brandInk,
+                      )
+                    : null,
+                onTap: () => Navigator.of(sheetContext).pop(options[i].value),
+              ),
+            );
+          }
+        : null,
+    builder: useExpandable
+        ? null
+        : (BuildContext sheetContext) {
+            final TpColors colors = sheetContext.tpColors;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++)
+                  TpCell(
+                    title: options[i].label,
+                    showDivider: i < options.length - 1,
+                    trailing: options[i].value == selectedValue
+                        ? Icon(
+                            TpIcons.check,
+                            size: TpTokens.iconS,
+                            color: colors.brandInk,
+                          )
+                        : null,
+                    onTap: () =>
+                        Navigator.of(sheetContext).pop(options[i].value),
+                  ),
+              ],
+            );
+          },
   );
 }

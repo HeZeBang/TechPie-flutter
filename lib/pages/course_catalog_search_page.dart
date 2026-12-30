@@ -248,15 +248,14 @@ class _SearchState extends State<_Search> {
 
   void detail(CatalogCourse c) => AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
-        builder: (sheetContext, padding) {
+        expandable: true,
+        scrollBuilder: (sheetContext, scrollController, padding) {
           final colors = sheetContext.tpColors;
-          return ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
-            ),
-            child: SingleChildScrollView(
-              padding: padding,
-              child: TpPageBody(
+          return SingleChildScrollView(
+            controller: scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: padding,
+            child: TpPageBody(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -333,7 +332,6 @@ class _SearchState extends State<_Search> {
                   ],
                 ),
               ),
-            ),
           );
         },
       );

@@ -119,31 +119,80 @@ class AdaptiveNavigationScaffold extends StatefulWidget {
 
   /// Shows a platform-appropriate modal bottom sheet with matching grabber and
   /// top padding conventions.
+  ///
+  /// Defaults to [expandable] = `true` so content drawers (e.g. schedule
+  /// details, deadline details, catalog details, pickers) open capped at
+  /// [initialChildSize] (`56%` of viewport height) and stretch smoothly to
+  /// 100% full-screen for scrolling overflow in a single drag gesture.
+  ///
+  /// Pass [scrollBuilder] when the body contains its own scrollable widget
+  /// (`SingleChildScrollView`, `ListView`, or a `Column` with an `Expanded`
+  /// list) so the sheet's scroll-to-expand physics attach directly to it.
   static Future<T?> showSheet<T>({
     required BuildContext context,
-    required Widget Function(BuildContext context, EdgeInsets contentPadding)
-        builder,
+    Widget Function(BuildContext context, EdgeInsets contentPadding)? builder,
+    Widget Function(
+      BuildContext context,
+      ScrollController scrollController,
+      EdgeInsets contentPadding,
+    )? scrollBuilder,
+    String? title,
+    String? subtitle,
+    bool expandable = true,
+    double initialChildSize = TpBottomSheet.defaultInitialChildSize,
+    bool showCloseButton = false,
     bool useRootNavigator = true,
   }) {
+    assert(
+      builder != null || scrollBuilder != null,
+      'Provide either builder or scrollBuilder to AdaptiveNavigationScaffold.showSheet',
+    );
     if (isIos()) {
+      const EdgeInsets iosPadding = EdgeInsets.fromLTRB(24, 28, 24, 32);
       return CNBottomSheet.show<T>(
         context: context,
         useRootNavigator: useRootNavigator,
         showDragHandle: false,
-        builder: (sheetContext) => builder(
-          sheetContext,
-          const EdgeInsets.fromLTRB(24, 28, 24, 32),
-        ),
+        builder: (sheetContext) {
+          if (scrollBuilder != null) {
+            return _IosDetachedScrollSheetHost(
+              padding: iosPadding,
+              scrollBuilder: scrollBuilder,
+            );
+          }
+          return builder!(sheetContext, iosPadding);
+        },
       );
     }
+    EdgeInsets materialPaddingFor(BuildContext sheetContext) =>
+        EdgeInsets.fromLTRB(
+          20,
+          8,
+          20,
+          TpBottomSheet.contentBottomPaddingOf(sheetContext),
+        );
     return TpBottomSheet.show<T>(
       context: context,
       useRootNavigator: useRootNavigator,
+      title: title,
+      subtitle: subtitle,
+      showCloseButton: showCloseButton,
+      expandable: expandable,
+      initialChildSize: initialChildSize,
       padding: EdgeInsets.zero,
-      builder: (sheetContext) => builder(
-        sheetContext,
-        const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      ),
+      scrollBuilder: scrollBuilder != null
+          ? (sheetContext, scrollController) => scrollBuilder(
+                sheetContext,
+                scrollController,
+                materialPaddingFor(sheetContext),
+              )
+          : null,
+      builder: scrollBuilder == null
+          ? (sheetContext) => builder!(
+                sheetContext,
+                materialPaddingFor(sheetContext),
+              )
+          : null,
     );
   }
 
@@ -371,4 +420,48 @@ class _CompactHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(_CompactHeaderDelegate oldDelegate) =>
       header != oldDelegate.header || height != oldDelegate.height;
+}
+
+class _IosDetachedScrollSheetHost extends StatefulWidget {
+  const _IosDetachedScrollSheetHost({
+    required this.padding,
+    required this.scrollBuilder,
+  });
+
+  final EdgeInsets padding;
+  final Widget Function(
+    BuildContext context,
+    ScrollController scrollController,
+    EdgeInsets contentPadding,
+  ) scrollBuilder;
+
+  @override
+  State<_IosDetachedScrollSheetHost> createState() =>
+      _IosDetachedScrollSheetHostState();
+}
+
+class _IosDetachedScrollSheetHostState
+    extends State<_IosDetachedScrollSheetHost> {
+  late final ScrollController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = ScrollController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double maxHeight = MediaQuery.sizeOf(context).height * 0.78;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: widget.scrollBuilder(context, _controller, widget.padding),
+    );
+  }
 }

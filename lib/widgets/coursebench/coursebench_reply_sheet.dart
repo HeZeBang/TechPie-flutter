@@ -25,10 +25,13 @@ Future<void> showCourseBenchReplySheet(
 }) {
   return AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
-    builder: (sheetContext, padding) => _CourseBenchReplySheetBody(
+    expandable: true,
+    scrollBuilder: (sheetContext, scrollController, padding) =>
+        _CourseBenchReplySheetBody(
       service: service,
       comment: comment,
       outerPadding: padding,
+      scrollController: scrollController,
     ),
   );
 }
@@ -38,11 +41,13 @@ class _CourseBenchReplySheetBody extends StatefulWidget {
     required this.service,
     required this.comment,
     required this.outerPadding,
+    this.scrollController,
   });
 
   final CourseBenchService service;
   final CourseBenchComment comment;
   final EdgeInsets outerPadding;
+  final ScrollController? scrollController;
 
   @override
   State<_CourseBenchReplySheetBody> createState() => _CourseBenchReplySheetBodyState();
@@ -240,21 +245,17 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.85;
     final replies = _response?.replies ?? const <CourseBenchReply>[];
     final viewerId = widget.service.myUserId;
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          widget.outerPadding.left,
-          widget.outerPadding.top,
-          widget.outerPadding.right,
-          widget.outerPadding.bottom + viewInsets,
-        ),
-        child: Column(
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.outerPadding.left,
+        widget.outerPadding.top,
+        widget.outerPadding.right,
+        widget.outerPadding.bottom,
+      ),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
@@ -307,6 +308,8 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
               child: _loading && _response == null
                   ? TpSkeletonScope(
                       child: ListView.separated(
+                        controller: widget.scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(),
                         itemCount: 4,
                         separatorBuilder: (_, __) =>
                             const SizedBox(height: TpTokens.space2),
@@ -315,23 +318,35 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
                       ),
                     )
                   : _error != null && _response == null
-                      ? Center(
-                          child: TpStateCard.error(
-                            title: '加载回复失败',
-                            message: _error,
-                            compact: true,
-                            onPrimaryAction: () => unawaited(_load()),
-                          ),
+                      ? ListView(
+                          controller: widget.scrollController,
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            const SizedBox(height: TpTokens.space4),
+                            TpStateCard.error(
+                              title: '加载回复失败',
+                              message: _error,
+                              compact: true,
+                              onPrimaryAction: () => unawaited(_load()),
+                            ),
+                          ],
                         )
                       : replies.isEmpty
-                          ? const Center(
-                              child: TpStateCard.empty(
-                                title: '暂无回复',
-                                message: '欢迎发表第一条讨论回复',
-                                compact: true,
-                              ),
+                          ? ListView(
+                              controller: widget.scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: const [
+                                SizedBox(height: TpTokens.space4),
+                                TpStateCard.empty(
+                                  title: '暂无回复',
+                                  message: '欢迎发表第一条讨论回复',
+                                  compact: true,
+                                ),
+                              ],
                             )
                           : ListView.separated(
+                              controller: widget.scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
                               itemCount: replies.length,
                               separatorBuilder: (_, __) =>
                                   const SizedBox(height: TpTokens.space2),
@@ -406,8 +421,7 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildReplyItem(

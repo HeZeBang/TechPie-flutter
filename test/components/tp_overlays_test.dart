@@ -154,6 +154,247 @@ void main() {
     },
   );
 
+  testWidgets(
+    'expandable sheet caps initial height at 56% and blocks inner scroll until dragged to full-screen',
+    (WidgetTester tester) async {
+      ScrollController? capturedScroll;
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开详情抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) {
+                  capturedScroll = sc;
+                  return ListView.builder(
+                    controller: sc,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    itemCount: 40,
+                    itemBuilder: (_, int i) => TpCell(title: '详情项 $i'),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('打开详情抽屉'));
+      await tester.pumpAndSettle();
+
+      // Default resting height must not exceed 56% of viewport height (504dp).
+      final Rect rest = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(rest.height, lessThanOrEqualTo(900 * 0.56 + 1));
+
+      // Gentle upward drag that does NOT reach full-screen must keep inner
+      // list scroll locked at 0 (user must expand to full-screen to scroll).
+      final TestGesture gesture =
+          await tester.startGesture(const Offset(206, 680));
+      await gesture.moveBy(const Offset(0, -100));
+      await tester.pump();
+      expect(capturedScroll!.offset, closeTo(0.0, 0.1));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(capturedScroll!.offset, closeTo(0.0, 0.1));
+
+      // Dragging up to full-screen stretches to 100% height and then scrolls.
+      await tester.fling(find.text('详情项 1'), const Offset(0, -560), 2200);
+      await tester.pumpAndSettle();
+      final Rect full = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(full.height, closeTo(900, 0.5));
+      expect(capturedScroll!.offset, greaterThan(0));
+    },
+  );
+
+  testWidgets(
+    'compact bottom sheet still respects defaultMaxCompactHeightRatio cap',
+    (WidgetTester tester) async {
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开紧凑抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                expandable: false,
+                builder: (_) => SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: List<Widget>.generate(
+                      30,
+                      (int i) => SizedBox(
+                        height: 48,
+                        child: Text('紧凑行 $i'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('打开紧凑抽屉'));
+      await tester.pumpAndSettle();
+      final Rect rect = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(
+        rect.height,
+        lessThanOrEqualTo(900 * TpBottomSheet.defaultMaxCompactHeightRatio + 1),
+      );
+    },
+  );
+
+  testWidgets(
+    'headerless expandable sheet stretches fullscreen header smoothly without sudden vertical jump',
+    (WidgetTester tester) async {
+      const Key firstItemKey = ValueKey<String>('sheet-first-item');
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开无标题抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) => ListView.builder(
+                  controller: sc,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: 30,
+                  itemBuilder: (_, int i) => TpCell(
+                    key: i == 0 ? firstItemKey : null,
+                    title: '正文行 $i',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('打开无标题抽屉'));
+      await tester.pumpAndSettle();
+
+      // Drag upward slowly in small 20dp steps from resting height to full-screen
+      // and verify the first body item moves smoothly upward with zero sudden
+      // downward displacement from an abrupt header mount.
+      final TestGesture gesture =
+          await tester.startGesture(const Offset(206, 650));
+      double prevTop = tester.getTopLeft(find.byKey(firstItemKey)).dy;
+      for (int step = 0; step < 20; step++) {
+        await gesture.moveBy(const Offset(0, -20));
+        await tester.pump();
+        final double nextTop = tester.getTopLeft(find.byKey(firstItemKey)).dy;
+        // Body top must never jump downward (> 3dp) during an upward drag.
+        expect(
+          nextTop - prevTop,
+          lessThanOrEqualTo(3.0),
+          reason: 'Unexpected downward header jump at step $step '
+              '(prevTop=$prevTop, nextTop=$nextTop)',
+        );
+        prevTop = nextTop;
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(TpBottomSheet.fullscreenBackKey), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'both compact and expandable sheets dock flush to bottom edge with unified safeBottom + 16dp scroll padding',
+    (WidgetTester tester) async {
+      double? reportedBottomPad;
+      final double dpr = tester.view.devicePixelRatio;
+      tester.view.padding = FakeViewPadding(bottom: 34 * dpr);
+      tester.view.viewPadding = FakeViewPadding(bottom: 34 * dpr);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              TpButton(
+                label: '紧凑贴底',
+                onPressed: () => unawaited(
+                  TpBottomSheet.show<void>(
+                    context: context,
+                    expandable: false,
+                    builder: (BuildContext sheetContext) {
+                      reportedBottomPad =
+                          TpBottomSheet.contentBottomPaddingOf(sheetContext);
+                      return const SizedBox(height: 120, child: Text('紧凑内容'));
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TpButton(
+                label: '拉伸贴底',
+                onPressed: () => unawaited(
+                  TpBottomSheet.show<void>(
+                    context: context,
+                    expandable: true,
+                    scrollBuilder:
+                        (BuildContext sheetContext, ScrollController sc) {
+                      reportedBottomPad =
+                          TpBottomSheet.contentBottomPaddingOf(sheetContext);
+                      return ListView(
+                        controller: sc,
+                        padding: EdgeInsets.only(
+                          bottom: TpBottomSheet.contentBottomPaddingOf(
+                            sheetContext,
+                          ),
+                        ),
+                        children: const <Widget>[
+                          SizedBox(height: 120, child: Text('拉伸内容')),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      // 1. Compact sheet docks flush to bottom (y == 900) and full mobile width.
+      await tester.tap(find.text('紧凑贴底'));
+      await tester.pumpAndSettle();
+      final Rect compactRect =
+          tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(compactRect.bottom, closeTo(900.0, 0.5));
+      expect(compactRect.width, closeTo(412.0, 0.5));
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pumpAndSettle();
+
+      // 2. Expandable sheet docks flush to bottom (y == 900), full mobile width,
+      //    extends ListView edge-to-edge to bottom (no dead strip), and reports
+      //    contentBottomPaddingOf == 34 + 16 == 50dp.
+      await tester.tap(find.text('拉伸贴底'));
+      await tester.pumpAndSettle();
+      final Rect expandRect =
+          tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      final Rect listRect = tester.getRect(find.byType(ListView));
+      expect(expandRect.bottom, closeTo(900.0, 0.5));
+      expect(expandRect.width, closeTo(412.0, 0.5));
+      expect(listRect.bottom, closeTo(900.0, 0.5));
+      expect(reportedBottomPad, closeTo(50.0, 0.5));
+    },
+  );
+
   testWidgets('context menu opens right by default and flips left near right edge', (
     WidgetTester tester,
   ) async {

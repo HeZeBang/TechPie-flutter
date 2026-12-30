@@ -47,6 +47,30 @@ class TpBottomSheet {
     'tp-bottom-sheet-fullscreen-back',
   );
 
+  /// Unified bottom scroll inset for sheet content: `extra` (`16 dp` by
+  /// default) breathing room above the bottom system gesture bar. Drops
+  /// `viewPadding.bottom` automatically while the software keyboard is open so
+  /// input bars and scrollable lists sit flush above the keyboard.
+  static double contentBottomPaddingOf(
+    BuildContext context, {
+    double extra = TpTokens.space4,
+  }) {
+    final MediaQueryData media = MediaQuery.of(context);
+    final double safeBottom = media.viewInsets.bottom > 0
+        ? 0.0
+        : math.max(media.padding.bottom, media.viewPadding.bottom);
+    return safeBottom + extra;
+  }
+
+  /// Default initial height ratio for expandable drawers (56% of viewport
+  /// height). Taller content is strictly capped at this ratio on open and
+  /// requires dragging up to full-screen (`1.0`) to scroll.
+  static const double defaultInitialChildSize = 0.56;
+
+  /// Safety cap for compact (`expandable: false`) sheets so no drawer can
+  /// open oversized and cover the viewport without expanding to full-screen.
+  static const double defaultMaxCompactHeightRatio = 0.58;
+
   static Future<T?> show<T>({
     required BuildContext context,
     WidgetBuilder? builder,
@@ -65,9 +89,10 @@ class TpBottomSheet {
       TpTokens.space4,
     ),
     bool expandable = false,
-    double initialChildSize = 0.52,
+    double initialChildSize = defaultInitialChildSize,
     double minChildSize = 0.25,
     double maxChildSize = 1.0,
+    double maxCompactHeightRatio = defaultMaxCompactHeightRatio,
     bool isScrollControlled = true,
     bool isDismissible = true,
     bool useRootNavigator = false,
@@ -108,50 +133,83 @@ class TpBottomSheet {
       barrierColor: Colors.black.withValues(alpha: 0.36),
       builder: (BuildContext sheetContext) {
         final TpColors colors = sheetContext.tpColors;
-        final double keyboardInset =
-            MediaQuery.viewInsetsOf(sheetContext).bottom;
+        final MediaQueryData media = MediaQuery.of(sheetContext);
+        final double keyboardInset = media.viewInsets.bottom;
+        final double viewportW = media.size.width;
+        final double viewportH = media.size.height;
+        final double safeBottom = keyboardInset > 0
+            ? 0.0
+            : math.max(media.padding.bottom, media.viewPadding.bottom);
+        final double maxCompactHeight = math.max(
+          160.0,
+          math.min(
+            viewportH * maxCompactHeightRatio.clamp(0.30, 0.72),
+            viewportH - keyboardInset - media.padding.top - TpTokens.space4,
+          ),
+        );
         final bool hasHeader = title != null ||
             subtitle != null ||
             leadingAction != null ||
             trailingAction != null ||
             showCloseButton;
+        final EdgeInsets resolvedPadding = padding.resolve(
+          Directionality.of(sheetContext),
+        );
+        final bool sheetOwnsPadding = resolvedPadding != EdgeInsets.zero;
+        final EdgeInsets effectivePadding = sheetOwnsPadding
+            ? resolvedPadding.copyWith(
+                bottom: resolvedPadding.bottom + safeBottom,
+              )
+            : EdgeInsets.zero;
 
-        return SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              TpTokens.space2,
-              TpTokens.space2,
-              TpTokens.space2,
-              TpTokens.space2 + keyboardInset,
+        final double targetWidth = math.min(viewportW, 560.0);
+        return Padding(
+          padding: EdgeInsets.only(bottom: keyboardInset),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: targetWidth,
+              maxWidth: targetWidth,
+              maxHeight: maxCompactHeight,
             ),
             child: TpGlassSurface(
               key: sheetKey,
-              borderRadius: BorderRadius.circular(TpTokens.radiusL),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(TpTokens.radiusL),
+              ),
               alpha: colors.isDark ? 0.86 : 0.90,
-              child: Material(
-                type: MaterialType.transparency,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    if (showHandle) _dragHandle(colors),
-                    if (hasHeader)
-                      _sheetHeader(
-                        sheetContext,
-                        title: title,
-                        subtitle: subtitle,
-                        leadingAction: leadingAction,
-                        trailingAction: trailingAction,
-                        showCloseButton: showCloseButton,
+              child: MediaQuery.removeViewInsets(
+                context: sheetContext,
+                removeBottom: true,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      if (showHandle) _dragHandle(colors),
+                      if (hasHeader)
+                        _sheetHeader(
+                          sheetContext,
+                          title: title,
+                          subtitle: subtitle,
+                          leadingAction: leadingAction,
+                          trailingAction: trailingAction,
+                          showCloseButton: showCloseButton,
+                        ),
+                      Flexible(
+                        child: sheetOwnsPadding
+                            ? MediaQuery.removePadding(
+                                context: sheetContext,
+                                removeBottom: true,
+                                child: Padding(
+                                  padding: effectivePadding,
+                                  child: builder!(sheetContext),
+                                ),
+                              )
+                            : builder!(sheetContext),
                       ),
-                    Flexible(
-                      child: Padding(
-                        padding: padding,
-                        child: builder!(sheetContext),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -183,12 +241,15 @@ class TpBottomSheet {
     String? title,
     String? subtitle,
     Widget? leadingAction,
+    double leadingGap = TpTokens.space2,
+    bool? centerTitleOverride,
     Widget? trailingAction,
     bool showCloseButton = false,
   }) {
     final TpColors colors = context.tpColors;
     final bool hasTrailing = trailingAction != null || showCloseButton;
-    final bool centerTitle = leadingAction != null && hasTrailing;
+    final bool centerTitle =
+        centerTitleOverride ?? (leadingAction != null && hasTrailing);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         centerTitle ? TpTokens.space3 : TpTokens.space4,
@@ -200,7 +261,7 @@ class TpBottomSheet {
         children: <Widget>[
           if (leadingAction != null) ...<Widget>[
             leadingAction,
-            const SizedBox(width: TpTokens.space2),
+            if (leadingGap > 0) SizedBox(width: leadingGap),
           ],
           Expanded(
             child: Column(
@@ -764,6 +825,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
     with SingleTickerProviderStateMixin {
   late final _TpSheetCoordinator _coordinator;
   late final _TpSheetScrollController _scrollController;
+  final ValueNotifier<bool> _hasOverflow = ValueNotifier<bool>(false);
   bool _popped = false;
 
   @override
@@ -785,9 +847,17 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
 
   @override
   void dispose() {
+    _hasOverflow.dispose();
     _scrollController.dispose();
     _coordinator.dispose();
     super.dispose();
+  }
+
+  void _syncOverflowFlag(ScrollMetrics metrics) {
+    final bool next = metrics.maxScrollExtent > 4.0;
+    if (_hasOverflow.value != next) {
+      _hasOverflow.value = next;
+    }
   }
 
   void _popNow() {
@@ -848,19 +918,41 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
           maxFraction: widget.maxChildSize,
         );
 
-        final Widget body = widget.scrollBuilder != null
-            ? widget.scrollBuilder!(context, _scrollController)
-            : SingleChildScrollView(
-                controller: _scrollController,
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: widget.padding,
-                child: widget.builder!(context),
+        final double safeBottom = keyboardInset > 0
+            ? 0.0
+            : math.max(media.padding.bottom, media.viewPadding.bottom);
+        final EdgeInsets resolvedPadding = widget.padding.resolve(
+          Directionality.of(context),
+        );
+        final EdgeInsets effectiveScrollPadding = resolvedPadding == EdgeInsets.zero
+            ? EdgeInsets.zero
+            : resolvedPadding.copyWith(
+                bottom: resolvedPadding.bottom + safeBottom,
               );
+
+        final Widget body = NotificationListener<ScrollMetricsNotification>(
+          onNotification: (ScrollMetricsNotification notification) {
+            if (notification.depth == 0 &&
+                notification.metrics.axis == Axis.vertical) {
+              _syncOverflowFlag(notification.metrics);
+            }
+            return false;
+          },
+          child: widget.scrollBuilder != null
+              ? widget.scrollBuilder!(context, _scrollController)
+              : SingleChildScrollView(
+                  controller: _scrollController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: effectiveScrollPadding,
+                  child: widget.builder!(context),
+                ),
+        );
 
         return AnimatedBuilder(
           animation: Listenable.merge(<Listenable>[
             widget.routeAnimation,
             _coordinator.extent,
+            _hasOverflow,
           ]),
           builder: (BuildContext context, Widget? child) {
             final bool reduce = !appAnimationsEnabled(context);
@@ -875,34 +967,34 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
             );
             final double visibleHeight = rawExtent * routeT;
 
-            // Continuous morph factor `expandT` in [0, 1] as the sheet moves
-            // from ~75% height up to full-screen (`maxHeight`).
-            final double morphStart = math.max(
-              _coordinator.initialHeight,
-              _coordinator.maxHeight * 0.74,
-            );
+            // Continuous C1-smooth morph factor `expandT` in [0, 1] across the
+            // full drag from resting drawer height up to full-screen so top
+            // safe-area inset, back-button header, corners, and margins stretch
+            // gently with zero sudden threshold jump.
+            final double morphStart = _coordinator.initialHeight;
             final double morphSpan = math.max(
               1.0,
               _coordinator.maxHeight - morphStart,
             );
             final double rawExpand =
                 ((rawExtent - morphStart) / morphSpan).clamp(0.0, 1.0);
-            final double expandT = Curves.easeOutCubic.transform(rawExpand);
+            final double expandT = Curves.easeInOutCubic.transform(rawExpand);
 
-            // At drawer state: floating rounded card (capped nicely on wide
-            // desktop windows). At full-screen (`expandT == 1`): spreads cleanly
-            // across 100% of the window width & height with zero uncovered edges.
-            final double drawerMargin = TpTokens.space2;
-            final double outerMargin = lerpDouble(drawerMargin, 0, expandT)!;
-            final double drawerWidth = math.min(
-              math.max(0.0, viewportW - drawerMargin * 2),
-              560.0,
-            );
+            // Bottom-docked, top-rounded sheet at drawer state (full-width on
+            // mobile, centered 560 dp panel on wide desktop windows); smoothly
+            // widens to 100% window width and flattens top corners (`24 -> 0`)
+            // while keeping the bottom edge stationary against screen/keyboard.
+            final double drawerWidth = math.min(viewportW, 560.0);
+            final double bottomPad = keyboardInset;
             final double sheetWidth =
                 lerpDouble(drawerWidth, viewportW, expandT)!;
-            final double sheetHeight = math.max(
+            final double availableHeight = math.max(
               0.0,
-              visibleHeight - outerMargin * 2,
+              viewportH - bottomPad,
+            );
+            final double sheetHeight = math.min(
+              math.max(0.0, visibleHeight),
+              availableHeight,
             );
             final double cornerRadius =
                 lerpDouble(TpTokens.radiusL, 0, expandT)!;
@@ -917,25 +1009,98 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                 routeT;
             final bool isFullscreenSolid = expandT >= 0.96;
 
-            final Widget headerLeading = expandT > 0.05
-                ? Opacity(
-                    opacity: expandT,
+            final bool hasStaticHeader = widget.title != null ||
+                widget.subtitle != null ||
+                widget.leadingAction != null ||
+                widget.trailingAction != null ||
+                widget.showCloseButton;
+
+            // Smoothly reveal the fullscreen back button without ever flipping
+            // layout height or padding abruptly across a hard threshold.
+            final Widget backButton = TpIconButton(
+              key: TpBottomSheet.fullscreenBackKey,
+              icon: TpIcons.chevronLeft,
+              tooltip: '收起',
+              onPressed: _collapseOrClose,
+            );
+
+            Widget? headerSection;
+            if (hasStaticHeader) {
+              // Keep vertical height constant (>= 40dp) while sliding the back
+              // button in horizontally from 0 -> 40dp width.
+              final Widget? resolvedLeading;
+              if (widget.leadingAction != null) {
+                resolvedLeading = widget.leadingAction;
+              } else if (expandT > 0.001) {
+                resolvedLeading = IgnorePointer(
+                  ignoring: expandT < 0.25,
+                  child: Opacity(
+                    opacity: Curves.easeIn.transform(expandT),
                     child: SizedBox(
                       width: lerpDouble(0, 40, expandT),
+                      height: 40,
                       child: ClipRect(
-                        child: TpIconButton(
-                          key: TpBottomSheet.fullscreenBackKey,
-                          icon: TpIcons.chevronLeft,
-                          tooltip: '收起',
-                          onPressed: _collapseOrClose,
+                        child: OverflowBox(
+                          alignment: AlignmentDirectional.centerStart,
+                          minWidth: 40,
+                          maxWidth: 40,
+                          minHeight: 40,
+                          maxHeight: 40,
+                          child: backButton,
                         ),
                       ),
                     ),
-                  )
-                : (widget.leadingAction ?? const SizedBox.shrink());
+                  ),
+                );
+              } else {
+                resolvedLeading = null;
+              }
 
-            final bool hasLeading =
-                expandT > 0.05 || widget.leadingAction != null;
+              headerSection = ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: TpBottomSheet._sheetHeader(
+                  context,
+                  title: widget.title,
+                  subtitle: widget.subtitle,
+                  leadingAction: resolvedLeading,
+                  leadingGap: widget.leadingAction != null
+                      ? TpTokens.space2
+                      : lerpDouble(0, TpTokens.space2, expandT)!,
+                  centerTitleOverride: widget.leadingAction != null &&
+                      (widget.trailingAction != null || widget.showCloseButton),
+                  trailingAction: widget.trailingAction,
+                  showCloseButton: widget.showCloseButton,
+                ),
+              );
+            } else if (expandT > 0.001) {
+              // No static drawer header (e.g. Deadline / Course detail): grow
+              // the fullscreen back-button header continuously from 0 -> 100%
+              // height so body content stretches smoothly with zero jump.
+              headerSection = ClipRect(
+                child: Align(
+                  alignment: AlignmentDirectional.bottomStart,
+                  heightFactor: expandT,
+                  child: IgnorePointer(
+                    ignoring: expandT < 0.25,
+                    child: Opacity(
+                      opacity: Curves.easeIn.transform(expandT),
+                      child: TpBottomSheet._sheetHeader(
+                        context,
+                        leadingAction: backButton,
+                        leadingGap: 0,
+                        centerTitleOverride: false,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            final double dividerAlpha =
+                ((expandT - 0.55) / 0.45).clamp(0.0, 1.0);
+            final double handleHeight = widget.showHandle
+                ? lerpDouble(18.0, 0.0, expandT)!
+                : 0.0;
 
             final Widget sheetContent = Material(
               type: MaterialType.transparency,
@@ -947,49 +1112,71 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                     onVerticalDragStart: _handleHeaderDragStart,
                     onVerticalDragUpdate: _handleHeaderDragUpdate,
                     onVerticalDragEnd: _handleHeaderDragEnd,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            color: colors.divider.withValues(
+                              alpha: colors.divider.a * dividerAlpha,
+                            ),
+                            width: 0.75,
+                          ),
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          SizedBox(height: topInset),
+                          if (handleHeight > 0.1)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: _coordinator.animateToFullscreen,
+                              child: Opacity(
+                                opacity: (1 - expandT).clamp(0.0, 1.0),
+                                child: SizedBox(
+                                  height: handleHeight,
+                                  child: ClipRect(
+                                    child: TpBottomSheet._dragHandle(colors),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (headerSection != null) headerSection,
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Stack(
                       children: <Widget>[
-                        SizedBox(height: topInset),
-                        if (widget.showHandle && expandT < 0.96)
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _coordinator.animateToFullscreen,
-                            child: Opacity(
-                              opacity: (1 - expandT).clamp(0.0, 1.0),
-                              child: SizedBox(
-                                height: lerpDouble(18, 0, expandT),
-                                child: ClipRect(
-                                  child: TpBottomSheet._dragHandle(colors),
+                        Positioned.fill(child: child!),
+                        if (_hasOverflow.value && expandT < 0.85)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: 28,
+                            child: IgnorePointer(
+                              child: Opacity(
+                                opacity: (1.0 - expandT / 0.85).clamp(0.0, 1.0),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: <Color>[
+                                        colors.surface.withValues(alpha: 0.0),
+                                        colors.surface.withValues(alpha: 0.90),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        if (widget.title != null ||
-                            widget.subtitle != null ||
-                            hasLeading ||
-                            widget.trailingAction != null ||
-                            widget.showCloseButton)
-                          TpBottomSheet._sheetHeader(
-                            context,
-                            title: widget.title,
-                            subtitle: widget.subtitle,
-                            leadingAction: hasLeading ? headerLeading : null,
-                            trailingAction: widget.trailingAction,
-                            showCloseButton: widget.showCloseButton,
-                          ),
                       ],
                     ),
-                  ),
-                  if (expandT > 0.55)
-                    Opacity(
-                      opacity: ((expandT - 0.55) / 0.45).clamp(0.0, 1.0),
-                      child: const TpDivider(),
-                    ),
-                  Expanded(child: child!),
-                  SizedBox(
-                    height: mediaPadding.bottom * (1 - expandT * 0.5),
                   ),
                 ],
               ),
@@ -998,6 +1185,9 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
             // Keep `sheetContent` in a stable Stack slot across all expandT
             // values (0.0 -> 1.0) so crossing the fullscreen threshold NEVER
             // unmounts the ListView or interrupts an active single-swipe drag.
+            final BorderRadius topRadius = BorderRadius.vertical(
+              top: Radius.circular(cornerRadius),
+            );
             final Widget surface = SizedBox(
               key: TpBottomSheet.sheetKey,
               width: sheetWidth,
@@ -1009,7 +1199,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                     ColoredBox(color: colors.surface)
                   else
                     TpGlassSurface(
-                      borderRadius: BorderRadius.circular(cornerRadius),
+                      borderRadius: topRadius,
                       alpha: lerpDouble(
                         colors.isDark ? 0.88 : 0.92,
                         1.0,
@@ -1020,8 +1210,12 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                       child: const SizedBox.expand(),
                     ),
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(cornerRadius),
-                    child: sheetContent,
+                    borderRadius: topRadius,
+                    child: MediaQuery.removeViewInsets(
+                      context: context,
+                      removeBottom: true,
+                      child: sheetContent,
+                    ),
                   ),
                 ],
               ),
@@ -1051,9 +1245,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                     Align(
                       alignment: Alignment.bottomCenter,
                       child: Padding(
-                        padding: EdgeInsets.only(
-                          bottom: outerMargin + keyboardInset * (1 - expandT),
-                        ),
+                        padding: EdgeInsets.only(bottom: bottomPad),
                         child: surface,
                       ),
                     ),
@@ -1120,11 +1312,11 @@ class TpActionSheet {
             (BuildContext sheetContext, ScrollController scrollController) {
               return ListView(
                 controller: scrollController,
-                padding: const EdgeInsets.fromLTRB(
+                padding: EdgeInsets.fromLTRB(
                   TpTokens.space3,
                   TpTokens.space1,
                   TpTokens.space3,
-                  TpTokens.space3,
+                  TpBottomSheet.contentBottomPaddingOf(sheetContext),
                 ),
                 children: <Widget>[
                   for (final TpActionSheetItem item in items)

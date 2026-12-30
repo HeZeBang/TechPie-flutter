@@ -112,7 +112,10 @@
 - **`TpButton` 保守反馈与按钮组间距铁律**：通用 Fallback UI 遵循克制的 Material 3 质感——轻度压感与 `TpRipple` 水波纹，**禁止夸张的弹性放大/回弹动画**；危险操作二次确认优先使用 `TpButton.confirm`，异步提交直接传 `loading: true`。因为 PieUI 的 `TpIconButton` / `TpButton` 绘制可见圆形/胶囊边界（不像原生 Material `IconButton` 自带隐形大留白），**严禁把两个及以上按钮/图标按钮以 0 间距直接塞进 `Row`**：
   - 顶栏 `actions` 由 `TpAppBar` / `BlurredAppBar` 自动按 `TpTokens.space2 (8dp)` 间隔；
   - 卡片行尾、输入框后缀、工具条或提示条中的相邻 `TpIconButton` / `TpButton` 必须显式设置 `Row(spacing: TpTokens.space1)`（紧凑操作至少 `4dp`）或 `TpTokens.space2`（标准按钮组 `8dp`），`Wrap` 必须设置 `spacing` 与 `runSpacing`。
-- **`TpBottomSheet` 单手势上滑全屏**：内容可能超出默认高度的抽屉，必须启用 `expandable: true` 或传 `scrollBuilder`——基于统一 `ScrollPosition` + `FrictionSimulation` 物理引擎，支持**一次上滑带惯性连续展开为 100% 全屏子页**（边距 `8→0`、圆角 `24→0`、宽度平铺全窗口覆盖背景）并无缝把剩余滑动/惯性移交给内部列表，无需二次滑动。
+- **`TpBottomSheet` 底部贴合 + 默认半屏封顶 + 单手势上滑全屏**：
+  1. **统一底部贴合与 Edge-to-Edge 留白**：无论紧凑抽屉还是可拉伸抽屉，统一采用**底部贴合屏幕（仅顶部圆角 `24→0`，移动端全宽、桌面端居中最大 `560dp`）**，全屏拉伸时底边完全静止，键盘弹起时由抽屉容器统一抬升并移除子树的 `viewInsets.bottom`（严禁业务页二次叠加键盘高度）；严禁在滚动列表下方放置截断内容的固定 `SafeArea` / `SizedBox` 白条，列表必须 edge-to-edge 滚过手势条下方，内部滚动底边距统一采用 `TpBottomSheet.contentBottomPaddingOf(context)`（`safeBottom + 16dp`，键盘弹起时自动归为 `16dp`）。
+  2. **默认高度占比封顶**：`AdaptiveNavigationScaffold.showSheet` 默认开启 `expandable: true`，所有详情/列表抽屉（课表课程详情、选择周数、Deadline 详情、课程目录详情、第三方账号详情、首页组件库、CourseBench 回复讨论、主题色与长选项选择器等）默认初始高度严格封顶在 **`TpBottomSheet.defaultInitialChildSize`（`56%` 视口高度）**；仅极简固定高度面板（如 3 项主题模式、滚轮选择器、单行备注弹窗）使用 `expandable: false`，并由组件层强制施加 `defaultMaxCompactHeightRatio`（`58%`）高度上限，严禁任何抽屉初次弹出即占满 75%–90% 屏幕。
+  3. **必须拉伸全屏再滚动查看**：当内容超出初始抽屉高度时，底部显示柔和渐隐溢出提示，且由统一 `ScrollPosition` + `FrictionSimulation` 物理引擎拦截所有上滑手势——**必须先将抽屉以真实惯性平铺展开至 100% 全屏子页**（顶栏返回条与安全区全程 `C¹` 缓慢撑开、零瞬间跳动，顶圆角 `24→0`、宽度平铺全窗口覆盖背景），再无缝把剩余位移与惯性移交给内部列表滚动查看，无需二次滑动；抽屉内含 `ListView` / `SingleChildScrollView` 时必须通过 `scrollBuilder` 挂载外部 `scrollController`，严禁嵌套未绑定的独立滚动容器。
 - **`TpPopupMenuButton` / `TpContextMenuRegion`**：上下文菜单默认优先在**锚点右侧**弹出，仅当右侧可用宽度不足时自动翻转至左侧；群组头像等带圆角容器的悬停/水波纹必须正确留白或独立裁切，不得切掉头像外圈描边。
 - **`TpDismissible` 滑动操作**：
   1. 前景行必须绘制不透明背景 `surfaceColor`（默认 `colors.surface`），严禁底色操作块从透明行缝隙透出。

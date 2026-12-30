@@ -22,10 +22,12 @@ Future<void> openDeadlineDetails(
   final epoch = ServiceProvider.of(context).assignmentService.identityEpoch;
   await AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
-    builder: (_, padding) => DeadlineDetailsContent(
+    expandable: true,
+    scrollBuilder: (_, scrollController, padding) => DeadlineDetailsContent(
       assignment: assignment,
       identityEpoch: epoch,
       padding: padding,
+      scrollController: scrollController,
     ),
   );
 }
@@ -38,12 +40,14 @@ class DeadlineDetailsContent extends StatelessWidget {
     required this.identityEpoch,
     required this.padding,
     this.stackActions = false,
+    this.scrollController,
   });
 
   final Assignment assignment;
   final int identityEpoch;
   final EdgeInsets padding;
   final bool stackActions;
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context) {
@@ -99,6 +103,10 @@ class DeadlineDetailsContent extends StatelessWidget {
           if (current.notes.trim().isNotEmpty) ('备注', current.notes.trim()),
         ];
         return SingleChildScrollView(
+          controller: scrollController,
+          physics: scrollController != null
+              ? const AlwaysScrollableScrollPhysics()
+              : null,
           padding: padding,
           child: Column(
             mainAxisSize: MainAxisSize.min,

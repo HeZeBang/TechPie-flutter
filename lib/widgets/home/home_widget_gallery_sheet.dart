@@ -76,9 +76,12 @@ Future<void> showHomeWidgetGallery({
   return AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
     useRootNavigator: true,
-    builder: (sheetCtx, contentPadding) => _HomeWidgetGalleryBody(
+    expandable: true,
+    scrollBuilder: (sheetCtx, scrollController, contentPadding) =>
+        _HomeWidgetGalleryBody(
       hostContext: sheetCtx,
       contentPadding: contentPadding,
+      scrollController: scrollController,
       stateListenable: stateListenable,
       onAddWidget: onAddWidget,
       onRemoveWidget: onRemoveWidget,
@@ -92,6 +95,7 @@ class _HomeWidgetGalleryBody extends StatefulWidget {
   const _HomeWidgetGalleryBody({
     required this.hostContext,
     required this.contentPadding,
+    this.scrollController,
     required this.stateListenable,
     required this.onAddWidget,
     required this.onRemoveWidget,
@@ -101,6 +105,7 @@ class _HomeWidgetGalleryBody extends StatefulWidget {
 
   final BuildContext hostContext;
   final EdgeInsets contentPadding;
+  final ScrollController? scrollController;
   final ValueListenable<HomeGalleryState> stateListenable;
   final ValueChanged<HomeWidgetId> onAddWidget;
   final ValueChanged<HomeWidgetId> onRemoveWidget;
@@ -209,6 +214,10 @@ class _HomeWidgetGalleryBodyState extends State<_HomeWidgetGalleryBody> {
               const SizedBox(height: TpTokens.space3),
               Flexible(
                 child: SingleChildScrollView(
+                  controller: widget.scrollController,
+                  physics: widget.scrollController != null
+                      ? const AlwaysScrollableScrollPhysics()
+                      : null,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,

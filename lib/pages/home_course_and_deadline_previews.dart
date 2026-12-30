@@ -276,8 +276,10 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
         unawaited(
           AdaptiveNavigationScaffold.showSheet<void>(
             context: context,
-            builder: (_, padding) => SingleChildScrollView(
-              child: CourseDetailContent(course: course, padding: padding),
+            expandable: true,
+            builder: (_, padding) => CourseDetailContent(
+              course: course,
+              padding: padding,
             ),
           ),
         );

@@ -126,6 +126,7 @@ class AdaptiveMultiSelect extends StatelessWidget {
     final confirmed = await TpBottomSheet.show<Set<String>>(
       context: context,
       useRootNavigator: true,
+      expandable: true,
       title: title ?? placeholder,
       leadingAction: TpButton(
         label: '取消',
@@ -140,33 +141,35 @@ class AdaptiveMultiSelect extends StatelessWidget {
         onPressed: () =>
             Navigator.of(context, rootNavigator: true).pop({...pending}),
       ),
-      builder: (sheetContext) {
+      scrollBuilder: (sheetContext, scrollController) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.62,
+            return ListView.builder(
+              controller: scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                TpTokens.space4,
+                TpTokens.space1,
+                TpTokens.space4,
+                TpBottomSheet.contentBottomPaddingOf(sheetContext),
               ),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: options.length,
-                itemBuilder: (context, index) {
-                  final option = options[index];
-                  final selected = pending.contains(option.value);
-                  return AdaptiveCheckboxRow(
-                    title: option.label,
-                    value: selected,
-                    showDivider: index < options.length - 1,
-                    onChanged: (checked) => setModalState(() {
-                      if (checked ?? false) {
-                        pending.add(option.value);
-                      } else {
-                        pending.remove(option.value);
-                      }
-                    }),
-                  );
-                },
-              ),
+              itemCount: options.length,
+              itemBuilder: (context, index) {
+                final option = options[index];
+                final selected = pending.contains(option.value);
+                return AdaptiveCheckboxRow(
+                  title: option.label,
+                  value: selected,
+                  showDivider: index < options.length - 1,
+                  onChanged: (checked) => setModalState(() {
+                    if (checked ?? false) {
+                      pending.add(option.value);
+                    } else {
+                      pending.remove(option.value);
+                    }
+                  }),
+                );
+              },
             );
           },
         );

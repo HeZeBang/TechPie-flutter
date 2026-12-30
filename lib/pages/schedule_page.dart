@@ -566,7 +566,8 @@ class _SchedulePageState extends State<SchedulePage> {
       AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        builder: (context, contentPadding) {
+        expandable: true,
+        scrollBuilder: (context, scrollController, contentPadding) {
           final sheetTheme = Theme.of(context);
           final colors = context.tpColors;
 
@@ -586,87 +587,85 @@ class _SchedulePageState extends State<SchedulePage> {
                 Navigator.pop(context);
               }
 
-              return SafeArea(
-                top: false,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(context).height * 0.56,
-                  ),
-                  child: Padding(
-                    padding: contentPadding,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  contentPadding.left,
+                  contentPadding.top,
+                  contentPadding.right,
+                  0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '选择周数',
-                                style: sheetTheme.textTheme.titleLarge,
-                              ),
-                            ),
-                            if (!showAdjacentWeeks && !isViewingCurrentWeek) ...[
-                              const SizedBox(width: 8),
-                              TpButton(
-                                variant: TpButtonVariant.secondary,
-                                size: TpButtonSize.small,
-                                onPressed: goToCurrentWeek,
-                                icon: TpIcons.calendarCheck,
-                                label: '回到本周',
-                              ),
-                            ],
-                          ],
-                        ),
-                        if (showAdjacentWeeks)
-                          Wrap(
-                            spacing: TpTokens.space2,
-                            children: [
-                              TpButton(
-                                variant: TpButtonVariant.text,
-                                size: TpButtonSize.small,
-                                onPressed:
-                                    _currentWeek > 1 ? () => selectWeek(_currentWeek - 1) : null,
-                                label: '上一周',
-                              ),
-                              TpButton(
-                                variant: TpButtonVariant.text,
-                                size: TpButtonSize.small,
-                                onPressed: _currentWeek < _schedule.totalWeeks
-                                    ? () => selectWeek(_currentWeek + 1)
-                                    : null,
-                                label: '下一周',
-                              ),
-                            ],
-                          ),
-                        const SizedBox(height: 12),
-                        Flexible(
-                          child: ListView.builder(
-                            shrinkWrap: true,
-                            itemCount: _schedule.totalWeeks,
-                            itemBuilder: (context, index) {
-                              final week = index + 1;
-                              final selected = week == _currentWeek;
-                              final isActualCurrentWeek = isInTerm && week == computedWeek;
-
-                              return TpCell(
-                                leading: selected
-                                    ? Icon(
-                                        TpIcons.check,
-                                        size: TpTokens.iconM,
-                                        color: colors.brandInk,
-                                      )
-                                    : const SizedBox(width: TpTokens.iconM),
-                                title: '第 $week 周',
-                                subtitle: isActualCurrentWeek ? '本周' : null,
-                                onTap: () => selectWeek(week),
-                              );
-                            },
+                        Expanded(
+                          child: Text(
+                            '选择周数',
+                            style: sheetTheme.textTheme.titleLarge,
                           ),
                         ),
+                        if (!showAdjacentWeeks && !isViewingCurrentWeek) ...[
+                          const SizedBox(width: 8),
+                          TpButton(
+                            variant: TpButtonVariant.secondary,
+                            size: TpButtonSize.small,
+                            onPressed: goToCurrentWeek,
+                            icon: TpIcons.calendarCheck,
+                            label: '回到本周',
+                          ),
+                        ],
                       ],
                     ),
-                  ),
+                    if (showAdjacentWeeks)
+                      Wrap(
+                        spacing: TpTokens.space2,
+                        children: [
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                            onPressed:
+                                _currentWeek > 1 ? () => selectWeek(_currentWeek - 1) : null,
+                            label: '上一周',
+                          ),
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                            onPressed: _currentWeek < _schedule.totalWeeks
+                                ? () => selectWeek(_currentWeek + 1)
+                                : null,
+                            label: '下一周',
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.only(bottom: contentPadding.bottom),
+                        itemCount: _schedule.totalWeeks,
+                        itemBuilder: (context, index) {
+                          final week = index + 1;
+                          final selected = week == _currentWeek;
+                          final isActualCurrentWeek = isInTerm && week == computedWeek;
+
+                          return TpCell(
+                            leading: selected
+                                ? Icon(
+                                    TpIcons.check,
+                                    size: TpTokens.iconM,
+                                    color: colors.brandInk,
+                                  )
+                                : const SizedBox(width: TpTokens.iconM),
+                            title: '第 $week 周',
+                            subtitle: isActualCurrentWeek ? '本周' : null,
+                            onTap: () => selectWeek(week),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               );
             },

@@ -964,17 +964,14 @@ Future<bool?> _showAccountDetailSheet(
 }) {
   return AdaptiveNavigationScaffold.showSheet<bool>(
     context: context,
-    builder: (sheetContext, padding) {
+    expandable: true,
+    scrollBuilder: (sheetContext, scrollController, padding) {
       final colors = sheetContext.tpColors;
-      return SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.8,
-          ),
-          child: SingleChildScrollView(
-            padding: padding,
-            child: Column(
+      return SingleChildScrollView(
+        controller: scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: padding,
+        child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1128,9 +1125,7 @@ Future<bool?> _showAccountDetailSheet(
                 ),
               ],
             ),
-          ),
-        ),
+          );
+        },
       );
-    },
-  );
 }
