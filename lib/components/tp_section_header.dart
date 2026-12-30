@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/tp_colors.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../widgets/design_system/tp_skeleton.dart';
 import 'tp_ripple.dart';
 
 /// Group caption laid out like Telegram's settings list: muted semibold text
@@ -131,6 +132,67 @@ class TpSectionFooter extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpSectionHeader]'s exact padding and
+/// title/subtitle typography heights.
+class TpSectionHeaderSkeleton extends StatelessWidget {
+  const TpSectionHeaderSkeleton({
+    super.key,
+    this.width = 88,
+    this.hasSubtitle = false,
+    this.subtitleWidth = 180,
+    this.padding,
+  });
+
+  final double width;
+  final bool hasSubtitle;
+  final double subtitleWidth;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final titleStyle = TpTypography.itemMeta(colors).copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+    );
+    final subtitleStyle = TpTypography.itemMeta(colors).copyWith(fontSize: 12);
+
+    return TpEnsureSkeletonScope(
+      child: Padding(
+        padding: padding ?? EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                TpTokens.space4,
+                TpTokens.space2 + 2,
+                TpTokens.space4,
+                hasSubtitle ? 3 : 8,
+              ),
+              child: TpSkeletonText(style: titleStyle, width: width),
+            ),
+            if (hasSubtitle)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  TpTokens.space4,
+                  0,
+                  TpTokens.space4,
+                  8,
+                ),
+                child: TpSkeletonText(
+                  style: subtitleStyle,
+                  width: subtitleWidth,
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

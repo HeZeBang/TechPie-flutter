@@ -4,6 +4,7 @@ import '../theme/tp_colors.dart';
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../widgets/design_system/tp_skeleton.dart';
 import 'tp_button.dart';
 import 'tp_icon_button.dart';
 
@@ -163,5 +164,84 @@ class TpBanner extends StatelessWidget {
           TpIcons.sparkles,
         ),
     };
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpBanner]'s exact padding, border,
+/// icon column, title/message line heights, and optional action button.
+class TpBannerSkeleton extends StatelessWidget {
+  const TpBannerSkeleton({
+    super.key,
+    this.hasTitle = false,
+    this.messageLines = 1,
+    this.hasAction = false,
+  });
+
+  final bool hasTitle;
+  final int messageLines;
+  final bool hasAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final bool isSingleLine = !hasTitle && !hasAction;
+
+    return TpEnsureSkeletonScope(
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: TpTokens.space3,
+          vertical: isSingleLine ? TpTokens.space2 + 2 : TpTokens.space3,
+        ),
+        decoration: BoxDecoration(
+          color: colors.surfaceSubtle,
+          borderRadius: BorderRadius.circular(TpTokens.radiusM),
+          border: Border.all(
+            color: colors.divider,
+            width: 0.75,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: isSingleLine
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: <Widget>[
+            Padding(
+              padding: EdgeInsets.only(top: isSingleLine ? 0 : 2),
+              child: const TpSkeleton.circle(size: TpTokens.iconM),
+            ),
+            const SizedBox(width: TpTokens.space3),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (hasTitle) ...<Widget>[
+                    TpSkeletonText(
+                      style: TpTypography.itemTitle(colors),
+                      widthFactor: 0.42,
+                    ),
+                    const SizedBox(height: 2),
+                  ],
+                  TpSkeletonText(
+                    style: TpTypography.itemMeta(colors).copyWith(height: 1.4),
+                    lines: messageLines,
+                    widthFactor: 0.88,
+                    lastLineWidthFactor: 0.68,
+                  ),
+                  if (hasAction) ...<Widget>[
+                    const SizedBox(height: TpTokens.space2),
+                    const TpSkeleton(
+                      width: 72,
+                      height: 30,
+                      borderRadius: TpTokens.radiusS,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

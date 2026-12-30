@@ -235,6 +235,10 @@ class _GradesViewState extends State<_GradesView> {
       if (query.isEmpty) return true;
       return '${g.exam} ${g.semester} ${g.score}'.toLowerCase().contains(query);
     }).toList();
+    final hasCachedData = english
+        ? service.english(validTermValue ?? '').isNotEmpty
+        : all.isNotEmpty;
+    final showInitialSkeleton = busy && !hasCachedData && error == null;
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -437,7 +441,7 @@ class _GradesViewState extends State<_GradesView> {
                             },
                           ),
                         ],
-                        if (busy) ...[
+                        if (busy && !showInitialSkeleton) ...[
                           const SizedBox(height: TpTokens.space2),
                           const TpProgressBar(),
                         ],
@@ -452,172 +456,218 @@ class _GradesViewState extends State<_GradesView> {
                         ],
                         if (!english) ...[
                           const SizedBox(height: TpTokens.space3),
-                          TpCard(
-                            padding: const EdgeInsets.all(TpTokens.space4),
+                          TpSkeletonTransition(
+                            loading: showInitialSkeleton,
+                            semanticLabel: '正在加载成绩',
+                            skeleton: const _GradesOverviewSkeleton(),
                             child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Row(
-                                  children: [
-                                    Text(
-                                      simulating ? '预测 GPA' : '加权 GPA',
-                                      style: theme.textTheme.labelLarge,
-                                    ),
-                                    if (gpaDelta != null && gpaDelta.abs() >= 0.005) ...[
-                                      const SizedBox(width: TpTokens.space2),
-                                      TpBadge(
-                                        label:
-                                            '${gpaDelta >= 0 ? '+' : ''}${gpaDelta.toStringAsFixed(2)}',
-                                        tone: gpaDelta >= 0
-                                            ? TpBadgeTone.success
-                                            : TpBadgeTone.danger,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                Text(
-                                  activeSummary.gpa?.toStringAsFixed(2) ?? '—',
-                                  style: theme.textTheme.displaySmall?.copyWith(
-                                    color: colors.brandInk,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: TpTokens.space1),
-                                Text(
-                                  '已获 ${activeSummary.earnedCredits} 学分 · 计入 GPA ${activeSummary.gradedCredits} 学分',
-                                  style: TpTypography.itemTitle(colors),
-                                ),
-                                Text(
-                                  '${activeSummary.courseCount} 门课程 · ${activeCourses.map((g) => g.semester).where((s) => s.isNotEmpty).toSet().length} 个学期',
-                                  style: TpTypography.itemMeta(colors),
-                                ),
-                                if (updated != null)
-                                  Text(
-                                    '更新于 ${DateFormat('yyyy-MM-dd HH:mm').format(updated.toLocal())}',
-                                    style: TpTypography.itemMeta(colors),
-                                  ),
-                                const TpDivider(height: TpTokens.space5),
-                                AdaptiveSwitchRow(
-                                  title: '本地 GPA 试算',
-                                  value: simulating,
-                                  onChanged: (v) => setState(() {
-                                    simulating = v;
-                                    _omittedCourseKeys.clear();
-                                    _omittedTrialIds.clear();
-                                    _hypothetical.clear();
-                                  }),
-                                ),
-                                if (simulating)
-                                  Wrap(
-                                    spacing: TpTokens.space2,
+                                TpCard(
+                                  padding:
+                                      const EdgeInsets.all(TpTokens.space4),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      TpButton(
-                                        variant: TpButtonVariant.text,
-                                        size: TpButtonSize.small,
-                                        onPressed: addCourse,
-                                        icon: TpIcons.add,
-                                        label: '添加假设课程',
+                                      Row(
+                                        children: [
+                                          Text(
+                                            simulating ? '预测 GPA' : '加权 GPA',
+                                            style: theme.textTheme.labelLarge,
+                                          ),
+                                          if (gpaDelta != null &&
+                                              gpaDelta.abs() >= 0.005) ...[
+                                            const SizedBox(
+                                              width: TpTokens.space2,
+                                            ),
+                                            TpBadge(
+                                              label:
+                                                  '${gpaDelta >= 0 ? '+' : ''}${gpaDelta.toStringAsFixed(2)}',
+                                              tone: gpaDelta >= 0
+                                                  ? TpBadgeTone.success
+                                                  : TpBadgeTone.danger,
+                                            ),
+                                          ],
+                                        ],
                                       ),
-                                      if (_hypothetical.isNotEmpty ||
-                                          _omittedCourseKeys.isNotEmpty)
-                                        TpButton(
-                                          variant: TpButtonVariant.text,
-                                          size: TpButtonSize.small,
-                                          onPressed: _resetSimulation,
-                                          icon: TpIcons.reset,
-                                          label: '重置试算',
+                                      Text(
+                                        activeSummary.gpa?.toStringAsFixed(2) ??
+                                            '—',
+                                        style: theme.textTheme.displaySmall
+                                            ?.copyWith(
+                                          color: colors.brandInk,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: TpTokens.space1),
+                                      Text(
+                                        '已获 ${activeSummary.earnedCredits} 学分 · 计入 GPA ${activeSummary.gradedCredits} 学分',
+                                        style: TpTypography.itemTitle(colors),
+                                      ),
+                                      Text(
+                                        '${activeSummary.courseCount} 门课程 · ${activeCourses.map((g) => g.semester).where((s) => s.isNotEmpty).toSet().length} 个学期',
+                                        style: TpTypography.itemMeta(colors),
+                                      ),
+                                      if (updated != null)
+                                        Text(
+                                          '更新于 ${DateFormat('yyyy-MM-dd HH:mm').format(updated.toLocal())}',
+                                          style: TpTypography.itemMeta(colors),
+                                        ),
+                                      const TpDivider(height: TpTokens.space5),
+                                      AdaptiveSwitchRow(
+                                        title: '本地 GPA 试算',
+                                        value: simulating,
+                                        onChanged: (v) => setState(() {
+                                          simulating = v;
+                                          _omittedCourseKeys.clear();
+                                          _omittedTrialIds.clear();
+                                          _hypothetical.clear();
+                                        }),
+                                      ),
+                                      if (simulating)
+                                        Wrap(
+                                          spacing: TpTokens.space2,
+                                          children: [
+                                            TpButton(
+                                              variant: TpButtonVariant.text,
+                                              size: TpButtonSize.small,
+                                              onPressed: addCourse,
+                                              icon: TpIcons.add,
+                                              label: '添加假设课程',
+                                            ),
+                                            if (_hypothetical.isNotEmpty ||
+                                                _omittedCourseKeys.isNotEmpty)
+                                              TpButton(
+                                                variant: TpButtonVariant.text,
+                                                size: TpButtonSize.small,
+                                                onPressed: _resetSimulation,
+                                                icon: TpIcons.reset,
+                                                label: '重置试算',
+                                              ),
+                                          ],
                                         ),
                                     ],
+                                  ),
+                                ),
+                                const SizedBox(height: TpTokens.space3),
+                                if (keyedShown.isEmpty &&
+                                    _hypothetical.isEmpty &&
+                                    !busy &&
+                                    error == null)
+                                  const TpStateCard.empty(
+                                    icon: TpIcons.trophy,
+                                    title: '暂无课程成绩',
+                                    compact: true,
+                                  ),
+                                if (keyedShown.isNotEmpty ||
+                                    _hypothetical.isNotEmpty)
+                                  TpCard(
+                                    child: Column(
+                                      children: [
+                                        for (var i = 0;
+                                            i < keyedShown.length;
+                                            i++)
+                                          _gradeRow(
+                                            context,
+                                            grade: keyedShown[i].$2,
+                                            simulating: simulating,
+                                            included: !_omittedCourseKeys
+                                                .contains(keyedShown[i].$1),
+                                            showDivider:
+                                                i < keyedShown.length - 1 ||
+                                                    _hypothetical.isNotEmpty,
+                                            onToggle: () => setState(() {
+                                              final courseKey =
+                                                  keyedShown[i].$1;
+                                              if (!_omittedCourseKeys
+                                                  .remove(courseKey)) {
+                                                _omittedCourseKeys
+                                                    .add(courseKey);
+                                              }
+                                            }),
+                                          ),
+                                        for (var i = 0;
+                                            i < _hypothetical.length;
+                                            i++)
+                                          _gradeRow(
+                                            context,
+                                            grade: _hypothetical[i].grade,
+                                            simulating: simulating,
+                                            included: !_omittedTrialIds
+                                                .contains(_hypothetical[i].id),
+                                            showDivider:
+                                                i < _hypothetical.length - 1,
+                                            onToggle: () => setState(() {
+                                              final entryId =
+                                                  _hypothetical[i].id;
+                                              if (!_omittedTrialIds
+                                                  .remove(entryId)) {
+                                                _omittedTrialIds.add(entryId);
+                                              }
+                                            }),
+                                            onDelete: () => setState(() {
+                                              final entryId =
+                                                  _hypothetical[i].id;
+                                              _omittedTrialIds.remove(entryId);
+                                              _hypothetical.removeWhere(
+                                                (e) => e.id == entryId,
+                                              );
+                                            }),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: TpTokens.space3),
-                          if (keyedShown.isEmpty &&
-                              _hypothetical.isEmpty &&
-                              !busy &&
-                              error == null)
-                            const TpStateCard.empty(
-                              icon: TpIcons.trophy,
-                              title: '暂无课程成绩',
-                              compact: true,
-                            ),
-                          if (keyedShown.isNotEmpty || _hypothetical.isNotEmpty)
-                            TpCard(
-                              child: Column(
-                                children: [
-                                  for (var i = 0; i < keyedShown.length; i++)
-                                    _gradeRow(
-                                      context,
-                                      grade: keyedShown[i].$2,
-                                      simulating: simulating,
-                                      included: !_omittedCourseKeys
-                                          .contains(keyedShown[i].$1),
-                                      showDivider: i < keyedShown.length - 1 ||
-                                          _hypothetical.isNotEmpty,
-                                      onToggle: () => setState(() {
-                                        final courseKey = keyedShown[i].$1;
-                                        if (!_omittedCourseKeys
-                                            .remove(courseKey)) {
-                                          _omittedCourseKeys.add(courseKey);
-                                        }
-                                      }),
-                                    ),
-                                  for (var i = 0; i < _hypothetical.length; i++)
-                                    _gradeRow(
-                                      context,
-                                      grade: _hypothetical[i].grade,
-                                      simulating: simulating,
-                                      included: !_omittedTrialIds
-                                          .contains(_hypothetical[i].id),
-                                      showDivider: i < _hypothetical.length - 1,
-                                      onToggle: () => setState(() {
-                                        final entryId = _hypothetical[i].id;
-                                        if (!_omittedTrialIds.remove(entryId)) {
-                                          _omittedTrialIds.add(entryId);
-                                        }
-                                      }),
-                                      onDelete: () => setState(() {
-                                        final entryId = _hypothetical[i].id;
-                                        _omittedTrialIds.remove(entryId);
-                                        _hypothetical.removeWhere(
-                                          (e) => e.id == entryId,
-                                        );
-                                      }),
-                                    ),
-                                ],
-                              ),
-                            ),
                         ] else ...[
                           const SizedBox(height: TpTokens.space3),
-                          if (englishRows.isEmpty && !busy && error == null)
-                            const TpStateCard.empty(
-                              icon: TpIcons.trophy,
-                              title: '该学期暂无英语成绩',
-                              compact: true,
-                            ),
-                          if (englishRows.isNotEmpty)
-                            TpCard(
-                              child: Column(
-                                children: [
-                                  for (var i = 0; i < englishRows.length; i++)
-                                    TpCell(
-                                      title: englishRows[i].exam,
-                                      subtitle: [
-                                        englishRows[i].semester,
-                                        englishRows[i].status,
-                                      ].where((s) => s.isNotEmpty).join(' · '),
-                                      showDivider: i < englishRows.length - 1,
-                                      trailing: TpBadge(
-                                        label: englishRows[i].score,
-                                        tone: TpBadgeTone.brand,
-                                      ),
+                          TpSkeletonTransition(
+                            loading: showInitialSkeleton,
+                            semanticLabel: '正在加载英语成绩',
+                            skeleton: const _EnglishGradesSkeleton(),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (englishRows.isEmpty &&
+                                    !busy &&
+                                    error == null)
+                                  const TpStateCard.empty(
+                                    icon: TpIcons.trophy,
+                                    title: '该学期暂无英语成绩',
+                                    compact: true,
+                                  ),
+                                if (englishRows.isNotEmpty)
+                                  TpCard(
+                                    child: Column(
+                                      children: [
+                                        for (var i = 0;
+                                            i < englishRows.length;
+                                            i++)
+                                          TpCell(
+                                            title: englishRows[i].exam,
+                                            subtitle: [
+                                              englishRows[i].semester,
+                                              englishRows[i].status,
+                                            ]
+                                                .where((s) => s.isNotEmpty)
+                                                .join(' · '),
+                                            showDivider:
+                                                i < englishRows.length - 1,
+                                            trailing: TpBadge(
+                                              label: englishRows[i].score,
+                                              tone: TpBadgeTone.brand,
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                ],
-                              ),
+                                  ),
+                              ],
                             ),
+                          ),
                         ],
                       ],
                     ),
@@ -744,6 +794,171 @@ class _GradesViewState extends State<_GradesView> {
             child: TpDivider(),
           ),
       ],
+    );
+  }
+}
+
+class _GradesOverviewSkeleton extends StatelessWidget {
+  const _GradesOverviewSkeleton();
+
+  static const _titleFactors = <double>[0.62, 0.48, 0.72, 0.56, 0.66];
+  static const _subtitleFactors = <double>[0.82, 0.68, 0.86, 0.74, 0.78];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final theme = Theme.of(context);
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpCard(
+            padding: const EdgeInsets.all(TpTokens.space4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TpSkeletonText(style: theme.textTheme.labelLarge, width: 64),
+                TpSkeletonText(style: theme.textTheme.displaySmall, width: 92),
+                const SizedBox(height: TpTokens.space1),
+                TpSkeletonText(
+                  style: TpTypography.itemTitle(colors),
+                  widthFactor: 0.68,
+                ),
+                TpSkeletonText(
+                  style: TpTypography.itemMeta(colors),
+                  widthFactor: 0.44,
+                ),
+                const TpDivider(height: TpTokens.space5),
+                const TpCellSkeleton(
+                  hasSubtitle: false,
+                  hasTrailing: true,
+                  trailingWidth: 44,
+                  trailingHeight: 26,
+                  trailingIsPill: true,
+                  titleWidthFactor: 0.36,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpCard(
+            child: Column(
+              children: [
+                for (var i = 0; i < _titleFactors.length; i++)
+                  _GradeRowSkeleton(
+                    titleWidthFactor: _titleFactors[i],
+                    subtitleWidthFactor: _subtitleFactors[i],
+                    showDivider: i < _titleFactors.length - 1,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GradeRowSkeleton extends StatelessWidget {
+  const _GradeRowSkeleton({
+    required this.titleWidthFactor,
+    required this.subtitleWidthFactor,
+    required this.showDivider,
+  });
+
+  final double titleWidthFactor;
+  final double subtitleWidthFactor;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: TpTokens.cardPaddingHorizontal,
+            vertical: TpTokens.space3,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TpSkeletonText(
+                      style: TpTypography.itemTitle(colors),
+                      widthFactor: titleWidthFactor,
+                    ),
+                    const SizedBox(height: 2),
+                    TpSkeletonText(
+                      style: TpTypography.itemMeta(colors),
+                      widthFactor: subtitleWidthFactor,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: TpTokens.space2),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TpSkeletonText(
+                    style: TpTypography.itemTitle(colors),
+                    width: 28,
+                    alignment: Alignment.centerRight,
+                  ),
+                  TpSkeletonText(
+                    style: TpTypography.itemTitle(colors),
+                    width: 52,
+                    alignment: Alignment.centerRight,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (showDivider)
+          const Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: TpTokens.cardPaddingHorizontal,
+            ),
+            child: TpDivider(),
+          ),
+      ],
+    );
+  }
+}
+
+class _EnglishGradesSkeleton extends StatelessWidget {
+  const _EnglishGradesSkeleton();
+
+  static const _titleFactors = <double>[0.52, 0.44, 0.58, 0.48];
+  static const _subtitleFactors = <double>[0.62, 0.54, 0.66, 0.58];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: false,
+                hasSubtitle: true,
+                hasTrailing: true,
+                trailingWidth: 48,
+                trailingHeight: 22,
+                trailingIsPill: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _subtitleFactors[i],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

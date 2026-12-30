@@ -29,6 +29,7 @@ class StudentLeavePage extends StatelessWidget {
       webUrl: 'https://egate.shanghaitech.edu.cn/xsfw/sys/ydxsqjxs/index.html#/',
       primaryAction: (button) => StudentLeaveApplication(service: data, schoolFormButton: button),
       webLabel: '到学校网页提交材料或管理申请',
+      loadingSkeleton: const _StudentLeaveListSkeleton(),
       content: (loaded) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -225,9 +226,13 @@ class _LeaveCardState extends State<_LeaveCard> {
                     FutureBuilder<StudentLeave>(
                       future: detail,
                       builder: (_, snapshot) {
-                        if (snapshot.hasError) {
+                        final loading = !snapshot.hasError && snapshot.data == null;
+                        final Widget content;
+                        if (loading) {
+                          content = const SizedBox.shrink();
+                        } else if (snapshot.hasError) {
                           final error = snapshot.error;
-                          return TpCell(
+                          content = TpCell(
                             title: error is CampusRequestException ? error.message : '读取请假详情失败',
                             trailing: TpButton(
                               variant: TpButtonVariant.text,
@@ -238,29 +243,60 @@ class _LeaveCardState extends State<_LeaveCard> {
                               label: '重试',
                             ),
                           );
+                        } else {
+                          final d = snapshot.data!;
+                          final rows = {
+                            '申请编号': d.id,
+                            '审批状态': d.status,
+                            '申请日期': d['SQRQ'],
+                            '请假性质': d['QJXZ_DISPLAY'],
+                            '请假事由': d['QJSY'],
+                            '申请说明': d['SQSM'],
+                            '请假去向': d['DZ_QJQX'],
+                            '详细地址': d['DZ_XXDZ'],
+                            '涉及课程': d['DZ_KCMC'],
+                          };
+                          content = Column(
+                            children: [
+                              for (final e in rows.entries.where((e) => e.value.isNotEmpty))
+                                TpCell(
+                                  title: e.key,
+                                  subtitle: e.value,
+                                  subtitleMaxLines: null,
+                                ),
+                            ],
+                          );
                         }
-                        final d = snapshot.data;
-                        if (d == null) return const TpProgressBar();
-                        final rows = {
-                          '申请编号': d.id,
-                          '审批状态': d.status,
-                          '申请日期': d['SQRQ'],
-                          '请假性质': d['QJXZ_DISPLAY'],
-                          '请假事由': d['QJSY'],
-                          '申请说明': d['SQSM'],
-                          '请假去向': d['DZ_QJQX'],
-                          '详细地址': d['DZ_XXDZ'],
-                          '涉及课程': d['DZ_KCMC'],
-                        };
-                        return Column(
-                          children: [
-                            for (final e in rows.entries.where((e) => e.value.isNotEmpty))
-                              TpCell(
-                                title: e.key,
-                                subtitle: e.value,
-                                subtitleMaxLines: null,
-                              ),
-                          ],
+                        return TpSkeletonTransition(
+                          loading: loading,
+                          skeleton: const TpSkeletonScope(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TpCellSkeleton(
+                                  hasSubtitle: true,
+                                  titleWidthFactor: 0.24,
+                                  subtitleWidthFactor: 0.56,
+                                ),
+                                TpCellSkeleton(
+                                  hasSubtitle: true,
+                                  titleWidthFactor: 0.24,
+                                  subtitleWidthFactor: 0.38,
+                                ),
+                                TpCellSkeleton(
+                                  hasSubtitle: true,
+                                  titleWidthFactor: 0.24,
+                                  subtitleWidthFactor: 0.68,
+                                ),
+                                TpCellSkeleton(
+                                  hasSubtitle: true,
+                                  titleWidthFactor: 0.24,
+                                  subtitleWidthFactor: 0.48,
+                                ),
+                              ],
+                            ),
+                          ),
+                          child: content,
                         );
                       },
                     ),
@@ -320,56 +356,116 @@ class _SchoolApprovalsState extends State<_SchoolApprovals> {
               FutureBuilder<List<LeaveApprovalRecord>>(
                 future: history,
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState != ConnectionState.done) {
-                    return const TpProgressBar();
-                  }
-                  if (snapshot.hasError) return _readError(snapshot.error, reload);
-                  if (snapshot.requireData.isEmpty) return const TpCell(title: '暂无请假申请');
-                  return Column(
-                    children: [
-                      for (final record in snapshot.requireData) ...[
-                        TpCell(
-                          title: record.title,
-                          subtitle: record.period.isEmpty ? null : record.period,
-                          showChevron: true,
-                          onTap: () => select(record),
-                        ),
-                        if (record == selected)
-                          FutureBuilder<LeaveApprovalDetail>(
-                            future: detail,
-                            builder: (_, result) {
-                              if (result.connectionState != ConnectionState.done) {
-                                return const TpProgressBar();
-                              }
-                              if (result.hasError) {
-                                return _readError(result.error, () => select(record));
-                              }
-                              final item = result.requireData;
-                              return Column(
-                                children: [
-                                  if (item.status.isNotEmpty)
-                                    TpCell(
-                                      title: '审批状态',
-                                      subtitle: item.status,
-                                      subtitleMaxLines: null,
-                                    ),
-                                  if (item.reason.isNotEmpty)
-                                    TpCell(
-                                      title: '请假事由',
-                                      subtitle: item.reason,
-                                      subtitleMaxLines: null,
-                                    ),
-                                  TpCell(
-                                    title: '审批意见',
-                                    subtitle: item.comment.isEmpty ? '暂无审批意见' : item.comment,
-                                    subtitleMaxLines: null,
-                                  ),
-                                ],
-                              );
-                            },
+                  final loading = snapshot.connectionState != ConnectionState.done;
+                  final Widget content;
+                  if (loading) {
+                    content = const SizedBox.shrink();
+                  } else if (snapshot.hasError) {
+                    content = _readError(snapshot.error, reload);
+                  } else if (snapshot.requireData.isEmpty) {
+                    content = const TpCell(title: '暂无请假申请');
+                  } else {
+                    content = Column(
+                      children: [
+                        for (final record in snapshot.requireData) ...[
+                          TpCell(
+                            title: record.title,
+                            subtitle: record.period.isEmpty ? null : record.period,
+                            showChevron: true,
+                            onTap: () => select(record),
                           ),
+                          if (record == selected)
+                            FutureBuilder<LeaveApprovalDetail>(
+                              future: detail,
+                              builder: (_, result) {
+                                final detailLoading =
+                                    result.connectionState != ConnectionState.done;
+                                final Widget detailContent;
+                                if (detailLoading) {
+                                  detailContent = const SizedBox.shrink();
+                                } else if (result.hasError) {
+                                  detailContent =
+                                      _readError(result.error, () => select(record));
+                                } else {
+                                  final item = result.requireData;
+                                  detailContent = Column(
+                                    children: [
+                                      if (item.status.isNotEmpty)
+                                        TpCell(
+                                          title: '审批状态',
+                                          subtitle: item.status,
+                                          subtitleMaxLines: null,
+                                        ),
+                                      if (item.reason.isNotEmpty)
+                                        TpCell(
+                                          title: '请假事由',
+                                          subtitle: item.reason,
+                                          subtitleMaxLines: null,
+                                        ),
+                                      TpCell(
+                                        title: '审批意见',
+                                        subtitle: item.comment.isEmpty
+                                            ? '暂无审批意见'
+                                            : item.comment,
+                                        subtitleMaxLines: null,
+                                      ),
+                                    ],
+                                  );
+                                }
+                                return TpSkeletonTransition(
+                                  loading: detailLoading,
+                                  skeleton: const TpSkeletonScope(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        TpCellSkeleton(
+                                          hasSubtitle: true,
+                                          titleWidthFactor: 0.24,
+                                          subtitleWidthFactor: 0.32,
+                                        ),
+                                        TpCellSkeleton(
+                                          hasSubtitle: true,
+                                          titleWidthFactor: 0.24,
+                                          subtitleWidthFactor: 0.64,
+                                        ),
+                                        TpCellSkeleton(
+                                          hasSubtitle: true,
+                                          titleWidthFactor: 0.24,
+                                          subtitleWidthFactor: 0.52,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  child: detailContent,
+                                );
+                              },
+                            ),
+                        ],
                       ],
-                    ],
+                    );
+                  }
+                  return TpSkeletonTransition(
+                    loading: loading,
+                    skeleton: const TpSkeletonScope(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TpCellSkeleton(
+                            hasSubtitle: true,
+                            showChevron: true,
+                            titleWidthFactor: 0.42,
+                            subtitleWidthFactor: 0.62,
+                          ),
+                          TpCellSkeleton(
+                            hasSubtitle: true,
+                            showChevron: true,
+                            titleWidthFactor: 0.36,
+                            subtitleWidthFactor: 0.54,
+                          ),
+                        ],
+                      ),
+                    ),
+                    child: content,
                   );
                 },
               ),
@@ -386,4 +482,89 @@ class _SchoolApprovalsState extends State<_SchoolApprovals> {
           label: '重试',
         ),
       );
+}
+
+class _StudentLeaveListSkeleton extends StatelessWidget {
+  const _StudentLeaveListSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    const cards = [
+      (title: 0.26, meta: 0.74),
+      (title: 0.32, meta: 0.66),
+      (title: 0.24, meta: 0.70),
+    ];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: TpTokens.space4,
+                vertical: TpTokens.space3,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TpSkeletonText(
+                      style: TpTypography.itemTitle(colors),
+                      widthFactor: 0.34,
+                    ),
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  const TpSkeleton(
+                    width: TpTokens.iconM,
+                    height: TpTokens.iconM,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space4),
+          for (final card in cards)
+            Padding(
+              padding: const EdgeInsets.only(top: TpTokens.space2),
+              child: TpCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space4,
+                    vertical: TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.itemTitle(colors),
+                              widthFactor: card.title,
+                            ),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: card.meta,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton(
+                        width: TpTokens.iconM,
+                        height: TpTokens.iconM,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

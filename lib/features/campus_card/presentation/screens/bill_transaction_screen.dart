@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,19 +50,10 @@ final class BillTransactionScreen extends ConsumerWidget {
                 sliver: SliverList.list(
                   children: [
                     switch (detail) {
-                      AsyncData(:final value) => _Detail(record: value),
                       AsyncError(:final error) => GpStateView.error(error),
-                      _ => Padding(
-                          padding: const EdgeInsets.all(48),
-                          child: Center(
-                            child: isIos()
-                                ? const CupertinoActivityIndicator(radius: 13)
-                                : const TpCircularProgress(
-                                    size: 26,
-                                    strokeWidth: 2.5,
-                                  ),
-                          ),
-                        ),
+                      AsyncValue(valueOrNull: final value?) =>
+                        _Detail(record: value),
+                      _ => const _BillTransactionSkeleton(),
                     },
                   ],
                 ),
@@ -71,6 +61,67 @@ final class BillTransactionScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+final class _BillTransactionSkeleton extends StatelessWidget {
+  const _BillTransactionSkeleton();
+
+  static const List<(double, double)> _rows = [
+    (0.36, 118),
+    (0.28, 92),
+    (0.30, 68),
+    (0.28, 56),
+    (0.34, 132),
+    (0.22, 64),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gpColors;
+    return TpSkeletonScope(
+      child: Column(
+        children: [
+          const TpAvatarSkeleton(size: 72),
+          const SizedBox(height: 18),
+          const TpSkeletonText(
+            fontSize: 48,
+            lineHeight: 1.15,
+            width: 168,
+            alignment: Alignment.center,
+          ),
+          const SizedBox(height: 8),
+          const TpSkeletonText(
+            fontSize: 17,
+            width: 148,
+            alignment: Alignment.center,
+          ),
+          const TpSkeletonText(
+            fontSize: 14,
+            width: 136,
+            alignment: Alignment.center,
+          ),
+          const SizedBox(height: 32),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < _rows.length; i++)
+                  TpCellSkeleton.copyable(
+                    titleWidthFactor: _rows[i].$1,
+                    valueWidth: _rows[i].$2,
+                    showDivider: i < _rows.length - 1,
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -1246,6 +1246,16 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         context,
         Axis.vertical,
       );
+      final accounts = ServiceProvider.of(context).thirdPartyAuthService;
+      final ecourse = widget.platformFilter == 'ecourse';
+      final hasSources =
+          ecourse ? accounts.hasIdsBinding : accounts.boundPlatforms.isNotEmpty;
+      final ecourseUnavailable = ecourse && !service.supportsEcourseSync;
+      final showInitialSkeleton =
+          !ecourseUnavailable &&
+          hasSources &&
+          service.loading &&
+          !service.hasCachedData;
       return Column(
         children: [
           SizedBox(height: topInset),
@@ -1260,21 +1270,31 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,
-                  TpTokens.space4,
+                  showInitialSkeleton ? TpTokens.space3 : TpTokens.space4,
                   TpTokens.pageHorizontalPadding,
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),
                 children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: MediaQuery.of(context).size.height * 0.55,
-                    ),
-                    child: Center(
-                      child: TpPageBody(
-                        child: _emptyState(context, service),
+                  if (showInitialSkeleton)
+                    const TpPageBody(
+                      child: TpSkeletonTransition(
+                        loading: true,
+                        semanticLabel: '正在同步 Deadline…',
+                        skeleton: _AssignmentsListSkeleton(),
+                        child: SizedBox.shrink(),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: MediaQuery.of(context).size.height * 0.55,
+                      ),
+                      child: Center(
+                        child: TpPageBody(
+                          child: _emptyState(context, service),
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -2955,6 +2975,187 @@ class _AssignmentRowState extends State<_AssignmentRow> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 1:1 skeleton mirroring the loaded Deadlines list:
+/// 1) Grouped "即将截止" [TpCard] with its title + count pill + sort hint
+///    header, full-width divider, and 4 [_AssignmentRow]-isomorphic rows
+///    (same vertical padding, action-aligned title + urgency countdown row,
+///    course/platform + due-time metadata row, 3dp urgency progress bar, and
+///    inset row dividers).
+/// 2) Collapsed section card matching [_SectionToggleRow].
+class _AssignmentsListSkeleton extends StatelessWidget {
+  const _AssignmentsListSkeleton();
+
+  // (titleFactor, countdownWidth, metaFactor, dueWidth)
+  static const List<(double, double, double, double)> _rows = [
+    (0.66, 62, 0.56, 86),
+    (0.54, 54, 0.48, 84),
+    (0.72, 58, 0.62, 86),
+    (0.48, 50, 0.44, 84),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final rowHeaderHeight = isDesktop()
+        ? DeadlineEditButton.desktopSize
+        : DeadlineEditButton.mobileSize;
+
+    return TpEnsureSkeletonScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    TpTokens.cardPaddingHorizontal,
+                    TpTokens.cardPaddingVertical,
+                    TpTokens.cardPaddingHorizontal,
+                    TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.cardTitle(colors),
+                              width: 64,
+                            ),
+                            const SizedBox(width: TpTokens.space2),
+                            const TpSkeleton.pill(width: 42, height: 20),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      TpSkeletonText(
+                        style: TpTypography.cardMeta(colors),
+                        width: 68,
+                        alignment: Alignment.centerRight,
+                      ),
+                    ],
+                  ),
+                ),
+                const TpDivider(height: 1),
+                for (var i = 0; i < _rows.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: TpTokens.cardPaddingHorizontal,
+                      vertical: 11,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            SizedBox(height: rowHeaderHeight),
+                            Expanded(
+                              child: TpSkeletonText(
+                                style: TpTypography.itemTitle(colors).copyWith(
+                                  fontSize: 14.5,
+                                  height: 1.3,
+                                ),
+                                widthFactor: _rows[i].$1,
+                              ),
+                            ),
+                            const SizedBox(width: TpTokens.space2),
+                            TpSkeletonText(
+                              style: TpTypography.badge(colors.textMuted)
+                                  .copyWith(fontSize: 12),
+                              width: _rows[i].$2,
+                              alignment: Alignment.centerRight,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: TpSkeletonText(
+                                style: TpTypography.itemMeta(colors).copyWith(
+                                  fontSize: 12,
+                                ),
+                                widthFactor: _rows[i].$3,
+                              ),
+                            ),
+                            const SizedBox(width: TpTokens.space2),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors).copyWith(
+                                fontSize: 11.5,
+                              ),
+                              width: _rows[i].$4,
+                              alignment: Alignment.centerRight,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: TpTokens.space2),
+                        const TpSkeleton(
+                          width: double.infinity,
+                          height: TpTokens.progressBarHeight,
+                          borderRadius: TpTokens.radiusBar,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (i < _rows.length - 1)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: TpTokens.cardPaddingHorizontal,
+                      ),
+                      child: TpDivider(height: 1),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: TpTokens.sectionGap),
+          TpCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: TpTokens.cardPaddingHorizontal,
+                vertical: TpTokens.space3,
+              ),
+              child: Row(
+                children: [
+                  const TpSkeleton.circle(size: TpTokens.iconS),
+                  const SizedBox(width: TpTokens.space2),
+                  Expanded(
+                    child: TpSkeletonText(
+                      style: TpTypography.cardTitle(colors).copyWith(
+                        fontSize: 14,
+                      ),
+                      width: 84,
+                    ),
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  TpSkeletonText(
+                    style: TpTypography.cardMeta(colors),
+                    width: 28,
+                    alignment: Alignment.centerRight,
+                  ),
+                  const SizedBox(width: 2),
+                  const TpSkeleton(
+                    width: TpTokens.iconS + 2,
+                    height: TpTokens.iconS + 2,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

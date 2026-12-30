@@ -8,7 +8,6 @@ import '../../services/service_provider.dart';
 import '../../theme/theme.dart';
 import '../adaptive_button.dart';
 import '../adaptive_date_picker.dart';
-import '../adaptive_progress_indicator.dart';
 import '../app_shell/app_shell_metrics.dart';
 import 'gym_shared.dart';
 
@@ -378,80 +377,96 @@ class _GymSearchTabState extends State<GymSearchTab>
                 GymMessageCard(message: _error!, isError: true),
                 const SizedBox(height: TpTokens.sectionGap),
               ],
-              if (_loading)
-                const TpCard(
-                  padding: EdgeInsets.all(TpTokens.space5),
-                  child: Center(child: AdaptiveActivityIndicator()),
+              if (_loading && groupedResults.isNotEmpty) ...[
+                const TpProgressBar(),
+                const SizedBox(height: TpTokens.space2),
+              ],
+              TpSkeletonTransition(
+                loading: _loading && groupedResults.isEmpty,
+                skeleton: _GymSearchResultsSkeleton(
+                  groupCount:
+                      (_endDate.difference(_startDate).inDays + 1).clamp(1, 3),
                 ),
-              if (groupedResults.isNotEmpty)
-                TpCard(
-                  leadingIcon: TpIcons.calendarCheck,
-                  title: '查询结果',
-                  trailing: TpBadge(
-                    label: '$totalResults 条记录',
-                    tone: TpBadgeTone.brand,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final dateGroup in groupedResults)
-                        TpExpansionTile(
-                          title:
-                              '${dateGroup.date}（${dateGroup.timeSlots.length} 个时段）',
+                child: groupedResults.isNotEmpty
+                    ? TpCard(
+                        leadingIcon: TpIcons.calendarCheck,
+                        title: '查询结果',
+                        trailing: TpBadge(
+                          label: '$totalResults 条记录',
+                          tone: TpBadgeTone.brand,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            for (final timeGroup in dateGroup.timeSlots) ...[
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  TpTokens.cardPaddingHorizontal,
-                                  TpTokens.space2,
-                                  TpTokens.cardPaddingHorizontal,
-                                  TpTokens.space1,
-                                ),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    '${timeGroup.timeRange}（${timeGroup.items.length} 条）',
-                                    style: TpTypography.cardMeta(colors)
-                                        .copyWith(
-                                      fontWeight: FontWeight.w600,
+                            for (final dateGroup in groupedResults)
+                              TpExpansionTile(
+                                title:
+                                    '${dateGroup.date}（${dateGroup.timeSlots.length} 个时段）',
+                                children: [
+                                  for (final timeGroup
+                                      in dateGroup.timeSlots) ...[
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        TpTokens.cardPaddingHorizontal,
+                                        TpTokens.space2,
+                                        TpTokens.cardPaddingHorizontal,
+                                        TpTokens.space1,
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          '${timeGroup.timeRange}（${timeGroup.items.length} 条）',
+                                          style: TpTypography.cardMeta(colors)
+                                              .copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
+                                    for (var i = 0;
+                                        i < timeGroup.items.length;
+                                        i++)
+                                      TpAccentRow(
+                                        accentColor: colors.brand,
+                                        title: timeGroup.items[i].venue,
+                                        subtitle: [
+                                          if (timeGroup
+                                              .items[i].user.isNotEmpty)
+                                            timeGroup.items[i].user,
+                                          if (timeGroup
+                                              .items[i].bookingDate.isNotEmpty)
+                                            timeGroup.items[i].bookingDate,
+                                          if (timeGroup
+                                              .items[i].useDate.isNotEmpty)
+                                            timeGroup.items[i].useDate,
+                                        ].join(' · '),
+                                        trailing: timeGroup
+                                                .items[i].status.isNotEmpty
+                                            ? TpBadge(
+                                                label:
+                                                    timeGroup.items[i].status,
+                                                tone: TpBadgeTone.muted,
+                                              )
+                                            : null,
+                                        showDivider:
+                                            i < timeGroup.items.length - 1,
+                                      ),
+                                  ],
+                                  const SizedBox(height: TpTokens.space3),
+                                ],
                               ),
-                              for (var i = 0; i < timeGroup.items.length; i++)
-                                TpAccentRow(
-                                  accentColor: colors.brand,
-                                  title: timeGroup.items[i].venue,
-                                  subtitle: [
-                                    if (timeGroup.items[i].user.isNotEmpty)
-                                      timeGroup.items[i].user,
-                                    if (timeGroup
-                                        .items[i].bookingDate.isNotEmpty)
-                                      timeGroup.items[i].bookingDate,
-                                    if (timeGroup.items[i].useDate.isNotEmpty)
-                                      timeGroup.items[i].useDate,
-                                  ].join(' · '),
-                                  trailing:
-                                      timeGroup.items[i].status.isNotEmpty
-                                          ? TpBadge(
-                                              label: timeGroup.items[i].status,
-                                              tone: TpBadgeTone.muted,
-                                            )
-                                          : null,
-                                  showDivider: i < timeGroup.items.length - 1,
-                                ),
-                            ],
-                            const SizedBox(height: TpTokens.space3),
                           ],
                         ),
-                    ],
-                  ),
-                )
-              else if (!_loading && _error == null)
-                GymMessageCard(
-                  message: _hasSearched ? '暂无查询结果' : '选择条件后点击「查询预约记录」',
-                  isError: false,
-                ),
+                      )
+                    : (!_loading && _error == null
+                        ? GymMessageCard(
+                            message: _hasSearched
+                                ? '暂无查询结果'
+                                : '选择条件后点击「查询预约记录」',
+                            isError: false,
+                          )
+                        : const SizedBox.shrink()),
+              ),
             ],
           ),
         ),
@@ -479,6 +494,74 @@ class _DatePickChip extends StatelessWidget {
       trailingIcon: TpIcons.calendar,
       height: 40,
       onTap: (_) => onTap(),
+    );
+  }
+}
+
+class _GymSearchResultsSkeleton extends StatelessWidget {
+  const _GymSearchResultsSkeleton({required this.groupCount});
+
+  final int groupCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+    const widthFactors = [0.56, 0.48, 0.52];
+
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: density.cardHeaderPadding,
+              child: Row(
+                children: [
+                  const TpSkeleton(
+                    width: TpTokens.iconS,
+                    height: TpTokens.iconS,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  Expanded(
+                    child: TpSkeletonText(
+                      style: TpTypography.cardTitle(colors),
+                      width: 68,
+                    ),
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  const TpSkeleton.pill(width: 64, height: 20),
+                ],
+              ),
+            ),
+            for (var i = 0; i < groupCount; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: TpTokens.space4,
+                  vertical: TpTokens.space3,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TpSkeletonText(
+                        style: TpTypography.itemTitle(colors),
+                        widthFactor: widthFactors[i % widthFactors.length],
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space2),
+                    const TpSkeleton(
+                      width: TpTokens.iconM,
+                      height: TpTokens.iconM,
+                      borderRadius: TpTokens.radiusXs,
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -304,9 +304,17 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             ),
             const SizedBox(height: TpTokens.space2),
             Expanded(
-              child: _loading
-                  ? const Center(child: AdaptiveActivityIndicator())
-                  : _error != null
+              child: _loading && _response == null
+                  ? TpSkeletonScope(
+                      child: ListView.separated(
+                        itemCount: 4,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(height: TpTokens.space2),
+                        itemBuilder: (_, index) =>
+                            _ReplyRowSkeleton(index: index),
+                      ),
+                    )
+                  : _error != null && _response == null
                       ? Center(
                           child: TpStateCard.error(
                             title: '加载回复失败',
@@ -539,6 +547,65 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
               ],
             ],
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ReplyRowSkeleton extends StatelessWidget {
+  const _ReplyRowSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _authorWidths = [64, 80, 56, 72];
+  static const List<int> _bodyLines = [2, 1, 2, 1];
+  static const List<double> _lastLineFactors = [0.68, 0.84, 0.56, 0.72];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final authorWidth = _authorWidths[index % _authorWidths.length];
+    final bodyLines = _bodyLines[index % _bodyLines.length];
+    final lastLineFactor = _lastLineFactors[index % _lastLineFactors.length];
+
+    return TpCard(
+      padding: const EdgeInsets.all(TpTokens.space3),
+      color: colors.surfaceSubtle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13),
+                width: authorWidth,
+              ),
+              const Spacer(),
+              TpSkeletonText(
+                style: TpTypography.itemMeta(colors).copyWith(fontSize: 11),
+                width: 68,
+                alignment: Alignment.centerRight,
+              ),
+            ],
+          ),
+          const SizedBox(height: TpTokens.space1),
+          TpSkeletonText(
+            style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+            lines: bodyLines,
+            widthFactor: bodyLines == 1 ? lastLineFactor : 1.0,
+            lastLineWidthFactor: lastLineFactor,
+          ),
+          const SizedBox(height: TpTokens.space2),
+          const Row(
+            children: [
+              TpSkeleton.pill(width: 44, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 44, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 52, height: 26),
+            ],
+          ),
         ],
       ),
     );

@@ -29,6 +29,7 @@ class EmapHistoryPage extends StatelessWidget {
     this.primaryAction,
     required this.refresh,
     required this.content,
+    this.loadingSkeleton,
   });
 
   final EmapAccountCache service;
@@ -36,6 +37,7 @@ class EmapHistoryPage extends StatelessWidget {
   final Widget Function(Widget schoolFormButton)? primaryAction;
   final Future<void> Function() refresh;
   final Widget Function(bool loaded) content;
+  final Widget? loadingSkeleton;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -191,7 +193,7 @@ class _AccountHistoryState extends State<_AccountHistory> {
                         page.primaryAction?.call(schoolFormButton) ??
                             schoolFormButton,
                         const SizedBox(height: TpTokens.sectionGap),
-                        if (busy) ...[
+                        if (busy && (loaded || page.loadingSkeleton == null)) ...[
                           const TpProgressBar(),
                           const SizedBox(height: TpTokens.space2),
                         ],
@@ -204,7 +206,14 @@ class _AccountHistoryState extends State<_AccountHistory> {
                           ),
                           const SizedBox(height: TpTokens.space3),
                         ],
-                        page.content(loaded),
+                        if (page.loadingSkeleton != null)
+                          TpSkeletonTransition(
+                            loading: busy && !loaded,
+                            skeleton: page.loadingSkeleton!,
+                            child: page.content(loaded),
+                          )
+                        else
+                          page.content(loaded),
                       ],
                     ),
                   ),

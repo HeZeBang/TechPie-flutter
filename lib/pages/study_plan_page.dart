@@ -205,6 +205,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     final tiles =
         plan?.categories.map((c) => _tile(context, c, statuses)).whereType<Widget>().toList() ??
             [];
+    final showInitialSkeleton = _busy && plan == null && _error == null;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
     return Scaffold(
@@ -354,6 +355,11 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                             ),
                           ),
                           const SizedBox(height: TpTokens.space3),
+                        ] else if (showInitialSkeleton && summary == null) ...[
+                          const ExcludeSemantics(
+                            child: _StudyPlanSummarySkeleton(),
+                          ),
+                          const SizedBox(height: TpTokens.space3),
                         ],
                         AdaptiveSegmentedControl(
                           value: _full ? 1 : 0,
@@ -390,7 +396,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           value: _unfinished,
                           onChanged: (v) => setState(() => _unfinished = v),
                         ),
-                        if (_busy) ...[
+                        if (_busy && !showInitialSkeleton) ...[
                           const TpProgressBar(),
                           const SizedBox(height: TpTokens.space2),
                         ],
@@ -403,21 +409,31 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           ),
                           const SizedBox(height: TpTokens.space3),
                         ],
-                        if (plan != null && tiles.isEmpty)
-                          TpStateCard.empty(
-                            icon: TpIcons.studyPlan,
-                            title: plan.categories.isEmpty
-                                ? '当前账号暂无培养计划'
-                                : '没有符合条件的课程或模块',
-                            compact: true,
+                        TpSkeletonTransition(
+                          loading: showInitialSkeleton,
+                          semanticLabel: '正在加载培养计划',
+                          skeleton: const _StudyPlanModulesSkeleton(),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (plan != null && tiles.isEmpty)
+                                TpStateCard.empty(
+                                  icon: TpIcons.studyPlan,
+                                  title: plan.categories.isEmpty
+                                      ? '当前账号暂无培养计划'
+                                      : '没有符合条件的课程或模块',
+                                  compact: true,
+                                ),
+                              for (final tile in tiles)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: TpTokens.space2,
+                                  ),
+                                  child: TpCard(child: tile),
+                                ),
+                            ],
                           ),
-                        for (final tile in tiles)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: TpTokens.space2,
-                            ),
-                            child: TpCard(child: tile),
-                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -510,4 +526,95 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       : n == n.roundToDouble()
           ? n.round().toString()
           : n.toString();
+}
+
+class _StudyPlanSummarySkeleton extends StatelessWidget {
+  const _StudyPlanSummarySkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpEnsureSkeletonScope(
+      child: TpCard(
+        padding: const EdgeInsets.all(TpTokens.space4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TpSkeletonText(
+              style: TpTypography.cardTitle(colors),
+              widthFactor: 0.56,
+            ),
+            const SizedBox(height: TpTokens.space2),
+            const TpSkeleton(
+              width: double.infinity,
+              height: TpTokens.progressBarHeight,
+              borderRadius: TpTokens.radiusBar,
+            ),
+            const SizedBox(height: TpTokens.space2),
+            TpSkeletonText(
+              style: TpTypography.itemMeta(colors),
+              widthFactor: 0.36,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StudyPlanModulesSkeleton extends StatelessWidget {
+  const _StudyPlanModulesSkeleton();
+
+  static const _titleFactors = <double>[0.48, 0.58, 0.42, 0.54];
+  static const _subtitleFactors = <double>[0.66, 0.72, 0.60, 0.68];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _titleFactors.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space2),
+              child: TpCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space4,
+                    vertical: TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.itemTitle(colors),
+                              widthFactor: _titleFactors[i],
+                            ),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: _subtitleFactors[i],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton(
+                        width: TpTokens.iconM,
+                        height: TpTokens.iconM,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

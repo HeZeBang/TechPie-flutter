@@ -9,7 +9,6 @@ import '../../services/service_provider.dart';
 import '../../theme/theme.dart';
 import '../../widgets/adaptive_navigation_scaffold.dart';
 import '../../widgets/adaptive_page_navigation.dart';
-import '../../widgets/adaptive_progress_indicator.dart';
 import '../../widgets/blurred_app_bar.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
@@ -129,9 +128,21 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
         ),
       ),
       body: _loading && _detail == null
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: const Center(child: AdaptiveActivityIndicator()),
+          ? TpPageBody(
+              maxWidth: 780,
+              child: TpSkeletonScope(
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    TpTokens.pageHorizontalPadding,
+                    topInset,
+                    TpTokens.pageHorizontalPadding,
+                    TpTokens.space6,
+                  ),
+                  children: const [
+                    _TeacherPageSkeleton(),
+                  ],
+                ),
+              ),
             )
           : _error != null && _detail == null
               ? Padding(
@@ -291,6 +302,86 @@ class _CourseItemRow extends StatelessWidget {
         ],
       ),
       onTap: onTap,
+    );
+  }
+}
+
+class _TeacherPageSkeleton extends StatelessWidget {
+  const _TeacherPageSkeleton();
+
+  static const List<double> _courseTitleFactors = [0.64, 0.52, 0.72, 0.58];
+  static const List<double> _courseSubFactors = [0.42, 0.36, 0.46, 0.40];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TpCard(
+          padding: const EdgeInsets.all(TpTokens.space4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const TpAvatarSkeleton(size: 48),
+                  const SizedBox(width: TpTokens.space3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TpSkeletonText(
+                          style: TpTypography.cardTitle(colors).copyWith(fontSize: 18),
+                          widthFactor: 0.36,
+                        ),
+                        const SizedBox(height: 4),
+                        const Wrap(
+                          spacing: TpTokens.space2,
+                          runSpacing: TpTokens.space1,
+                          children: [
+                            TpSkeleton.pill(width: 54, height: 20),
+                            TpSkeleton.pill(width: 52, height: 20),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: TpTokens.space3),
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+                lines: 2,
+                lastLineWidthFactor: 0.68,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: TpTokens.space4),
+        TpSkeletonText(
+          style: TpTypography.cardTitle(colors),
+          width: 108,
+        ),
+        const SizedBox(height: TpTokens.space2),
+        TpCard(
+          child: Column(
+            children: [
+              for (var i = 0; i < _courseTitleFactors.length; i++)
+                TpCellSkeleton(
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: 74,
+                  trailingHeight: 20,
+                  trailingIsPill: true,
+                  showDivider: i < _courseTitleFactors.length - 1,
+                  titleWidthFactor: _courseTitleFactors[i],
+                  subtitleWidthFactor: _courseSubFactors[i],
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

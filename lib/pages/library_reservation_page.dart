@@ -15,7 +15,6 @@ import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_switch.dart';
@@ -586,6 +585,10 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
                           style: TpTypography.itemMeta(colors),
                         ),
                       ],
+                      if (_loading) ...[
+                        const SizedBox(height: TpTokens.space2),
+                        const TpProgressBar(),
+                      ],
                     ],
                   ],
                 ),
@@ -593,15 +596,27 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
             ),
           ),
         ),
-        if (_loading)
-          const SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.all(TpTokens.space6),
-                child: AdaptiveActivityIndicator(
-                  size: 26,
-                  semanticLabel: '正在查询所选日期的可用时段',
+        if (_loading && availability == null)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              0,
+              TpTokens.pageHorizontalPadding,
+              bottomPadding,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: Semantics(
+                    label: '正在查询所选日期的可用时段',
+                    child: ExcludeSemantics(
+                      child: _LibraryAvailabilitySkeleton(
+                        compactTimeline: _compactTimeline,
+                        showCapacity: _type == LibrarySpaceType.discussion,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -847,7 +862,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
             builder: (context, constraints) {
               final narrow = constraints.maxWidth < 260;
               final actionButton = AdaptiveButton(
-                onPressed: !selectable || _submitting
+                onPressed: !selectable || _submitting || _loading
                     ? null
                     : () => setState(() {
                           _room = selected && !_continuous ? null : room;
@@ -1368,3 +1383,236 @@ String _time(int minutes) =>
 
 String _weekday(DateTime date) =>
     const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][date.weekday - 1];
+
+class _LibraryAvailabilitySkeleton extends StatelessWidget {
+  const _LibraryAvailabilitySkeleton({
+    required this.compactTimeline,
+    required this.showCapacity,
+  });
+
+  final bool compactTimeline;
+  final bool showCapacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
+    final stripHeight = math.max(58.0, 52.0 * scale);
+    const titleFactors = [0.46, 0.54, 0.42];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _LibraryDateStripSkeleton(stripHeight: stripHeight),
+          const SizedBox(height: TpTokens.space3),
+          Wrap(
+            spacing: TpTokens.space4,
+            runSpacing: TpTokens.space2,
+            children: [
+              for (final labelWidth in const [36.0, 36.0, 48.0, 36.0])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const TpSkeleton(
+                      width: TpTokens.iconXs,
+                      height: TpTokens.iconXs,
+                      borderRadius: TpTokens.radiusBar,
+                    ),
+                    const SizedBox(width: TpTokens.space1 + 2),
+                    TpSkeletonText(
+                      style: TpTypography.itemMeta(colors),
+                      width: labelWidth,
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (compactTimeline) ...[
+            const SizedBox(height: TpTokens.space1 + 2),
+            TpSkeletonText(
+              style: TpTypography.itemMeta(colors),
+              widthFactor: 0.68,
+            ),
+          ],
+          const SizedBox(height: TpTokens.space3),
+          for (var i = 0; i < titleFactors.length; i++) ...[
+            if (i > 0) const SizedBox(height: TpTokens.sectionGap),
+            _LibraryRoomCardSkeleton(
+              titleWidthFactor: titleFactors[i],
+              showCapacity: showCapacity,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryDateStripSkeleton extends StatelessWidget {
+  const _LibraryDateStripSkeleton({required this.stripHeight});
+
+  final double stripHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    const count = 7;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final gap = width >= count * 60 ? TpTokens.space2 : TpTokens.space1;
+        final dayWidth = ((width - gap * (count - 1)) / count)
+            .clamp(52.0, double.infinity);
+
+        return SizedBox(
+          height: stripHeight,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: count,
+            separatorBuilder: (_, __) => SizedBox(width: gap),
+            itemBuilder: (_, __) => SizedBox(
+              width: dayWidth,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                  border: Border.all(color: colors.divider),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: TpTokens.space1,
+                    vertical: TpTokens.space1,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TpSkeleton(
+                        width: 24,
+                        height: 10,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                      SizedBox(height: 5),
+                      TpSkeleton(
+                        width: 28,
+                        height: 12,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _LibraryRoomCardSkeleton extends StatelessWidget {
+  const _LibraryRoomCardSkeleton({
+    required this.titleWidthFactor,
+    required this.showCapacity,
+  });
+
+  final double titleWidthFactor;
+  final bool showCapacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpCard(
+      borderWidth: 0.75,
+      padding: const EdgeInsets.fromLTRB(
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.cardPaddingVertical,
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.space3,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 260;
+              final titleInfo = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TpSkeletonText(
+                    style: TpTypography.cardTitle(colors),
+                    widthFactor: titleWidthFactor,
+                  ),
+                  if (showCapacity) ...[
+                    const SizedBox(height: 2),
+                    TpSkeletonText(
+                      style: TpTypography.itemMeta(colors),
+                      width: 36,
+                    ),
+                  ],
+                ],
+              );
+
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    titleInfo,
+                    const SizedBox(height: TpTokens.space2),
+                    const TpSkeleton(
+                      width: double.infinity,
+                      height: 40,
+                      borderRadius: TpTokens.radiusS,
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleInfo),
+                  const SizedBox(width: TpTokens.space2),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 124),
+                    child: const TpSkeleton(
+                      width: 104,
+                      height: 40,
+                      borderRadius: TpTokens.radiusS,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: TpTokens.space2),
+          SizedBox(
+            height: 18,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: List.generate(
+                4,
+                (_) => const TpSkeleton(
+                  width: 34,
+                  height: 10,
+                  borderRadius: TpTokens.radiusXs,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space1 / 2),
+          const SizedBox(
+            height: TpTokens.space8,
+            child: Align(
+              alignment: Alignment.center,
+              child: TpSkeleton(
+                width: double.infinity,
+                height: 24,
+                borderRadius: TpTokens.radiusXs,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

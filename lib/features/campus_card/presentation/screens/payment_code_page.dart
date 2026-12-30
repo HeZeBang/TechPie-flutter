@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/tp_tokens.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_switch.dart';
 import 'package:techpie/widgets/page_refresh.dart';
@@ -814,7 +815,15 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                   ApplePinnedHeaderLayout.contentBottom(context),
                 ),
                 sliver: switch (transactions) {
-                  AsyncData(:final value) => TransactionList(
+                  AsyncError(:final error) => SliverToBoxAdapter(
+                      child: GpStateView.error(
+                        error,
+                        onRetry: () => ref.invalidate(
+                          transactionFeedProvider(_allTransactions),
+                        ),
+                      ),
+                    ),
+                  AsyncValue(valueOrNull: final value?) => TransactionList(
                       showAllRecords: showAllRecords,
                       aliases: ref.watch(effectiveMerchantAliasConfigProvider),
                       items: value.items
@@ -837,32 +846,8 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                         ),
                       ),
                     ),
-                  AsyncError(:final error) => SliverToBoxAdapter(
-                      child: GpStateView.error(
-                        error,
-                        onRetry: () => ref.invalidate(
-                          transactionFeedProvider(_allTransactions),
-                        ),
-                      ),
-                    ),
-                  _ => SliverToBoxAdapter(
-                      child: Container(
-                        height: 128,
-                        decoration: BoxDecoration(
-                          color: context.gpColors.surface,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Center(
-                          child: isIos()
-                              ? CupertinoActivityIndicator(
-                                  color: context.gpColors.textSecondary,
-                                )
-                              : TpCircularProgress(
-                                  size: 20,
-                                  color: context.gpColors.textSecondary,
-                                ),
-                        ),
-                      ),
+                  _ => const SliverToBoxAdapter(
+                      child: _RecentTransactionsSkeleton(),
                     ),
                 },
               ),
@@ -998,19 +983,220 @@ final class _PaymentCardLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: 746 / 984,
-      child: DecoratedBox(
-        key: const Key('payment-card-loading'),
-        decoration: BoxDecoration(
-          color: context.gpColors.surface,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Center(
-          child: _PaymentCodeActivityIndicator(
-            color: context.gpColors.action,
+    final c = context.gpColors;
+    return Material(
+      key: const Key('payment-card-loading'),
+      color: c.surface,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: AspectRatio(
+        aspectRatio: 746 / 984,
+        child: TpSkeletonScope(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final headerHeight = width * 126 / 746;
+              final statusSize = _scaled(width, 0.128, 47, 67);
+              final qrSize = width * 0.668;
+              final qrTop = width * 0.06;
+              final metadataTop = width * 0.75;
+              final horizontalPadding = width * 0.049;
+              final detailsBottom = width * 0.055;
+              final nameSize = _scaled(width, 0.05, 20, 27);
+              final numberSize = _scaled(width, 0.034, 15, 19);
+              final balanceSize = _scaled(width, 0.061, 22, 33);
+              final metadataTitleSize = _scaled(width, 0.037, 15, 20);
+              final metadataValueSize = _scaled(width, 0.032, 13, 17);
+
+              return Column(
+                children: [
+                  SizedBox(
+                    height: headerHeight,
+                    child: ColoredBox(
+                      color: c.surfaceRaised,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned(
+                            left: horizontalPadding,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: TpSkeleton(
+                                width: width * 0.34,
+                                height: headerHeight * 0.34,
+                                borderRadius: TpTokens.radiusXs,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            right: width * 0.043,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: TpSkeleton.circle(size: statusSize * 0.72),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          top: qrTop,
+                          left: (width - qrSize) / 2,
+                          width: qrSize,
+                          height: qrSize,
+                          child: TpSkeleton(
+                            width: qrSize,
+                            height: qrSize,
+                            borderRadius: TpTokens.radiusM,
+                          ),
+                        ),
+                        Positioned(
+                          top: metadataTop,
+                          left: horizontalPadding,
+                          right: horizontalPadding,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TpSkeletonText(
+                                fontSize: metadataTitleSize,
+                                width: width * 0.26,
+                                alignment: Alignment.center,
+                              ),
+                              SizedBox(height: width * 0.004),
+                              TpSkeletonText(
+                                fontSize: metadataValueSize,
+                                width: width * 0.20,
+                                alignment: Alignment.center,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          left: horizontalPadding,
+                          right: horizontalPadding,
+                          bottom: detailsBottom,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TpSkeletonText(
+                                      fontSize: nameSize,
+                                      lineHeight: 1.1,
+                                      width: width * 0.24,
+                                    ),
+                                    SizedBox(height: width * 0.006),
+                                    TpSkeletonText(
+                                      fontSize: numberSize,
+                                      width: width * 0.34,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(width: width * 0.025),
+                              TpSkeletonText(
+                                fontSize: balanceSize,
+                                width: width * 0.22,
+                                alignment: Alignment.centerRight,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
+      ),
+    );
+  }
+}
+
+final class _RecentTransactionsSkeleton extends StatelessWidget {
+  const _RecentTransactionsSkeleton();
+
+  static const List<double> _merchantFactors = [0.66, 0.52, 0.74];
+  static const List<double> _amountWidths = [58, 52, 64];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 18, 4, 10),
+            child: TpSkeletonText(fontSize: 14, width: 88),
+          ),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < _merchantFactors.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                    child: Row(
+                      children: [
+                        const TpSkeleton(
+                          width: 42,
+                          height: 42,
+                          borderRadius: 11,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TpSkeletonText(
+                                fontSize: 16,
+                                widthFactor: _merchantFactors[i],
+                              ),
+                              const SizedBox(height: 2),
+                              const TpSkeletonText(fontSize: 13, width: 64),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TpSkeletonText(
+                          fontSize: 15,
+                          width: _amountWidths[i],
+                          alignment: Alignment.centerRight,
+                        ),
+                        const SizedBox(width: 5),
+                        const TpSkeleton(
+                          width: 15,
+                          height: 15,
+                          borderRadius: TpTokens.radiusXs,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (i < _merchantFactors.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 72, right: 18),
+                      child: TpDivider(height: 1, color: c.border),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1020,25 +1206,22 @@ final class _PaymentCodeActivityIndicator extends StatelessWidget {
   const _PaymentCodeActivityIndicator({
     super.key,
     this.radius = 10,
-    this.color,
   });
 
   final double radius;
-  final Color? color;
 
   @override
   Widget build(BuildContext context) {
-    final resolvedColor = color ?? GpTokens.campusRed;
     if (isIos()) {
       return CupertinoActivityIndicator(
-        color: resolvedColor,
+        color: GpTokens.campusRed,
         radius: radius,
       );
     }
     return TpCircularProgress(
       size: radius * 2,
       strokeWidth: radius >= 14 ? 2.5 : 2,
-      color: resolvedColor,
+      color: GpTokens.campusRed,
     );
   }
 }

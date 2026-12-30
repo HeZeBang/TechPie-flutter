@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:techpie/components/components.dart';
 import 'package:techpie/services/campus/campus_file_share.dart';
 import 'package:techpie/theme/tp_icons.dart';
+import 'package:techpie/theme/tp_tokens.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/adaptive_segmented_control.dart';
@@ -415,10 +416,14 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
                   onRetry: () => ref.invalidate(cardControllerProvider),
                 ),
               ),
-            AsyncLoading() when card == null => Center(
-                child: isIos()
-                    ? const CupertinoActivityIndicator(radius: 13)
-                    : const TpCircularProgress(size: 26, strokeWidth: 2.5),
+            AsyncLoading() when card == null => SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  ApplePinnedHeaderLayout.contentTop(context),
+                  20,
+                  ApplePinnedHeaderLayout.contentBottom(context, 52),
+                ),
+                child: const _CardManageLoadingSkeleton(),
               ),
             _ when card == null => Center(
                 child: TpButton(
@@ -986,7 +991,13 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 16)),
         switch (transactions) {
-          AsyncData(:final value) => BuilderSliver(
+          AsyncError(:final error) => SliverToBoxAdapter(
+              child: GpStateView.error(
+                error,
+                onRetry: () => ref.invalidate(transactionFeedProvider(query)),
+              ),
+            ),
+          AsyncValue(valueOrNull: final value?) => BuilderSliver(
               builder: (context) {
                 final filtered = matching(value.items);
                 final summary = summarizeTransactions(filtered);
@@ -1054,21 +1065,8 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
                 );
               },
             ),
-          AsyncError(:final error) => SliverToBoxAdapter(
-              child: GpStateView.error(
-                error,
-                onRetry: () => ref.invalidate(transactionFeedProvider(query)),
-              ),
-            ),
-          _ => SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(42),
-                child: Center(
-                  child: isIos()
-                      ? const CupertinoActivityIndicator(radius: 13)
-                      : const TpCircularProgress(size: 26, strokeWidth: 2.5),
-                ),
-              ),
+          _ => const SliverToBoxAdapter(
+              child: _ActivityLoadingSkeleton(),
             ),
         },
       ],
@@ -1212,4 +1210,278 @@ final class _DateRangeSelection {
 
   final bool clear;
   final DateTimeRange? range;
+}
+
+final class _CardManageLoadingSkeleton extends StatelessWidget {
+  const _CardManageLoadingSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return const TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: SizedBox(
+              width: 164,
+              child: AspectRatio(
+                aspectRatio: 707 / 445,
+                child: TpSkeleton(
+                  width: double.infinity,
+                  height: double.infinity,
+                  borderRadius: 10,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(height: 22),
+          TpSkeletonText(
+            fontSize: 28,
+            lineHeight: 1.2,
+            width: 96,
+            alignment: Alignment.center,
+          ),
+          SizedBox(height: 26),
+          TpSkeleton(
+            width: double.infinity,
+            height: 36,
+            borderRadius: TpTokens.radiusS,
+          ),
+          SizedBox(height: 28),
+          _AppleSectionSkeleton(
+            rowCount: 7,
+            hasLeadingIcon: false,
+            hasValue: true,
+            hasChevron: false,
+          ),
+          SizedBox(height: 18),
+          _AppleSectionSkeleton(
+            rowCount: 4,
+            hasLeadingIcon: true,
+            hasValue: false,
+            hasChevron: true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+final class _AppleSectionSkeleton extends StatelessWidget {
+  const _AppleSectionSkeleton({
+    required this.rowCount,
+    required this.hasLeadingIcon,
+    required this.hasValue,
+    required this.hasChevron,
+  });
+
+  final int rowCount;
+  final bool hasLeadingIcon;
+  final bool hasValue;
+  final bool hasChevron;
+
+  static const List<double> _labelWidths = [52, 68, 76, 60, 72, 64, 80];
+  static const List<double> _valueWidths = [74, 58, 108, 44, 68, 124, 124];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gpColors;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < rowCount; i++) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                child: Row(
+                  children: [
+                    if (hasLeadingIcon) ...[
+                      const TpSkeleton(
+                        width: 24,
+                        height: 24,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                      const SizedBox(width: 14),
+                    ],
+                    Expanded(
+                      child: TpSkeletonText(
+                        fontSize: 16,
+                        lineHeight: 1.5,
+                        width: _labelWidths[i % _labelWidths.length],
+                      ),
+                    ),
+                    if (hasValue) ...[
+                      const SizedBox(width: 12),
+                      TpSkeletonText(
+                        fontSize: 15,
+                        width: _valueWidths[i % _valueWidths.length],
+                        alignment: Alignment.centerRight,
+                      ),
+                    ],
+                    if (hasChevron) ...[
+                      const SizedBox(width: 8),
+                      const TpSkeleton(
+                        width: 17,
+                        height: 17,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (i < rowCount - 1)
+              Padding(
+                padding: const EdgeInsets.only(left: 18, right: 18),
+                child: TpDivider(height: 1, color: c.border),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+final class _ActivityLoadingSkeleton extends StatelessWidget {
+  const _ActivityLoadingSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gpColors;
+    const merchantFactors = [0.68, 0.54, 0.76, 0.60];
+    const amountWidths = [58.0, 52.0, 64.0, 54.0];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TpSkeletonText(fontSize: 12.5, width: 76),
+                          SizedBox(height: 4),
+                          TpSkeletonText(fontSize: 20, width: 92),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          TpSkeletonText(
+                            fontSize: 12.5,
+                            width: 72,
+                            alignment: Alignment.centerRight,
+                          ),
+                          SizedBox(height: 4),
+                          TpSkeletonText(
+                            fontSize: 18,
+                            width: 82,
+                            alignment: Alignment.centerRight,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 12),
+                TpSkeleton(
+                  width: double.infinity,
+                  height: 6,
+                  borderRadius: TpTokens.radiusPill,
+                ),
+                SizedBox(height: 8),
+                Row(
+                  children: [
+                    TpSkeletonText(fontSize: 12.5, width: 78),
+                    SizedBox(width: 14),
+                    TpSkeletonText(fontSize: 12.5, width: 74),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 18, 4, 10),
+            child: TpSkeletonText(fontSize: 14, width: 88),
+          ),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < merchantFactors.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                    child: Row(
+                      children: [
+                        const TpSkeleton(
+                          width: 42,
+                          height: 42,
+                          borderRadius: 11,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TpSkeletonText(
+                                fontSize: 16,
+                                widthFactor: merchantFactors[i],
+                              ),
+                              const SizedBox(height: 2),
+                              const TpSkeletonText(fontSize: 13, width: 64),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TpSkeletonText(
+                          fontSize: 15,
+                          width: amountWidths[i],
+                          alignment: Alignment.centerRight,
+                        ),
+                        const SizedBox(width: 5),
+                        const TpSkeleton(
+                          width: 15,
+                          height: 15,
+                          borderRadius: TpTokens.radiusXs,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (i < merchantFactors.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 72, right: 18),
+                      child: TpDivider(height: 1, color: c.border),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

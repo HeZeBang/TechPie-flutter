@@ -15,7 +15,6 @@ import '../theme/theme.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
@@ -220,6 +219,7 @@ class _GradesState extends State<_Grades> {
                     return page.total == 0 ? [] : [page];
                   },
                   empty: '本课程暂无提交确认',
+                  skeleton: const _SubmissionReceiptsSkeleton(),
                   buildRows: (context, pages) {
                     final page = pages.single;
                     return [
@@ -296,6 +296,7 @@ class _GradesState extends State<_Grades> {
               : BlackboardList<BlackboardGrade>(
                   load: () => s.grades(widget.course),
                   empty: '暂无成绩',
+                  skeleton: const _CourseGradesSkeleton(),
                   buildRows: (context, items) => [
                     TpCard(
                       child: Column(
@@ -375,6 +376,7 @@ class _NewsState extends State<_News> {
                 ? BlackboardList<BlackboardGroup>(
                     load: () => widget.service.groups(widget.course),
                     empty: '暂无小组',
+                    skeleton: const _CourseGroupsSkeleton(),
                     buildRows: (c, rows) => [
                       TpCard(
                         child: Column(
@@ -396,6 +398,7 @@ class _NewsState extends State<_News> {
                 : BlackboardList<BlackboardAnnouncement>(
                     load: () => widget.service.announcements(widget.course),
                     empty: '暂无课程公告',
+                    skeleton: const BlackboardAnnouncementSkeleton(),
                     buildRows: announcementRows,
                   ),
           ),
@@ -431,6 +434,7 @@ class _ContentsState extends State<_Contents> {
           return widget.service.contents(widget.course, widget.parent);
         },
         empty: '此目录暂无内容',
+        skeleton: const _ContentTreeSkeleton(),
         header: [
           for (final w in widget.header)
             w is _ContentAttachmentsSection
@@ -550,6 +554,7 @@ class _ContentNodePage extends StatelessWidget {
           : BlackboardList<BlackboardAttachment>(
               load: () => service.attachments(course, node.id),
               empty: '暂无附件',
+              skeleton: const _AttachmentListSkeleton(),
               header: _headerWidgets(context),
               buildRows: (context, files) => [
                 TpCard(
@@ -595,24 +600,39 @@ class _BlackboardAssignmentContentState extends State<BlackboardAssignmentConten
           FutureBuilder<BlackboardContent>(
             future: _body,
             builder: (context, snapshot) {
+              final loading = snapshot.connectionState != ConnectionState.done &&
+                  !snapshot.hasData &&
+                  !snapshot.hasError;
+              final Widget resolved;
               if (snapshot.hasError) {
                 final error = snapshot.error;
-                return TpStateCard.error(
-                  title: error is CampusRequestException ? error.message : '作业正文读取失败',
+                resolved = TpStateCard.error(
+                  title: error is CampusRequestException
+                      ? error.message
+                      : '作业正文读取失败',
                   compact: true,
                   onPrimaryAction: () {
-                    setState(() => _body = widget.service.content(widget.reference));
+                    setState(
+                      () => _body = widget.service.content(widget.reference),
+                    );
                   },
                 );
+              } else {
+                final body = snapshot.data?.body;
+                if (body == null || body.isEmpty) {
+                  resolved = const SizedBox.shrink();
+                } else {
+                  resolved = TpCard(
+                    padding: const EdgeInsets.all(TpTokens.space4),
+                    child: SelectableText(body),
+                  );
+                }
               }
-              final body = snapshot.data?.body;
-              if (body == null) {
-                return const Center(child: AdaptiveActivityIndicator());
-              }
-              if (body.isEmpty) return const SizedBox.shrink();
-              return TpCard(
-                padding: const EdgeInsets.all(TpTokens.space4),
-                child: SelectableText(body),
+              return TpSkeletonTransition(
+                loading: loading,
+                semanticLabel: '正在加载作业正文',
+                skeleton: const _AssignmentBodySkeleton(),
+                child: resolved,
               );
             },
           ),
@@ -770,4 +790,184 @@ class _AttachmentTileState extends State<_AttachmentTile> {
               )
             : null,
       );
+}
+
+class _ContentTreeSkeleton extends StatelessWidget {
+  const _ContentTreeSkeleton();
+
+  static const _titleFactors = <double>[0.58, 0.46, 0.66, 0.52, 0.60];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: true,
+                hasSubtitle: false,
+                showChevron: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CourseGradesSkeleton extends StatelessWidget {
+  const _CourseGradesSkeleton();
+
+  static const _titleFactors = <double>[0.56, 0.44, 0.66, 0.50];
+  static const _subtitleFactors = <double>[0.48, 0.42, 0.56, 0.46];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: false,
+                hasSubtitle: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _subtitleFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SubmissionReceiptsSkeleton extends StatelessWidget {
+  const _SubmissionReceiptsSkeleton();
+
+  static const _titleFactors = <double>[0.62, 0.50, 0.58];
+  static const _dateFactors = <double>[0.38, 0.34, 0.40];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _titleFactors.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space2),
+              child: TpCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space4,
+                    vertical: TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.itemTitle(colors),
+                              widthFactor: _titleFactors[i],
+                            ),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: _dateFactors[i],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton(
+                        width: TpTokens.iconM,
+                        height: TpTokens.iconM,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CourseGroupsSkeleton extends StatelessWidget {
+  const _CourseGroupsSkeleton();
+
+  static const _titleFactors = <double>[0.48, 0.58, 0.44];
+  static const _descFactors = <double>[0.72, 0.64, 0.78];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: false,
+                hasSubtitle: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _descFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AttachmentListSkeleton extends StatelessWidget {
+  const _AttachmentListSkeleton();
+
+  static const _titleFactors = <double>[0.62, 0.48];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: true,
+                hasSubtitle: true,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: 0.28,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AssignmentBodySkeleton extends StatelessWidget {
+  const _AssignmentBodySkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        padding: const EdgeInsets.all(TpTokens.space4),
+        child: TpSkeletonText(
+          style: Theme.of(context).textTheme.bodyMedium,
+          lines: 4,
+          lastLineWidthFactor: 0.65,
+        ),
+      ),
+    );
+  }
 }

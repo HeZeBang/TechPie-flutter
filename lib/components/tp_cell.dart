@@ -257,3 +257,107 @@ class TpCell extends StatelessWidget {
     );
   }
 }
+
+/// 1:1 skeleton placeholder matching [TpCell] (including its extra vertical air
+/// on single-line non-toggle rows and switch/copyable trailing shapes).
+class TpCellSkeleton extends StatelessWidget {
+  const TpCellSkeleton({
+    super.key,
+    this.hasLeading = false,
+    this.leadingIsCircle = false,
+    this.hasSubtitle = false,
+    this.subtitleLines = 1,
+    this.hasValue = false,
+    this.valueWidth = 52,
+    this.hasTrailing = false,
+    this.trailingWidth = 48,
+    this.trailingHeight = 20,
+    this.trailingIsPill = true,
+    this.showChevron = false,
+    this.showDivider = false,
+    this.titleWidthFactor = 0.54,
+    this.subtitleWidthFactor = 0.76,
+  }) : _isToggle = false;
+
+  /// Matches [TpCell.toggle]'s exact row height and trailing switch pill.
+  const TpCellSkeleton.toggle({
+    super.key,
+    this.hasLeading = false,
+    this.hasSubtitle = false,
+    this.showDivider = false,
+    this.titleWidthFactor = 0.48,
+    this.subtitleWidthFactor = 0.72,
+  }) : leadingIsCircle = false,
+       subtitleLines = 1,
+       hasValue = false,
+       valueWidth = 0,
+       hasTrailing = true,
+       trailingWidth = 44,
+       trailingHeight = 26,
+       trailingIsPill = true,
+       showChevron = false,
+       _isToggle = true;
+
+  /// Matches [TpCell.copyable]'s exact key-value layout.
+  const TpCellSkeleton.copyable({
+    super.key,
+    this.hasLeading = false,
+    this.hasSubtitle = false,
+    this.valueWidth = 76,
+    this.showDivider = false,
+    this.titleWidthFactor = 0.40,
+    this.subtitleWidthFactor = 0.64,
+  }) : leadingIsCircle = false,
+       subtitleLines = 1,
+       hasValue = true,
+       hasTrailing = false,
+       trailingWidth = 0,
+       trailingHeight = 0,
+       trailingIsPill = true,
+       showChevron = false,
+       _isToggle = false;
+
+  final bool hasLeading;
+  final bool leadingIsCircle;
+  final bool hasSubtitle;
+  final int subtitleLines;
+  final bool hasValue;
+  final double valueWidth;
+  final bool hasTrailing;
+  final double trailingWidth;
+  final double trailingHeight;
+  final bool trailingIsPill;
+  final bool showChevron;
+  final bool showDivider;
+  final double titleWidthFactor;
+  final double subtitleWidthFactor;
+  final bool _isToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget row = TpListRowSkeleton(
+      hasLeading: hasLeading,
+      leadingIsCircle: leadingIsCircle,
+      hasSubtitle: hasSubtitle,
+      subtitleLines: subtitleLines,
+      hasValue: hasValue,
+      valueWidth: valueWidth,
+      hasTrailing: hasTrailing,
+      trailingWidth: trailingWidth,
+      trailingHeight: trailingHeight,
+      trailingIsPill: trailingIsPill,
+      showChevron: showChevron,
+      showDivider: showDivider,
+      titleWidthFactor: titleWidthFactor,
+      subtitleWidthFactor: subtitleWidthFactor,
+    );
+
+    if (!hasSubtitle && !_isToggle) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: TpTokens.space1),
+        child: row,
+      );
+    }
+    return row;
+  }
+}

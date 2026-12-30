@@ -449,7 +449,17 @@ class _LibraryReservationRecordsPageState
                             _reminderSettings(reminders),
                             const SizedBox(height: TpTokens.sectionGap),
                           ],
-                          ..._buildRecordsContent(context),
+                          TpSkeletonTransition(
+                            loading: _loading && _records.isEmpty,
+                            semanticLabel: '正在加载预约记录',
+                            skeleton: _LibraryRecordListSkeleton(
+                              showActions: !_history,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: _buildRecordsContent(context),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -527,17 +537,7 @@ class _LibraryReservationRecordsPageState
   List<Widget> _buildRecordsContent(BuildContext context) {
     final colors = context.tpColors;
     if (_loading && _records.isEmpty) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: TpTokens.space8),
-          child: Center(
-            child: AdaptiveActivityIndicator(
-              size: 24,
-              semanticLabel: '正在加载预约记录',
-            ),
-          ),
-        ),
-      ];
+      return const [];
     }
     if (_error != null && _records.isEmpty) {
       return [
@@ -730,6 +730,86 @@ class _LibraryReservationRecordsPageState
                     ),
                   ),
               ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryRecordListSkeleton extends StatelessWidget {
+  const _LibraryRecordListSkeleton({required this.showActions});
+
+  final bool showActions;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    const titleFactors = [0.54, 0.44, 0.60];
+    const metaFactors = [0.76, 0.68, 0.72];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < titleFactors.length; i++) ...[
+            if (i > 0) const SizedBox(height: TpTokens.sectionGap),
+            TpCard(
+              padding: const EdgeInsets.fromLTRB(
+                TpTokens.cardPaddingHorizontal,
+                TpTokens.space3,
+                TpTokens.cardPaddingHorizontal,
+                TpTokens.space3,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.cardTitle(colors),
+                              widthFactor: titleFactors[i],
+                            ),
+                            const SizedBox(height: TpTokens.space1),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: metaFactors[i],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton.pill(width: 52, height: 20),
+                    ],
+                  ),
+                  if (showActions) ...[
+                    const SizedBox(height: TpTokens.space3),
+                    const Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: TpTokens.space2,
+                      runSpacing: TpTokens.space1,
+                      children: [
+                        TpSkeleton(
+                          width: 108,
+                          height: 44,
+                          borderRadius: TpTokens.radiusS,
+                        ),
+                        TpSkeleton(
+                          width: 108,
+                          height: 44,
+                          borderRadius: TpTokens.radiusS,
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ],

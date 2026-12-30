@@ -341,6 +341,7 @@ class _SearchState extends State<_Search> {
     final activeFilterCount =
         filters.values.where((v) => v.trim().isNotEmpty).length;
     final hasFilters = activeFilterCount > 0;
+    final showInitialSkeleton = busy && page == 0 && courses.isEmpty;
 
     return Scaffold(
       backgroundColor: colors.canvas,
@@ -545,10 +546,6 @@ class _SearchState extends State<_Search> {
                           ],
                         ),
                       ),
-                      if (busy && page == 0) ...[
-                        const SizedBox(height: TpTokens.space2),
-                        const TpProgressBar(),
-                      ],
                       if (error != null) ...[
                         const SizedBox(height: TpTokens.space3),
                         TpStateCard.error(
@@ -558,57 +555,80 @@ class _SearchState extends State<_Search> {
                           onPrimaryAction: () => search(append: page > 0),
                         ),
                       ],
-                      if (page == 0 && courses.isEmpty && !busy && error == null)
-                        const Padding(
-                          padding: EdgeInsets.only(top: TpTokens.space4),
-                          child: TpStateCard.empty(
-                            icon: TpIcons.course,
-                            title: '输入课程名称、代码或筛选条件开始检索',
-                            compact: true,
-                          ),
-                        ),
-                      if (page > 0 && courses.isEmpty && !busy)
-                        const Padding(
-                          padding: EdgeInsets.only(top: TpTokens.space4),
-                          child: TpStateCard.empty(
-                            icon: TpIcons.search,
-                            title: '没有符合条件的课程',
-                            compact: true,
-                          ),
-                        ),
-                      if (courses.isNotEmpty) ...[
-                        const SizedBox(height: TpTokens.space3),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: TpTokens.space2),
-                          child: Row(
-                            children: [
-                              Text('检索结果', style: TpTypography.cardTitle(colors)),
-                              const Spacer(),
-                              TpBadge(
-                                label: '${courses.length} 门',
-                                tone: TpBadgeTone.muted,
+                      TpSkeletonTransition(
+                        loading: showInitialSkeleton,
+                        semanticLabel: '正在检索课程',
+                        skeleton: const _CourseCatalogResultsSkeleton(),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (page == 0 &&
+                                courses.isEmpty &&
+                                !busy &&
+                                error == null)
+                              const Padding(
+                                padding: EdgeInsets.only(top: TpTokens.space4),
+                                child: TpStateCard.empty(
+                                  icon: TpIcons.course,
+                                  title: '输入课程名称、代码或筛选条件开始检索',
+                                  compact: true,
+                                ),
                               ),
+                            if (page > 0 && courses.isEmpty && !busy)
+                              const Padding(
+                                padding: EdgeInsets.only(top: TpTokens.space4),
+                                child: TpStateCard.empty(
+                                  icon: TpIcons.search,
+                                  title: '没有符合条件的课程',
+                                  compact: true,
+                                ),
+                              ),
+                            if (courses.isNotEmpty) ...[
+                              const SizedBox(height: TpTokens.space3),
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: TpTokens.space2,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      '检索结果',
+                                      style: TpTypography.cardTitle(colors),
+                                    ),
+                                    const Spacer(),
+                                    TpBadge(
+                                      label: '${courses.length} 门',
+                                      tone: TpBadgeTone.muted,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              for (final c in courses)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: TpTokens.space2,
+                                  ),
+                                  child: TpCard(
+                                    child: TpCell(
+                                      title: c.name,
+                                      subtitle: [
+                                        c.code,
+                                        c.department,
+                                        if (c.credits.isNotEmpty)
+                                          '${c.credits} 学分',
+                                        c.teacher,
+                                      ]
+                                          .where((s) => s.isNotEmpty)
+                                          .join(' · '),
+                                      showChevron: true,
+                                      onTap: () => detail(c),
+                                    ),
+                                  ),
+                                ),
                             ],
-                          ),
+                          ],
                         ),
-                        for (final c in courses)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: TpTokens.space2),
-                            child: TpCard(
-                              child: TpCell(
-                                title: c.name,
-                                subtitle: [
-                                  c.code,
-                                  c.department,
-                                  if (c.credits.isNotEmpty) '${c.credits} 学分',
-                                  c.teacher,
-                                ].where((s) => s.isNotEmpty).join(' · '),
-                                showChevron: true,
-                                onTap: () => detail(c),
-                              ),
-                            ),
-                          ),
-                      ],
+                      ),
                       if (more && busy)
                         const Padding(
                           padding: EdgeInsets.all(TpTokens.space4),
@@ -629,6 +649,54 @@ class _SearchState extends State<_Search> {
                     ],
                   ),
                 ),
+    );
+  }
+}
+
+class _CourseCatalogResultsSkeleton extends StatelessWidget {
+  const _CourseCatalogResultsSkeleton();
+
+  static const _titleFactors = <double>[0.58, 0.46, 0.68, 0.52];
+  static const _subtitleFactors = <double>[0.80, 0.72, 0.84, 0.76];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Padding(
+        padding: const EdgeInsets.only(top: TpTokens.space3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space2),
+              child: Row(
+                children: [
+                  TpSkeletonText(
+                    style: TpTypography.cardTitle(colors),
+                    width: 64,
+                  ),
+                  const Spacer(),
+                  const TpSkeleton.pill(width: 44, height: 22),
+                ],
+              ),
+            ),
+            for (var i = 0; i < _titleFactors.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: TpTokens.space2),
+                child: TpCard(
+                  child: TpCellSkeleton(
+                    hasLeading: false,
+                    hasSubtitle: true,
+                    showChevron: true,
+                    titleWidthFactor: _titleFactors[i],
+                    subtitleWidthFactor: _subtitleFactors[i],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

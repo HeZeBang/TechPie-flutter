@@ -12,7 +12,6 @@ import '../../widgets/adaptive_button.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_navigation_scaffold.dart';
 import '../../widgets/adaptive_page_navigation.dart';
-import '../../widgets/adaptive_progress_indicator.dart';
 import '../../widgets/blurred_app_bar.dart';
 import '../../widgets/coursebench/coursebench_comment_card.dart';
 import '../../widgets/coursebench/coursebench_connect_dialog.dart';
@@ -313,12 +312,24 @@ class _CourseBenchUserPageState extends State<CourseBenchUserPage> {
       ),
       body: service == null
           ? const Center(child: TpStateCard.error(title: 'CourseBench 服务不可用'))
-          : _loading
-              ? Padding(
-                  padding: EdgeInsets.only(top: topInset),
-                  child: const Center(child: AdaptiveActivityIndicator()),
+          : _loading && _profile == null && _resolvedUserId == null
+              ? TpPageBody(
+                  maxWidth: 800,
+                  child: TpSkeletonScope(
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        TpTokens.pageHorizontalPadding,
+                        topInset,
+                        TpTokens.pageHorizontalPadding,
+                        TpTokens.space6,
+                      ),
+                      children: [
+                        _UserPageSkeleton(isSelfPage: _isSelfPage),
+                      ],
+                    ),
+                  ),
                 )
-              : _error != null
+              : _error != null && _profile == null && _resolvedUserId == null
                   ? Padding(
                       padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
                       child: Center(
@@ -510,6 +521,190 @@ class _CourseBenchUserPageState extends State<CourseBenchUserPage> {
               ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _UserPageSkeleton extends StatelessWidget {
+  const _UserPageSkeleton({required this.isSelfPage});
+
+  final bool isSelfPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TpCard(
+          padding: const EdgeInsets.all(TpTokens.space4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const TpAvatarSkeleton(size: 44),
+                  const SizedBox(width: TpTokens.space3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TpSkeletonText(
+                          style: TpTypography.cardTitle(colors).copyWith(fontSize: 17),
+                          widthFactor: 0.42,
+                        ),
+                        TpSkeletonText(
+                          style: TpTypography.itemMeta(colors),
+                          widthFactor: 0.62,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  const TpSkeleton.pill(width: 84, height: 20),
+                ],
+              ),
+              const SizedBox(height: TpTokens.space3),
+              const Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                children: [
+                  TpSkeleton.pill(width: 56, height: 20),
+                  TpSkeleton.pill(width: 52, height: 20),
+                  TpSkeleton.pill(width: 78, height: 20),
+                ],
+              ),
+              if (isSelfPage) ...[
+                const SizedBox(height: TpTokens.space3),
+                TpSkeletonText(
+                  style: TpTypography.itemMeta(colors),
+                  width: 196,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: TpTokens.space4),
+        TpSkeletonText(
+          style: TpTypography.cardTitle(colors),
+          width: 100,
+        ),
+        const SizedBox(height: TpTokens.space2),
+        const _UserCommentCardSkeleton(index: 0),
+        const SizedBox(height: TpTokens.space3),
+        const _UserCommentCardSkeleton(index: 1),
+      ],
+    );
+  }
+}
+
+class _UserCommentCardSkeleton extends StatelessWidget {
+  const _UserCommentCardSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _titleFactors = [0.60, 0.48];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final titleFactor = _titleFactors[index % _titleFactors.length];
+
+    return TpCard(
+      padding: const EdgeInsets.all(TpTokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: TpTokens.space3,
+              vertical: TpTokens.space2,
+            ),
+            decoration: BoxDecoration(
+              color: colors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(TpTokens.radiusS),
+            ),
+            child: Row(
+              children: [
+                const TpSkeleton.pill(width: 48, height: 20),
+                const SizedBox(width: TpTokens.space2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TpSkeletonText(
+                        style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+                        widthFactor: 0.72,
+                      ),
+                      TpSkeletonText(
+                        style: TpTypography.itemMeta(colors),
+                        widthFactor: 0.34,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: TpTokens.space2),
+                const TpSkeleton(
+                  width: TpTokens.iconS,
+                  height: TpTokens.iconS,
+                  borderRadius: TpTokens.radiusXs,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          Row(
+            children: [
+              const TpAvatarSkeleton(size: 28),
+              const SizedBox(width: TpTokens.space2),
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+                width: 72,
+              ),
+              const SizedBox(width: TpTokens.space2),
+              const TpSkeleton.pill(width: 56, height: 20),
+            ],
+          ),
+          const SizedBox(height: 2),
+          TpSkeletonText(
+            style: TpTypography.itemMeta(colors).copyWith(fontSize: 11.5),
+            width: 108,
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(
+            style: TpTypography.cardTitle(colors),
+            widthFactor: titleFactor,
+          ),
+          const SizedBox(height: TpTokens.space2),
+          const Wrap(
+            spacing: TpTokens.space2,
+            runSpacing: TpTokens.space1,
+            children: [
+              TpSkeleton.pill(width: 74, height: 20),
+              TpSkeleton.pill(width: 78, height: 20),
+              TpSkeleton.pill(width: 70, height: 20),
+              TpSkeleton.pill(width: 76, height: 20),
+            ],
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(
+            style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+            lines: 2,
+            lastLineWidthFactor: 0.64,
+          ),
+          const SizedBox(height: TpTokens.space3),
+          const Row(
+            children: [
+              TpSkeleton.pill(width: 52, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 52, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 58, height: 26),
+            ],
+          ),
+        ],
       ),
     );
   }

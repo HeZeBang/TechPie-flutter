@@ -1571,6 +1571,14 @@ class _SchedulePageState extends State<SchedulePage> {
     EmptyWeekState state, {
     bool hasPastClasses = false,
   }) {
+    if (state == EmptyWeekState.loading) {
+      return Semantics(
+        label: '正在获取课表',
+        child: const ExcludeSemantics(
+          child: _ScheduleAgendaSkeleton(),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
       child: TpCard(
@@ -1581,10 +1589,7 @@ class _SchedulePageState extends State<SchedulePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (state == EmptyWeekState.loading)
-              const AdaptiveActivityIndicator(size: 20, strokeWidth: 2)
-            else
-              Icon(TpIcons.schedule, size: TpTokens.iconL + 4, color: colors.textMuted),
+            Icon(TpIcons.schedule, size: TpTokens.iconL + 4, color: colors.textMuted),
             const SizedBox(height: TpTokens.space3),
             Text(
               switch (state) {
@@ -1696,6 +1701,25 @@ class _SchedulePageState extends State<SchedulePage> {
       hasError: _schedule.error != null,
     );
 
+    if (state == EmptyWeekState.loading) {
+      return SingleChildScrollView(
+        key: ValueKey<String>('empty-$week'),
+        physics: const NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.only(
+          bottom: AppShellMetrics.bottomContentPaddingOf(context),
+        ),
+        child: Semantics(
+          label: '正在获取课表',
+          child: ExcludeSemantics(
+            child: _ScheduleWeekGridSkeleton(
+              dayCount: _visibleDayIndices.length,
+              periodCount: math.min(_periods.length, 8),
+            ),
+          ),
+        ),
+      );
+    }
+
     return ListView(
       key: ValueKey<String>('empty-$week'),
       children: [
@@ -1705,12 +1729,6 @@ class _SchedulePageState extends State<SchedulePage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (state == EmptyWeekState.loading) ...[
-                  // The same ring, at the same size, as every other place in the
-                  // app that is waiting on something.
-                  const AdaptiveActivityIndicator(size: 20, strokeWidth: 2),
-                  const SizedBox(height: 16),
-                ],
                 Text(
                   switch (state) {
                     EmptyWeekState.loading => '正在获取课表…',
@@ -1786,6 +1804,13 @@ class _SchedulePageState extends State<SchedulePage> {
             onEditCustomCourse: _editCustomCourse,
           );
 
+    final isInitialLoading = visibleCourses.isEmpty &&
+        emptyWeekStateOf(
+          hasSemester: _schedule.semesterInfo != null,
+          hasError: _schedule.error != null,
+        ) ==
+            EmptyWeekState.loading;
+
     return Column(
       children: [
         if (_schedule.isGraduate) _buildGraduateControls(theme),
@@ -1801,6 +1826,7 @@ class _SchedulePageState extends State<SchedulePage> {
           weekStart: _weekStartForWeek(week),
           today: today,
           visibleDays: visibleDays,
+          loading: isInitialLoading,
         ),
         const TpDivider(height: 1),
         Expanded(
@@ -2433,11 +2459,13 @@ class _DayHeader extends StatelessWidget {
   final DateTime? weekStart;
   final DateTime today;
   final List<int> visibleDays;
+  final bool loading;
 
   const _DayHeader({
     required this.weekStart,
     required this.today,
     required this.visibleDays,
+    this.loading = false,
   });
 
   static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
@@ -2447,49 +2475,61 @@ class _DayHeader extends StatelessWidget {
     final colors = context.tpColors;
     final monday = weekStart;
 
+    final row = Row(
+      children: [
+        SizedBox(
+          width: _kPeriodLabelWidth,
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: appAnimationDuration(
+                context,
+                const Duration(milliseconds: 250),
+              ),
+              child: monday != null
+                  ? Text(
+                      '${monday.month}\n月',
+                      key: ValueKey<String>('${monday.year}-${monday.month}'),
+                      textAlign: TextAlign.center,
+                      style: TpTypography.cardMeta(colors).copyWith(
+                        fontSize: 11,
+                        height: 1.3,
+                      ),
+                    )
+                  : loading
+                      ? const ExcludeSemantics(
+                          key: ValueKey<String>('month-loading'),
+                          child: TpSkeleton(
+                            width: 18,
+                            height: 24,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                        )
+                      : null,
+            ),
+          ),
+        ),
+        TpDivider.vertical(
+          width: _kTimetableLeadingDividerWidth,
+          thickness: 0.5,
+          color: colors.divider,
+        ),
+        for (final day in visibleDays)
+          Expanded(
+            child: _DayHeaderCell(
+              dayLabel: _dayLabels[day - 1],
+              date: monday?.add(Duration(days: day - 1)),
+              today: today,
+              loading: loading,
+            ),
+          ),
+      ],
+    );
+
     return ColoredBox(
       color: colors.surface,
       child: SizedBox(
         height: 64,
-        child: Row(
-          children: [
-            SizedBox(
-              width: _kPeriodLabelWidth,
-              child: Center(
-                child: AnimatedSwitcher(
-                  duration: appAnimationDuration(
-                    context,
-                    const Duration(milliseconds: 250),
-                  ),
-                  child: monday == null
-                      ? null
-                      : Text(
-                          '${monday.month}\n月',
-                          key: ValueKey<String>('${monday.year}-${monday.month}'),
-                          textAlign: TextAlign.center,
-                          style: TpTypography.cardMeta(colors).copyWith(
-                            fontSize: 11,
-                            height: 1.3,
-                          ),
-                        ),
-                ),
-              ),
-            ),
-            TpDivider.vertical(
-              width: _kTimetableLeadingDividerWidth,
-              thickness: 0.5,
-              color: colors.divider,
-            ),
-            for (final day in visibleDays)
-              Expanded(
-                child: _DayHeaderCell(
-                  dayLabel: _dayLabels[day - 1],
-                  date: monday?.add(Duration(days: day - 1)),
-                  today: today,
-                ),
-              ),
-          ],
-        ),
+        child: loading ? TpEnsureSkeletonScope(child: row) : row,
       ),
     );
   }
@@ -2499,11 +2539,13 @@ class _DayHeaderCell extends StatelessWidget {
   final String dayLabel;
   final DateTime? date;
   final DateTime today;
+  final bool loading;
 
   const _DayHeaderCell({
     required this.dayLabel,
     required this.date,
     required this.today,
+    this.loading = false,
   });
 
   @override
@@ -2548,6 +2590,17 @@ class _DayHeaderCell extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                   color: isToday ? colors.onBrand : colors.textPrimary,
                 ),
+              ),
+            ),
+          ),
+        ] else if (loading) ...[
+          const SizedBox(height: 2),
+          const SizedBox(
+            width: 28,
+            height: 28,
+            child: Center(
+              child: ExcludeSemantics(
+                child: TpSkeleton.circle(size: 20),
               ),
             ),
           ),
@@ -3332,4 +3385,281 @@ void _showCourseDetailSheet(
       },
     ),
   );
+}
+
+/// 1:1 skeleton mirroring [_TimetableGrid] during initial timetable loading:
+/// exact [_kPeriodLabelWidth] + [_kTimetableLeadingDividerWidth] time gutter,
+/// [_TimetableGridPainter] hairlines, and [_CourseBlock]-shaped course cards
+/// (left 2.5dp accent strip, 2 title lines + bottom location line) placed on
+/// exact [_kPeriodHeight] coordinates.
+class _ScheduleWeekGridSkeleton extends StatelessWidget {
+  const _ScheduleWeekGridSkeleton({
+    required this.dayCount,
+    this.periodCount = 8,
+  });
+
+  final int dayCount;
+  final int periodCount;
+
+  // (columnIndex, startPeriodIndex, spanPeriods, titleWidthFactor, locationWidthFactor)
+  static const List<(int, int, int, double, double)> _sampleBlocks = [
+    (0, 0, 2, 0.82, 0.60),
+    (1, 2, 2, 0.74, 0.56),
+    (2, 0, 2, 0.78, 0.64),
+    (3, 1, 2, 0.84, 0.52),
+    (4, 2, 2, 0.70, 0.58),
+    (0, 4, 2, 0.76, 0.62),
+    (2, 5, 2, 0.80, 0.54),
+    (4, 4, 2, 0.72, 0.60),
+    (5, 1, 2, 0.76, 0.56),
+    (6, 4, 2, 0.72, 0.58),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final visibleDays = math.max(1, dayCount);
+    final rows = math.max(1, periodCount);
+
+    return TpEnsureSkeletonScope(
+      child: SizedBox(
+        height: rows * _kPeriodHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: _kPeriodLabelWidth + _kTimetableLeadingDividerWidth,
+              child: Column(
+                children: [
+                  for (var i = 0; i < rows; i++)
+                    const SizedBox(
+                      height: _kPeriodHeight,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          TpSkeleton(
+                            width: 14,
+                            height: 14,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                          SizedBox(height: 4),
+                          TpSkeleton(
+                            width: 28,
+                            height: 8,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                          SizedBox(height: 3),
+                          TpSkeleton(
+                            width: 28,
+                            height: 8,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final columnWidth = constraints.maxWidth / visibleDays;
+                  final inset = math.min(2.0, columnWidth / 2);
+                  final blockWidth = math.max(0.0, columnWidth - 2 * inset);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _TimetableGridPainter(
+                            periodCount: rows,
+                            dayCount: visibleDays,
+                            todayColumn: -1,
+                            divider: colors.divider,
+                            todayTint: Colors.transparent,
+                          ),
+                        ),
+                      ),
+                      for (final (col, start, span, titleFactor, locFactor)
+                          in _sampleBlocks)
+                        if (col < visibleDays && start + span <= rows)
+                          Positioned(
+                            top: start * _kPeriodHeight + 2,
+                            left: col * columnWidth + inset,
+                            width: blockWidth,
+                            height: span * _kPeriodHeight - 4,
+                            child: _ScheduleCourseBlockSkeleton(
+                              titleWidthFactor: titleFactor,
+                              locationWidthFactor: locFactor,
+                            ),
+                          ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScheduleCourseBlockSkeleton extends StatelessWidget {
+  const _ScheduleCourseBlockSkeleton({
+    required this.titleWidthFactor,
+    required this.locationWidthFactor,
+  });
+
+  final double titleWidthFactor;
+  final double locationWidthFactor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final radius = BorderRadius.circular(TpTokens.radiusS);
+    final borderColor = colors.border == Colors.transparent
+        ? colors.divider
+        : colors.border;
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceSubtle,
+          borderRadius: radius,
+          border: Border.all(color: borderColor, width: 0.75),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PositionedDirectional(
+              start: 0,
+              top: 0,
+              bottom: 0,
+              width: 2.5,
+              child: TpSkeleton(
+                width: 2.5,
+                height: double.infinity,
+                borderRadius: 0,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(6.5, 4, 4, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: TpSkeletonText(
+                      fontSize: 12,
+                      lineHeight: 1.2,
+                      lines: 2,
+                      widthFactor: titleWidthFactor,
+                      lastLineWidthFactor:
+                          (titleWidthFactor - 0.18).clamp(0.42, 0.85),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TpSkeletonText(
+                    fontSize: 10,
+                    lineHeight: 1.2,
+                    widthFactor: locationWidthFactor,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 1:1 skeleton mirroring [_buildAgendaDay] + [_buildAgendaCourseRow]:
+/// grouped [TpCard] day sections with card title + count/today badge header
+/// and [TpAccentRowSkeleton] course rows (3dp accent bar, title, time/location
+/// metadata, trailing period pill, and inset dividers).
+class _ScheduleAgendaSkeleton extends StatelessWidget {
+  const _ScheduleAgendaSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+
+    Widget buildDayCard({
+      required double headerWidth,
+      required bool trailingIsBadge,
+      required List<(double title, double subtitle, double badge)> rows,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
+        child: TpCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: density.cardHeaderPadding,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TpSkeletonText(
+                        style: TpTypography.cardTitle(colors),
+                        width: headerWidth,
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space2),
+                    if (trailingIsBadge)
+                      const TpSkeleton.pill(width: 40, height: 20)
+                    else
+                      TpSkeletonText(
+                        style: TpTypography.cardMeta(colors),
+                        width: 28,
+                        alignment: Alignment.centerRight,
+                      ),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < rows.length; i++)
+                TpAccentRowSkeleton(
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: rows[i].$3,
+                  showDivider: i < rows.length - 1,
+                  titleWidthFactor: rows[i].$1,
+                  subtitleWidthFactor: rows[i].$2,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return TpEnsureSkeletonScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          buildDayCard(
+            headerWidth: 96,
+            trailingIsBadge: true,
+            rows: const [
+              (0.56, 0.78, 52),
+              (0.48, 0.70, 52),
+            ],
+          ),
+          buildDayCard(
+            headerWidth: 104,
+            trailingIsBadge: false,
+            rows: const [
+              (0.64, 0.74, 52),
+              (0.44, 0.66, 44),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

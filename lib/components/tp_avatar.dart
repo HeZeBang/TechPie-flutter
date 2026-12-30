@@ -4,6 +4,7 @@ import '../theme/tp_colors.dart';
 import '../theme/tp_typography.dart';
 import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
+import '../widgets/design_system/tp_skeleton.dart';
 import 'tp_ripple.dart';
 
 /// Name-hashed gradient avatar with an optional online presence dot.
@@ -264,5 +265,17 @@ class TpAvatarGroup extends StatelessWidget {
       ),
       child: child,
     );
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpAvatar]'s exact diameter.
+class TpAvatarSkeleton extends StatelessWidget {
+  const TpAvatarSkeleton({super.key, this.size = 40});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return TpEnsureSkeletonScope(child: TpSkeleton.circle(size: size));
   }
 }

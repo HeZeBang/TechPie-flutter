@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../theme/tp_colors.dart';
 import '../../../theme/tp_icons.dart';
 import '../../../theme/tp_tokens.dart';
+import '../../../widgets/design_system/tp_campus_card_strip.dart';
 import '../../components.dart';
 import '../gallery_models.dart';
 import 'actions_sections.dart' show Wrapper;
@@ -179,21 +180,11 @@ List<GallerySection> displaySections(BuildContext context) => <GallerySection>[
   ),
   const GallerySection(
     title: '骨架屏 TpSkeleton',
+    description: '各展示组件均拥有 1:1 同构骨架，禁止用统一通用模板强行套用不同 UI 结构。',
     examples: <GalleryExample>[
       GalleryExample(
-        title: '行、卡片与列表骨架',
-        child: Wrapper(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              TpSkeleton(width: 180),
-              SizedBox(height: 8),
-              TpSkeleton(width: 120, height: 12),
-              SizedBox(height: 16),
-              TpSkeletonCard(showLeadingAvatar: true),
-            ],
-          ),
-        ),
+        title: '组件级 1:1 骨架切换对照（无布局跳动）',
+        child: Wrapper(child: _SkeletonTransitionDemo()),
       ),
     ],
   ),
@@ -332,3 +323,140 @@ List<GallerySection> displaySections(BuildContext context) => <GallerySection>[
     ],
   ),
 ];
+
+class _SkeletonTransitionDemo extends StatefulWidget {
+  const _SkeletonTransitionDemo();
+
+  @override
+  State<_SkeletonTransitionDemo> createState() =>
+      _SkeletonTransitionDemoState();
+}
+
+class _SkeletonTransitionDemoState extends State<_SkeletonTransitionDemo> {
+  bool _loading = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TpCell.toggle(
+            title: '模拟首次加载态',
+            subtitle: '各展示组件均拥有 1:1 同构骨架，切换时保持像素级布局对齐',
+            value: _loading,
+            onChanged: (bool value) => setState(() => _loading = value),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonTransition(
+            loading: _loading,
+            skeleton: const TpSectionCardSkeleton(
+              headerWidth: 72,
+              children: <Widget>[
+                TpCellSkeleton(
+                  hasLeading: true,
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: 46,
+                  showDivider: true,
+                  titleWidthFactor: 0.46,
+                  subtitleWidthFactor: 0.72,
+                ),
+                TpCellSkeleton.toggle(
+                  hasLeading: true,
+                  hasSubtitle: true,
+                  titleWidthFactor: 0.40,
+                  subtitleWidthFactor: 0.62,
+                ),
+              ],
+            ),
+            child: TpSectionCard(
+              title: 'TpCell 列表项',
+              children: <Widget>[
+                TpCell(
+                  icon: TpIcons.course,
+                  title: '计算机体系结构',
+                  subtitle: '08:15 – 09:55 · 信息学院 1A-204',
+                  trailing: const TpBadge(label: '进行中', tone: TpBadgeTone.brand),
+                  showDivider: true,
+                  onTap: () {},
+                ),
+                TpCell.toggle(
+                  icon: TpIcons.bell,
+                  title: '课前提醒',
+                  subtitle: '提前 15 分钟发送系统通知',
+                  value: true,
+                  onChanged: (_) {},
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonTransition(
+            loading: _loading,
+            skeleton: const TpCard(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  TpAccentRowSkeleton(
+                    hasSubtitle: true,
+                    hasTrailing: true,
+                    showDivider: true,
+                  ),
+                  TpProgressRowSkeleton(
+                    hasSubtitle: true,
+                  ),
+                ],
+              ),
+            ),
+            child: TpCard(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  TpAccentRow(
+                    accentColor: colors.infoBlue,
+                    title: '计算机体系结构',
+                    subtitle: '08:15 – 09:55 · 信息学院 1A-204',
+                    trailing: const TpBadge(label: '第 1-2 节'),
+                    showDivider: true,
+                    onTap: () {},
+                  ),
+                  TpProgressRow(
+                    title: 'Lab 3: RISC-V 流水线',
+                    subtitle: 'CS110 · Gradescope',
+                    trailingLabel: '剩 5 小时',
+                    progress: 0.82,
+                    color: colors.dangerRed,
+                    highlightTrailing: true,
+                    onTap: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonTransition(
+            loading: _loading,
+            skeleton: const TpCampusCardStripSkeleton(expandedCard: false),
+            child: TpCampusCardStrip(
+              configured: true,
+              balanceText: '¥128.50',
+              onOpenPayCode: () {},
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonTransition(
+            loading: _loading,
+            skeleton: const TpBannerSkeleton(hasTitle: true, messageLines: 1),
+            child: const TpBanner(
+              title: '系统状态',
+              message: '统一身份认证与校园服务均已就绪',
+              tone: TpBannerTone.info,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

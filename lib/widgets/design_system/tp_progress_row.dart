@@ -8,6 +8,7 @@ import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
 import '../../utils/motion.dart';
 import 'tp_ripple.dart';
+import 'tp_skeleton.dart';
 
 /// Deadline/task row featuring title, urgency countdown, optional subtitle,
 /// and a rounded progress indicator bar.
@@ -285,6 +286,82 @@ class _TpProgressBarState extends State<TpProgressBar>
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpProgressRow]'s exact padding,
+/// title + trailing countdown pill, optional subtitle, 3dp progress bar, and
+/// divider.
+class TpProgressRowSkeleton extends StatelessWidget {
+  const TpProgressRowSkeleton({
+    super.key,
+    this.hasSubtitle = true,
+    this.showDivider = false,
+    this.titleWidthFactor = 0.62,
+    this.subtitleWidthFactor = 0.46,
+    this.trailingWidth = 48,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: TpTokens.cardPaddingHorizontal,
+      vertical: 11,
+    ),
+  });
+
+  final bool hasSubtitle;
+  final bool showDivider;
+  final double titleWidthFactor;
+  final double subtitleWidthFactor;
+  final double trailingWidth;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpEnsureSkeletonScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: padding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TpSkeletonText(
+                        style: TpTypography.itemTitle(colors),
+                        widthFactor: titleWidthFactor,
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space2),
+                    TpSkeleton.pill(width: trailingWidth, height: 18),
+                  ],
+                ),
+                if (hasSubtitle) ...[
+                  const SizedBox(height: 3),
+                  TpSkeletonText(
+                    style: TpTypography.itemMeta(colors),
+                    widthFactor: subtitleWidthFactor,
+                  ),
+                ],
+                const SizedBox(height: 7),
+                const TpSkeleton(
+                  width: double.infinity,
+                  height: TpTokens.progressBarHeight,
+                  borderRadius: TpTokens.radiusBar,
+                ),
+              ],
+            ),
+          ),
+          if (showDivider)
+            const TpDivider(
+              indent: TpTokens.cardPaddingHorizontal,
+              endIndent: TpTokens.cardPaddingHorizontal,
+            ),
+        ],
       ),
     );
   }

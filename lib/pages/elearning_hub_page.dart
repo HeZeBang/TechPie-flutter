@@ -191,6 +191,7 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                         refresh: () => widget.service.courses(refresh: true),
                         cached: widget.service.cachedCourses,
                         empty: '暂无课程',
+                        skeleton: const _BlackboardCoursesSkeleton(),
                         buildRows: (context, items) {
                           final terms = <String, List<BlackboardCourse>>{};
                           for (final course in items.where(
@@ -268,6 +269,7 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                       ? widget.service.cachedAnnouncements
                       : const [],
                   empty: '暂无公告',
+                  skeleton: const BlackboardAnnouncementSkeleton(),
                   buildRows: (context, items) {
                     final selected = widget.initialAnnouncement;
                     final expanded = selected == null
@@ -392,6 +394,7 @@ class BlackboardList<T> extends StatefulWidget {
     required this.buildRows,
     this.cached = const [],
     this.header = const [],
+    this.skeleton,
   });
 
   final Future<List<T>> Function() load;
@@ -400,6 +403,7 @@ class BlackboardList<T> extends StatefulWidget {
   final String empty;
   final List<Widget> Function(BuildContext, List<T>) buildRows;
   final List<Widget> header;
+  final Widget? skeleton;
 
   @override
   State<BlackboardList<T>> createState() => BlackboardListState<T>();
@@ -432,6 +436,7 @@ class BlackboardListState<T> extends State<BlackboardList<T>> {
         builder: (context, snapshot) {
           final items = snapshot.data ?? widget.cached;
           final loading = snapshot.connectionState != ConnectionState.done;
+          final showInitialSkeleton = loading && items.isEmpty;
           return RefreshIndicator.adaptive(
             onRefresh: () async {
               setState(() => response = _reload());
@@ -454,7 +459,7 @@ class BlackboardListState<T> extends State<BlackboardList<T>> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (loading) ...[
+                      if (loading && !showInitialSkeleton) ...[
                         const TpProgressBar(),
                         const SizedBox(height: TpTokens.space2),
                       ],
@@ -469,16 +474,28 @@ class BlackboardListState<T> extends State<BlackboardList<T>> {
                         const SizedBox(height: TpTokens.space3),
                       ],
                       ...widget.header,
-                      if (!loading &&
-                          !snapshot.hasError &&
-                          items.isEmpty &&
-                          widget.header.isEmpty)
-                        TpStateCard.empty(
-                          icon: TpIcons.graduation,
-                          title: widget.empty,
-                          compact: true,
+                      TpSkeletonTransition(
+                        loading: showInitialSkeleton,
+                        semanticLabel: '正在加载内容',
+                        skeleton: widget.skeleton ??
+                            const _DefaultBlackboardListSkeleton(),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (!loading &&
+                                !snapshot.hasError &&
+                                items.isEmpty &&
+                                widget.header.isEmpty)
+                              TpStateCard.empty(
+                                icon: TpIcons.graduation,
+                                title: widget.empty,
+                                compact: true,
+                              ),
+                            if (items.isNotEmpty)
+                              ...widget.buildRows(context, items),
+                          ],
                         ),
-                      if (items.isNotEmpty) ...widget.buildRows(context, items),
+                      ),
                     ],
                   ),
                 ),
@@ -549,4 +566,123 @@ class _CourseMatchState extends State<_CourseMatch> {
                 );
         },
       );
+}
+
+class _BlackboardCoursesSkeleton extends StatelessWidget {
+  const _BlackboardCoursesSkeleton();
+
+  static const _titleFactors = <double>[0.62, 0.50, 0.72, 0.56];
+  static const _codeFactors = <double>[0.34, 0.28, 0.38, 0.32];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(
+              top: TpTokens.space3,
+              bottom: TpTokens.space2,
+            ),
+            child: TpSkeletonText(
+              style: TpTypography.cardTitle(colors),
+              width: 120,
+            ),
+          ),
+          TpCard(
+            child: Column(
+              children: [
+                for (var i = 0; i < _titleFactors.length; i++)
+                  TpCellSkeleton(
+                    hasLeading: false,
+                    hasSubtitle: true,
+                    showChevron: true,
+                    showDivider: i < _titleFactors.length - 1,
+                    titleWidthFactor: _titleFactors[i],
+                    subtitleWidthFactor: _codeFactors[i],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 1:1 skeleton matching [announcementRows]'s stacked [TpCard] +
+/// single-line [TpExpansionTile] rows.
+class BlackboardAnnouncementSkeleton extends StatelessWidget {
+  const BlackboardAnnouncementSkeleton({super.key});
+
+  static const _titleFactors = <double>[0.68, 0.52, 0.74, 0.60];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _titleFactors.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space2),
+              child: TpCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space4,
+                    vertical: TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TpSkeletonText(
+                          style: TpTypography.itemTitle(colors),
+                          widthFactor: _titleFactors[i],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton(
+                        width: TpTokens.iconM,
+                        height: TpTokens.iconM,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DefaultBlackboardListSkeleton extends StatelessWidget {
+  const _DefaultBlackboardListSkeleton();
+
+  static const _titleFactors = <double>[0.60, 0.48, 0.68, 0.54];
+  static const _subtitleFactors = <double>[0.72, 0.62, 0.78, 0.66];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: false,
+                hasSubtitle: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _subtitleFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
