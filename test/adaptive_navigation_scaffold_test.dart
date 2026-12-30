@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/tp_colors.dart';
 import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_navigation_scaffold.dart';
@@ -363,8 +364,13 @@ void main() {
         );
         await tester.pump();
 
-        // At scroll offset 0: transparent resting state (no blur or shadow).
-        expect(find.byType(TpFrostedBarSurface), findsOneWidget);
+        // At scroll offset 0: transparent resting state (no blur or shadow),
+        // tinted with elevated `colors.surface` (matching Home's TpAppBar),
+        // never `colors.canvas`.
+        final frosted = tester.widget<TpFrostedBarSurface>(
+          find.byType(TpFrostedBarSurface),
+        );
+        expect(frosted.tintColor, TpColors.light().surface);
         expect(find.byType(BackdropFilter), findsNothing);
 
         // Scroll down past ramp distance: progressive blur + Light shadow appear.

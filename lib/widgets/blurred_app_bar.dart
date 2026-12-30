@@ -133,7 +133,7 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
 
     Widget wrapSurface(double progress) => TpFrostedBarSurface(
           progress: progress,
-          tintColor: baseColor,
+          tintColor: colors.surface,
           maxBlurSigma: blurSigma,
           lightFillOpacity: backgroundOpacity,
           child: appBarContent,
