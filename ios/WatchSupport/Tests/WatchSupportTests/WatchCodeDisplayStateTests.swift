@@ -22,8 +22,7 @@ final class WatchCodeDisplayStateTests: XCTestCase {
   private func onlineReady(expiresAt: Date) throws -> WatchCodeDisplayState {
     var value = try snapshot()
     let account = WatchOnlineAccount(openID: "SYNTHETIC_OPENID_0123456789", method: "wechat_openid",
-      idSerial: value.card!.studentID, cardID: "SYNTHETIC-CARD-ID",
-      sessionEndpoint: "https://example.invalid/api/auth/third-party/ecard")
+      idSerial: value.card!.studentID, cardID: "SYNTHETIC-CARD-ID")
     value.onlineAccount = account; value.subject = account.subject; value.credential = nil
     try value.validate()
     var state = WatchCodeDisplayState()

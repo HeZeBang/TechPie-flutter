@@ -1035,6 +1035,15 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "1.3.0"
+  techpie_native_plugin:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: "4a3d52ffaa46c8193752f43bfd98e26650f4ca8d"
+      resolved-ref: "4a3d52ffaa46c8193752f43bfd98e26650f4ca8d"
+      url: "https://github.com/vvbbnn00/techpie-native-plugin-release.git"
+    source: git
+    version: "0.1.2"
   term_glyph:
     dependency: transitive
     description:

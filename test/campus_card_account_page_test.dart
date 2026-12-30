@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,8 @@ import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/core/errors/app_failure.dart';
 import 'package:techpie/features/campus_card/data/auth/ecard_bind_code_client.dart';
+import 'package:techpie/features/campus_card/data/auth/ecard_openid_auth_port.dart';
+import 'package:techpie/features/campus_card/data/auth/ecard_session_issuer.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/data/storage/flutter_secure_credential_store.dart';
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
@@ -50,7 +53,11 @@ void main() {
   /// Mounts the editor on a phone-width, tall surface: the page is taller than
   /// the default 800x600 test window, and a ListView never builds what falls
   /// below the fold — which would silently hide the controls under test.
-  Future<Widget> mount(WidgetTester tester, {bool fromCard = false}) async {
+  Future<Widget> mount(
+    WidgetTester tester, {
+    bool fromCard = false,
+    AuthPort Function(SessionCredentialStore)? makeAuth,
+  }) async {
     resolvedAddresses = null;
     tester.view.physicalSize = const Size(780, 2600);
     tester.view.devicePixelRatio = 2;
@@ -80,7 +87,7 @@ void main() {
     final runtime = AppRuntime(
       environment: base.environment,
       capabilities: base.capabilities,
-      auth: auth,
+      auth: makeAuth?.call(sessionStore) ?? auth,
       cards: base.cards,
       paymentCodes: base.paymentCodes,
       scanPayments: base.scanPayments,
@@ -211,13 +218,68 @@ void main() {
     expect(find.text('Connect my card'), findsOneWidget);
   });
 
-  testWidgets('connected accounts show only the masked identifier and may disconnect',
+  testWidgets('connected accounts show the masked identifier and may refresh or disconnect',
       (tester) async {
-    final app = await mount(tester);
-    await service.connect(openId, channel: EcardOpenIdChannel.alipay);
+    final login = Completer<IssuedEcardSession>();
+    var rejectCertificate = false;
+    final app = await mount(
+      tester,
+      makeAuth: (store) {
+        const quota = {'success': true, 'data': {'idserial': 'STUDENT', 'cardid': 'CARD'}};
+        final campusApi = InterceptorsWrapper(
+          onRequest: (request, handler) {
+            handler.resolve(Response<Object?>(requestOptions: request, data: quota));
+          },
+        );
+        final port = EcardOpenIdAuthPort(
+          sessionStore: store,
+          dio: Dio()..interceptors.add(campusApi),
+          sessionIssuer: (openId, channel) async {
+            if (rejectCertificate) {
+              throw const AppFailure(
+                FailureKind.permissionDenied, '证书校验失败', code: 'AUTH_CERTIFICATE_REJECTED',
+              );
+            }
+            return login.future;
+          },
+          purgeAccountBoundCredentials: () async {},
+        );
+        addTearDown(() async {
+          final closing = port.dispose();
+          await tester.pump();
+          await closing;
+        });
+        return port;
+      },
+    );
+    await sessionStore.writeSession(
+      sessionCookie: 'JSESSIONID=old', openId: openId, orgId: '2',
+      channel: EcardOpenIdChannel.alipay, verifiedIdSerial: 'STUDENT', verifiedCardId: 'CARD',
+    );
     await tester.pumpWidget(app);
     await tester.pumpAndSettle();
     expect(find.text(service.maskedOpenId!), findsOneWidget);
+    final status = find.widgetWithText(ListTile, 'Status');
+    final refresh = find.descendant(of: status, matching: find.byType(IconButton));
+    await tester.tap(refresh);
+    await tester.pump();
+    expect(tester.widget<IconButton>(refresh).onPressed, isNull);
+    login.complete(
+      const IssuedEcardSession(
+        cookie: 'JSESSIONID=fresh', orgId: '2', idSerial: 'STUDENT', cardId: 'CARD',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(await sessionStore.readSessionCookie(), 'JSESSIONID=fresh');
+    expect(find.text('eCard session refreshed'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    rejectCertificate = true;
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not verify the eCard server certificate'), findsOneWidget);
+    expect(await sessionStore.readSessionCookie(), 'JSESSIONID=fresh');
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
     expect(find.text(openId), findsNothing);
     expect(find.text('Change account'), findsNothing);
     expect(find.text('Connect my card'), findsNothing);

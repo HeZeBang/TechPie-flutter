@@ -51,6 +51,8 @@ public struct WatchOnlineCode: Sendable {
 
 /// Runs on the watch's network connection. No phone request or phone cookie is used.
 public actor WatchOnlineCodeClient {
+  // Only an expired campus cookie can be renewed. A rejected OpenID needs user action.
+  private struct ExpiredCampusSession: Error {}
   private struct Session {
     let cookie: String
     var lastUsed: Date
@@ -62,6 +64,7 @@ public actor WatchOnlineCodeClient {
   }
   private let account: WatchOnlineAccount
   private let transport: any WatchHTTPTransport
+  private let sessionIssuer: WatchSessionIssuer
   private var session: Session?
   private var inFlight: (id: UUID, task: Task<WatchOnlineCode, Error>)?
   private var codeLease: CodeLease?
@@ -70,8 +73,13 @@ public actor WatchOnlineCodeClient {
   private var pollInFlight: (id: UUID, frameID: UUID, task: Task<WatchPaymentResult, Error>)?
 
   public init(account: WatchOnlineAccount, transport: any WatchHTTPTransport = WatchURLSessionTransport()) {
+    self.init(account: account, transport: transport, sessionIssuer: WatchNativeEcardLogin.issue)
+  }
+
+  init(account: WatchOnlineAccount, transport: any WatchHTTPTransport, sessionIssuer: @escaping WatchSessionIssuer) {
     self.account = account
     self.transport = transport
+    self.sessionIssuer = sessionIssuer
   }
 
   public func generate(now: Date = Date()) async throws -> WatchOnlineCode {
@@ -91,7 +99,7 @@ public actor WatchOnlineCodeClient {
   public func fetchCard(now: Date = Date()) async throws -> WatchCard {
     do {
       try account.validate()
-      for attempt in 0..<2 {
+      for _ in 0..<2 {
         try Task.checkCancellation()
         do {
           let cookie = try await sessionCookie(now: now)
@@ -107,7 +115,7 @@ public actor WatchOnlineCodeClient {
           let status = nonempty(card["accstatusStr"]) ?? nonempty(card["accstatus"])
           return WatchCard(name: name, studentID: account.idSerial, balanceFen: balanceFen,
             updatedAt: Date().timeIntervalSince1970, permitsPayment: status == "正常" || status == "1")
-        } catch WatchOnlineFailure.authentication where attempt == 0 { session = nil; codeLease = nil }
+        } catch is ExpiredCampusSession { session = nil; codeLease = nil }
       }
       throw WatchOnlineFailure.authentication
     } catch is CancellationError { throw CancellationError() }
@@ -167,6 +175,10 @@ public actor WatchOnlineCodeClient {
       session?.lastUsed = Date()
       return result
     } catch is CancellationError { throw CancellationError() }
+    catch is ExpiredCampusSession {
+      session = nil; codeLease = nil
+      throw WatchOnlineFailure.authentication
+    }
     catch let error as WatchOnlineFailure {
       if error == .authentication || error == .identityMismatch { session = nil; codeLease = nil }
       throw error
@@ -179,7 +191,7 @@ public actor WatchOnlineCodeClient {
   private func generateCode(now: Date) async throws -> WatchOnlineCode {
     do {
       try account.validate()
-      for attempt in 0..<2 {
+      for _ in 0..<2 {
         try Task.checkCancellation()
         do {
           let cookie = try await sessionCookie(now: now)
@@ -205,7 +217,7 @@ public actor WatchOnlineCodeClient {
             balanceFen: balance(data["cardbal"]), generatedAt: Date())
           codeLease = CodeLease(frameID: frame.id, payCode: payCode, cookie: cookie)
           return frame
-        } catch WatchOnlineFailure.authentication where attempt == 0 {
+        } catch is ExpiredCampusSession {
           session = nil
         }
       }
@@ -232,13 +244,9 @@ public actor WatchOnlineCodeClient {
   }
 
   private func acquireSession(now: Date) async throws -> Session {
-    let endpoint = URL(string: account.sessionEndpoint)!
-    let response = try await request(endpoint, payload: ["method": account.method, "openid": account.openID])
-    guard response["success"] as? Bool == true,
-      let data = response["data"] as? [String: Any], let raw = data["raw"] as? [String: Any],
-      let cookie = data["token"] as? String, validCookie(cookie), raw["cookies"] as? String == cookie,
-      data["sid"] as? String == account.idSerial, raw["idserial"] as? String == account.idSerial,
-      raw["cardid"] as? String == account.cardID, raw["orgid"] as? String == "2" else {
+    let issued = try await sessionIssuer(account.openID, account.method)
+    let cookie = issued.cookie
+    guard validCookie(cookie), issued.idSerial == account.idSerial, issued.cardID == account.cardID else {
       throw WatchOnlineFailure.identityMismatch
     }
     let quota = try await campusRequest("/virtualcard/openQrcodeQuotaModify", cookie: cookie,
@@ -247,31 +255,20 @@ public actor WatchOnlineCodeClient {
     let fields = quota["data"] as? [String: Any] ?? quota
     guard success(quota), nonempty(fields["idserial"]) == account.idSerial,
       nonempty(fields["cardid"]) == account.cardID else { throw WatchOnlineFailure.identityMismatch }
+    try Task.checkCancellation()
     return Session(cookie: cookie, lastUsed: now)
   }
 
   private func campusRequest(_ path: String, cookie: String, payload: [String: String], timeout: TimeInterval = 25) async throws -> [String: Any] {
-    let url = URL(string: "https://ecard.shanghaitech.edu.cn" + path)!
-    let response = try await request(url, payload: ["datajson": WatchEcardCipher.encode(payload)], cookie: cookie, timeout: timeout)
-    let text = [response["message"], response["msg"]].compactMap { $0 as? String }.joined(separator: " ")
-    if !success(response) && (text.contains("未登录") || text.contains("登录失效") || text.contains("登录过期") ||
-      text.lowercased().contains("session expired") || text.lowercased().contains("not logged in")) {
-      throw WatchOnlineFailure.authentication
-    }
-    return response
-  }
-
-  private func request(_ url: URL, payload: [String: String], cookie: String? = nil, timeout: TimeInterval = 25) async throws -> [String: Any] {
     try Task.checkCancellation()
+    let url = URL(string: "https://ecard.shanghaitech.edu.cn" + path)!
     var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    if let cookie {
-      request.setValue(cookie, forHTTPHeaderField: "Cookie")
-      request.setValue("2", forHTTPHeaderField: "orgid")
-    }
-    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+    request.setValue(cookie, forHTTPHeaderField: "Cookie")
+    request.setValue("2", forHTTPHeaderField: "orgid")
+    request.httpBody = try JSONSerialization.data(withJSONObject: ["datajson": WatchEcardCipher.encode(payload)])
     let response: WatchHTTPResponse
     if timeout <= WatchPaymentSchedule.pollTimeout {
       let transport = self.transport
@@ -286,9 +283,15 @@ public actor WatchOnlineCodeClient {
       }
     } else { response = try await transport.send(request) }
     try Task.checkCancellation()
-    if response.status == 401 || response.status == 403 { throw WatchOnlineFailure.authentication }
+    if response.status == 401 || response.status == 403 { throw ExpiredCampusSession() }
     guard response.status == 200 else { throw WatchOnlineFailure.server }
-    return try WatchEcardCipher.decode(response.data)
+    let body = try WatchEcardCipher.decode(response.data)
+    let text = [body["message"], body["msg"]].compactMap { $0 as? String }.joined(separator: " ")
+    if !success(body) && (text.contains("未登录") || text.contains("登录失效") || text.contains("登录过期") ||
+      text.lowercased().contains("session expired") || text.lowercased().contains("not logged in")) {
+      throw ExpiredCampusSession()
+    }
+    return body
   }
 
   private func validCookie(_ cookie: String) -> Bool {

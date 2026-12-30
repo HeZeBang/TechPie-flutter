@@ -13,6 +13,7 @@ import '../theme/tp_tokens.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_ecard_wizard.dart';
+import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_text_field_group.dart';
@@ -167,6 +168,30 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
     if (mounted) await _run(_load);
   }
 
+  Future<void> _refreshSession() async {
+    if (_busy || _card.busy) return;
+    Object? error;
+    try {
+      await _card.refreshSession();
+    } catch (failure) {
+      error = failure;
+    }
+    if (!mounted) return;
+    showAdaptiveFeedback(
+      context: context,
+      message: error == null
+          ? _text('eCard session refreshed', 'eCard 会话已刷新')
+          : _message(
+              error,
+              fallback: _text(
+                'Could not refresh your eCard session. Please try again.',
+                'eCard 会话刷新失败，请重试。',
+              ),
+            ),
+      style: error == null ? AdaptiveFeedbackStyle.success : AdaptiveFeedbackStyle.error,
+    );
+  }
+
   Future<void> _disconnect() async {
     final confirmed = await showAdaptiveAlertDialog<bool>(
       context: context,
@@ -183,12 +208,15 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
     }
   }
 
-  String _message(Object error) {
+  String _message(Object error, {String? fallback}) {
     if (error is AppFailure) {
       if (View.of(context).platformDispatcher.locale.languageCode == 'zh') {
         return error.safeMessage;
       }
       return switch (error.code) {
+        'AUTH_CERTIFICATE_REJECTED' =>
+          'Could not verify the eCard server certificate. Check your network or proxy.',
+        'ECARD_AUTH_REJECTED' => 'The eCard login was rejected. Check your OPENID.',
         'ECARD_BIND_STOP_FAILED' => 'The temporary VPN is still active. Stop it and try again.',
         'ECARD_BIND_DNS_UNAVAILABLE' ||
         'ECARD_BIND_DNS_NOT_RESTORED' =>
@@ -200,10 +228,11 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
             FailureKind.permissionDenied =>
               'Permission was denied. Review the request and try again.',
             FailureKind.network || FailureKind.timeout => 'Check your network and try again.',
-            _ => 'Could not complete setup. Please try again.',
+            _ => fallback ?? 'Could not complete setup. Please try again.',
           },
       };
     }
+    if (fallback != null) return fallback;
     if (error is FormatException && isDesktop()) {
       return _text('Enter a valid OPENID.', '请输入有效的 OPENID。');
     }
@@ -417,12 +446,37 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
             child: Column(
               children: [
                 ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.cardPaddingHorizontal,
+                  ),
                   title: Text(_text('Account', '账号')),
                   trailing: Text(_card.maskedOpenId ?? '—'),
                 ),
                 ListTile(
+                  contentPadding: const EdgeInsetsDirectional.only(
+                    start: TpTokens.cardPaddingHorizontal,
+                  ),
                   title: Text(_text('Status', '状态')),
-                  trailing: Text(_text('Connected', '已连接')),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_text('Connected', '已连接')),
+                      IconButton(
+                        tooltip: _text('Refresh eCard session', '刷新 eCard 会话'),
+                        constraints: const BoxConstraints.tightFor(
+                          width: kMinInteractiveDimension,
+                          height: kMinInteractiveDimension,
+                        ),
+                        onPressed: _busy || _card.busy ? null : () => unawaited(_refreshSession()),
+                        icon: _card.busy
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(TpIcons.refresh, size: TpTokens.iconS),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

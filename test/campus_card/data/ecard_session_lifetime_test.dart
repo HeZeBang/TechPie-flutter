@@ -8,18 +8,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/features/campus_card/core/errors/app_failure.dart';
 import 'package:techpie/features/campus_card/data/api/ecard_api_client.dart';
 import 'package:techpie/features/campus_card/data/auth/ecard_openid_auth_port.dart';
-import 'package:techpie/features/campus_card/data/auth/geekpie_ecard_session_issuer.dart';
+import 'package:techpie/features/campus_card/data/auth/ecard_session_issuer.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/data/storage/flutter_secure_credential_store.dart';
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
 
 final _start = DateTime.utc(2026, 9, 14, 12);
-const _issuerPath = '/api/auth/third-party/ecard';
 const _quota = '/virtualcard/openQrcodeQuotaModify';
 const _read = '/myaccount/openMyAccountApp';
 
 void main() {
-  test('after 31 idle minutes local binding survives and one TechPie recovery restores the session', () async {
+  test('sign-out cancels a queued refresh before it issues a new session', () async {
+    final h = await _Harness.create();
+    addTearDown(h.close);
+    final refresh = expectLater(h.auth.refreshSession(), throwsA(isA<AppFailure>()));
+    await h.auth.signOut();
+    await refresh;
+    expect(h.adapter.issues, 0);
+    expect(await h.store.readSessionCookie(), isNull);
+  });
+
+  test('after 31 idle minutes local binding survives and one native login restores the session', () async {
     final h = await _Harness.create();
     addTearDown(h.close);
     final before = await h.auth.restoreLocal();
@@ -298,9 +307,7 @@ class _Harness {
       sessionStore: store,
       dio: Dio(BaseOptions(baseUrl: 'https://campus.invalid'))
         ..httpClientAdapter = adapter,
-      sessionIssuer: GeekPieEcardSessionIssuer(
-          endpoint: () => Uri.parse('https://techpie.invalid$_issuerPath'),
-          dio: Dio()..httpClientAdapter = adapter,),
+      sessionIssuer: adapter.issue,
       purgeAccountBoundCredentials: () async {
         purges++;
       },);
@@ -349,47 +356,36 @@ class _Adapter implements HttpClientAdapter {
   bool wrongIssuer = false;
   final paths = <String>[];
   final cookies = <Object?>[];
+
+  Future<IssuedEcardSession> issue(String openId, EcardOpenIdChannel channel) async {
+    if (!issuerStarted.isCompleted) issuerStarted.complete();
+    await issuerGate?.future;
+    return IssuedEcardSession(
+      cookie: 'JSESSIONID=new-${++issues}', orgId: '2',
+      idSerial: wrongIssuer ? 'STUDENT-B' : 'STUDENT-A', cardId: 'CARD-A',
+    );
+  }
+
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture,) async {
     final path = options.uri.path;
     paths.add(path);
     cookies.add(options.headers['cookie']);
-    final Map<String, Object?> body;
-    if (path == _issuerPath) {
-      if (!issuerStarted.isCompleted) issuerStarted.complete();
-      await issuerGate?.future;
-      final sid = wrongIssuer ? 'STUDENT-B' : 'STUDENT-A';
-      final cookie = 'JSESSIONID=new-${++issues}';
-      body = {
-        'success': true,
-        'data': {
-          'sid': sid,
-          'token': cookie,
-          'raw': {
-            'cookies': cookie,
-            'orgid': '2',
-            'idserial': sid,
-            'cardid': 'CARD-A',
-          },
-        },
-      };
-    } else {
-      final wrong = (path == _quota && wrongQuotaOnce) ||
-          (path == _read && wrongReadOnce) ||
-          (path == '/offlineCode/openVirtualcard' && wrongCodeOnce) ||
-          path == '/scan/scanningResult';
-      if (path == _quota) wrongQuotaOnce = false;
-      if (path == _read) wrongReadOnce = false;
-      if (path == '/offlineCode/openVirtualcard') wrongCodeOnce = false;
-      body = {
-        'success': true,
-        'data': {
-          'idserial': wrong ? 'STUDENT-B' : 'STUDENT-A',
-          'cardid': 'CARD-A',
-        },
-      };
-    }
+    final wrong = (path == _quota && wrongQuotaOnce) ||
+        (path == _read && wrongReadOnce) ||
+        (path == '/offlineCode/openVirtualcard' && wrongCodeOnce) ||
+        path == '/scan/scanningResult';
+    if (path == _quota) wrongQuotaOnce = false;
+    if (path == _read) wrongReadOnce = false;
+    if (path == '/offlineCode/openVirtualcard') wrongCodeOnce = false;
+    final body = {
+      'success': true,
+      'data': {
+        'idserial': wrong ? 'STUDENT-B' : 'STUDENT-A',
+        'cardid': 'CARD-A',
+      },
+    };
     await beforeReply?.call(path);
     return ResponseBody.fromString(jsonEncode(body), 200, headers: {
       Headers.contentTypeHeader: ['application/json'],

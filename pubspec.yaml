@@ -94,6 +94,10 @@ dependencies:
       url: https://gitee.com/openharmony-sig/flutter_packages.git
       path: packages/shared_preferences/shared_preferences_ohos
       ref: 35fb467533e174411a117b2a030c15d2a3a9687c
+  techpie_native_plugin:
+    git:
+      url: https://github.com/vvbbnn00/techpie-native-plugin-release.git
+      ref: 4a3d52ffaa46c8193752f43bfd98e26650f4ca8d
   url_launcher: ^6.3.0
   url_launcher_ohos:
     git:

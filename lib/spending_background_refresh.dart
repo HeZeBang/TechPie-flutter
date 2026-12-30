@@ -6,7 +6,6 @@ import 'features/campus_card/app/app_providers.dart';
 import 'features/campus_card/app/app_runtime.dart';
 import 'features/campus_card/app/real_runtime_factory.dart';
 import 'features/campus_card/core/config/app_environment.dart';
-import 'features/campus_card/data/auth/geekpie_ecard_session_issuer.dart';
 import 'features/campus_card/domain/ports/bill_ports.dart';
 import 'services/api_base_url.dart';
 import 'services/spending_alert_service.dart';
@@ -25,9 +24,6 @@ Future<void> runSpendingBackgroundRefresh() async {
     success = await alerts.refreshInBackground(() async {
       final card = buildRealRuntime(
         AppEnvironment.production,
-        sessionIssuer: GeekPieEcardSessionIssuer(
-          endpoint: () => Uri.parse('${apiBaseUrl(storage)}/auth/third-party/ecard'),
-        ),
         merchantAliasesEndpoint: () =>
             Uri.parse('${apiBaseUrl(storage)}/campus-card/merchant-aliases.json'),
       );
