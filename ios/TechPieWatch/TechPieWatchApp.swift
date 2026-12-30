@@ -96,6 +96,14 @@ struct WatchSettingsPage: View {
       } footer: {
         Text("开启后将定时轮询二维码状态，在消费成功后及时刷新，可能消耗更多电量")
       }
+      if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+        Text("v\(version)+\(build)")
+          .font(.footnote).foregroundStyle(.secondary)
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: .infinity)
+          .listRowBackground(Color.clear)
+      }
     }
     .navigationTitle("设置")
   }
