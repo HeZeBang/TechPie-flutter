@@ -142,7 +142,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
 
   String get _islandSubtitle {
     final capability = _islandCapability;
-    if (capability == null) return '显示当前课程、下一节课和即将到期的截止日期';
+    if (capability == null) return '显示当前课程、下一节课和即将到期的 Deadline';
     if (!capability.notificationsEnabled) return '请允许 TechPie 发送通知';
     return switch (capability.displayBackend) {
       'hyper_island' => '通过 HyperOS 超级岛显示',
@@ -307,7 +307,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       icon: TpIcons.activities,
                       iconColor: colors.textSecondary,
                       title: '桌面小组件',
-                      subtitle: '与桌面共享截止日期标题与时间；TechPie 关闭时展示本地缓存',
+                      subtitle: '与桌面共享 Deadline 的标题与时间；TechPie 关闭时展示本地缓存',
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(
                         value: storage.deadlineWidgetsEnabled,
@@ -332,7 +332,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       key: const ValueKey('settings.island'),
                       icon: TpIcons.bellRing,
                       iconColor: colors.textSecondary,
-                      title: '课程与截止日期通知',
+                      title: '课程与 Deadline 通知',
                       subtitle: _islandSubtitle,
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(

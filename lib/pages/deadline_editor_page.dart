@@ -110,7 +110,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
       initialDate: (isLate ? _lateDate ?? _date : _date) ?? DateTime.now(),
       firstDate: DateTime(1),
       lastDate: DateTime(9999, 12, 31),
-      title: isLate ? '迟交截止日期' : '截止日期',
+      title: isLate ? '迟交日期' : '日期',
     );
     if (mounted && date != null) {
       setState(() {
@@ -161,11 +161,11 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
     final lateDate = _lateDate;
     final lateTime = _lateTime;
     if (title.isEmpty || date == null || time == null) {
-      _showError(title.isEmpty ? '请输入标题' : '请选择截止日期和时间');
+      _showError(title.isEmpty ? '请输入标题' : '请选择日期和时间');
       return;
     }
     if ((lateDate == null) != (lateTime == null)) {
-      _showError('请选择迟交截止日期和时间');
+      _showError('请选择迟交日期和时间');
       return;
     }
     final due = _dateTime(date, time);
@@ -476,7 +476,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
           TpListRow(
             icon: TpIcons.calendar,
             iconColor: colors.brandInk,
-            title: isLate ? '迟交截止日期' : '截止日期',
+            title: isLate ? '迟交日期' : '日期',
             subtitle: date == null ? '未选择' : DateFormat('yyyy-MM-dd').format(date),
             showChevron: true,
             showDivider: true,

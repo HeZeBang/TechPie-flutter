@@ -3,11 +3,15 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:techpie/models/feature.dart';
 import 'package:techpie/models/third_party_account.dart';
+import 'package:techpie/pages/campus_session_handle.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/ids/campus_http.dart';
+import 'package:techpie/services/session/session_node.dart';
 import 'package:techpie/services/session/session_tree.dart';
+import 'package:techpie/services/third_party_auth_service.dart';
 
 /// Verifies the anti-renew-storm guarantees of the unified SessionNode tree:
 ///   1. Concurrent renew() calls share ONE in-flight renew (single-flight).
@@ -99,6 +103,20 @@ void main() {
     expect(next, isNotNull);
     expect(next!.isAfter(before.add(const Duration(minutes: 9))), true);
     expect(next.isBefore(before.add(const Duration(minutes: 11))), true);
+  });
+
+  test('ecourse WebView gets the site session cookie at the ecourse host', () {
+    tree.ecourse.setDerivedCookie('session=ecourse-fixture');
+
+    final handle = CampusSessionHandle.forFeature(
+      _WebViewBindings(tree),
+      CookieType.ecourse,
+    );
+    final cookie = handle.cookies.single;
+    expect(
+      (cookie.name, cookie.value, cookie.domain, cookie.path),
+      ('session', 'ecourse-fixture', 'ecourse.shanghaitech.edu.cn', '/'),
+    );
   });
 
   test('renewIfNeeded skips when epoch already advanced by a concurrent renew',
@@ -476,6 +494,16 @@ void main() {
     expect(await pending, isTrue);
     expect(called, isTrue);
   });
+}
+
+class _WebViewBindings extends Fake implements ThirdPartyAuthService {
+  _WebViewBindings(this.sessionTree);
+
+  @override
+  final SessionTree sessionTree;
+
+  @override
+  SessionNode get idsNode => sessionTree.ids;
 }
 
 /// Controlled local session renewals plus HTTP responses for business requests
