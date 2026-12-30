@@ -4,7 +4,7 @@ import '../../theme/tp_colors.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
 import 'tp_press_scale.dart';
-import 'tp_tap_surface.dart';
+import 'tp_ripple.dart';
 
 /// Compact typographic header for root screens (subtitle + bold title + action).
 class TpPageHeader extends StatelessWidget {
@@ -123,13 +123,12 @@ class TpAvatarBadge extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: onTap == null
           ? content
-          : TpTapSurface(
-              style: TpTapFeedbackStyle.button,
-              customBorder: const CircleBorder(),
-              pressedColor:
-                  tone == TpAvatarBadgeTone.brand ? colors.onBrand : null,
-              enablePressScale: false,
+          : TpRipple(
               onTap: onTap,
+              borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+              pressedScale: 1,
+              rippleAlpha: 0.12,
+              color: tone == TpAvatarBadgeTone.brand ? colors.onBrand : null,
               child: content,
             ),
     );

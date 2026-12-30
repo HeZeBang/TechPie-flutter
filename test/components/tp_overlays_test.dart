@@ -1,0 +1,518 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/tp_icons.dart';
+
+import 'support/pump_component.dart';
+
+void main() {
+  testWidgets('bottom sheet renders Liquid Glass surface and closes', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      Builder(
+        builder: (BuildContext context) => TpButton(
+          label: '打开弹层',
+          onPressed: () => unawaited(
+            TpBottomSheet.show<void>(
+              context: context,
+              title: '自定义弹层',
+              showCloseButton: true,
+              builder: (_) => const Text('弹层正文'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开弹层'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(TpBottomSheet.sheetKey), findsOneWidget);
+    expect(find.text('弹层正文'), findsOneWidget);
+
+    await tester.tap(find.byIcon(TpIcons.close));
+    await tester.pumpAndSettle();
+    expect(find.text('弹层正文'), findsNothing);
+  });
+
+  testWidgets(
+    'expandable bottom sheet expands to full window and scrolls in one continuous swipe with inertia',
+    (WidgetTester tester) async {
+      ScrollController? capturedScroll;
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '全部通知',
+                expandable: true,
+                initialChildSize: 0.48,
+                showCloseButton: true,
+                scrollBuilder: (
+                  BuildContext sheetContext,
+                  ScrollController scrollController,
+                ) {
+                  capturedScroll = scrollController;
+                  return ListView.builder(
+                    controller: scrollController,
+                    itemCount: 30,
+                    itemBuilder: (_, int i) => TpCell(title: '通知 $i'),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        // Wide desktop window (> 640 dp) to verify full-window coverage with no
+        // Material 3 640 dp side gaps.
+        surface: const Size(900, 800),
+      );
+
+      await tester.tap(find.text('打开抽屉'));
+      await tester.pumpAndSettle();
+      final Rect before = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(before.height, lessThan(450));
+      expect(before.width, lessThan(900));
+
+      // ONE continuous upward fling on the list: expands to exact 900x800 full
+      // window AND carries momentum straight into scrolling the inner list!
+      await tester.fling(find.text('通知 1'), const Offset(0, -520), 2200);
+      await tester.pumpAndSettle();
+
+      final Rect after = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(after.left, closeTo(0, 0.5));
+      expect(after.top, closeTo(0, 0.5));
+      expect(after.width, closeTo(900, 0.5));
+      expect(after.height, closeTo(800, 0.5));
+      expect(find.byKey(TpBottomSheet.fullscreenBackKey), findsOneWidget);
+      expect(capturedScroll?.offset ?? 0, greaterThan(0));
+    },
+  );
+
+  testWidgets(
+    'short upward flick carries inertia to full window and single downward drag scrolls then collapses',
+    (WidgetTester tester) async {
+      ScrollController? capturedScroll;
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '惯性抽屉',
+                expandable: true,
+                initialChildSize: 0.45,
+                showCloseButton: true,
+                scrollBuilder: (_, ScrollController sc) {
+                  capturedScroll = sc;
+                  return ListView.builder(
+                    controller: sc,
+                    itemCount: 30,
+                    itemBuilder: (_, int i) => TpCell(title: '条目 $i'),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(820, 760),
+      );
+
+      await tester.tap(find.text('打开抽屉'));
+      await tester.pumpAndSettle();
+
+      // Short 110 px flick at high velocity -> FrictionSimulation coasts all
+      // the way to 760 px fullscreen AND spills remaining velocity into list!
+      await tester.fling(find.text('条目 1'), const Offset(0, -110), 2600);
+      await tester.pumpAndSettle();
+
+      final Rect fullRect = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(fullRect, const Rect.fromLTWH(0, 0, 820, 760));
+      expect(capturedScroll!.offset, greaterThan(0));
+
+      // Single downward drag from scrolled state -> scrolls list back to 0 AND
+      // pulls the sheet back down into drawer height in one gesture!
+      final double scrolled = capturedScroll!.offset;
+      await tester.drag(
+        find.byType(ListView),
+        Offset(0, scrolled + 260),
+      );
+      await tester.pumpAndSettle();
+
+      expect(capturedScroll!.offset, closeTo(0, 0.5));
+      final Rect collapsed = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(collapsed.height, lessThan(500));
+    },
+  );
+
+  testWidgets('context menu opens right by default and flips left near right edge', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      Builder(
+        builder: (BuildContext context) => Stack(
+          children: <Widget>[
+            Positioned(
+              left: 40,
+              top: 80,
+              child: TpButton(
+                label: '左侧触发',
+                onPressed: () => unawaited(
+                  showTpContextMenu(
+                    context: context,
+                    globalPosition: const Offset(60, 120),
+                    items: const <TpPopupMenuItem>[
+                      TpPopupMenuItem(label: '复制'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 12,
+              top: 80,
+              child: TpButton(
+                label: '右侧触发',
+                onPressed: () => unawaited(
+                  showTpContextMenu(
+                    context: context,
+                    globalPosition: const Offset(470, 120),
+                    items: const <TpPopupMenuItem>[
+                      TpPopupMenuItem(label: '粘贴'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      surface: const Size(500, 700),
+    );
+
+    // 1. Plenty of space on the right: menu opens to the RIGHT of x=60.
+    await tester.tap(find.text('左侧触发'));
+    await tester.pumpAndSettle();
+    final Rect rightPanel = tester.getRect(find.byKey(TpPopupMenuButton.menuKey));
+    expect(rightPanel.left, closeTo(60, 1.0));
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+
+    // 2. Near the right edge (x=470 on 500px screen): flips to the LEFT.
+    await tester.tap(find.text('右侧触发'));
+    await tester.pumpAndSettle();
+    final Rect flippedPanel = tester.getRect(find.byKey(TpPopupMenuButton.menuKey));
+    expect(flippedPanel.right, lessThanOrEqualTo(492));
+    expect(flippedPanel.left, lessThan(470));
+  });
+
+  testWidgets('action sheet lists items and reports the tap', (
+    WidgetTester tester,
+  ) async {
+    var taps = 0;
+    await pumpComponent(
+      tester,
+      TpButton(
+        label: '打开',
+        onPressed: () => unawaited(
+          TpActionSheet.show(
+            context: tester.element(find.byType(TpButton)),
+            title: '对话操作',
+            items: <TpActionSheetItem>[
+              TpActionSheetItem(label: '置顶', onTap: () => taps++),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('对话操作'), findsOneWidget);
+
+    await tester.tap(find.text('置顶'));
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+    expect(find.text('对话操作'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('popover opens with glass surface and dismisses on Escape', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      TpPopoverButton<void>(
+        anchorBuilder: (BuildContext context, VoidCallback open) =>
+            TpButton(label: '浮层', onPressed: open),
+        popoverBuilder: (BuildContext context, void Function([void]) close) =>
+            const Text('浮层内容'),
+      ),
+    );
+
+    await tester.tap(find.text('浮层'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(TpPopoverButton.popoverKey), findsOneWidget);
+    expect(find.text('浮层内容'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('浮层内容'), findsNothing);
+  });
+
+  testWidgets('context menu opens on long press and supports keyboard nav', (
+    WidgetTester tester,
+  ) async {
+    var taps = 0;
+    await pumpComponent(
+      tester,
+      TpContextMenuRegion(
+        items: <TpPopupMenuItem>[
+          TpPopupMenuItem(
+            label: '复制',
+            shortcutHint: '⌘C',
+            onTap: () => taps++,
+          ),
+        ],
+        child: const SizedBox(
+          width: 200,
+          height: 80,
+          child: Center(child: Text('长按这里')),
+        ),
+      ),
+    );
+
+    await tester.longPress(find.text('长按这里'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(TpPopupMenuButton.menuKey), findsOneWidget);
+    expect(find.text('⌘C'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+  });
+
+  testWidgets('toast appears with action button and dismisses', (
+    WidgetTester tester,
+  ) async {
+    var undone = 0;
+    await pumpComponent(
+      tester,
+      Builder(
+        builder: (BuildContext context) => TpButton(
+          label: '提示',
+          onPressed: () => TpToast.show(
+            context,
+            '保存成功',
+            actionLabel: '撤销',
+            onAction: () => undone++,
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('提示'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('保存成功'), findsOneWidget);
+    expect(find.byType(TpGlassSurface), findsOneWidget);
+
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(undone, 1);
+    expect(find.text('保存成功'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dialog returns result without dummy onPressed and showInput validates', (
+    WidgetTester tester,
+  ) async {
+    String? result;
+    await pumpComponent(
+      tester,
+      Builder(
+        builder: (BuildContext context) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TpButton(
+              label: '打开',
+              onPressed: () async {
+                result = await TpDialog.show<String>(
+                  context: context,
+                  title: '选择',
+                  actions: const <TpDialogAction>[
+                    TpDialogAction(label: '取消'),
+                    TpDialogAction(
+                      label: '删除',
+                      destructive: true,
+                      result: 'deleted',
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            TpButton(
+              label: '输入',
+              onPressed: () async {
+                result = await TpDialog.showInput(
+                  context: context,
+                  title: '重命名',
+                  hintText: '输入名称',
+                  validator: (String value) =>
+                      value.trim().isEmpty ? '不能为空' : null,
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(result, 'deleted');
+
+    await tester.tap(find.text('输入'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(find.text('不能为空'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '新分组');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result, '新分组');
+  });
+
+  testWidgets('TpButton.confirm asks via TpDialog before running callback', (
+    WidgetTester tester,
+  ) async {
+    var confirmed = 0;
+    await pumpComponent(
+      tester,
+      TpButton.confirm(
+        label: '解绑',
+        confirmTitle: '确认解绑？',
+        confirmMessage: '操作不可撤销',
+        confirmLabel: '确认',
+        onConfirmed: () => confirmed++,
+      ),
+    );
+
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认解绑？'), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(confirmed, 0);
+
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认'));
+    await tester.pumpAndSettle();
+    expect(confirmed, 1);
+  });
+
+  testWidgets('command palette filters commands and executes with Enter', (
+    WidgetTester tester,
+  ) async {
+    String? ran;
+    await pumpComponent(
+      tester,
+      Builder(
+        builder: (BuildContext context) => TpButton(
+          label: '命令面板',
+          onPressed: () => unawaited(
+            showTpCommandPalette(
+              context: context,
+              items: <TpCommandItem>[
+                TpCommandItem(
+                  id: 'schedule',
+                  title: '打开课表',
+                  section: '导航',
+                  shortcutHint: '⌘1',
+                  onSelected: () => ran = 'schedule',
+                ),
+                TpCommandItem(
+                  id: 'deadline',
+                  title: '添加 Deadline',
+                  section: '操作',
+                  keywords: const <String>['ddl'],
+                  onSelected: () => ran = 'deadline',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      surface: const Size(640, 640),
+    );
+
+    await tester.tap(find.text('命令面板'));
+    await tester.pumpAndSettle();
+    expect(find.text('打开课表'), findsOneWidget);
+    expect(find.text('添加 Deadline'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'ddl');
+    await tester.pumpAndSettle();
+    expect(find.text('打开课表'), findsNothing);
+    expect(find.text('添加 Deadline'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(ran, 'deadline');
+  });
+
+  testWidgets('toast clears floating bottom nav bar via TpChromeInsets', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      SizedBox(
+        width: 380,
+        height: 520,
+        child: TpNavScaffold(
+          title: '首页',
+          destinations: const <TpNavDestination>[
+            TpNavDestination(icon: TpIcons.home, label: '首页'),
+            TpNavDestination(icon: TpIcons.schedule, label: '日程'),
+          ],
+          body: Builder(
+            builder: (BuildContext context) => Center(
+              child: TpButton(
+                label: '发提示',
+                onPressed: () => TpToast.show(context, '位于底栏上方'),
+              ),
+            ),
+          ),
+        ),
+      ),
+      surface: const Size(420, 600),
+    );
+
+    await tester.tap(find.text('发提示'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final Rect toastRect = tester.getRect(find.text('位于底栏上方'));
+    final Rect navRect = tester.getRect(find.byType(TpBottomNavBar));
+    expect(toastRect.bottom, lessThanOrEqualTo(navRect.top));
+    TpToast.dismiss();
+  });
+}

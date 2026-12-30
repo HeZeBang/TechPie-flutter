@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
+import 'tp_ripple.dart';
 
 /// Name-hashed gradient avatar with an optional online presence dot.
 ///
-/// Gradient and initials follow Telegram's letter-avatar model, recolored to
-/// the TechPie neutral brand palette so it reads as a status surface rather
-/// than a decorative one.
+/// Gradient and initials follow Telegram's letter-avatar model, with
+/// reduced-motion-aware presence transitions and clipped ripple feedback.
 class TpAvatar extends StatelessWidget {
   const TpAvatar({
     super.key,
@@ -29,7 +30,7 @@ class TpAvatar extends StatelessWidget {
 
   static const Key onlineDotKey = ValueKey<String>('tp-avatar-online-dot');
 
-  static const List<(Color, Color)> _gradients = [
+  static const List<(Color, Color)> _gradients = <(Color, Color)>[
     (Color(0xFFE03140), Color(0xFFA30B19)),
     (Color(0xFF3B82F6), Color(0xFF1D4ED8)),
     (Color(0xFF10B981), Color(0xFF047857)),
@@ -40,7 +41,8 @@ class TpAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
+    final TpColors colors = context.tpColors;
+    final Duration dotDuration = appAnimationDuration(context, TgMotion.short);
     final (Color start, Color end) = _gradientFor(name);
     final String initials = _initials(name);
     final double dotSize = (size * 0.28).clamp(8.0, 18.0);
@@ -76,19 +78,20 @@ class TpAvatar extends StatelessWidget {
 
     avatar = Stack(
       clipBehavior: Clip.none,
-      children: [
+      children: <Widget>[
         avatar,
         PositionedDirectional(
           end: 0,
           bottom: 0,
           child: AnimatedSwitcher(
-            duration: TgMotion.short,
+            duration: dotDuration,
             switchInCurve: TgMotion.easeOutQuint,
             switchOutCurve: TgMotion.easeOutQuint,
-            transitionBuilder: (child, animation) => ScaleTransition(
-              scale: animation,
-              child: FadeTransition(opacity: animation, child: child),
-            ),
+            transitionBuilder: (Widget child, Animation<double> animation) =>
+                ScaleTransition(
+                  scale: animation,
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
             child: online
                 ? Container(
                     key: onlineDotKey,
@@ -107,9 +110,11 @@ class TpAvatar extends StatelessWidget {
     );
 
     if (onTap != null) {
-      avatar = GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      avatar = TpRipple(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(size / 2),
+        pressedScale: 0.985,
+        rippleAlpha: 0.10,
         child: avatar,
       );
     }
@@ -147,5 +152,117 @@ class TpAvatar extends StatelessWidget {
     }
     final List<int> runes = trimmed.runes.toList(growable: false);
     return String.fromCharCodes(<int>[runes.last]);
+  }
+}
+
+/// Overlapping stack of [TpAvatar]s with an optional `+N` overflow badge.
+class TpAvatarGroup extends StatelessWidget {
+  const TpAvatarGroup({
+    super.key,
+    required this.names,
+    this.size = 32,
+    this.maxVisible = 4,
+    this.overlap = 8,
+    this.onTap,
+    this.semanticLabel,
+  });
+
+  final List<String> names;
+  final double size;
+  final int maxVisible;
+  final double overlap;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    if (names.isEmpty || maxVisible <= 0) return const SizedBox.shrink();
+
+    const double ringWidth = 2;
+    final double itemSize = size + ringWidth * 2;
+    final TpColors colors = context.tpColors;
+    final List<String> visible = names.take(maxVisible).toList(growable: false);
+    final int overflow = names.length - visible.length;
+    final int count = visible.length + (overflow > 0 ? 1 : 0);
+    final double step = (size - overlap).clamp(1.0, size);
+    final double totalWidth = itemSize + (count - 1) * step;
+
+    final Widget stack = SizedBox(
+      width: totalWidth,
+      height: itemSize,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          for (var index = 0; index < visible.length; index++)
+            Positioned(
+              left: index * step,
+              top: 0,
+              child: _ring(
+                colors,
+                ringWidth: ringWidth,
+                child: TpAvatar(name: visible[index], size: size),
+              ),
+            ),
+          if (overflow > 0)
+            Positioned(
+              left: visible.length * step,
+              top: 0,
+              child: _ring(
+                colors,
+                ringWidth: ringWidth,
+                child: Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.surfaceSubtle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '+$overflow',
+                    style: TextStyle(
+                      fontSize: size * 0.32,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textSecondary,
+                      fontFeatures: TpTypography.tabularFigures,
+                      fontFamilyFallback: TpTypography.fontFamilyFallback,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final Widget body = onTap == null
+        ? stack
+        : TpRipple(
+            onTap: onTap,
+            pressedScale: 0.985,
+            rippleAlpha: 0.08,
+            borderRadius: BorderRadius.circular(itemSize / 2),
+            child: stack,
+          );
+
+    return Semantics(
+      label: semanticLabel ?? '${names.length} 位成员',
+      button: onTap != null,
+      child: body,
+    );
+  }
+
+  Widget _ring(
+    TpColors colors, {
+    required double ringWidth,
+    required Widget child,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: colors.surface, width: ringWidth),
+      ),
+      child: child,
+    );
   }
 }

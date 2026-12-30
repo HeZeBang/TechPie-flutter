@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/tp_colors.dart';
 
 import 'support/pump_component.dart';
 
@@ -69,7 +70,45 @@ void main() {
     expect(after.left, greaterThan(before.left));
     expect(after.center.dx, closeTo(tester.getCenter(find.text('群组')).dx, 1.0));
     expect(after.height, closeTo(28, 0.5));
+    final DecoratedBox indicator = tester.widget<DecoratedBox>(
+      find.byKey(TpTabStrip.indicatorKey),
+    );
+    expect(
+      (indicator.decoration as BoxDecoration).color,
+      TpColors.light().brandSoft,
+    );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('counter badge stays vertically centered when activated', (
+    WidgetTester tester,
+  ) async {
+    Set<int> selected = <int>{0};
+    await pumpComponent(
+      tester,
+      StatefulBuilder(
+        builder: (BuildContext context, StateSetter setState) => SizedBox(
+          width: 360,
+          child: TpTabStrip(
+            tabs: tabs,
+            selected: selected,
+            onChanged: (Set<int> next) => setState(() => selected = next),
+          ),
+        ),
+      ),
+    );
+
+    final double beforeLabelY = tester.getCenter(find.text('未读')).dy;
+    final double beforeBadgeY = tester.getCenter(find.text('3')).dy;
+    expect(beforeBadgeY, closeTo(beforeLabelY, 0.5));
+
+    await tester.tap(find.text('未读'));
+    await tester.pumpAndSettle();
+
+    final double afterLabelY = tester.getCenter(find.text('未读')).dy;
+    final double afterBadgeY = tester.getCenter(find.text('3')).dy;
+    expect(afterLabelY, closeTo(beforeLabelY, 0.5));
+    expect(afterBadgeY, closeTo(afterLabelY, 0.5));
   });
 
   testWidgets('tapping the selected tab is a no-op', (

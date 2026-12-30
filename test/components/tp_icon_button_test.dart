@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/components/components.dart';
 import 'package:techpie/theme/tp_icons.dart';
+import 'package:techpie/theme/tp_tokens.dart';
 
 import 'support/pump_component.dart';
 
@@ -54,5 +55,41 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(taps, 1);
+  });
+
+  testWidgets('all icon button variants use circular pill radius', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          TpIconButton(
+            icon: TpIcons.bell,
+            variant: TpIconButtonVariant.standard,
+            onPressed: () {},
+          ),
+          TpIconButton(
+            icon: TpIcons.star,
+            variant: TpIconButtonVariant.tinted,
+            onPressed: () {},
+          ),
+          TpIconButton(
+            icon: TpIcons.sparkles,
+            variant: TpIconButtonVariant.glass,
+            onPressed: () {},
+          ),
+        ],
+      ),
+    );
+
+    final Iterable<TpRipple> ripples = tester.widgetList<TpRipple>(
+      find.byType(TpRipple),
+    );
+    expect(ripples, hasLength(3));
+    for (final TpRipple ripple in ripples) {
+      expect(ripple.borderRadius, BorderRadius.circular(TpTokens.radiusPill));
+    }
   });
 }

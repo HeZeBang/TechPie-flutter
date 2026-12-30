@@ -3,8 +3,7 @@ import 'package:flutter/material.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
-import 'tp_press_scale.dart';
-import 'tp_tap_surface.dart';
+import 'tp_ripple.dart';
 
 class TpFeatureGridItem {
   const TpFeatureGridItem({
@@ -89,47 +88,47 @@ class _FeatureTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final radius = BorderRadius.circular(TpTokens.radiusS);
-    return TpPressScale(
-      pressedScale: 0.95,
-      child: Material(
-        color: Colors.transparent,
-        child: TpTapSurface(
-          key: item.key,
-          style: TpTapFeedbackStyle.tile,
-          borderRadius: radius,
-          enablePressScale: false,
-          onTap: item.onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: TpTokens.space1 + 2,
-              horizontal: 2,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Ink(
-                  width: TpTokens.featureTileSize,
-                  height: TpTokens.featureTileSize,
-                  decoration: BoxDecoration(
-                    color: colors.surfaceSubtle,
-                    borderRadius: radius,
-                  ),
+    return TpRipple(
+      key: item.key,
+      onTap: item.onTap,
+      borderRadius: radius,
+      pressedScale: 0.985,
+      rippleAlpha: 0.10,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          vertical: TpTokens.space1 + 2,
+          horizontal: 2,
+        ),
+        child: SizedBox(
+          width: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Ink(
+                width: TpTokens.featureTileSize,
+                height: TpTokens.featureTileSize,
+                decoration: BoxDecoration(
+                  color: colors.surfaceSubtle,
+                  borderRadius: radius,
+                ),
+                child: Center(
                   child: Icon(
                     item.icon,
                     size: TpTokens.iconM,
                     color: colors.brandInk,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  item.label,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TpTypography.featureLabel(colors),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                item.label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TpTypography.featureLabel(colors),
+              ),
+            ],
           ),
         ),
       ),

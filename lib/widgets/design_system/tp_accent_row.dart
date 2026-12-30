@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
-import 'tp_tap_surface.dart';
+import 'tp_ripple.dart';
 
 /// List row with a 3dp vertical accent bar on the left, bold title, muted
 /// metadata, and an optional trailing badge or chevron.
@@ -91,9 +91,10 @@ class TpAccentRow extends StatelessWidget {
         if (onTap == null)
           row
         else
-          TpTapSurface(
-            style: TpTapFeedbackStyle.row,
+          TpRipple(
             onTap: onTap,
+            pressedScale: 1,
+            rippleAlpha: 0.08,
             child: row,
           ),
         if (showDivider)

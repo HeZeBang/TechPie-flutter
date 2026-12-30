@@ -1,16 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
+import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
 
 export '../widgets/design_system/tp_badge.dart' show TpBadge, TpBadgeTone;
 
 /// Numeric or dot status badge anchored to a child, entering and leaving with
-/// a scale spring so counters do not pop.
-///
-/// The soft label pill lives in [TpBadge] (the design-system atom); this is the
-/// Telegram counter/dot overlay used on avatars, list rows and tab icons.
+/// a smooth scale/fade transition (respecting reduced-motion settings).
 class TpCountBadge extends StatelessWidget {
   const TpCountBadge({
     super.key,
@@ -31,31 +30,38 @@ class TpCountBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
+    final TpColors colors = context.tpColors;
+    final Duration duration = appAnimationDuration(context, TgMotion.short);
     final bool visible = dot || count > 0;
 
-    return Stack(
+    final Widget stacked = Stack(
       clipBehavior: Clip.none,
-      children: [
+      children: <Widget>[
         child,
         PositionedDirectional(
           top: -4,
           end: -4,
           child: AnimatedSwitcher(
-            duration: TgMotion.short,
+            duration: duration,
             switchInCurve: TgMotion.easeOutQuint,
             switchOutCurve: TgMotion.easeOutQuint,
-            transitionBuilder: (child, animation) => ScaleTransition(
-              scale: animation,
-              child: FadeTransition(opacity: animation, child: child),
-            ),
+            transitionBuilder: (Widget child, Animation<double> animation) =>
+                ScaleTransition(
+                  scale: animation,
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
             child: visible
                 ? _content(colors)
-                : const SizedBox(key: ValueKey<String>('tp-count-badge-empty')),
+                : const SizedBox(
+                    key: ValueKey<String>('tp-count-badge-empty'),
+                  ),
           ),
         ),
       ],
     );
+
+    if (semanticLabel == null) return stacked;
+    return Semantics(label: semanticLabel, child: stacked);
   }
 
   Widget _content(TpColors colors) {
@@ -81,20 +87,26 @@ class TpCountBadge extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: colors.brand,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(TpTokens.radiusPill),
         border: Border.all(color: colors.surface, width: 1.5),
       ),
       child: Text(
         label,
         maxLines: 1,
         textAlign: TextAlign.center,
+        strutStyle: const StrutStyle(
+          fontSize: 11,
+          height: 1.0,
+          leading: 0,
+          forceStrutHeight: true,
+          leadingDistribution: TextLeadingDistribution.even,
+        ),
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          height: 1,
-          color: colors.brand.computeLuminance() > 0.5
-              ? colors.textPrimary
-              : Colors.white,
+          height: 1.0,
+          leadingDistribution: TextLeadingDistribution.even,
+          color: colors.onBrand,
           fontFeatures: TpTypography.tabularFigures,
           fontFamilyFallback: TpTypography.fontFamilyFallback,
         ),

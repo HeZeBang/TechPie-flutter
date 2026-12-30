@@ -1,19 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
+import 'tp_circular_progress.dart';
+import 'tp_dialog.dart';
+import 'tp_glass_surface.dart';
 import 'tp_ripple.dart';
 
-enum TpButtonVariant { primary, secondary, text, destructive }
+enum TpButtonVariant { primary, secondary, text, destructive, glass }
 
 enum TpButtonSize { small, medium, large }
 
-/// TechPie action button in the Telegram action-button idiom:
-/// a 14 dp-radius filled block (not a Material pill), 14.5 sp semibold label,
-/// press-bounce plus a clipped ripple flood; one tonal, one text and one
-/// destructive variant share the same geometry so they can sit side by side.
+/// TechPie action button aligned with Telegram 12.4.0+:
+///
+/// - Uses design-system radii (`TpTokens.radiusS` for small, `TpTokens.radiusM`
+///   for medium/large, or `TpTokens.radiusPill` when [pill] is true).
+/// - Supports [TpButtonVariant.glass] for Liquid Glass floating chrome actions.
+/// - Pairs Telegram's clipped press flood with [TgSprings.glassLiftOn] /
+///   [TgSprings.glassLiftOff] press bounce (`0.96`).
 class TpButton extends StatelessWidget {
   const TpButton({
     super.key,
@@ -24,9 +33,40 @@ class TpButton extends StatelessWidget {
     this.icon,
     this.loading = false,
     this.expand = false,
+    this.pill = false,
     this.onLongPress,
     this.semanticLabel,
-  });
+  }) : _confirmTitle = null,
+       _confirmMessage = null,
+       _confirmLabel = null,
+       _cancelLabel = '取消',
+       _onConfirmed = null;
+
+  /// Two-step confirmation button (replaces a separate confirmation-button
+  /// widget): tapping opens a [TpDialog] and runs [onConfirmed] only after the
+  /// user explicitly confirms.
+  const TpButton.confirm({
+    super.key,
+    required this.label,
+    required String confirmTitle,
+    required VoidCallback? onConfirmed,
+    String? confirmMessage,
+    String? confirmLabel,
+    String cancelLabel = '取消',
+    this.variant = TpButtonVariant.destructive,
+    this.size = TpButtonSize.medium,
+    this.icon,
+    this.loading = false,
+    this.expand = false,
+    this.pill = false,
+    this.semanticLabel,
+  }) : onPressed = null,
+       onLongPress = null,
+       _confirmTitle = confirmTitle,
+       _confirmMessage = confirmMessage,
+       _confirmLabel = confirmLabel,
+       _cancelLabel = cancelLabel,
+       _onConfirmed = onConfirmed;
 
   final String label;
   final VoidCallback? onPressed;
@@ -34,48 +74,82 @@ class TpButton extends StatelessWidget {
   final TpButtonSize size;
   final IconData? icon;
 
-  /// Replaces the label with a spinner and blocks taps.
+  /// Replaces the label with a [TpCircularProgress] spinner and blocks taps.
   final bool loading;
 
   /// Stretches the button to the available width.
   final bool expand;
 
+  /// Renders with a full capsule radius ([TpTokens.radiusPill]).
+  final bool pill;
+
   final VoidCallback? onLongPress;
   final String? semanticLabel;
 
+  final String? _confirmTitle;
+  final String? _confirmMessage;
+  final String? _confirmLabel;
+  final String _cancelLabel;
+  final VoidCallback? _onConfirmed;
+
+  bool get _hasAction =>
+      onPressed != null || (_confirmTitle != null && _onConfirmed != null);
+
+  Future<void> _runConfirm(BuildContext context) async {
+    final bool? ok = await TpDialog.show<bool>(
+      context: context,
+      title: _confirmTitle,
+      message: _confirmMessage,
+      actions: <TpDialogAction>[
+        TpDialogAction(label: _cancelLabel, result: false),
+        TpDialogAction(
+          label: _confirmLabel ?? label,
+          destructive: variant == TpButtonVariant.destructive,
+          result: true,
+        ),
+      ],
+    );
+    if (ok == true) _onConfirmed?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
+    final TpColors colors = context.tpColors;
+    final Duration animDuration = appAnimationDuration(context, TgMotion.fast);
     final (Color fg, Color bg, Color? border) = _resolveColors(colors);
-    final (double height, double hPad, double fontSize, double iconSize) =
+    final (double height, double hPad, double fontSize, double iconSize, double baseRadius) =
         switch (size) {
-          TpButtonSize.small => (36.0, 14.0, 13.0, 16.0),
-          TpButtonSize.medium => (44.0, 18.0, 14.5, 18.0),
-          TpButtonSize.large => (52.0, 22.0, 16.0, 20.0),
+          TpButtonSize.small => (36.0, 14.0, 13.0, 16.0, TpTokens.radiusS),
+          TpButtonSize.medium => (44.0, 18.0, 14.5, 18.0, TpTokens.radiusM),
+          TpButtonSize.large => (52.0, 22.0, 16.0, 20.0, TpTokens.radiusM),
         };
-    final bool enabled = onPressed != null && !loading;
-    final BorderRadius radius = BorderRadius.circular(14);
+    final bool enabled = _hasAction && !loading;
+    final VoidCallback? resolvedTap = !enabled
+        ? null
+        : _confirmTitle != null
+        ? () => unawaited(_runConfirm(context))
+        : onPressed;
+    final BorderRadius radius = BorderRadius.circular(
+      pill ? TpTokens.radiusPill : baseRadius,
+    );
 
     final Widget content = AnimatedSwitcher(
-      duration: TgMotion.fast,
+      duration: animDuration,
       switchInCurve: TgMotion.easeOutQuint,
       switchOutCurve: TgMotion.easeOutQuint,
       child: loading
-          ? SizedBox(
+          ? TpCircularProgress(
               key: const ValueKey<String>('tp-button-loading'),
-              width: iconSize,
-              height: iconSize,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                valueColor: AlwaysStoppedAnimation<Color>(fg),
-              ),
+              size: iconSize,
+              strokeWidth: 2,
+              color: fg,
             )
           : Row(
               key: const ValueKey<String>('tp-button-label'),
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
+              children: <Widget>[
+                if (icon != null) ...<Widget>[
                   Icon(icon, size: iconSize, color: fg),
                   const SizedBox(width: TpTokens.space2),
                 ],
@@ -98,24 +172,37 @@ class TpButton extends StatelessWidget {
             ),
     );
 
+    final Widget inner = Container(
+      height: height,
+      padding: EdgeInsets.symmetric(horizontal: hPad),
+      alignment: expand ? Alignment.center : null,
+      decoration: variant == TpButtonVariant.glass
+          ? null
+          : BoxDecoration(
+              color: bg,
+              borderRadius: radius,
+              border: border == null ? null : Border.all(color: border),
+            ),
+      child: content,
+    );
+
+    final Widget surface = variant == TpButtonVariant.glass
+        ? TpGlassSurface(
+            borderRadius: radius,
+            elevated: true,
+            child: inner,
+          )
+        : inner;
+
     final Widget button = TpRipple(
-      onTap: enabled ? onPressed : null,
+      onTap: resolvedTap,
       onLongPress: enabled ? onLongPress : null,
       color: fg,
       rippleAlpha: 0.16,
       borderRadius: radius,
-      pressedScale: 0.96,
-      child: Container(
-        height: height,
-        padding: EdgeInsets.symmetric(horizontal: hPad),
-        alignment: expand ? Alignment.center : null,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: radius,
-          border: border == null ? null : Border.all(color: border),
-        ),
-        child: content,
-      ),
+      pressedScale: 0.985,
+      enabled: enabled,
+      child: surface,
     );
 
     return Semantics(
@@ -123,8 +210,8 @@ class TpButton extends StatelessWidget {
       enabled: enabled,
       label: semanticLabel ?? label,
       child: AnimatedOpacity(
-        opacity: onPressed == null && !loading ? 0.45 : 1,
-        duration: TgMotion.fast,
+        opacity: !_hasAction && !loading ? 0.45 : 1,
+        duration: animDuration,
         child: expand ? SizedBox(width: double.infinity, child: button) : button,
       ),
     );
@@ -132,29 +219,15 @@ class TpButton extends StatelessWidget {
 
   (Color, Color, Color?) _resolveColors(TpColors colors) {
     return switch (variant) {
-      TpButtonVariant.primary => (
-          _contrastOn(colors.brand),
-          colors.brand,
-          null,
-        ),
+      TpButtonVariant.primary => (colors.onBrand, colors.brand, null),
       TpButtonVariant.secondary => (
           colors.brandInk,
           colors.opaqueBrandContainer,
           colors.brand.withValues(alpha: 0.22),
         ),
       TpButtonVariant.text => (colors.brandInk, Colors.transparent, null),
-      TpButtonVariant.destructive => (
-          _contrastOn(colors.dangerRed),
-          colors.dangerRed,
-          null,
-        ),
+      TpButtonVariant.destructive => (Colors.white, colors.dangerRed, null),
+      TpButtonVariant.glass => (colors.textPrimary, Colors.transparent, null),
     };
   }
-
-  /// Reads the foreground for a saturated fill: only genuinely light fills
-  /// take dark ink, everything else takes white (Telegram's button rule).
-  Color _contrastOn(Color background) =>
-      background.computeLuminance() > 0.5
-          ? TpTokens.lightTextPrimary
-          : Colors.white;
 }

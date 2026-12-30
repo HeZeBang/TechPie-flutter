@@ -62,7 +62,7 @@ class _TpHoverState extends State<TpHover>
   }
 
   void _setHovered(bool hovered) {
-    if (!widget.enabled) return;
+    if (!mounted || !widget.enabled) return;
     if (_reduceMotion) {
       _tint.value = hovered ? 1 : 0;
       return;

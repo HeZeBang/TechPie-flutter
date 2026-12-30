@@ -23,7 +23,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hover halo is a circle centred on the thumb', (
+  testWidgets('hover halo is a circle centred on the capsule thumb', (
     WidgetTester tester,
   ) async {
     await pumpComponent(
@@ -42,11 +42,10 @@ void main() {
 
     final Rect control = tester.getRect(find.byType(TpSwitch));
     final Rect haloRect = tester.getRect(halo);
-    // Thumb at the "on" end: 12 dp pad + 24 dp travel.
-    expect(haloRect.center.dx, closeTo(control.left + 36, 0.5));
+    // Track 44dp centred in 61dp box (left 8.5), thumb inset 3 + radius 10 => on center 39.5.
+    expect(haloRect.center.dx, closeTo(control.left + 39.5, 0.5));
     expect(haloRect.center.dy, closeTo(control.center.dy, 0.5));
     expect(haloRect.width, closeTo(36, 0.5));
-    // The halo stays inside the reserved box instead of being clipped.
     expect(haloRect.left, greaterThanOrEqualTo(control.left));
     expect(haloRect.right, lessThanOrEqualTo(control.right));
 

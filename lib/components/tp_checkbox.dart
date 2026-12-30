@@ -1,20 +1,23 @@
 import 'dart:async';
 import 'dart:ui' show PathMetric;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
 import '../utils/motion.dart';
 import 'tp_hover.dart';
 
-/// Telegram-style square checkbox: a rounded 20 dp box whose fill and check
-/// path share one [TgMotion.short] progress curve.
+/// Telegram 12.4+ rounded square checkbox: fill and check path share one
+/// [TgMotion.short] `easeOutQuint` curve, paired with a tactile spring press
+/// bounce (`TgSprings.glassLiftOn` / `glassLiftOff`).
 class TpCheckbox extends StatefulWidget {
   const TpCheckbox({
     super.key,
     required this.value,
     this.onChanged,
     this.enabled = true,
+    this.showHover = true,
     this.size = 20,
     this.semanticLabel,
   });
@@ -22,6 +25,11 @@ class TpCheckbox extends StatefulWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
   final bool enabled;
+
+  /// Set false when embedded inside a row that already paints its own hover
+  /// surface (e.g. [TpCell.checkbox], [TpMultiSelect]).
+  final bool showHover;
+
   final double size;
   final String? semanticLabel;
 
@@ -29,14 +37,24 @@ class TpCheckbox extends StatefulWidget {
   State<TpCheckbox> createState() => _TpCheckboxState();
 }
 
-class _TpCheckboxState extends State<TpCheckbox> with SingleTickerProviderStateMixin {
+class _TpCheckboxState extends State<TpCheckbox> with TickerProviderStateMixin {
   late final AnimationController _progress = AnimationController(
     vsync: this,
     duration: TgMotion.short,
     value: widget.value ? 1 : 0,
   );
+  late final AnimationController _scale = AnimationController(
+    vsync: this,
+    duration: TgMotion.fast,
+    lowerBound: 0.90,
+    upperBound: 1.0,
+    value: 1,
+  );
 
-  bool get _reduceMotion => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  bool get _interactive => widget.enabled && widget.onChanged != null;
 
   @override
   void didUpdateWidget(covariant TpCheckbox oldWidget) {
@@ -46,9 +64,7 @@ class _TpCheckboxState extends State<TpCheckbox> with SingleTickerProviderStateM
       if (_reduceMotion) {
         _progress.value = target;
       } else {
-        unawaited(
-          _progress.animateTo(target, curve: TgMotion.easeOutQuint),
-        );
+        unawaited(_progress.animateTo(target, curve: TgMotion.easeOutQuint));
       }
     }
   }
@@ -56,49 +72,90 @@ class _TpCheckboxState extends State<TpCheckbox> with SingleTickerProviderStateM
   @override
   void dispose() {
     _progress.dispose();
+    _scale.dispose();
     super.dispose();
+  }
+
+  void _pressDown(PointerDownEvent event) {
+    if (!_interactive || _reduceMotion) return;
+    if (event.kind == PointerDeviceKind.mouse &&
+        event.buttons != kPrimaryMouseButton) {
+      return;
+    }
+    unawaited(
+      _scale.animateTo(
+        0.95,
+        duration: const Duration(milliseconds: 90),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  void _pressUp([PointerEvent? _]) {
+    if (_reduceMotion) {
+      _scale.value = 1;
+      return;
+    }
+    unawaited(
+      _scale.animateTo(1, duration: TgMotion.fast, curve: TgMotion.easeOutQuint),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final bool interactive = widget.enabled && widget.onChanged != null;
+    final TpColors colors = context.tpColors;
+
+    final Widget indicator = Padding(
+      padding: const EdgeInsets.all(6),
+      child: Opacity(
+        opacity: widget.enabled ? 1 : 0.45,
+        child: AnimatedBuilder(
+          animation: Listenable.merge(<Listenable>[_progress, _scale]),
+          builder: (BuildContext context, Widget? _) {
+            final Widget painted = CustomPaint(
+              size: Size.square(widget.size),
+              painter: _TpCheckboxPainter(
+                progress: _progress.value,
+                fillColor: colors.brand,
+                borderColor: colors.textMuted,
+                checkColor: colors.onBrand,
+              ),
+            );
+            final double s = _scale.value;
+            return (s - 1).abs() > 1e-4
+                ? Transform.scale(scale: s, child: painted)
+                : painted;
+          },
+        ),
+      ),
+    );
+
+    final Widget body = widget.showHover
+        ? TpHover(
+            enabled: widget.enabled,
+            overlayBehind: true,
+            color: colors.textPrimary,
+            alpha: 0.08,
+            borderRadius: BorderRadius.circular(widget.size * 0.5 + 6),
+            child: indicator,
+          )
+        : indicator;
 
     return Semantics(
       container: true,
       checked: widget.value,
       enabled: widget.enabled,
       label: widget.semanticLabel,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: interactive ? () => widget.onChanged!(!widget.value) : null,
-        child: TpHover(
-          enabled: widget.enabled,
-          overlayBehind: true,
-          color: colors.textPrimary,
-          alpha: 0.08,
-          borderRadius: BorderRadius.circular(widget.size * 0.5 + 6),
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: Opacity(
-              opacity: widget.enabled ? 1 : 0.45,
-              child: AnimatedBuilder(
-                animation: _progress,
-                builder: (context, _) {
-                  return CustomPaint(
-                    size: Size.square(widget.size),
-                    painter: _TpCheckboxPainter(
-                      progress: _progress.value,
-                      fillColor: colors.brand,
-                      borderColor: colors.textMuted,
-                      checkColor: colors.onBrand,
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _interactive ? _pressDown : null,
+        onPointerUp: _interactive ? _pressUp : null,
+        onPointerCancel: _interactive ? _pressUp : null,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: _interactive ? () => widget.onChanged!(!widget.value) : null,
+          child: body,
         ),
       ),
     );
@@ -124,7 +181,7 @@ class _TpCheckboxPainter extends CustomPainter {
     final Rect box = Offset.zero & size;
     final RRect rounded = RRect.fromRectAndRadius(
       box,
-      Radius.circular(size.width * 0.2),
+      Radius.circular(size.width * 0.25),
     );
 
     if (t > 0) {

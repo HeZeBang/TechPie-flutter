@@ -5,7 +5,7 @@ import '../../theme/tp_density.dart';
 import '../../theme/tp_icons.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
-import 'tp_tap_surface.dart';
+import 'tp_ripple.dart';
 
 /// Unified grouped list row for settings, account hubs, and detail sheets.
 class TpListRow extends StatelessWidget {
@@ -151,9 +151,10 @@ class TpListRow extends StatelessWidget {
         if (onTap == null)
           row
         else
-          TpTapSurface(
-            style: TpTapFeedbackStyle.row,
+          TpRipple(
             onTap: onTap,
+            pressedScale: 1,
+            rippleAlpha: 0.08,
             child: row,
           ),
         if (showDivider)

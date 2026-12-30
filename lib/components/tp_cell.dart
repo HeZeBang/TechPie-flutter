@@ -1,16 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../theme/tp_colors.dart';
+import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
+import '../utils/haptics.dart';
 import '../widgets/design_system/tp_list_row.dart';
+import 'tp_checkbox.dart';
 import 'tp_ripple.dart';
+import 'tp_switch.dart';
+import 'tp_toast.dart';
 
-/// Settings row: keeps the TechPie design-system row (colored brand icons,
-/// our title/meta scale) and replaces its press surface with the shared
-/// [TpRipple], so cells ripple, hover and show a click cursor exactly like the
-/// buttons, menu rows and tabs.
+/// Unified PieUI list/settings row.
 ///
-/// Rows without a subtitle get a little extra vertical room so a single-line
-/// row does not look cramped next to two-line rows.
+/// Wraps TechPie's [TpListRow] with the shared [TpRipple] feedback and provides
+/// built-in row presets so pages don't duplicate row typography or layout:
+/// - [TpCell.toggle]: trailing [TpSwitch] toggled from anywhere on the row.
+/// - [TpCell.checkbox]: trailing [TpCheckbox] flipped from anywhere on the row.
+/// - [TpCell.copyable]: key-value detail row that copies [copyValue] (or
+///   [value]) to the clipboard with haptic + [TpToast] confirmation.
 class TpCell extends StatelessWidget {
   const TpCell({
     super.key,
@@ -28,7 +38,103 @@ class TpCell extends StatelessWidget {
     this.destructive = false,
     this.enabled = true,
     this.subtitleMaxLines = 2,
-  });
+  }) : _toggleValue = null,
+       _onToggleChanged = null,
+       _checkboxValue = null,
+       _onCheckboxChanged = null,
+       _copyable = false,
+       _copyValue = null,
+       _copiedMessage = null,
+       _onCopied = null;
+
+  /// Settings row with a trailing [TpSwitch]; tapping anywhere on the row
+  /// toggles it without stacking duplicate hover halos.
+  const TpCell.toggle({
+    super.key,
+    required this.title,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    this.subtitle,
+    this.icon,
+    this.iconColor,
+    this.leading,
+    this.showDivider = false,
+    this.enabled = true,
+    this.subtitleMaxLines = 2,
+  }) : value = null,
+       trailing = null,
+       onTap = null,
+       onLongPress = null,
+       showChevron = false,
+       destructive = false,
+       _toggleValue = value,
+       _onToggleChanged = onChanged,
+       _checkboxValue = null,
+       _onCheckboxChanged = null,
+       _copyable = false,
+       _copyValue = null,
+       _copiedMessage = null,
+       _onCopied = null;
+
+  /// Settings/selection row with a trailing [TpCheckbox]; tapping anywhere on
+  /// the row flips the checkbox without stacking duplicate hover tints.
+  const TpCell.checkbox({
+    super.key,
+    required this.title,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    this.subtitle,
+    this.icon,
+    this.iconColor,
+    this.leading,
+    this.showDivider = false,
+    this.enabled = true,
+    this.subtitleMaxLines = 2,
+  }) : value = null,
+       trailing = null,
+       onTap = null,
+       onLongPress = null,
+       showChevron = false,
+       destructive = false,
+       _toggleValue = null,
+       _onToggleChanged = null,
+       _checkboxValue = value,
+       _onCheckboxChanged = onChanged,
+       _copyable = false,
+       _copyValue = null,
+       _copiedMessage = null,
+       _onCopied = null;
+
+  /// Key-value detail row (e.g. student ID, card number, diagnostic ID) that
+  /// copies [copyValue] (defaulting to [value]) to clipboard on tap with
+  /// haptic + [TpToast] confirmation.
+  const TpCell.copyable({
+    super.key,
+    required this.title,
+    required String this.value,
+    String? copyValue,
+    String? copiedMessage,
+    VoidCallback? onCopied,
+    this.subtitle,
+    this.icon,
+    this.iconColor,
+    this.leading,
+    this.showDivider = false,
+    this.enabled = true,
+    this.subtitleMaxLines = 2,
+  }) : trailing = null,
+       onTap = null,
+       onLongPress = null,
+       showChevron = false,
+       destructive = false,
+       _toggleValue = null,
+       _onToggleChanged = null,
+       _checkboxValue = null,
+       _onCheckboxChanged = null,
+       _copyable = true,
+       _copyValue = copyValue,
+       _copiedMessage = copiedMessage,
+       _onCopied = onCopied;
 
   final String title;
   final String? subtitle;
@@ -45,10 +151,68 @@ class TpCell extends StatelessWidget {
   final bool enabled;
   final int? subtitleMaxLines;
 
-  bool get _interactive => enabled && (onTap != null || onLongPress != null);
+  final bool? _toggleValue;
+  final ValueChanged<bool>? _onToggleChanged;
+  final bool? _checkboxValue;
+  final ValueChanged<bool>? _onCheckboxChanged;
+  final bool _copyable;
+  final String? _copyValue;
+  final String? _copiedMessage;
+  final VoidCallback? _onCopied;
+
+  VoidCallback? _effectiveOnTap(BuildContext context) {
+    if (!enabled) return null;
+    if (_toggleValue != null && _onToggleChanged != null) {
+      return () => _onToggleChanged(!_toggleValue);
+    }
+    if (_checkboxValue != null && _onCheckboxChanged != null) {
+      return () => _onCheckboxChanged(!_checkboxValue);
+    }
+    if (_copyable) {
+      return () => unawaited(_handleCopy(context));
+    }
+    return onTap;
+  }
+
+  Future<void> _handleCopy(BuildContext context) async {
+    final String text = _copyValue ?? value ?? '';
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    unawaited(AppHaptics.play(AppHaptics.selection));
+    _onCopied?.call();
+    if (context.mounted) {
+      TpToast.show(
+        context,
+        _copiedMessage ?? '已复制$title',
+        tone: TpToastTone.success,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final TpColors colors = context.tpColors;
+    final VoidCallback? tapHandler = _effectiveOnTap(context);
+    final bool interactive = enabled && (tapHandler != null || onLongPress != null);
+
+    final Widget? resolvedTrailing = _toggleValue != null
+        ? TpSwitch(
+            value: _toggleValue,
+            enabled: enabled,
+            showHover: false,
+            onChanged: _onToggleChanged,
+          )
+        : _checkboxValue != null
+        ? TpCheckbox(
+            value: _checkboxValue,
+            enabled: enabled,
+            showHover: false,
+            onChanged: _onCheckboxChanged,
+          )
+        : _copyable
+        ? Icon(TpIcons.copy, size: TpTokens.iconS, color: colors.textMuted)
+        : trailing;
+
     final Widget row = TpListRow(
       title: title,
       subtitle: subtitle,
@@ -56,7 +220,7 @@ class TpCell extends StatelessWidget {
       icon: icon,
       iconColor: iconColor,
       leading: leading,
-      trailing: trailing,
+      trailing: resolvedTrailing,
       showChevron: showChevron,
       showDivider: showDivider,
       destructive: destructive,
@@ -64,26 +228,28 @@ class TpCell extends StatelessWidget {
     );
 
     // Single-line cells need a bit more air than the two-line ones.
-    final Widget content = subtitle == null
+    final Widget content = subtitle == null && _toggleValue == null
         ? Padding(
             padding: const EdgeInsets.symmetric(vertical: TpTokens.space1),
             child: row,
           )
         : row;
 
-    if (!_interactive) {
+    if (!interactive) {
       return Opacity(opacity: enabled ? 1 : 0.45, child: content);
     }
 
     return Semantics(
-      button: true,
+      button: _toggleValue == null && _checkboxValue == null,
+      toggled: _toggleValue,
+      checked: _checkboxValue,
       enabled: enabled,
       child: Opacity(
         opacity: enabled ? 1 : 0.45,
         child: TpRipple(
-          onTap: enabled ? onTap : null,
+          onTap: tapHandler,
           onLongPress: enabled ? onLongPress : null,
-          rippleAlpha: 0.10,
+          rippleAlpha: 0.08,
           pressedScale: 1,
           child: content,
         ),

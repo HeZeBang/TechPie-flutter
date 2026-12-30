@@ -38,13 +38,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('focus swaps the outline animation without exceptions', (
+  testWidgets('focus swaps the outline animation without shifting layout size', (
     WidgetTester tester,
   ) async {
     await pumpComponent(
       tester,
-      const SizedBox(width: 320, child: TpTextField(hintText: '聚焦试试')),
+      const SizedBox(
+        width: 320,
+        child: TpTextField(
+          label: '昵称',
+          hintText: '聚焦试试',
+          helperText: '不会引起尺寸变化',
+          maxLength: 20,
+        ),
+      ),
     );
+
+    final Size before = tester.getSize(find.byType(TpTextField));
 
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
@@ -52,9 +62,13 @@ void main() {
       tester.widget<TextField>(find.byType(TextField)).focusNode?.hasFocus,
       isTrue,
     );
+    expect(tester.getSize(find.byType(TpTextField)), before);
+    expect(find.text('0/20'), findsOneWidget);
+    expect(find.text('不会引起尺寸变化'), findsOneWidget);
 
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(TpTextField)), before);
     expect(tester.takeException(), isNull);
   });
 

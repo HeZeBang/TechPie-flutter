@@ -8,6 +8,7 @@ import '../../theme/theme.dart';
 import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
 import '../../utils/motion.dart';
+import 'tp_ripple.dart';
 
 /// Unified spring-animated segmented control for TechPie across all platforms.
 class TpSegmentedControl extends StatefulWidget {
@@ -156,9 +157,6 @@ class _TpSegmentedControlState extends State<TpSegmentedControl>
       fontWeight: FontWeight.w500,
       letterSpacing: -0.1,
     );
-    final hoverColor =
-        colors.textPrimary.withValues(alpha: colors.isDark ? 0.06 : 0.04);
-    final highlightColor = colors.textPrimary.withValues(alpha: 0.06);
 
     return Semantics(
       container: true,
@@ -232,40 +230,33 @@ class _TpSegmentedControlState extends State<TpSegmentedControl>
                           child: Semantics(
                             button: true,
                             selected: index == selectedIndex,
-                            child: Material(
-                              type: MaterialType.transparency,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: innerRadius,
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: widget.enabled
-                                    ? () => _select(index)
-                                    : null,
-                                hoverColor: hoverColor,
-                                highlightColor: highlightColor,
-                                splashFactory: NoSplash.splashFactory,
-                                child: Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
+                            child: TpRipple(
+                              onTap: widget.enabled
+                                  ? () => _select(index)
+                                  : null,
+                              borderRadius: innerRadius,
+                              pressedScale: 1,
+                              rippleAlpha: 0.08,
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: appAnimationDuration(
+                                      context,
+                                      TgMotion.fast,
                                     ),
-                                    child: AnimatedDefaultTextStyle(
-                                      duration: appAnimationDuration(
-                                        context,
-                                        TgMotion.fast,
-                                      ),
-                                      curve: TgMotion.easeOutQuint,
-                                      style: index == selectedIndex
-                                          ? selectedTextStyle
-                                          : unselectedTextStyle,
-                                      child: Text(
-                                        widget.segments[index],
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        softWrap: false,
-                                        textAlign: TextAlign.center,
-                                      ),
+                                    curve: TgMotion.easeOutQuint,
+                                    style: index == selectedIndex
+                                        ? selectedTextStyle
+                                        : unselectedTextStyle,
+                                    child: Text(
+                                      widget.segments[index],
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      softWrap: false,
+                                      textAlign: TextAlign.center,
                                     ),
                                   ),
                                 ),

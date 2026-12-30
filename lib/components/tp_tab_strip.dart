@@ -6,35 +6,31 @@ import 'package:flutter/material.dart';
 import '../theme/tp_colors.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
 import 'tp_ripple.dart';
 
-/// One entry of a [TpTabStrip]/[TpFilterChips] strip.
+/// One entry of a [TpTabStrip] / [TpTabs] bar.
 @immutable
 class TpTabItem {
   const TpTabItem({required this.label, this.count, this.icon});
 
   final String label;
 
-  /// Unread / result counter rendered after the label (Telegram's 11 sp chip).
+  /// Unread / result counter rendered after the label.
   final int? count;
 
   final IconData? icon;
 }
 
-/// Telegram text tab strip, ported from `ScrollSlidingTextTabStrip`:
+/// Telegram 12.4+ capsule text tab strip, ported from
+/// `ScrollSlidingTextTabStrip`:
 ///
-/// - 36 dp strip, 15 sp bold labels, 16 dp tab padding, horizontally scrollable.
-/// - The selection pill is one shared layer inset 4 dp inside the tab bounds,
-///   14 dp corners, `activeText` at 15% opacity.
-/// - Sliding to the new tab runs **200 ms `easeOutQuint`** (Telegram's
-///   `animationDuration = 200` + `CubicBezierInterpolator.EASE_OUT_QUINT`);
-///   label colours cross-fade on the same curve. Nothing springs.
-/// - Taps ripple with a 14 dp-radius mask and do **not** bounce.
-///
-/// With [allowMultiple] the strip becomes a multi-select filter bar (Telegram's
-/// search/filter chips): every selected tab carries its own pill that fades in
-/// over 200 ms `easeOutQuint` instead of the sliding single pill.
+/// - 36 dp strip, 15 sp bold labels, 16 dp horizontal tab padding, scrollable.
+/// - Single-select mode glides a shared brand-tinted stadium capsule
+///   ([TpTokens.radiusPill]) over [TgMotion.short] (200 ms `easeOutQuint`).
+/// - With [allowMultiple], each selected tab fades in its own brand-tinted
+///   capsule pill (filter strip mode).
 class TpTabStrip extends StatefulWidget {
   const TpTabStrip({
     super.key,
@@ -43,6 +39,7 @@ class TpTabStrip extends StatefulWidget {
     required this.onChanged,
     this.allowMultiple = false,
     this.height = 36,
+    this.enabled = true,
     this.semanticLabel,
   });
 
@@ -55,6 +52,7 @@ class TpTabStrip extends StatefulWidget {
 
   final bool allowMultiple;
   final double height;
+  final bool enabled;
   final String? semanticLabel;
 
   /// Key of the sliding pill (single-select only).
@@ -69,9 +67,6 @@ class TpTabStrip extends StatefulWidget {
 
 class _TpTabStripState extends State<TpTabStrip>
     with SingleTickerProviderStateMixin {
-  static const Duration _slideDuration = Duration(milliseconds: 200);
-  static const Duration _scrollDuration = Duration(milliseconds: 250);
-
   final GlobalKey _stackKey = GlobalKey();
   final ScrollController _scroll = ScrollController();
   List<GlobalKey> _tabKeys = <GlobalKey>[];
@@ -94,7 +89,7 @@ class _TpTabStripState extends State<TpTabStrip>
   @override
   void initState() {
     super.initState();
-    _slide = AnimationController(vsync: this, duration: _slideDuration)
+    _slide = AnimationController(vsync: this, duration: TgMotion.short)
       ..addListener(_onSlideTick);
     _resetKeys();
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync(animate: false));
@@ -196,7 +191,7 @@ class _TpTabStripState extends State<TpTabStrip>
     unawaited(
       Scrollable.ensureVisible(
         context,
-        duration: _reduceMotion ? Duration.zero : _scrollDuration,
+        duration: _reduceMotion ? Duration.zero : TgMotion.base,
         curve: TgMotion.easeOutQuint,
         alignment: 0.5,
       ),
@@ -204,6 +199,7 @@ class _TpTabStripState extends State<TpTabStrip>
   }
 
   void _toggle(int index) {
+    if (!widget.enabled) return;
     if (widget.allowMultiple) {
       final Set<int> next = <int>{...widget.selected};
       if (!next.remove(index)) next.add(index);
@@ -216,46 +212,50 @@ class _TpTabStripState extends State<TpTabStrip>
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
+    final TpColors colors = context.tpColors;
     final Rect? pill = _pillRect;
+    final BorderRadius pillRadius = BorderRadius.circular(TpTokens.radiusPill);
 
     return Semantics(
       container: true,
       label: widget.semanticLabel,
-      child: SizedBox(
-        height: widget.height,
-        child: SingleChildScrollView(
-          controller: _scroll,
-          scrollDirection: Axis.horizontal,
-          child: Stack(
-            key: _stackKey,
-            children: [
-              if (!widget.allowMultiple && pill != null)
-                Positioned(
-                  left: pill.left,
-                  top: pill.top,
-                  width: pill.width,
-                  height: pill.height,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      key: TpTabStrip.indicatorKey,
-                      decoration: BoxDecoration(
-                        color: colors.textPrimary.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
+      child: Opacity(
+        opacity: widget.enabled ? 1 : 0.45,
+        child: SizedBox(
+          height: widget.height,
+          child: SingleChildScrollView(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            child: Stack(
+              key: _stackKey,
+              children: <Widget>[
+                if (!widget.allowMultiple && pill != null)
+                  Positioned(
+                    left: pill.left,
+                    top: pill.top,
+                    width: pill.width,
+                    height: pill.height,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        key: TpTabStrip.indicatorKey,
+                        decoration: BoxDecoration(
+                          color: colors.brandSoft,
+                          borderRadius: pillRadius,
+                        ),
                       ),
                     ),
                   ),
+                Row(
+                  children: <Widget>[
+                    for (var index = 0; index < widget.tabs.length; index++)
+                      KeyedSubtree(
+                        key: _tabKeys[index],
+                        child: _tab(context, index),
+                      ),
+                  ],
                 ),
-              Row(
-                children: [
-                  for (var index = 0; index < widget.tabs.length; index++)
-                    KeyedSubtree(
-                      key: _tabKeys[index],
-                      child: _tab(context, index),
-                    ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -263,46 +263,61 @@ class _TpTabStripState extends State<TpTabStrip>
   }
 
   Widget _tab(BuildContext context, int index) {
-    final colors = context.tpColors;
+    final TpColors colors = context.tpColors;
+    final Duration duration = appAnimationDuration(context, TgMotion.short);
     final TpTabItem item = widget.tabs[index];
     final bool selected = widget.selected.contains(index);
-    final Color textColor = selected
-        ? (widget.allowMultiple ? colors.brandInk : colors.textPrimary)
-        : colors.textMuted;
+    final Color textColor = selected ? colors.brandInk : colors.textMuted;
+    final BorderRadius pillRadius = BorderRadius.circular(TpTokens.radiusPill);
 
     final Widget content = SizedBox(
       height: widget.height,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: TpTokens.space4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          children: [
-            if (item.icon != null) ...[
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            if (item.icon != null) ...<Widget>[
               Icon(
                 item.icon,
                 size: TpTokens.iconS,
                 color: selected ? textColor : colors.textMuted,
               ),
-              const SizedBox(width: TpTokens.space1 + 2),
+              const SizedBox(width: 6),
             ],
             AnimatedDefaultTextStyle(
-              duration: _slideDuration,
+              duration: duration,
               curve: TgMotion.easeOutQuint,
-              style: TextStyle(
+              style: DefaultTextStyle.of(context).style.copyWith(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
+                height: 1.0,
+                leadingDistribution: TextLeadingDistribution.even,
                 letterSpacing: -0.2,
                 color: textColor,
                 fontFamilyFallback: TpTypography.fontFamilyFallback,
               ),
-              child: Text(item.label, maxLines: 1, softWrap: false),
+              child: Text(
+                item.label,
+                maxLines: 1,
+                softWrap: false,
+                strutStyle: const StrutStyle(
+                  fontSize: 15,
+                  height: 1.0,
+                  leading: 0,
+                  forceStrutHeight: true,
+                  leadingDistribution: TextLeadingDistribution.even,
+                ),
+              ),
             ),
-            if (item.count != null && item.count! > 0) ...[
+            if (item.count != null && item.count! > 0) ...<Widget>[
               const SizedBox(width: 6),
               _TabCounter(
                 count: item.count!,
                 selected: selected,
                 colors: colors,
+                duration: duration,
               ),
             ],
           ],
@@ -310,33 +325,32 @@ class _TpTabStripState extends State<TpTabStrip>
       ),
     );
 
-    Widget tab = TpRipple(
-      onTap: () => _toggle(index),
-      borderRadius: BorderRadius.circular(14),
+    final Widget tab = TpRipple(
+      onTap: widget.enabled ? () => _toggle(index) : null,
+      color: colors.brand,
+      borderRadius: pillRadius,
       rippleAlpha: 0.10,
+      enabled: widget.enabled,
       child: content,
     );
 
     if (!widget.allowMultiple) return tab;
 
     return Stack(
-      children: [
+      children: <Widget>[
         Positioned.fill(
           child: IgnorePointer(
             child: AnimatedOpacity(
               key: TpTabStrip.pillKey(index),
               opacity: selected ? 1 : 0,
-              duration: _slideDuration,
+              duration: duration,
               curve: TgMotion.easeOutQuint,
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 4,
-                  vertical: 4,
-                ),
+                padding: const EdgeInsets.all(TpTokens.space1),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: colors.brandSoft,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: pillRadius,
                   ),
                 ),
               ),
@@ -354,44 +368,172 @@ class _TabCounter extends StatelessWidget {
     required this.count,
     required this.selected,
     required this.colors,
+    required this.duration,
   });
 
   final int count;
   final bool selected;
   final TpColors colors;
+  final Duration duration;
 
   @override
   Widget build(BuildContext context) {
     final Color background = selected
         ? colors.brand
         : colors.textPrimary.withValues(alpha: colors.isDark ? 0.22 : 0.10);
-    final Color foreground = selected && colors.brand.computeLuminance() <= 0.5
-        ? Colors.white
-        : selected
-        ? colors.textPrimary
-        : colors.textMuted;
+    final Color foreground = selected ? colors.onBrand : colors.textMuted;
 
-    return Container(
+    return AnimatedContainer(
+      duration: duration,
+      curve: TgMotion.easeOutQuint,
       constraints: const BoxConstraints(minWidth: 18),
-      height: 17.33,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(11.5),
+        borderRadius: BorderRadius.circular(TpTokens.radiusPill),
       ),
       child: Text(
         count > 99 ? '99+' : '$count',
         maxLines: 1,
+        textAlign: TextAlign.center,
+        strutStyle: const StrutStyle(
+          fontSize: 11,
+          height: 1.0,
+          leading: 0,
+          forceStrutHeight: true,
+          leadingDistribution: TextLeadingDistribution.even,
+        ),
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          height: 1,
+          height: 1.0,
+          leadingDistribution: TextLeadingDistribution.even,
           color: foreground,
           fontFeatures: TpTypography.tabularFigures,
           fontFamilyFallback: TpTypography.fontFamilyFallback,
         ),
       ),
+    );
+  }
+}
+
+/// [TpTabStrip] wired to a [PageView] so tapping a tab or swiping the body
+/// moves both in lockstep over [TgMotion.tabsPageSwitch] (320 ms `easeOutQuint`).
+class TpTabs extends StatefulWidget {
+  const TpTabs({
+    super.key,
+    required this.tabs,
+    required this.children,
+    this.initialIndex = 0,
+    this.onChanged,
+    this.pageHeight,
+    this.expand = false,
+  });
+
+  final List<TpTabItem> tabs;
+  final List<Widget> children;
+  final int initialIndex;
+  final ValueChanged<int>? onChanged;
+
+  /// Fixed viewport height for scroll-embedded demos. Ignored when [expand] is true.
+  final double? pageHeight;
+
+  /// Expands the [PageView] to fill remaining vertical space (e.g. inside a Column).
+  final bool expand;
+
+  @override
+  State<TpTabs> createState() => _TpTabsState();
+}
+
+class _TpTabsState extends State<TpTabs> {
+  late int _index = widget.initialIndex.clamp(
+    0,
+    math.max(0, widget.tabs.length - 1),
+  );
+  late final PageController _controller = PageController(initialPage: _index);
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    assert(widget.tabs.length == widget.children.length);
+  }
+
+  @override
+  void didUpdateWidget(covariant TpTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    assert(widget.tabs.length == widget.children.length);
+    if (widget.tabs.isNotEmpty && _index >= widget.tabs.length) {
+      _index = widget.tabs.length - 1;
+      if (_controller.hasClients) _controller.jumpToPage(_index);
+    } else if (oldWidget.initialIndex != widget.initialIndex) {
+      final int next = widget.initialIndex.clamp(
+        0,
+        math.max(0, widget.tabs.length - 1),
+      );
+      if (next != _index) {
+        _select(next);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _select(int next) {
+    if (next == _index) return;
+    setState(() => _index = next);
+    widget.onChanged?.call(next);
+    if (!_controller.hasClients) return;
+    if (_reduceMotion) {
+      _controller.jumpToPage(next);
+    } else {
+      unawaited(
+        _controller.animateToPage(
+          next,
+          duration: TgMotion.tabsPageSwitch,
+          curve: TgMotion.easeOutQuint,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget pager = PageView(
+      controller: _controller,
+      onPageChanged: (int value) {
+        if (value == _index) return;
+        setState(() => _index = value);
+        widget.onChanged?.call(value);
+      },
+      children: widget.children,
+    );
+
+    return Column(
+      mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TpTabStrip(
+          tabs: widget.tabs,
+          selected: <int>{_index},
+          onChanged: (Set<int> next) {
+            if (next.isNotEmpty) _select(next.first);
+          },
+        ),
+        const SizedBox(height: TpTokens.space3),
+        if (widget.expand)
+          Expanded(child: pager)
+        else
+          SizedBox(height: widget.pageHeight ?? 240, child: pager),
+      ],
     );
   }
 }

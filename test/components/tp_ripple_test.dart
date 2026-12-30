@@ -169,4 +169,35 @@ void main() {
 
     expect(find.byKey(TpRipple.hoverKey), findsNothing);
   });
+
+  testWidgets('conservative press scale never overshoots past 1.0 on release', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      TpButton(label: '稳重按钮', onPressed: () {}),
+    );
+
+    final TestGesture press = await tester.startGesture(
+      tester.getCenter(find.text('稳重按钮')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    await press.up();
+
+    // Sample multiple frames during release: scale must stay <= 1.0 (no jelly bounce).
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      final Iterable<Transform> transforms = tester.widgetList<Transform>(
+        find.descendant(
+          of: find.byType(TpButton),
+          matching: find.byType(Transform),
+        ),
+      );
+      for (final Transform t in transforms) {
+        expect(t.transform.storage[0], lessThanOrEqualTo(1.0001));
+      }
+    }
+    await tester.pumpAndSettle();
+  });
 }
