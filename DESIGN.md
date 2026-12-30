@@ -27,7 +27,18 @@
 
 > **自动守卫**：[test/architecture/design_system_guard_test.dart](test/architecture/design_system_guard_test.dart) 对 `lib/pages/` 与 `lib/widgets/gym/` 默认全量开启零容忍静态扫描（`legacyMaterialTransitionPages` 已清零）。新增页面从第一笔提交就必须全部通过，禁止扩大白名单。
 
-### 1.2 统一内容层，平台原生壳层（跨平台对等）
+### 1.2 严禁手搓组件；可复用组件必须先注册为 PieUI 组件
+
+**禁止在业务页面里私自手搓 UI 控件或重复封装局部“小组件库”。** 开发前必须先查阅 `PieUiGalleryPage`（[lib/components/gallery/](lib/components/gallery/)）与 [lib/components/components.dart](lib/components/components.dart) / [lib/widgets/design_system/design_system.dart](lib/widgets/design_system/design_system.dart)：
+
+1. **已有同类组件 → 直接复用或扩展**：若 PieUI 已有对应语义的组件（如胶囊、卡片、标签条、抽屉、弹窗、选择器、列表行等），必须直接使用或给该 PieUI 组件补充规范参数/预设，**禁止因为差一个样式细节就在页面里另起炉灶手搓一份**。
+2. **确属新形态且会被重复使用 → 先沉淀进 PieUI，再由业务调用**：如果确实需要一个 PieUI 尚未覆盖的可复用组件，**必须按以下流程完成入库后，业务页面才能调用它**：
+   - **封装并命名**：以 `Tp*` 命名落盘到 `lib/components/tp_*.dart`（或 `lib/widgets/design_system/tp_*.dart`），通过 `components.dart` / `design_system.dart` 统一导出。
+   - **严格遵循 PieUI 规范**：完整接入 `context.tpColors`（Light / Dark / AMOLED）、`TpTokens`、`TpTypography`、`TpIcons`、`TpDensity`、统一动效 `TgMotion` / `TgSprings`、Reduce Motion 支持与无障碍 `Semantics`；若属于异步展示型组件，**同步在同文件内提供 1:1 同构的 `Tp*Skeleton`**。
+   - **注册到 PieUI Gallery**：必须添加到 `lib/components/gallery/sections/` 对应分类中提供可交互示例（并同步更新 [test/components/components_gallery_test.dart](test/components/components_gallery_test.dart) 与组件单测）。
+   - **业务层统一调用 PieUI**：入库完成后，所有业务页面统一通过 PieUI 导出调用，不允许保留任何手搓拷贝。
+
+### 1.3 统一内容层，平台原生壳层（跨平台对等）
 
 - **内容层**：iOS、Android、HarmonyOS NEXT (OHOS)、macOS、Windows、Linux 保持 100% 一致的信息结构与视觉语言。**严禁在 `lib/pages/` 和 `lib/widgets/gym/` 中直接写 `isIos()`、`usesIosLiquidGlass()`、`Platform.is*`、`TargetPlatform.*` 或 `Theme.of(context).platform`。**
 - **壳层与系统边界**（`lib/widgets/app_shell/`、`lib/widgets/adaptive_*.dart`、`lib/widgets/ios/`、`lib/utils/platform.dart`）：
@@ -36,7 +47,7 @@
   - Desktop（macOS / Windows / Linux）使用可收展 `TpSidebar`、紧凑桌面密度与 Bento 宽屏布局。
 - **跨平台对等**：任何平台分支只能做 **Idiom**（原生手感）或带能力探测的 **Capability Fallback**，严禁以「未适配」为由隐藏入口或提前 `return`（详见 [CLAUDE.md](CLAUDE.md)）。
 
-### 1.3 产品文案红线
+### 1.4 产品文案红线
 
 所有可见文案（含按钮、空态、提示语、无障碍 `semanticLabel`）必须遵守 [docs/product-language.md](docs/product-language.md)（例如统一使用 **`Deadline`**，严禁使用已废弃措辞）。
 
@@ -176,7 +187,7 @@
 
 提交任何涉及 UI 的改动前，必须逐项核对：
 
-- [ ] **组件合规**：所有新增/修改 UI 均使用 PieUI 与 `context.tpColors` / `TpTokens` / `TpIcons`；`flutter test --no-pub test/architecture/design_system_guard_test.dart` 通过。
+- [ ] **组件合规与无手搓**：所有新增/修改 UI 均使用 PieUI 与 `context.tpColors` / `TpTokens` / `TpIcons`；无私自手搓控件，凡新增的可复用组件均已封装为 `Tp*`、符合全部 PieUI 规范（含深浅色/双密度/动效/1:1 骨架）并注册进 `PieUiGalleryPage` 后再由业务调用；`flutter test --no-pub test/architecture/design_system_guard_test.dart` 通过。
 - [ ] **加载态合规**：首次无缓存加载的骨架与真实 UI 结构 1:1 匹配（高度误差 ≤ 4dp）；已有缓存刷新未用骨架覆盖旧数据；动态/表单页未硬套失配骨架；无任何通用万能模板残留。
 - [ ] **动效与无障碍合规**：所有动效均使用 `TgMotion` / `TgSprings`；在 `MediaQueryData(disableAnimations: true)` 下无崩溃、无循环动画残留、无 `AnimatedSize(Duration.zero)` 风险。
 - [ ] **视觉与响应式验收**：在 Light / Dark（含 AMOLED）模式下核验对比度与对齐；核验移动端窄屏（`320dp` + `2.0×` 字体）与桌面端宽屏（`≥ 960dp`）均无溢出；如新增或调整了 PieUI 基础组件，已同步更新 Gallery 展示与单测。
