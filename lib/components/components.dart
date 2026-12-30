@@ -24,6 +24,7 @@ export 'tp_multi_select.dart';
 export 'tp_nav_scaffold.dart';
 export 'tp_popover.dart';
 export 'tp_popup_menu.dart';
+export 'tp_profile_header.dart';
 export 'tp_radio.dart';
 export 'tp_refresh_indicator.dart';
 export 'tp_ripple.dart';

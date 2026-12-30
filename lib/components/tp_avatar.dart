@@ -18,6 +18,7 @@ class TpAvatar extends StatelessWidget {
     this.size = 40,
     this.image,
     this.online = false,
+    this.onlineDotProgress,
     this.onTap,
     this.semanticLabel,
   });
@@ -26,6 +27,12 @@ class TpAvatar extends StatelessWidget {
   final double size;
   final ImageProvider? image;
   final bool online;
+
+  /// Optional continuous `[0.0, 1.0]` presence-dot visibility factor (e.g.
+  /// driven by scroll progress in [TpProfileAbsorptionOverlay]) so the green
+  /// online dot smoothly scales and fades 1:1 with user scroll instead of
+  /// toggling abruptly. When `null`, uses [online] with `AnimatedSwitcher`.
+  final double? onlineDotProgress;
   final VoidCallback? onTap;
   final String? semanticLabel;
 
@@ -77,6 +84,43 @@ class TpAvatar extends StatelessWidget {
             ),
     );
 
+    Widget buildOnlineDot() => Container(
+          key: onlineDotKey,
+          width: dotSize,
+          height: dotSize,
+          decoration: BoxDecoration(
+            color: colors.successGreen,
+            shape: BoxShape.circle,
+            border: Border.all(color: colors.surface, width: 2),
+          ),
+        );
+
+    final Widget onlineDotChild;
+    if (onlineDotProgress != null) {
+      final double p = online ? onlineDotProgress!.clamp(0.0, 1.0) : 0.0;
+      onlineDotChild = p <= 0.005
+          ? const SizedBox.shrink()
+          : Opacity(
+              opacity: p,
+              child: Transform.scale(
+                scale: 0.25 + 0.75 * p,
+                child: buildOnlineDot(),
+              ),
+            );
+    } else {
+      onlineDotChild = AnimatedSwitcher(
+        duration: dotDuration,
+        switchInCurve: TgMotion.easeOutQuint,
+        switchOutCurve: TgMotion.easeOutQuint,
+        transitionBuilder: (Widget child, Animation<double> animation) =>
+            ScaleTransition(
+              scale: animation,
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+        child: online ? buildOnlineDot() : const SizedBox.shrink(),
+      );
+    }
+
     avatar = Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
@@ -84,28 +128,7 @@ class TpAvatar extends StatelessWidget {
         PositionedDirectional(
           end: 0,
           bottom: 0,
-          child: AnimatedSwitcher(
-            duration: dotDuration,
-            switchInCurve: TgMotion.easeOutQuint,
-            switchOutCurve: TgMotion.easeOutQuint,
-            transitionBuilder: (Widget child, Animation<double> animation) =>
-                ScaleTransition(
-                  scale: animation,
-                  child: FadeTransition(opacity: animation, child: child),
-                ),
-            child: online
-                ? Container(
-                    key: onlineDotKey,
-                    width: dotSize,
-                    height: dotSize,
-                    decoration: BoxDecoration(
-                      color: colors.successGreen,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: colors.surface, width: 2),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
+          child: onlineDotChild,
         ),
       ],
     );

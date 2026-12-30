@@ -104,6 +104,16 @@ List<GallerySection> displaySections(BuildContext context) => <GallerySection>[
     ],
   ),
   const GallerySection(
+    title: '个人资料顶栏 TpProfileHeader',
+    description: 'Telegram Profile 居中大头像 + 按挖孔/灵动岛/平屏自动识别顶部磁吸液态吸附动效，含 1:1 骨架。',
+    examples: <GalleryExample>[
+      GalleryExample(
+        title: '挖孔 / 灵动岛 / 顶边磁吸与骨架对照',
+        child: Wrapper(child: _ProfileHeaderGalleryDemo()),
+      ),
+    ],
+  ),
+  const GallerySection(
     title: '徽标 TpBadge / TpCountBadge',
     examples: <GalleryExample>[
       GalleryExample(
@@ -457,6 +467,214 @@ class _SkeletonTransitionDemoState extends State<_SkeletonTransitionDemo> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ProfileHeaderGalleryDemo extends StatefulWidget {
+  const _ProfileHeaderGalleryDemo();
+
+  @override
+  State<_ProfileHeaderGalleryDemo> createState() =>
+      _ProfileHeaderGalleryDemoState();
+}
+
+class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
+  final ValueNotifier<double> _scroll = ValueNotifier<double>(0.0);
+  int _cutoutMode = 0; // 0: punch-hole, 1: dynamic island, 2: flat top edge
+  bool _skeleton = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  TpCutoutTarget _targetFor(double width) => switch (_cutoutMode) {
+        0 => TpCutoutTarget(
+            kind: TpCutoutKind.punchHole,
+            anchor: Offset(width / 2, 18),
+            width: 22,
+            height: 22,
+          ),
+        1 => TpCutoutTarget(
+            kind: TpCutoutKind.dynamicIsland,
+            anchor: Offset(width / 2, 20),
+            width: 96,
+            height: 28,
+          ),
+        _ => TpCutoutTarget(
+            kind: TpCutoutKind.topEdge,
+            anchor: Offset(width / 2, 0),
+            width: 44,
+            height: 0,
+          ),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TpTabStrip(
+          tabs: const <TpTabItem>[
+            TpTabItem(label: '挖孔屏'),
+            TpTabItem(label: '灵动岛'),
+            TpTabItem(label: '无挖孔顶边'),
+          ],
+          selected: <int>{_cutoutMode},
+          onChanged: (Set<int> next) {
+            if (next.isNotEmpty) setState(() => _cutoutMode = next.first);
+          },
+        ),
+        const SizedBox(height: TpTokens.space2),
+        TpCell.toggle(
+          title: '切换 1:1 骨架态',
+          value: _skeleton,
+          onChanged: (bool v) => setState(() => _skeleton = v),
+        ),
+        const SizedBox(height: TpTokens.space2),
+        TpSlider(
+          value: _scroll.value,
+          min: 0,
+          max: 150,
+          onChanged: (double v) {
+            setState(() => _scroll.value = v);
+          },
+        ),
+        const SizedBox(height: TpTokens.space2),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(TpTokens.radiusM),
+          child: Container(
+            height: 268,
+            color: colors.canvas,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final target = _targetFor(constraints.maxWidth);
+                const double restTop = 52.0;
+                return ValueListenableBuilder<double>(
+                  valueListenable: _scroll,
+                  builder: (context, scrollVal, _) {
+                    final double frostProgress =
+                        ((scrollVal - 112.0) / 32.0).clamp(0.0, 1.0);
+                    return Stack(
+                      children: <Widget>[
+                        Positioned.fill(
+                          child: SingleChildScrollView(
+                            physics: const NeverScrollableScrollPhysics(),
+                            child: Transform.translate(
+                              offset: Offset(0, -scrollVal),
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: restTop),
+                                child: Column(
+                                  children: <Widget>[
+                                    TpSkeletonTransition(
+                                      loading: _skeleton,
+                                      skeleton: const TpProfileHeaderSkeleton(),
+                                      child: TpProfileHeader(
+                                        title: '张同学',
+                                        avatarName: '张同学',
+                                        online: true,
+                                        subtitle: 'GeekPie Uni-Auth',
+                                        badge: const TpBadge(
+                                          label: '在线',
+                                          tone: TpBadgeTone.success,
+                                        ),
+                                        hideAvatarForOverlay: !_skeleton,
+                                        hideTitleForOverlay: !_skeleton,
+                                        scrollOffsetListenable: _scroll,
+                                      ),
+                                    ),
+                                    const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: TpTokens.space3,
+                                      ),
+                                      child: TpCard(
+                                        padding: EdgeInsets.zero,
+                                        child: TpCell(
+                                          icon: TpIcons.linkedAccounts,
+                                          title: '第三方账号',
+                                          subtitle: '卡片接近顶栏时才触发底色渐变',
+                                          showChevron: true,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Delayed frosted AppBar mock with top-right '...' button
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                          height: 56,
+                          child: TpFrostedBarSurface(
+                            progress: frostProgress,
+                            tintColor: colors.surface,
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  right: TpTokens.space2,
+                                ),
+                                child: TpIconButton(
+                                  icon: TpIcons.more,
+                                  variant: TpIconButtonVariant.standard,
+                                  tooltip: '更多操作',
+                                  onPressed: () {},
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (!_skeleton)
+                          Positioned.fill(
+                            child: TpProfileAbsorptionOverlay(
+                              scrollOffset: _scroll,
+                              restAvatarTop: restTop,
+                              avatarName: '张同学',
+                              title: '张同学',
+                              subtitle: 'GeekPie Uni-Auth',
+                              badge: const TpBadge(
+                                label: '在线',
+                                tone: TpBadgeTone.success,
+                              ),
+                              dockedTitleCenterY: 28,
+                              dockedTitleLeft: TpTokens.pageHorizontalPadding,
+                              dockedTitleRight: 56,
+                              online: true,
+                              cutoutOverride: target,
+                            ),
+                          ),
+                        // Simulated hardware cutout indicator in Gallery preview.
+                        if (target.hasCameraCutout)
+                          Positioned(
+                            left: target.anchor.dx - target.width / 2,
+                            top: target.anchor.dy - target.height / 2,
+                            child: Container(
+                              width: target.width,
+                              height: target.height,
+                              decoration: BoxDecoration(
+                                color: Colors.black,
+                                borderRadius: BorderRadius.circular(
+                                  target.height / 2,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

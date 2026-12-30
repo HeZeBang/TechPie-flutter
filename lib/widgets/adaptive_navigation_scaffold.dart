@@ -36,6 +36,8 @@ class AdaptiveNavigationScaffold extends StatefulWidget {
     this.extendBodyBehindAppBar = false,
     this.clipBodyBelowAppBar = false,
     this.insetBodyTop = false,
+    this.appBarScrollStartOffset = 0.0,
+    this.appBarScrollFadeDistance = 56.0,
   });
 
   final PreferredSizeWidget? appBar;
@@ -53,6 +55,17 @@ class AdaptiveNavigationScaffold extends StatefulWidget {
   /// non-iOS platforms (using [TpChromeSafeBody]) so fixed / centered / column
   /// layouts can never sink beneath the bar.
   final bool insetBodyTop;
+
+  /// Vertical scroll offset (in logical pixels) where the non-iOS
+  /// [BlurredAppBar] begins transitioning from transparent to frosted.
+  /// Defaults to `0` so standard pages frost immediately; hero/profile pages
+  /// set this near where the first content panel approaches the top bar so the
+  /// frosted backdrop never interrupts top-hero absorption animations.
+  final double appBarScrollStartOffset;
+
+  /// Scroll distance (in logical pixels) over which the non-iOS [BlurredAppBar]
+  /// fades from transparent (`0.0`) to full frosted opacity (`1.0`).
+  final double appBarScrollFadeDistance;
 
   /// Whether non-iOS app bars blur behind scrolling body content.
   static bool extendsBodyBehindAppBar() => !isIos() && !usesLegacyIosChrome();
@@ -165,7 +178,11 @@ class _AdaptiveNavigationScaffoldState extends State<AdaptiveNavigationScaffold>
 
   bool _onBodyScroll(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
-    final next = (notification.metrics.pixels / 56.0).clamp(0.0, 1.0);
+    final double fadeDistance = math.max(1.0, widget.appBarScrollFadeDistance);
+    final double next =
+        ((notification.metrics.pixels - widget.appBarScrollStartOffset) /
+                fadeDistance)
+            .clamp(0.0, 1.0);
     if ((next - _scrollProgress.value).abs() >= 0.01 ||
         (next == 0.0 && _scrollProgress.value != 0.0) ||
         (next == 1.0 && _scrollProgress.value != 1.0)) {

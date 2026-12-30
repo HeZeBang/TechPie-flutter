@@ -119,6 +119,11 @@
   2. 背景必须为**两段式状态**：未达阈值前显示**浅色底 + 彩色图标文案**；越过阈值（默认 `0.32`）瞬间切换为**深饱和底色 + 白色高对比图标**并伴随 `AppHaptics` 震动与图标微弹。
 - **`TpBanner`**：单行与多行提示必须图标/文字基线精确对齐，遵循语义色 `TpBannerTone`。
 - **`TpFeatureGrid`**：快捷宫格图标块与下方文字必须严格水平居中对齐。
+- **`TpProfileHeader` / `TpProfileAbsorptionOverlay` / `TpProfileSnapScrollPhysics`**：个人主页与「我的」页采用 Telegram 风格的独立居中大头像（`88dp`），在状态栏下方保留适度呼吸留白（`24dp`，既不贴死也不保留整条顶栏 + 20pt 大片空白），右上角配无框三点菜单按钮（`TpPopupMenuButton(icon: TpIcons.more)`），与下方设置卡片彻底剥离；滚动时由 `TpCutoutTarget.detect` 自动识别物理挖孔/灵动岛或无挖孔顶边，通过 `ValueListenable<double>` 零重建驱动：
+  1. 头像缩小并叠加渐进高斯模糊（`ImageFilter.blur` + `TileMode.decal`）与柔和光晕牵引向摄像头/顶边柔化吸附（严禁生硬纯黑连接块；Reduce Motion 下自动关闭模糊与拉伸）；
+  2. 用户标题与副标题/状态徽章（如 `GeekPie Uni-Auth` + `在线`）双行同步从居中平滑滑向顶栏左上角停靠（替代静态「我的」，并为右侧 `...` 预留 `dockedTitleRight: 56dp`）；
+  3. 列表绑定 `TpProfileSnapScrollPhysics(snapExtent: ...)` 提供类似 Telegram 的磁吸式 Scroll Snap 手感，松手时绝不停留在半折叠中间态；
+  4. 顶栏毛玻璃底色通过 `AdaptiveNavigationScaffold.appBarScrollStartOffset` 延迟至下方首个功能卡片（如「第三方账号」）接近顶栏时才淡入，避免打断吸附与标题滑移动画；配套 1:1 `TpProfileHeaderSkeleton`。
 
 ---
 

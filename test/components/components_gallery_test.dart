@@ -49,6 +49,7 @@ void main() {
       '液态玻璃与分割线 TpGlassSurface / TpDivider',
       '横幅提示 TpBanner',
       '头像 TpAvatar / TpAvatarGroup',
+      '个人资料顶栏 TpProfileHeader',
       '徽标 TpBadge / TpCountBadge',
       '进度 TpCircularProgress / TpProgressBar / TpProgressRow',
       '骨架屏 TpSkeleton',
@@ -102,7 +103,8 @@ void main() {
       find.byWidgetPredicate((Widget w) => w is TpMultiSelect),
       findsOneWidget,
     );
-    expect(find.byType(TpSlider), findsOneWidget);
+    expect(find.byType(TpSlider), findsWidgets);
+    expect(find.byType(TpProfileHeader), findsOneWidget);
     expect(find.byType(TpRangeSlider), findsOneWidget);
     expect(find.byType(TpTextField), findsWidgets);
     expect(find.byType(TpTextFieldGroup), findsOneWidget);

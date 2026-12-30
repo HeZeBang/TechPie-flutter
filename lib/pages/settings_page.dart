@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/foundation.dart';
@@ -8,7 +9,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../components/components.dart';
 import '../models/third_party_account.dart';
-import '../models/user_session.dart';
 import '../services/api_base_url.dart';
 import '../services/auth_service.dart';
 import '../services/class_reminder_service.dart';
@@ -101,11 +101,30 @@ class _SettingsBodyState extends State<_SettingsBody> {
   bool _checkingUpdate = false;
   bool _wasVisible = false;
   IslandCapability? _islandCapability;
+  final ValueNotifier<double> _profileScrollOffset = ValueNotifier<double>(0.0);
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadAppVersion());
+  }
+
+  @override
+  void dispose() {
+    _profileScrollOffset.dispose();
+    super.dispose();
+  }
+
+  bool _onProfileScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final double next = notification.metrics.pixels.clamp(-80.0, 260.0);
+    if ((next - _profileScrollOffset.value).abs() >= 0.5 ||
+        (next == 0.0 && _profileScrollOffset.value != 0.0)) {
+      _profileScrollOffset.value = next;
+    }
+    return false;
   }
 
   @override
@@ -227,40 +246,138 @@ class _SettingsBodyState extends State<_SettingsBody> {
     final tpAuth = sp.thirdPartyAuthService;
     final campusCard = sp.campusCardService;
     final updateSourceLabel = sp.updateService.source.label;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
-      context,
-      extra: TpTokens.space3,
-    );
+    final media = MediaQuery.of(context);
+    final statusTop = math.max(media.padding.top, media.viewPadding.top);
+    final bool useFloatingAbsorption =
+        AdaptiveNavigationScaffold.extendsBodyBehindAppBar();
+    // Leave a comfortable breathing margin (24dp) below the status bar so the
+    // centered hero avatar never feels cramped against the top edge, while
+    // avoiding a huge 56dp toolbar + extra 20pt void.
+    final double listTopPadding =
+        useFloatingAbsorption ? (statusTop + TpTokens.space5) : 0.0;
+    final double restAvatarTop = listTopPadding;
 
-    return AdaptiveNavigationScaffold(
-      extendBodyBehindAppBar:
-          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
-      clipBodyBelowAppBar: true,
-      appBar: AdaptiveNavigationScaffold.adaptiveBar(
-        ios: () => const IosNativeNavigationBar(
-          title: '我的',
-          largeTitleMode: true,
-        ),
-        material: () => const BlurredAppBar(title: Text('我的')),
-      ),
-      body: ColoredBox(
-        color: colors.canvas,
-        child: ListenableBuilder(
-          listenable: Listenable.merge([
-            auth,
-            themeService,
-            tpAuth,
-            campusCard,
-            sp.syncService,
-            if (sp.telemetry != null) sp.telemetry!,
-            if (sp.spendingAlertService != null) sp.spendingAlertService!,
-            if (sp.classReminderService != null) sp.classReminderService!,
-            if (sp.librarySignInReminderService != null) sp.librarySignInReminderService!,
-          ]),
-          builder: (context, _) {
-            final session = auth.session;
-            final boundCount =
-                tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        auth,
+        themeService,
+        tpAuth,
+        campusCard,
+        sp.syncService,
+        if (sp.telemetry != null) sp.telemetry!,
+        if (sp.spendingAlertService != null) sp.spendingAlertService!,
+        if (sp.classReminderService != null) sp.classReminderService!,
+        if (sp.librarySignInReminderService != null)
+          sp.librarySignInReminderService!,
+      ]),
+      builder: (context, _) {
+        final session = auth.session;
+        final displayName = resolveUserDisplayName(
+          session: session,
+          idsRealName: tpAuth.idsAccount?.name,
+          campusCardOwnerName: campusCard.cachedOwnerName,
+        );
+        final resolvedTitle = session != null
+            ? (displayName.isNotEmpty ? displayName : session.userId)
+            : '登录 TechPie';
+        final resolvedSubtitle = session != null
+            ? 'GeekPie Uni-Auth'
+            : '通过 GeekPie Uni-Auth 同步课表与校园服务';
+        final Widget? resolvedBadge = session != null
+            ? const TpBadge(
+                label: '在线',
+                tone: TpBadgeTone.success,
+              )
+            : null;
+        final avatarLabel =
+            session != null ? userAvatarLabel(displayName) : '';
+        final List<TpPopupMenuItem> moreMenuItems = <TpPopupMenuItem>[
+          if (session != null) ...<TpPopupMenuItem>[
+            TpPopupMenuItem(
+              icon: TpIcons.linkedAccounts,
+              label: '第三方账号',
+              onTap: () => unawaited(
+                pushAdaptivePage<void>(
+                  context,
+                  builder: (_) => const ThirdPartyAccountsPage(),
+                ),
+              ),
+            ),
+            TpPopupMenuItem(
+              icon: TpIcons.sync,
+              label: '云同步',
+              onTap: () => unawaited(
+                pushAdaptivePage<void>(
+                  context,
+                  builder: (_) => const SyncSettingsPage(),
+                ),
+              ),
+            ),
+          ] else
+            TpPopupMenuItem(
+              icon: TpIcons.login,
+              label: '通过 GeekPie Uni-Auth 登录',
+              onTap: () => unawaited(startUniAuthLogin(context)),
+            ),
+          TpPopupMenuItem(
+            icon: TpIcons.refresh,
+            label: '检查更新',
+            enabled: _appVersion.isNotEmpty && !_checkingUpdate,
+            onTap: () => unawaited(
+              sp.announcements?.duringUpdatePrompt(_checkForUpdate) ??
+                  _checkForUpdate(),
+            ),
+          ),
+          if (session != null) ...<TpPopupMenuItem>[
+            const TpPopupMenuItem.gap(),
+            TpPopupMenuItem(
+              icon: TpIcons.logout,
+              label: '退出登录',
+              destructive: true,
+              onTap: () => unawaited(_confirmLogout(auth)),
+            ),
+          ],
+        ];
+        final appBar = AdaptiveNavigationScaffold.adaptiveBar(
+          ios: () => IosNativeNavigationBar(
+            title: resolvedTitle,
+            largeTitleMode: true,
+          ),
+          // Title & GeekPie Uni-Auth glide smoothly into the top-left of this
+          // bar via TpProfileAbsorptionOverlay; top-right '...' balances the bar.
+          material: () => BlurredAppBar(
+            actions: <Widget>[
+              TpPopupMenuButton(
+                key: const ValueKey('settings.more-menu'),
+                icon: TpIcons.more,
+                tooltip: '更多操作',
+                items: moreMenuItems,
+              ),
+            ],
+          ),
+        );
+        // Delay the frosted AppBar fill until the '第三方账号' card approaches
+        // the top bar so the backdrop never cuts across the avatar absorption
+        // or gliding two-line title animation.
+        final double heroHeight = TpProfileHeader.defaultAvatarSize +
+            TpProfileHeader.titleTopGap +
+            TpProfileHeader.heroTitleHeightOf(context) +
+            TpProfileHeader.subRowTopGap +
+            TpProfileHeader.heroSubtitleHeightOf(context) +
+            TpTokens.space4 +
+            (session == null ? TpTokens.space4 + 44.0 : 0.0);
+        final double appBarBottom = statusTop + adaptiveTopBarHeight();
+        final double snapExtent =
+            (listTopPadding + heroHeight - appBarBottom).clamp(
+          TpProfileHeader.defaultCollapseDistance,
+          240.0,
+        );
+        final double frostStartOffset = math.max(
+          TpProfileHeader.defaultCollapseDistance * 0.85,
+          snapExtent - 32.0,
+        );
+        final boundCount =
+            tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
             final island = sp.islandService;
             final spending = sp.spendingAlertService;
             final classReminders = sp.classReminderService;
@@ -441,48 +558,95 @@ class _SettingsBodyState extends State<_SettingsBody> {
                     ),
             ];
 
-            return ListView(
-              padding: EdgeInsets.fromLTRB(
-                TpTokens.pageHorizontalPadding,
-                topInset,
-                TpTokens.pageHorizontalPadding,
-                AppShellMetrics.bottomContentPaddingOf(context),
-              ),
+            return Stack(
               children: [
-                TpPageBody(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (tpAuth.needsIdsRebind ||
-                          storage.debugForceIdsRebindBanner) ...[
-                        IdsRebindBanner(
-                          onRebind: () => unawaited(
-                            pushAdaptivePage<void>(
-                              context,
-                              rootNavigator: true,
-                              builder: (_) => const ThirdPartyBindPage(
-                                platform: ThirdPartyPlatform.ids,
-                              ),
-                            ),
-                          ),
+                AdaptiveNavigationScaffold(
+                  extendBodyBehindAppBar:
+                      AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+                  clipBodyBelowAppBar: true,
+                  appBarScrollStartOffset: frostStartOffset,
+                  appBarScrollFadeDistance: 32.0,
+                  appBar: appBar,
+                  body: ColoredBox(
+                    color: colors.canvas,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onProfileScroll,
+                      child: ListView(
+                        physics: useFloatingAbsorption
+                            ? TpProfileSnapScrollPhysics(snapExtent: snapExtent)
+                            : null,
+                        padding: EdgeInsets.fromLTRB(
+                          TpTokens.pageHorizontalPadding,
+                          listTopPadding,
+                          TpTokens.pageHorizontalPadding,
+                          AppShellMetrics.bottomContentPaddingOf(context),
                         ),
-                        const SizedBox(height: TpTokens.sectionGap),
-                      ],
+                        children: [
+                          TpPageBody(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                // 0. Telegram-style separated centered profile hero
+                                TpProfileHeader(
+                                  key: const ValueKey('settings.profile-header'),
+                                  title: resolvedTitle,
+                                  avatarName: avatarLabel,
+                                  avatar: session == null
+                                      ? const TpBrandMark(
+                                          size: 72,
+                                          variant: TpBrandMarkVariant.badge,
+                                        )
+                                      : null,
+                                  online: session != null,
+                                  subtitle: resolvedSubtitle,
+                                  badge: resolvedBadge,
+                                  action: session == null
+                                      ? AdaptiveButton(
+                                          icon: TpIcons.login,
+                                          sfSymbol:
+                                              'person.crop.circle.badge.plus',
+                                          label: '通过 GeekPie Uni-Auth 登录',
+                                          role: AdaptiveButtonRole.prominent,
+                                          height: 44,
+                                          accessibilityLabel: '登录 TechPie',
+                                          onPressed: () => unawaited(
+                                            startUniAuthLogin(context),
+                                          ),
+                                        )
+                                      : null,
+                                  hideAvatarForOverlay: useFloatingAbsorption,
+                                  hideTitleForOverlay: useFloatingAbsorption,
+                                  scrollOffsetListenable: _profileScrollOffset,
+                                  padding: const EdgeInsets.only(
+                                    bottom: TpTokens.space4,
+                                  ),
+                                ),
 
-                      // 1. 账号与绑定
-                      _buildAccountSection(
-                        context: context,
-                        colors: colors,
-                        auth: auth,
-                        session: session,
-                        displayName: resolveUserDisplayName(
-                          session: session,
-                          idsRealName: tpAuth.idsAccount?.name,
-                          campusCardOwnerName: campusCard.cachedOwnerName,
-                        ),
-                        syncService: sp.syncService,
-                        boundCount: boundCount,
-                      ),
+                                if (tpAuth.needsIdsRebind ||
+                                    storage.debugForceIdsRebindBanner) ...[
+                                  IdsRebindBanner(
+                                    onRebind: () => unawaited(
+                                      pushAdaptivePage<void>(
+                                        context,
+                                        rootNavigator: true,
+                                        builder: (_) =>
+                                            const ThirdPartyBindPage(
+                                          platform: ThirdPartyPlatform.ids,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: TpTokens.sectionGap),
+                                ],
+
+                                // 1. 账号与绑定（与居中大头像剥离的纯操作卡片）
+                                _buildAccountSection(
+                                  context: context,
+                                  colors: colors,
+                                  auth: auth,
+                                  syncService: sp.syncService,
+                                  boundCount: boundCount,
+                                ),
                       const SizedBox(height: TpTokens.sectionGap),
 
                       // 2. 外观
@@ -706,10 +870,32 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   ),
                 ),
               ],
-            );
-          },
+            ),
+          ),
         ),
       ),
+      if (useFloatingAbsorption)
+        Positioned.fill(
+          child: TpProfileAbsorptionOverlay(
+            scrollOffset: _profileScrollOffset,
+            restAvatarTop: restAvatarTop,
+            avatarName: avatarLabel,
+            title: resolvedTitle,
+            subtitle: resolvedSubtitle,
+            badge: resolvedBadge,
+            dockedTitleRight: 56.0,
+            customAvatar: session == null
+                ? const TpBrandMark(
+                    size: 72,
+                    variant: TpBrandMarkVariant.badge,
+                  )
+                : null,
+            online: session != null,
+          ),
+        ),
+    ],
+  );
+      },
     );
   }
 
@@ -717,8 +903,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
     required BuildContext context,
     required TpColors colors,
     required AuthService auth,
-    required UserSession? session,
-    required String displayName,
     required SyncService syncService,
     required int boundCount,
   }) {
@@ -726,116 +910,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (session != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space4,
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space3,
-              ),
-              child: Row(
-                children: [
-                  TpAvatar(
-                    name: userAvatarLabel(displayName),
-                    size: 46,
-                    online: true,
-                  ),
-                  const SizedBox(width: TpTokens.space3),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                displayName.isNotEmpty
-                                    ? displayName
-                                    : session.userId,
-                                style: TpTypography.cardTitle(colors)
-                                    .copyWith(fontSize: 17),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: TpTokens.space2),
-                            const TpBadge(
-                              label: '在线',
-                              tone: TpBadgeTone.success,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'GeekPie Uni-Auth',
-                          style: TpTypography.itemMeta(colors),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space4,
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space3,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const TpBrandMark(
-                        size: 40,
-                        variant: TpBrandMarkVariant.badge,
-                      ),
-                      const SizedBox(width: TpTokens.space3),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '登录 TechPie',
-                              style: TpTypography.cardTitle(colors)
-                                  .copyWith(fontSize: 17),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '通过 GeekPie Uni-Auth 同步课表与校园服务',
-                              style: TpTypography.itemMeta(colors),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: TpTokens.space3),
-                  AdaptiveButton(
-                    icon: TpIcons.login,
-                    sfSymbol: 'person.crop.circle.badge.plus',
-                    label: '通过 GeekPie Uni-Auth 登录',
-                    role: AdaptiveButtonRole.prominent,
-                    height: 44,
-                    accessibilityLabel: '登录 TechPie',
-                    onPressed: () => unawaited(startUniAuthLogin(context)),
-                  ),
-                ],
-              ),
-            ),
-          const Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: TpTokens.cardPaddingHorizontal,
-            ),
-            child: TpDivider(height: 1),
-          ),
           TpCell(
             icon: TpIcons.linkedAccounts,
             iconColor: colors.textSecondary,
