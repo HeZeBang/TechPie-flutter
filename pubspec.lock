@@ -1039,11 +1039,11 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "822bc94c0e6cadc914046fd3fe9a9cb57f17ccff"
-      resolved-ref: "822bc94c0e6cadc914046fd3fe9a9cb57f17ccff"
+      ref: "4a3d52ffaa46c8193752f43bfd98e26650f4ca8d"
+      resolved-ref: "4a3d52ffaa46c8193752f43bfd98e26650f4ca8d"
       url: "https://github.com/vvbbnn00/techpie-native-plugin-release.git"
     source: git
-    version: "0.1.0"
+    version: "0.1.2"
   term_glyph:
     dependency: transitive
     description:

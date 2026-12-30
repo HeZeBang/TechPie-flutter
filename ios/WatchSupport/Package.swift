@@ -7,7 +7,7 @@ let package = Package(
   products: [.library(name: "WatchSupport", targets: ["WatchSupport"])],
   dependencies: [
     .package(url: "https://github.com/vvbbnn00/techpie-native-plugin-release.git",
-      revision: "822bc94c0e6cadc914046fd3fe9a9cb57f17ccff"),
+      revision: "4a3d52ffaa46c8193752f43bfd98e26650f4ca8d"),
   ],
   targets: [
     .target(name: "CWatchCrypto", exclude: ["gmssl/LICENSE"],

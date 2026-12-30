@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.2+38
+version: 1.1.2+39
 
 environment:
   sdk: ">=3.6.2 <4.0.0"
@@ -97,7 +97,7 @@ dependencies:
   techpie_native_plugin:
     git:
       url: https://github.com/vvbbnn00/techpie-native-plugin-release.git
-      ref: 822bc94c0e6cadc914046fd3fe9a9cb57f17ccff
+      ref: 4a3d52ffaa46c8193752f43bfd98e26650f4ca8d
   url_launcher: ^6.3.0
   url_launcher_ohos:
     git:
