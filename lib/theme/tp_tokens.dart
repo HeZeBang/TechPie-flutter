@@ -10,6 +10,24 @@ abstract final class TpTokens {
   static const techRedDarkInk = Color(0xFFFF6470);
   static const iosBlueLight = Color(0xFF007AFF);
   static const iosBlueDark = Color(0xFF0A84FF);
+
+  // ShanghaiTech institute accent presets (official VI CMYK & CourseBench).
+  static const sistBlueLight = Color(0xFF004EA2);
+  static const sistBlueDark = Color(0xFF4690F0);
+  static const spstGreenLight = Color(0xFF008E40);
+  static const spstGreenDark = Color(0xFF18B961);
+  static const slstOrangeLight = Color(0xFFD47A00);
+  static const slstOrangeDark = Color(0xFFF39800);
+  static const semPurpleLight = Color(0xFF7D3C92);
+  static const semPurpleDark = Color(0xFFB468CE);
+  static const scaMonoLight = Color(0xFF18181B);
+  static const scaMonoDark = Color(0xFFE4E4E7);
+  static const bmeIndigoLight = Color(0xFF101F5B);
+  static const bmeIndigoDark = Color(0xFF5C76DE);
+  static const ihMagentaLight = Color(0xFFA40050);
+  static const ihMagentaDark = Color(0xFFE0438A);
+  static const imsVioletLight = Color(0xFF2800AE);
+  static const imsVioletDark = Color(0xFF7C62FF);
   static const successGreenLight = Color(0xFF15803D);
   static const successGreenDark = Color(0xFF30D158);
   static const successGreen = successGreenDark;

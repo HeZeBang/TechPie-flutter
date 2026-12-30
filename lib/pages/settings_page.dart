@@ -1128,50 +1128,65 @@ class _SettingsBodyState extends State<_SettingsBody> {
           final theme = Theme.of(context);
           final colors = context.tpColors;
           return DesktopPopoverSurface(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                  child: Text('选择主题色', style: theme.textTheme.titleSmall),
-                ),
-                const TpDivider(height: 1),
-                for (final scheme in AppColorScheme.values)
-                  DesktopMenuRow(
-                    selected: themeService.colorScheme == scheme,
-                    leading: _ColorSwatchDot(
-                      color: themeService.previewColorForScheme(
-                        scheme,
-                        theme.brightness,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                    child: Text('选择主题色', style: theme.textTheme.titleSmall),
+                  ),
+                  const TpDivider(height: 1),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final scheme in AppColorScheme.values)
+                            DesktopMenuRow(
+                              selected: themeService.colorScheme == scheme,
+                              leading: _ColorSwatchDot(
+                                color: themeService.previewColorForScheme(
+                                  scheme,
+                                  theme.brightness,
+                                ),
+                              ),
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      themeService.colorSchemeLabel(scheme),
+                                      style:
+                                          theme.textTheme.bodyMedium?.copyWith(
+                                        fontWeight:
+                                            themeService.colorScheme == scheme
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ),
+                                  if (themeService.colorScheme == scheme)
+                                    Icon(
+                                      TpIcons.check,
+                                      size: TpTokens.iconS,
+                                      color: colors.brandInk,
+                                    ),
+                                ],
+                              ),
+                              onTap: () {
+                                unawaited(themeService.setColorScheme(scheme));
+                                close();
+                              },
+                            ),
+                        ],
                       ),
                     ),
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            themeService.colorSchemeLabel(scheme),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: themeService.colorScheme == scheme
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                        if (themeService.colorScheme == scheme)
-                          Icon(
-                            TpIcons.check,
-                            size: TpTokens.iconS,
-                            color: colors.brandInk,
-                          ),
-                      ],
-                    ),
-                    onTap: () {
-                      unawaited(themeService.setColorScheme(scheme));
-                      close();
-                    },
                   ),
-              ],
+                ],
+              ),
             ),
           );
         },
@@ -1186,40 +1201,53 @@ class _SettingsBodyState extends State<_SettingsBody> {
         builder: (context, contentPadding) {
           final colors = context.tpColors;
           final brightness = Theme.of(context).brightness;
-          return Padding(
-            padding: EdgeInsets.only(bottom: contentPadding.bottom),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Text(
-                    '选择主题色',
-                    style: TpTypography.cardTitle(colors),
+          final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Padding(
+              padding: EdgeInsets.only(bottom: contentPadding.bottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: Text(
+                      '选择主题色',
+                      style: TpTypography.cardTitle(colors),
+                    ),
                   ),
-                ),
-                for (final scheme in AppColorScheme.values)
-                  TpCell(
-                    leading: _ColorSwatchDot(
-                      color: themeService.previewColorForScheme(
-                        scheme,
-                        brightness,
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final scheme in AppColorScheme.values)
+                            TpCell(
+                              leading: _ColorSwatchDot(
+                                color: themeService.previewColorForScheme(
+                                  scheme,
+                                  brightness,
+                                ),
+                              ),
+                              title: themeService.colorSchemeLabel(scheme),
+                              trailing: themeService.colorScheme == scheme
+                                  ? Icon(
+                                      TpIcons.check,
+                                      size: TpTokens.iconS,
+                                      color: colors.brandInk,
+                                    )
+                                  : null,
+                              onTap: () {
+                                unawaited(themeService.setColorScheme(scheme));
+                                Navigator.pop(context);
+                              },
+                            ),
+                        ],
                       ),
                     ),
-                    title: themeService.colorSchemeLabel(scheme),
-                    trailing: themeService.colorScheme == scheme
-                        ? Icon(
-                            TpIcons.check,
-                            size: TpTokens.iconS,
-                            color: colors.brandInk,
-                          )
-                        : null,
-                    onTap: () {
-                      unawaited(themeService.setColorScheme(scheme));
-                      Navigator.pop(context);
-                    },
                   ),
-              ],
+                ],
+              ),
             ),
           );
         },
