@@ -395,6 +395,53 @@ void main() {
     },
   );
 
+  testWidgets(
+    'TpDialog.showInput lifts smoothly above software keyboard so input and actions are never covered',
+    (WidgetTester tester) async {
+      final double dpr = tester.view.devicePixelRatio;
+      addTearDown(tester.view.resetViewInsets);
+
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开输入弹窗',
+            onPressed: () => unawaited(
+              TpDialog.showInput(
+                context: context,
+                title: '修改名称',
+                message: '请输入新的显示名称，软键盘弹出时输入框必须保持可见。',
+                hintText: '输入名称',
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 800),
+      );
+
+      await tester.tap(find.text('打开输入弹窗'));
+      await tester.pumpAndSettle();
+
+      final Rect beforeField = tester.getRect(find.byType(TpTextField));
+      final Rect beforeConfirm = tester.getRect(find.text('确定'));
+
+      // Simulate a 360dp IME keyboard popping up from the bottom.
+      tester.view.viewInsets = FakeViewPadding(bottom: 360 * dpr);
+      await tester.pumpAndSettle();
+
+      final Rect afterField = tester.getRect(find.byType(TpTextField));
+      final Rect afterConfirm = tester.getRect(find.text('确定'));
+      final double keyboardTop = 800.0 - 360.0;
+
+      // Dialog must shift upward and keep both the input field and primary
+      // action completely above the keyboard top edge.
+      expect(afterField.bottom, lessThan(beforeField.bottom));
+      expect(afterField.bottom, lessThanOrEqualTo(keyboardTop));
+      expect(afterConfirm.bottom, lessThan(beforeConfirm.bottom));
+      expect(afterConfirm.bottom, lessThanOrEqualTo(keyboardTop));
+    },
+  );
+
   testWidgets('context menu opens right by default and flips left near right edge', (
     WidgetTester tester,
   ) async {

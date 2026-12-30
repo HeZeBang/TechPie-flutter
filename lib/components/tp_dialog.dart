@@ -1,8 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_motion.dart';
+import '../utils/motion.dart';
 import '../utils/tg_springs.dart';
 import 'tp_glass_surface.dart';
 import 'tp_ripple.dart';
@@ -125,6 +129,7 @@ class TpDialog extends StatelessWidget {
       barrierDismissible: barrierDismissible,
       title: title,
       message: message,
+      scrollable: true,
       content: _TpDialogInputBody(
         initialValue: initialValue,
         hintText: hintText,
@@ -197,82 +202,104 @@ class TpDialog extends StatelessWidget {
       child: scrollable ? SingleChildScrollView(child: bodyColumn) : bodyColumn,
     );
 
+    final EdgeInsets viewInsets = MediaQuery.viewInsetsOf(context);
+    final EdgeInsets safePadding = MediaQuery.paddingOf(context);
+    final Duration insetDuration = appAnimationDuration(
+      context,
+      TgMotion.fast,
+    );
+    final double topMargin = math.max(safePadding.top, TpTokens.space4);
+    final double bottomMargin = viewInsets.bottom > 0
+        ? viewInsets.bottom + TpTokens.space3
+        : math.max(safePadding.bottom, TpTokens.space4);
+
     return Semantics(
       scopesRoute: true,
       explicitChildNodes: true,
       label: semanticLabel ?? title,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: TpTokens.space5,
-            vertical: TpTokens.space4,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: TpGlassSurface(
-              borderRadius: BorderRadius.circular(TpTokens.radiusL),
-              alpha: colors.isDark ? 0.82 : 0.88,
-              child: Material(
-                type: MaterialType.transparency,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    20,
-                    20,
-                    actions.isEmpty ? 12 : 16,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      bodyColumn,
-                      if (actions.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: TpTokens.space4),
-                        if (equalTwoButtons)
-                          Table(
-                            columnWidths: const <int, TableColumnWidth>{
-                              0: FlexColumnWidth(),
-                              1: FixedColumnWidth(TpTokens.space2),
-                              2: FlexColumnWidth(),
-                            },
-                            children: <TableRow>[
-                              TableRow(
+      child: AnimatedPadding(
+        padding: EdgeInsets.fromLTRB(
+          TpTokens.space5 + viewInsets.left,
+          topMargin,
+          TpTokens.space5 + viewInsets.right,
+          bottomMargin,
+        ),
+        duration: insetDuration,
+        curve: TgMotion.keyboard,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeLeft: true,
+          removeTop: true,
+          removeRight: true,
+          removeBottom: true,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: TpGlassSurface(
+                borderRadius: BorderRadius.circular(TpTokens.radiusL),
+                alpha: colors.isDark ? 0.82 : 0.88,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      20,
+                      20,
+                      actions.isEmpty ? 12 : 16,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        bodyColumn,
+                        if (actions.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: TpTokens.space4),
+                          if (equalTwoButtons)
+                            Table(
+                              columnWidths: const <int, TableColumnWidth>{
+                                0: FlexColumnWidth(),
+                                1: FixedColumnWidth(TpTokens.space2),
+                                2: FlexColumnWidth(),
+                              },
+                              children: <TableRow>[
+                                TableRow(
+                                  children: <Widget>[
+                                    _TpDialogActionButton(
+                                      action: actions[0],
+                                      expand: true,
+                                      onPressed: () =>
+                                          _handle(context, actions[0]),
+                                    ),
+                                    const SizedBox.shrink(),
+                                    _TpDialogActionButton(
+                                      action: actions[1],
+                                      expand: true,
+                                      onPressed: () =>
+                                          _handle(context, actions[1]),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            )
+                          else
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Wrap(
+                                spacing: TpTokens.space2,
+                                runSpacing: TpTokens.space1,
+                                alignment: WrapAlignment.end,
                                 children: <Widget>[
-                                  _TpDialogActionButton(
-                                    action: actions[0],
-                                    expand: true,
-                                    onPressed: () =>
-                                        _handle(context, actions[0]),
-                                  ),
-                                  const SizedBox.shrink(),
-                                  _TpDialogActionButton(
-                                    action: actions[1],
-                                    expand: true,
-                                    onPressed: () =>
-                                        _handle(context, actions[1]),
-                                  ),
+                                  for (final TpDialogAction action in actions)
+                                    _TpDialogActionButton(
+                                      action: action,
+                                      onPressed: () => _handle(context, action),
+                                    ),
                                 ],
                               ),
-                            ],
-                          )
-                        else
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Wrap(
-                              spacing: TpTokens.space2,
-                              runSpacing: TpTokens.space1,
-                              alignment: WrapAlignment.end,
-                              children: <Widget>[
-                                for (final TpDialogAction action in actions)
-                                  _TpDialogActionButton(
-                                    action: action,
-                                    onPressed: () => _handle(context, action),
-                                  ),
-                              ],
                             ),
-                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

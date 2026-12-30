@@ -359,11 +359,9 @@ class _CounselingBookingDialogState extends State<_CounselingBookingDialog> {
     final maxScrollHeight =
         (media.size.height - media.viewInsets.bottom - media.padding.vertical - 220)
             .clamp(120.0, 480.0);
-    return Padding(
-      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-      child: TpDialog(
-        maxWidth: 440,
-        title: '预约心理咨询',
+    return TpDialog(
+      maxWidth: 440,
+      title: '预约心理咨询',
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -449,7 +447,6 @@ class _CounselingBookingDialogState extends State<_CounselingBookingDialog> {
           ],
         ),
         actions: const [],
-      ),
     );
   }
 }

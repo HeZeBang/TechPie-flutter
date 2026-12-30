@@ -244,14 +244,11 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
     final action = awaitingConfirmation ? _checkPendingApplication : _submit;
     final actionLabel = awaitingConfirmation ? '查询学校记录' : '核对申请';
     final blocked = _busy || _staleAccount;
-    final media = MediaQuery.of(context);
     return PopScope(
       canPop: !_busy,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-        child: TpDialog(
-          title: '预约${widget.venue.name}',
-          maxWidth: 460,
+      child: TpDialog(
+        title: '预约${widget.venue.name}',
+        maxWidth: 460,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -300,7 +297,6 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
             ],
           ),
           actions: const [],
-        ),
       ),
     );
   }

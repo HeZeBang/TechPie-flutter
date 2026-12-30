@@ -8,6 +8,7 @@ import '../../models/home_layout.dart';
 import '../../theme/theme.dart';
 import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
+import '../../utils/motion.dart';
 import '../../utils/tg_springs.dart';
 import '../adaptive_button.dart';
 import '../adaptive_navigation_scaffold.dart';
@@ -45,24 +46,44 @@ Future<void> showHomeWidgetGallery({
       barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (dialogCtx) {
         final colors = dialogCtx.tpColors;
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: TpTokens.space5),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: 500, maxHeight: maxHeight),
-              child: TpGlassSurface(
-                borderRadius: BorderRadius.circular(TpTokens.radiusL),
-                alpha: colors.isDark ? 0.86 : 0.92,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: _HomeWidgetGalleryBody(
-                    hostContext: dialogCtx,
-                    contentPadding: const EdgeInsets.all(TpTokens.space5),
-                    stateListenable: stateListenable,
-                    onAddWidget: onAddWidget,
-                    onRemoveWidget: onRemoveWidget,
-                    onChangeCampusCardStyle: onChangeCampusCardStyle,
-                    onResetDefaults: onResetDefaults,
+        final viewInsets = MediaQuery.viewInsetsOf(dialogCtx);
+        final safePadding = MediaQuery.paddingOf(dialogCtx);
+        return AnimatedPadding(
+          padding: EdgeInsets.fromLTRB(
+            TpTokens.space5 + viewInsets.left,
+            safePadding.top > TpTokens.space4 ? safePadding.top : TpTokens.space4,
+            TpTokens.space5 + viewInsets.right,
+            viewInsets.bottom > 0
+                ? viewInsets.bottom + TpTokens.space3
+                : (safePadding.bottom > TpTokens.space4
+                    ? safePadding.bottom
+                    : TpTokens.space4),
+          ),
+          duration: appAnimationDuration(dialogCtx, TgMotion.fast),
+          curve: TgMotion.keyboard,
+          child: MediaQuery.removeViewInsets(
+            context: dialogCtx,
+            removeLeft: true,
+            removeTop: true,
+            removeRight: true,
+            removeBottom: true,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: 500, maxHeight: maxHeight),
+                child: TpGlassSurface(
+                  borderRadius: BorderRadius.circular(TpTokens.radiusL),
+                  alpha: colors.isDark ? 0.86 : 0.92,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: _HomeWidgetGalleryBody(
+                      hostContext: dialogCtx,
+                      contentPadding: const EdgeInsets.all(TpTokens.space5),
+                      stateListenable: stateListenable,
+                      onAddWidget: onAddWidget,
+                      onRemoveWidget: onRemoveWidget,
+                      onChangeCampusCardStyle: onChangeCampusCardStyle,
+                      onResetDefaults: onResetDefaults,
+                    ),
                   ),
                 ),
               ),

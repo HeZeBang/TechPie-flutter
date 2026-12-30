@@ -232,6 +232,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
             final canSubmit = input.isNotEmpty;
             return TpDialog(
               title: '手动输入签到内容',
+              scrollable: true,
               content: TpTextField(
                 autofocus: true,
                 maxLines: 4,

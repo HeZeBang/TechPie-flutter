@@ -541,11 +541,9 @@ class _JobApplyDialogState extends State<_JobApplyDialog> {
         (media.size.height - media.viewInsets.bottom - media.padding.vertical - 220)
             .clamp(120.0, 480.0);
     final ta = widget.program == CampusJobProgram.teachingAssistant;
-    return Padding(
-      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-      child: TpDialog(
-        maxWidth: 460,
-        title: '申请${widget.job.title}',
+    return TpDialog(
+      maxWidth: 460,
+      title: '申请${widget.job.title}',
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -649,7 +647,6 @@ class _JobApplyDialogState extends State<_JobApplyDialog> {
           ],
         ),
         actions: const [],
-      ),
     );
   }
 }

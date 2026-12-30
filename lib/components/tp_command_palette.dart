@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,8 @@ import '../theme/tp_colors.dart';
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_motion.dart';
+import '../utils/motion.dart';
 import '../utils/platform.dart';
 import '../utils/tg_springs.dart';
 import 'tp_button.dart';
@@ -303,15 +306,27 @@ class _TpCommandPaletteDialogState extends State<_TpCommandPaletteDialog> {
         const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
             _executeHighlighted(results),
       },
-      child: Align(
-        alignment: const Alignment(0, -0.35),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: TpTokens.space4,
-            vertical: TpTokens.space5,
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
+      child: AnimatedPadding(
+        padding: EdgeInsets.fromLTRB(
+          TpTokens.space4 + MediaQuery.viewInsetsOf(context).left,
+          math.max(MediaQuery.paddingOf(context).top, TpTokens.space5),
+          TpTokens.space4 + MediaQuery.viewInsetsOf(context).right,
+          MediaQuery.viewInsetsOf(context).bottom > 0
+              ? MediaQuery.viewInsetsOf(context).bottom + TpTokens.space3
+              : math.max(MediaQuery.paddingOf(context).bottom, TpTokens.space5),
+        ),
+        duration: appAnimationDuration(context, TgMotion.fast),
+        curve: TgMotion.keyboard,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeLeft: true,
+          removeTop: true,
+          removeRight: true,
+          removeBottom: true,
+          child: Align(
+            alignment: const Alignment(0, -0.35),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560, maxHeight: 460),
             child: TpGlassSurface(
               key: widget.paletteKey,
               borderRadius: BorderRadius.circular(TpTokens.radiusL),
@@ -507,6 +522,7 @@ class _TpCommandPaletteDialogState extends State<_TpCommandPaletteDialog> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
