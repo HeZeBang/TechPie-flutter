@@ -1,0 +1,30 @@
+{
+  "name": "techpie-band",
+  "version": "0.1.0",
+  "description": "TechPie 小米手环9：课表与作业（Vela）",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "prepare-manifest": "node scripts/prepare-manifest.mjs",
+    "prebuild": "npm run prepare-manifest",
+    "build": "aiot build",
+    "prerelease": "npm run prepare-manifest",
+    "release": "aiot release",
+    "prestart": "npm run prepare-manifest",
+    "start": "aiot server --watch --open-nuttx",
+    "test": "node --test scripts/*.test.mjs",
+    "test:bundle": "node scripts/check-build.mjs",
+    "test:release-bundle": "node scripts/check-build.mjs --release",
+    "test:signing": "node --test scripts/signing-check.mjs",
+    "release:android-key": "node scripts/sign-release.mjs"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "^2.0.5",
+    "hap-toolkit": "^2.1.1"
+  },
+  "browserslist": [
+    "chrome 65"
+  ],
+  "private": true
+}

@@ -1,0 +1,50 @@
+name: Xiaomi Band 9 checks
+on:
+  pull_request:
+    paths:
+      - 'xiaomi_watch/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/xiaomi-watch-check.yml'
+      - '.github/workflows/android-release.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'xiaomi_watch/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/xiaomi-watch-check.yml'
+      - '.github/workflows/android-release.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: xiaomi_watch/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install locked Vela SDK
+        run: npm ci --no-audit --no-fund
+        working-directory: xiaomi_watch
+      - name: Source and compiled-page checks in three host timezones
+        working-directory: xiaomi_watch
+        run: |
+          set -euo pipefail
+          for tz in UTC Asia/Shanghai America/Los_Angeles; do TZ="$tz" npm test; done
+          npm run build
+          for tz in UTC Asia/Shanghai America/Los_Angeles; do TZ="$tz" npm run test:bundle; done
+      - name: Throwaway Android-key signing, tamper and cleanup checks
+        working-directory: xiaomi_watch
+        run: |
+          set -euo pipefail
+          npm run test:signing
+          npm run test:release-bundle

@@ -50,11 +50,10 @@ import 'contributors_page.dart';
 import 'debug_log_page.dart';
 import 'developer_options_page.dart';
 import 'feedback_page.dart';
-import 'huawei_watch_page.dart';
 import 'sync_settings_page.dart';
 import 'third_party_accounts_page.dart';
 import 'third_party_bind_page.dart';
-import 'watch_settings_page.dart';
+import 'wearables_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -273,31 +272,19 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 classReminders != null && classReminders.supported;
 
             final deviceEntries = <Widget Function(bool showDivider)>[
-              if (_showsHuaweiWatch)
+              if (WearablesPage.isSupported)
                 (showDivider) => TpListRow(
+                      key: const ValueKey('settings.wearables'),
                       icon: TpIcons.watch,
                       iconColor: colors.textSecondary,
-                      title: 'Huawei Watch',
+                      title: '穿戴设备',
+                      subtitle: isAndroid() ? '小米穿戴与 Huawei Watch' : 'Apple Watch',
                       showChevron: true,
                       showDivider: showDivider,
                       onTap: () => unawaited(
                         pushAdaptivePage<void>(
                           context,
-                          builder: (_) => const HuaweiWatchPage(),
-                        ),
-                      ),
-                    ),
-              if (supportsAppleWatch())
-                (showDivider) => TpListRow(
-                      icon: TpIcons.watch,
-                      iconColor: colors.textSecondary,
-                      title: 'Apple Watch',
-                      showChevron: true,
-                      showDivider: showDivider,
-                      onTap: () => unawaited(
-                        pushAdaptivePage<void>(
-                          context,
-                          builder: (_) => const WatchSettingsPage(),
+                          builder: (_) => const WearablesPage(),
                         ),
                       ),
                     ),
@@ -863,8 +850,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
       ),
     );
   }
-
-  bool get _showsHuaweiWatch => isAndroid();
 
   Widget _buildThemeModeRow(
     TpColors colors,
