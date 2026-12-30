@@ -966,7 +966,8 @@ void main() {
     final assignments = AssignmentService(h.storage, h.httpClient, h.auth, h.tp, h.schedule);
     addTearDown(assignments.dispose);
     await assignments.fetchPlatform('exam');
-    expect(h.requests, isEmpty);
+    expect(h.requests.any((r) => r.url.path.startsWith('/eams')), isFalse);
+    expect(h.requests.where((r) => r.url.path.endsWith('/getWdksxx.do')), hasLength(1));
   });
 
   test('a confirmed graduate never queries EAMS exams even when its first timetable fails',
@@ -1612,7 +1613,7 @@ void main() {
     });
   }
 
-  test('unsupported graduate exams remove old exams while retaining assignments', () async {
+  test('empty graduate results remove undergraduate exams while retaining assignments', () async {
     final h = await harness();
     addTearDown(h.schedule.dispose);
     await h.schedule.fetchAll();
@@ -1642,7 +1643,120 @@ void main() {
     expect(assignments.assignments.map((a) => a.id), ['homework']);
     expect(h.storage.loadCachedAssignments().map((a) => a['id']), ['homework']);
     expect(assignments.platformErrors, isEmpty);
-    expect(h.requests, isEmpty);
+    expect(h.requests.last.url.path, endsWith('/getWdksxx.do'));
+    expect(h.requests.every((r) => r.url.host == 'graduate.shanghaitech.edu.cn'), isTrue);
+  });
+
+  test('graduate exams refresh by term and survive failure until a confirmed empty result', () async {
+    final h = await harness(graduate: false);
+    addTearDown(h.schedule.dispose);
+    await h.schedule.selectScheduleSource(CampusScheduleSource.graduate);
+    final assignments = AssignmentService(h.storage, h.httpClient, h.auth, h.tp, h.schedule);
+    addTearDown(assignments.dispose);
+    await h.storage.saveCachedAssignments([
+      ExamAssignment(
+        id: 'another-term',
+        title: '其他学期',
+        semesterId: 'graduate:20252',
+        due: DateTime(2026),
+        course: '课程',
+        location: '',
+        batchName: '',
+      ).toJson(),
+    ]);
+    assignments.loadCached();
+    h.requests.clear();
+    h.withGraduateExam();
+    expect(await assignments.fetchPlatform('exam'), AssignmentRefreshOutcome.succeeded);
+    expect(h.requests.every((r) => r.url.host == 'graduate.shanghaitech.edu.cn'), isTrue);
+    expect(assignments.hasCachedItemsFor('exam'), isTrue);
+    final exam = assignments.visibleAssignments.whereType<ExamAssignment>().last;
+    expect(exam.semesterId, semester);
+    expect(exam.title, '模拟考试课程');
+    expect(exam.location, '模拟教室');
+    expect(exam.isInProgressAt(DateTime(2026, 11, 16, 10)), isTrue);
+    expect(h.storage.loadCachedAssignments(), hasLength(2));
+
+    h.overrides['wdksxxcx.do'] = http.Response('offline', 503);
+    expect(await assignments.fetchPlatform('exam'), AssignmentRefreshOutcome.failed);
+    expect(assignments.platformErrors, contains('exam'));
+    expect(assignments.assignments, contains(exam));
+    expect(h.storage.loadCachedAssignments(), hasLength(2));
+    h.overrides.clear();
+    expect(await assignments.fetchPlatform('exam'), AssignmentRefreshOutcome.succeeded);
+    expect(assignments.platformErrors, isEmpty);
+    expect(assignments.assignments.single.id, 'another-term');
+    expect(assignments.hasCachedItemsFor('exam'), isFalse);
+    expect(h.storage.loadCachedAssignments().single['id'], 'another-term');
+  });
+
+  test('a graduate response arriving after a source switch is discarded', () async {
+    final h = await harness();
+    addTearDown(h.schedule.dispose);
+    await h.schedule.fetchAll();
+    h.withGraduateExam();
+    h.pausedEamsEndpoint = 'wdksxxcx.do';
+    final assignments = AssignmentService(h.storage, h.httpClient, h.auth, h.tp, h.schedule)
+      ..loadCached();
+    addTearDown(assignments.dispose);
+    final pending = assignments.fetchPlatform('exam');
+    await h.eamsEntered.future.timeout(const Duration(seconds: 3));
+    await h.schedule.selectScheduleSource(CampusScheduleSource.undergraduate);
+    h.resumeEams.complete();
+    await pending;
+    expect(assignments.assignments, isEmpty);
+    expect(h.storage.loadCachedAssignments(), isEmpty);
+    expect(assignments.platformErrors, isEmpty);
+  });
+
+  test('an offline source switch hides cached graduate exams from reminders and Deadline', () async {
+    final h = await harness();
+    addTearDown(h.schedule.dispose);
+    await h.schedule.fetchAll();
+    h.withGraduateExam();
+    final assignments = AssignmentService(h.storage, h.httpClient, h.auth, h.tp, h.schedule)
+      ..loadCached();
+    addTearDown(assignments.dispose);
+    await assignments.fetchPlatform('exam');
+    expect(assignments.visibleAssignments.single, isA<ExamAssignment>());
+    h.fail = true;
+    h.overrides.clear();
+    await h.schedule.selectScheduleSource(CampusScheduleSource.undergraduate);
+    expect(assignments.visibleAssignments, isEmpty);
+    await h.schedule.selectScheduleSource(CampusScheduleSource.graduate);
+    expect(assignments.visibleAssignments.single, isA<ExamAssignment>());
+  });
+
+  test('changing graduate semester while fetching only publishes the new selection', () async {
+    final raw = fixture();
+    (raw['xkjgList'] as List).add({
+      'XNXQDM': '20252',
+      'XNXQMC': '2025-2026学年第二学期',
+      'BJDM': 'previous',
+      'KCMC': '上学期课程',
+    });
+    final h = await harness(timetable: raw);
+    addTearDown(h.schedule.dispose);
+    await h.schedule.fetchAll();
+    h.withGraduateExam();
+    h.pausedEamsEndpoint = 'wdksxxcx.do';
+    final assignments = AssignmentService(h.storage, h.httpClient, h.auth, h.tp, h.schedule)
+      ..loadCached()
+      ..enableAutoRefetch();
+    addTearDown(assignments.dispose);
+    final pending = assignments.fetchPlatform('exam');
+    await h.eamsEntered.future.timeout(const Duration(seconds: 3));
+    await h.schedule.selectSemester('graduate:20252');
+    h.overrides.remove('getWdksxx.do');
+    h.resumeEams.complete();
+    await pending;
+    await assignments.fetchPlatform('exam');
+    expect(assignments.assignments, isEmpty);
+    expect(h.storage.loadCachedAssignments(), isEmpty);
+    expect(
+      h.requests.where((r) => r.url.path.endsWith('/getWdksxx.do')).map((r) => r.bodyFields['xnxqdm']),
+      ['20261', '20252'],
+    );
   });
 
   for (final pausedEndpoint in ['stdExamTable.action', 'blackboard']) {
@@ -1731,6 +1845,33 @@ class Harness {
   final examAnswered = Completer<void>();
   final requests = <http.Request>[];
   final overrides = <String, http.Response>{};
+  void withGraduateExam() {
+    overrides['getWdksxx.do'] = http.Response('{"success":true,"countKs":1}', 200);
+    overrides['wdksxxcx.do'] = http.Response(
+      jsonEncode({
+        'code': 0,
+        'datas': {
+          'wdksxxcx': {
+            'totalSize': 1,
+            'rows': [
+              {
+                'KSAPWID': 'example',
+                'XH': '20260001',
+                'XNXQDM': '20261',
+                'SFFBKSAP': 1,
+                'KCMC': '模拟考试课程',
+                'JASMC': '模拟教室',
+                'KSSJMS': '2026-11-16 09:00-10:40',
+              },
+            ],
+          },
+        },
+      }),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+  }
+
   String category = '';
   bool fail = false;
 }
@@ -1770,6 +1911,8 @@ Future<Harness> harness({
     if (h.fail) throw const FormatException('synthetic offline');
     final Object data = switch (endpoint) {
       'index.html' || 'course.html' || 'login' || 'index.do' => '<html>synthetic entry</html>',
+      'wdksapp-5051542166524964.do' => <String, Object>{},
+      'getWdksxx.do' => {'success': true, 'countKs': 0},
       'getUserConf' => {
         'code': '0',
         'datas': {'uid': profileSid, 'categoryName': h.category},
