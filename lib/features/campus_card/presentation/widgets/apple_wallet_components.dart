@@ -215,7 +215,7 @@ final class CampusCardHeaderAction {
   final double iconSize;
 }
 
-final class ApplePinnedHeaderLayout extends StatelessWidget {
+final class ApplePinnedHeaderLayout extends StatefulWidget {
   const ApplePinnedHeaderLayout({
     super.key,
     required this.child,
@@ -266,13 +266,40 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
   final Widget? refreshAction;
 
   @override
+  State<ApplePinnedHeaderLayout> createState() => _ApplePinnedHeaderLayoutState();
+}
+
+class _ApplePinnedHeaderLayoutState extends State<ApplePinnedHeaderLayout> {
+  final _scrollProgress = ValueNotifier<double>(0.0);
+
+  @override
+  void dispose() {
+    _scrollProgress.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final next = (notification.metrics.pixels / 56.0).clamp(0.0, 1.0);
+    if ((next - _scrollProgress.value).abs() >= 0.01 ||
+        (next == 0.0 && _scrollProgress.value != 0.0) ||
+        (next == 1.0 && _scrollProgress.value != 1.0)) {
+      _scrollProgress.value = next;
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final resolvedTitle = title ?? 'eCard';
-    final body = Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: contentWidth),
-        child: child,
+    final resolvedTitle = widget.title ?? 'eCard';
+    final body = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: ApplePinnedHeaderLayout.contentWidth),
+          child: widget.child,
+        ),
       ),
     );
     final header = isIos()
@@ -282,11 +309,11 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
           )
         : BlurredAppBar(
             automaticallyImplyLeading: false,
-            leading: leading == null ? null : _materialButton(leading!),
+            leading: widget.leading == null ? null : _materialButton(widget.leading!),
             title: Text(resolvedTitle),
             actions: [
-              if (refreshAction != null) refreshAction!,
-              ...actions.map(_materialButton),
+              if (widget.refreshAction != null) widget.refreshAction!,
+              ...widget.actions.map(_materialButton),
             ],
           );
     if (isIos()) {
@@ -300,34 +327,32 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
         ),
       );
     }
-    // The BlurredAppBar's AppBar (primary) draws behind the status bar itself;
-    // wrapping it in SafeArea pushed it down and left the status bar showing the
-    // raw page background (black on OHOS). The body fills the whole screen now and
-    // its contentTop accounts for the status bar, so content scrolls under the
-    // frosted bar to the screen edge instead of clipping at it.
-    return Stack(
-      children: [
-        Positioned.fill(child: body),
-        Positioned(top: 0, left: 0, right: 0, child: header),
-      ],
+    return TpAppBarScrollProgress(
+      progress: _scrollProgress,
+      child: Stack(
+        children: [
+          Positioned.fill(child: body),
+          Positioned(top: 0, left: 0, right: 0, child: header),
+        ],
+      ),
     );
   }
 
   Widget _buildIosHeader(String resolvedTitle) => IosNativeNavigationBar(
         title: resolvedTitle,
         leadingItems: [
-          if (leading != null) _nativeItem(leading!, 'leading-main'),
+          if (widget.leading != null) _nativeItem(widget.leading!, 'leading-main'),
         ],
         // UIKit lays out trailing items from the trailing edge inward.
         trailingItems: [
-          for (final action in actions.reversed) _nativeItem(action, 'trailing-main'),
+          for (final action in widget.actions.reversed) _nativeItem(action, 'trailing-main'),
         ],
         onItemPressed: (id) {
-          if (id == leading?.id) {
-            leading?.onPressed?.call();
+          if (id == widget.leading?.id) {
+            widget.leading?.onPressed?.call();
             return;
           }
-          for (final action in actions) {
+          for (final action in widget.actions) {
             if (action.id == id) {
               action.onPressed?.call();
               return;

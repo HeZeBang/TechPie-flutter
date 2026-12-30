@@ -33,8 +33,10 @@ class GradesPage extends StatelessWidget {
     final grades = service ??
         context.dependOnInheritedWidgetOfExactType<ServiceProvider>()?.gradeService;
     if (grades == null) {
-      return Scaffold(
+      return AdaptiveNavigationScaffold(
         backgroundColor: context.tpColors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: '成绩与 GPA',
@@ -240,8 +242,10 @@ class _GradesViewState extends State<_GradesView> {
         : all.isNotEmpty;
     final showInitialSkeleton = busy && !hasCachedData && error == null;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '成绩与 GPA',
@@ -325,16 +329,18 @@ class _GradesViewState extends State<_GradesView> {
               fallbackText: '请登录并绑定学校账号后查看成绩',
             )
           : isGraduate
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                    child: TpPageBody(
-                      maxWidth: 520,
-                      child: TpStateCard.empty(
-                        icon: TpIcons.graduation,
-                        title: '仅支持本科教务成绩查询',
-                        message:
-                            '当前绑定为研究生账号，本科教务系统暂不支持查询研究生成绩，请前往 eGate 研究生系统查看。',
+              ? const TpChromeSafeBody(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                      child: TpPageBody(
+                        maxWidth: 520,
+                        child: TpStateCard.empty(
+                          icon: TpIcons.graduation,
+                          title: '仅支持本科教务成绩查询',
+                          message:
+                              '当前绑定为研究生账号，本科教务系统暂不支持查询研究生成绩，请前往 eGate 研究生系统查看。',
+                        ),
                       ),
                     ),
                   ),
@@ -346,7 +352,10 @@ class _GradesViewState extends State<_GradesView> {
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,
-                  TpTokens.space4,
+                  AdaptiveNavigationScaffold.contentTopInsetOf(
+                    context,
+                    extra: TpTokens.space4,
+                  ),
                   TpTokens.pageHorizontalPadding,
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),

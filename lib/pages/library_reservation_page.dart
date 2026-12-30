@@ -418,7 +418,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
     final canOpenRecords = !_submitting && _isReady && _service != null;
     final canRefresh = !_submitting && !_loading && _isReady;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -475,12 +475,9 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
         ),
       ),
       body: !_isReady
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: const CampusPrerequisiteView(
-                icon: TpIcons.library,
-                title: '图书馆预约',
-              ),
+          ? const CampusPrerequisiteView(
+              icon: TpIcons.library,
+              title: '图书馆预约',
             )
           : ScrollConfiguration(
               behavior: ScrollConfiguration.of(context)

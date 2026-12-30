@@ -39,8 +39,10 @@ class PnpMinorPage extends StatelessWidget {
             .dependOnInheritedWidgetOfExactType<ServiceProvider>()
             ?.pnpMinor;
     if (data == null) {
-      return Scaffold(
+      return AdaptiveNavigationScaffold(
         backgroundColor: context.tpColors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: 'P/NP 与辅修',
@@ -195,7 +197,7 @@ class _ApplicationsState extends State<_Applications> {
         (schedule.hasGraduateIdentity || schedule.isGraduate);
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -252,16 +254,18 @@ class _ApplicationsState extends State<_Applications> {
               fallbackText: '请登录并绑定学校账号',
             )
           : isGraduate
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                    child: TpPageBody(
-                      maxWidth: 520,
-                      child: TpStateCard.empty(
-                        icon: TpIcons.graduation,
-                        title: '仅支持本科生办理 P/NP 与辅修',
-                        message:
-                            '当前绑定为研究生账号，P/NP 与本科辅修申请仅面向本科生开放。',
+              ? const TpChromeSafeBody(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                      child: TpPageBody(
+                        maxWidth: 520,
+                        child: TpStateCard.empty(
+                          icon: TpIcons.graduation,
+                          title: '仅支持本科生办理 P/NP 与辅修',
+                          message:
+                              '当前绑定为研究生账号，P/NP 与本科辅修申请仅面向本科生开放。',
+                        ),
                       ),
                     ),
                   ),

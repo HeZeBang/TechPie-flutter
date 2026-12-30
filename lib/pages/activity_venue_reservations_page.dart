@@ -129,7 +129,7 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
     const title = ActivityVenueReservationsPage._title;
     final page = _page;
     final offset = _pageOffsets[page]!;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: context.tpColors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(

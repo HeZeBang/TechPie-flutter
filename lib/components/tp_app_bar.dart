@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
@@ -9,6 +10,118 @@ import '../utils/glass.dart';
 import '../utils/motion.dart';
 import 'tp_icon_button.dart';
 import 'tp_tooltip.dart';
+
+/// Broadcasts continuous vertical scroll progression (`0.0..1.0`) from a page
+/// scaffold (such as `AdaptiveNavigationScaffold` or `ApplePinnedHeaderLayout`)
+/// to its top bar (`TpAppBar` / `BlurredAppBar`) without rebuilding the page
+/// body on every scroll frame.
+class TpAppBarScrollProgress extends InheritedWidget {
+  const TpAppBarScrollProgress({
+    super.key,
+    required this.progress,
+    required super.child,
+  });
+
+  final ValueListenable<double> progress;
+
+  static ValueListenable<double>? maybeOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<TpAppBarScrollProgress>()
+          ?.progress;
+
+  @override
+  bool updateShouldNotify(covariant TpAppBarScrollProgress oldWidget) =>
+      oldWidget.progress != progress;
+}
+
+/// Shared Telegram-inspired progressive frosted surface used by both
+/// [TpAppBar] and `BlurredAppBar` so every top bar in TechPie has identical
+/// optical chrome:
+///
+/// - **At scroll offset 0 (`progress == 0`)**: completely transparent (no
+///   blur, no fill, no border, no shadow).
+/// - **While scrolling (`0 -> 1`)**: smoothly ramps restrained blur
+///   (`0 -> [maxBlurSigma]`, default `12`) and progressive saturation
+///   (`1x -> 3x` via [TgGlass.backdrop]) underneath a calm, readable tinted
+///   base fill (`86%` light / `84%` dark), paired with a subtle bottom hairline
+///   and a soft downward elevation shadow in Light (bright) mode.
+class TpFrostedBarSurface extends StatelessWidget {
+  const TpFrostedBarSurface({
+    super.key,
+    required this.progress,
+    required this.child,
+    this.tintColor,
+    this.maxBlurSigma = 12.0,
+    this.lightFillOpacity = 0.86,
+    this.darkFillOpacity = 0.84,
+  });
+
+  final double progress;
+  final Widget child;
+  final Color? tintColor;
+  final double maxBlurSigma;
+  final double lightFillOpacity;
+  final double darkFillOpacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final TpColors colors = context.tpColors;
+    final double clamped = progress.clamp(0.0, 1.0);
+    final double eased = Curves.easeOutCubic.transform(clamped);
+
+    if (eased <= 0.001) {
+      return child;
+    }
+
+    final Color surfaceBase = tintColor ?? colors.surface;
+    final double targetAlpha =
+        (colors.isDark ? darkFillOpacity : lightFillOpacity).clamp(0.0, 1.0);
+    final Color fill = surfaceBase.withValues(alpha: targetAlpha * eased);
+    final Color stroke = TgGlass.strokeBottom(colors.brightness);
+    final Color borderColor = stroke.withValues(alpha: stroke.a * eased);
+    final double sigma = maxBlurSigma * eased;
+    final double saturation = 1.0 + 2.0 * eased;
+
+    final Widget blurred = ClipRect(
+      child: BackdropFilter(
+        filter: TgGlass.backdrop(sigma: sigma, saturation: saturation),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: fill,
+            border: Border(bottom: BorderSide(color: borderColor, width: 0.5)),
+          ),
+          child: child,
+        ),
+      ),
+    );
+
+    // Paint the soft downward shadow outside ClipRect in Light (bright) mode
+    // so it lifts the frosted bar cleanly over scrolling white/light cards.
+    if (!colors.isDark) {
+      return RepaintBoundary(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.075 * eased),
+                blurRadius: 14,
+                offset: const Offset(0, 3),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.035 * eased),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          child: blurred,
+        ),
+      );
+    }
+
+    return RepaintBoundary(child: blurred);
+  }
+}
 
 /// Telegram 12.4.0+ frosted Liquid Glass top bar with back affordance,
 /// single-line ellipsis title (with hover tooltip when long), optional
@@ -31,6 +144,7 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.bottom,
     this.glass = true,
     this.scrolledUnder = true,
+    this.scrollProgress,
     this.titleOpacity = 1.0,
     this.edgeFade = true,
   });
@@ -54,10 +168,15 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   /// Whether scrolled content is currently underneath the bar.
   ///
-  /// When `false` (at scroll offset 0 inside [TpNavScaffold]), the bar blends
-  /// cleanly into the canvas with no hairline seam; once content scrolls under,
-  /// the frosted blur, bottom hairline and optional [edgeFade] animate in.
+  /// When [scrollProgress] is omitted, maps to `1.0` when `true` and `0.0`
+  /// when `false`. Prefer passing continuous [scrollProgress] (`0.0..1.0`) for
+  /// Telegram Settings-style progressive gradient fade-in while scrolling.
   final bool scrolledUnder;
+
+  /// Optional continuous scroll progression in `[0.0, 1.0]` driving the
+  /// progressive frosted blur, vertical canvas gradient veil, and bottom
+  /// smootherstep edge fade without any abrupt binary jump.
+  final double? scrollProgress;
 
   /// Opacity of the compact title/subtitle (used by [TpNavScaffold] when
   /// collapsing a large scroll header into the compact bar).
@@ -83,7 +202,10 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     final TpColors colors = context.tpColors;
     final Duration animDuration = appAnimationDuration(context, TgMotion.fast);
     final Color baseColor = backgroundColor ?? colors.canvas;
-    final bool showGlassChrome = glass && scrolledUnder;
+    final double rawProgress =
+        (scrollProgress ?? (scrolledUnder ? 1.0 : 0.0)).clamp(0.0, 1.0);
+    final double glassProgress = glass ? rawProgress : 0.0;
+    final bool showGlassChrome = glassProgress > 0.02;
     final double clampedTitleOpacity = titleOpacity.clamp(0.0, 1.0);
 
     final Widget scrolledTitle = IgnorePointer(
@@ -181,9 +303,7 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     final Widget content = SafeArea(
       bottom: false,
       child: TpIconButtonTheme(
-        defaultVariant: glass
-            ? TpIconButtonVariant.glass
-            : TpIconButtonVariant.standard,
+        defaultVariant: TpIconButtonVariant.standard,
         child: Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: TpTokens.space3,
@@ -236,59 +356,14 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
       return Material(color: baseColor, child: content);
     }
 
-    final Color glassFill = TgGlass.solveSrcColor(
-      colors.canvas,
-      backgroundColor ?? colors.surface,
-      alpha: colors.isDark ? 0.78 : TgGlass.overlayAlpha,
-    );
-
-    final Widget bar = RepaintBoundary(
-      child: ClipRect(
-        child: BackdropFilter(
-          filter: TgGlass.backdrop(sigma: 24),
-          child: AnimatedContainer(
-            duration: animDuration,
-            curve: TgMotion.easeOutQuint,
-            color: showGlassChrome
-                ? glassFill
-                : baseColor.withValues(alpha: 0.94),
-            foregroundDecoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: showGlassChrome
-                      ? TgGlass.strokeBottom(colors.brightness)
-                      : Colors.transparent,
-                  width: 0.5,
-                ),
-              ),
-            ),
-            child: Material(
-              key: showGlassChrome ? scrolledDividerKey : null,
-              type: MaterialType.transparency,
-              child: content,
-            ),
-          ),
-        ),
+    return TpFrostedBarSurface(
+      progress: glassProgress,
+      tintColor: backgroundColor ?? colors.surface,
+      child: Material(
+        key: showGlassChrome ? scrolledDividerKey : null,
+        type: MaterialType.transparency,
+        child: content,
       ),
-    );
-
-    if (!edgeFade || !showGlassChrome) return bar;
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: <Widget>[
-        bar,
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: -10,
-          child: TgEdgeFadeStrip(
-            color: colors.canvas,
-            height: 10,
-            maxAlpha: colors.isDark ? 0.55 : 0.45,
-          ),
-        ),
-      ],
     );
   }
 }

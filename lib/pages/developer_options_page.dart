@@ -37,7 +37,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
       extra: TpTokens.space3,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

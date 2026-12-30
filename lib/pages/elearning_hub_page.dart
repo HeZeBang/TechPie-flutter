@@ -87,8 +87,11 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: 'Blackboard 课程',
@@ -349,8 +352,11 @@ class BlackboardSessionView extends StatelessWidget {
             current?.ids == null ||
             current?.user == null ||
             (owner != null && owner != current)) {
-          return Scaffold(
+          return AdaptiveNavigationScaffold(
             backgroundColor: context.tpColors.canvas,
+            extendBodyBehindAppBar:
+                AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+            insetBodyTop: true,
             appBar: AdaptiveNavigationScaffold.adaptiveBar(
               ios: () => IosNativeNavigationBar(
                 title: 'Blackboard 课程',

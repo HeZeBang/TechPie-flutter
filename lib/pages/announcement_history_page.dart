@@ -109,6 +109,9 @@ class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
   Widget build(BuildContext context) {
     final notices = widget.service.items.reversed.toList();
     return AdaptiveNavigationScaffold(
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '历史公告',
@@ -133,6 +136,7 @@ class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
         ),
       ),
       body: SafeArea(
+        top: false,
         child: Builder(
           builder: (context) {
             if (widget.service.failed) {

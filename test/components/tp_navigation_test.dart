@@ -58,8 +58,10 @@ void main() {
   });
 
   testWidgets(
-    'frosted app bar gives leading and trailing icon buttons symmetric circular glass chrome',
+    'frosted app bar renders frameless circular icon buttons with 8dp action spacing',
     (WidgetTester tester) async {
+      final searchKey = GlobalKey();
+      final moreKey = GlobalKey();
       await pumpComponent(
         tester,
         SizedBox(
@@ -69,15 +71,28 @@ void main() {
             showBack: true,
             scrolledUnder: false,
             actions: <Widget>[
-              TpIconButton(icon: TpIcons.search, onPressed: () {}),
-              TpIconButton(icon: TpIcons.more, onPressed: () {}),
+              TpIconButton(
+                key: searchKey,
+                icon: TpIcons.search,
+                onPressed: () {},
+              ),
+              TpIconButton(
+                key: moreKey,
+                icon: TpIcons.more,
+                onPressed: () {},
+              ),
             ],
           ),
         ),
       );
 
-      // Leading back button + 2 trailing actions all inherit circular glass surface.
-      expect(find.byType(TpGlassSurface), findsNWidgets(3));
+      // Telegram Settings style: frameless circular buttons (no glass border ring)
+      // spaced symmetrically by 8dp.
+      expect(find.byType(TpIconButton), findsNWidgets(3));
+      expect(find.byType(TpGlassSurface), findsNothing);
+      final searchRect = tester.getRect(find.byKey(searchKey));
+      final moreRect = tester.getRect(find.byKey(moreKey));
+      expect(moreRect.left - searchRect.right, closeTo(8.0, 0.5));
     },
   );
 

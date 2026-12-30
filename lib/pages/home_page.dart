@@ -860,9 +860,11 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final debugPanel = isDebug ? timeSensitive(() => _buildDebugPanel(colors)) : null;
     final maxBodyWidth = isBento ? 1120.0 : TpTokens.singleColumnMaxWidth;
     final isLayoutEmpty = isBento ? _desktopLayout.isEmpty : _mobileLayout.isEmpty;
-    final double statusTop = MediaQuery.paddingOf(context).top;
+    final media = MediaQuery.of(context);
+    final double statusTop = math.max(media.padding.top, media.viewPadding.top);
     final double barClearance = statusTop + TpAppBar.toolbarHeight;
     final bool scrolledUnder = _scrollOffset > 2;
+    final double scrollProgress = (_scrollOffset / 56).clamp(0.0, 1.0);
     final double compactTitleOpacity =
         ((_scrollOffset - 16) / 38).clamp(0.0, 1.0);
     final String greetingTitle = _greetingTitle(_now, auth, tpAuth, campusCard);
@@ -901,6 +903,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             unscrolledTitle: mobileTopBrand,
             glass: true,
             scrolledUnder: scrolledUnder,
+            scrollProgress: scrollProgress,
             titleOpacity: compactTitleOpacity,
             actions: _isEditing
                 ? const <Widget>[]
@@ -931,8 +934,13 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                       ),
                   ],
           ),
-          body: NotificationListener<ScrollNotification>(
-            onNotification: _onHomeScroll,
+          body: TpChromeInsetsScope(
+            insets: TpChromeInsets(
+              top: barClearance,
+              bottom: media.padding.bottom,
+            ),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onHomeScroll,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final sidePad = math.max(
@@ -1115,6 +1123,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 );
               },
             ),
+          ),
           ),
         ),
       ),

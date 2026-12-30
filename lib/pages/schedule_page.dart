@@ -923,10 +923,10 @@ class _SchedulePageState extends State<SchedulePage> {
         (!isViewingCurrentWeek || _agendaAwayFromToday);
     final todayIsAbove =
         _agendaAwayFromToday ? _agendaTodayIsAbove : actualCurrentWeek < _currentWeek;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
     return AdaptiveNavigationScaffold(
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '第 $_currentWeek 周',
@@ -1168,9 +1168,7 @@ class _SchedulePageState extends State<SchedulePage> {
       ),
       body: ColoredBox(
         color: colors.canvas,
-        child: Padding(
-          padding: EdgeInsets.only(top: topInset),
-          child: !auth.isLoggedIn || !tpAuth.hasIdsBinding
+        child: !auth.isLoggedIn || !tpAuth.hasIdsBinding
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -1353,7 +1351,6 @@ class _SchedulePageState extends State<SchedulePage> {
                     ),
                   ],
                 ),
-        ),
       ),
     );
   }

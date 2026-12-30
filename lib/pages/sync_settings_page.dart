@@ -50,7 +50,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       extra: TpTokens.space3,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(

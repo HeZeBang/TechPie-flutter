@@ -124,7 +124,7 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
         ? 0.0
         : AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: !widget.isRootDestination &&
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -376,8 +376,11 @@ class _HomeShortcutEditorPageState extends State<HomeShortcutEditorPage> {
     final colors = context.tpColors;
     return PopScope(
       canPop: !_saving,
-      child: Scaffold(
+      child: AdaptiveNavigationScaffold(
         backgroundColor: colors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: '编辑首页快捷',
@@ -467,6 +470,7 @@ class _HomeShortcutEditorPageState extends State<HomeShortcutEditorPage> {
                         showDivider: i < _selected.length - 1,
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
+                          spacing: TpTokens.space1,
                           children: [
                             TpIconButton(
                               tooltip: '上移',

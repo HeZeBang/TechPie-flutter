@@ -82,7 +82,7 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
       extra: TpTokens.pageHorizontalPadding,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -145,13 +145,15 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
               ),
             )
           : _error != null && _detail == null
-              ? Padding(
-                  padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                  child: Center(
-                    child: TpStateCard.error(
-                      title: '加载教师信息失败',
-                      message: _error,
-                      onPrimaryAction: () => unawaited(_load()),
+              ? TpChromeSafeBody(
+                  child: Padding(
+                    padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                    child: Center(
+                      child: TpStateCard.error(
+                        title: '加载教师信息失败',
+                        message: _error,
+                        onPrimaryAction: () => unawaited(_load()),
+                      ),
                     ),
                   ),
                 )

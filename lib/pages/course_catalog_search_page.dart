@@ -40,8 +40,11 @@ class _CourseCatalogSearchPageState extends State<CourseCatalogSearchPage> {
             .dependOnInheritedWidgetOfExactType<ServiceProvider>()
             ?.courseCatalog;
     if (catalog == null) {
-      return Scaffold(
+      return AdaptiveNavigationScaffold(
         backgroundColor: context.tpColors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: '本科课程目录',
@@ -343,8 +346,11 @@ class _SearchState extends State<_Search> {
     final hasFilters = activeFilterCount > 0;
     final showInitialSkeleton = busy && page == 0 && courses.isEmpty;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '本科课程目录',
@@ -385,6 +391,7 @@ class _SearchState extends State<_Search> {
                         showClearButton: false,
                         suffix: Row(
                           mainAxisSize: MainAxisSize.min,
+                          spacing: TpTokens.space1,
                           children: [
                             if (keyword.text.isNotEmpty)
                               TpIconButton(

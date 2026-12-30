@@ -88,7 +88,7 @@ class ThirdPartyAccountsPage extends StatelessWidget {
       extra: TpTokens.space3,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

@@ -555,7 +555,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final services = ServiceProvider.of(context);
     final assignmentService = services.assignmentService;
     final reminders = services.deadlineReminderService;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
     return ListenableBuilder(
       listenable: assignmentService,
@@ -565,6 +564,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         return AdaptiveNavigationScaffold(
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+          insetBodyTop: true,
           appBar: _selectionMode
               ? _buildSelectionAppBar(assignmentService, visible, reminders)
               : _buildNormalAppBar(
@@ -588,7 +588,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               context,
               assignmentService,
               items,
-              topInset,
             ),
           ),
         );
@@ -1190,7 +1189,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     BuildContext context,
     AssignmentService service,
     _DeadlineItems items,
-    double topInset,
   ) {
     final colors = context.tpColors;
     final banner = _PlatformErrorsBanner(
@@ -1258,7 +1256,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           !service.hasCachedData;
       return Column(
         children: [
-          SizedBox(height: topInset),
           banner,
           if (searchField != null) searchField,
           Expanded(
@@ -1305,7 +1302,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
     return Column(
       children: [
-        SizedBox(height: topInset),
         banner,
         if (searchField != null) searchField,
         if (_selectionMode && _hasSearchQuery)
@@ -2856,6 +2852,7 @@ class _AssignmentRowState extends State<_AssignmentRow> {
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
+                                  spacing: TpTokens.space1,
                                   children: [
                                     if (widget.onQuickToggleComplete != null)
                                       TpIconButton(

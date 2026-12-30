@@ -304,7 +304,7 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
     final colors = context.tpColors;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
     final query = _query.trim().toLowerCase();
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

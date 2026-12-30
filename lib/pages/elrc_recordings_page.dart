@@ -1207,8 +1207,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _showCourses();
       },
-      child: Scaffold(
+      child: AdaptiveNavigationScaffold(
         backgroundColor: colors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: title,

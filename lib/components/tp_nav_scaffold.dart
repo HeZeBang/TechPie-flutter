@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
@@ -39,18 +41,25 @@ class TpChromeInsets {
   }
 
   static TpChromeInsets? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_TpChromeInsetsScope>()?.insets;
+      context.dependOnInheritedWidgetOfExactType<TpChromeInsetsScope>()?.insets;
 
   static TpChromeInsets of(BuildContext context) {
     final TpChromeInsets? inherited = maybeOf(context);
     if (inherited != null) return inherited;
-    final EdgeInsets pad = MediaQuery.paddingOf(context);
-    return TpChromeInsets(top: pad.top, bottom: pad.bottom);
+    final MediaQueryData media = MediaQuery.of(context);
+    return TpChromeInsets(
+      top: math.max(media.padding.top, media.viewPadding.top),
+      bottom: media.padding.bottom,
+    );
   }
 }
 
-class _TpChromeInsetsScope extends InheritedWidget {
-  const _TpChromeInsetsScope({
+/// Provides [TpChromeInsets] to descendant scroll views, [TpRefreshIndicator],
+/// [TpChromeSafeBody], and adaptive pages so every layer shares one single
+/// source of truth for top & bottom chrome clearance.
+class TpChromeInsetsScope extends InheritedWidget {
+  const TpChromeInsetsScope({
+    super.key,
     required this.insets,
     required super.child,
   });
@@ -58,9 +67,38 @@ class _TpChromeInsetsScope extends InheritedWidget {
   final TpChromeInsets insets;
 
   @override
-  bool updateShouldNotify(covariant _TpChromeInsetsScope oldWidget) =>
+  bool updateShouldNotify(covariant TpChromeInsetsScope oldWidget) =>
       oldWidget.insets.top != insets.top ||
       oldWidget.insets.bottom != insets.bottom;
+}
+
+/// Pads a static, centered, or non-scrolling body below any ancestor frosted
+/// top bar declared by [TpChromeInsetsScope], and resets the descendant top
+/// chrome inset to `0` so nested widgets (e.g. [TpRefreshIndicator]) never
+/// double-offset.
+class TpChromeSafeBody extends StatelessWidget {
+  const TpChromeSafeBody({
+    super.key,
+    required this.child,
+    this.extraTop = 0,
+  });
+
+  final Widget child;
+  final double extraTop;
+
+  @override
+  Widget build(BuildContext context) {
+    final TpChromeInsets? insets = TpChromeInsets.maybeOf(context);
+    final double topOffset = (insets?.top ?? 0) + extraTop;
+    if (topOffset <= 0) return child;
+    return Padding(
+      padding: EdgeInsets.only(top: topOffset),
+      child: TpChromeInsetsScope(
+        insets: TpChromeInsets(top: 0, bottom: insets?.bottom ?? 0),
+        child: child,
+      ),
+    );
+  }
 }
 
 /// Unified PieUI page shell that wires together a scroll-aware frosted
@@ -93,6 +131,7 @@ class TpNavScaffold extends StatefulWidget {
     this.glassAppBar = true,
     this.extendBody = true,
     this.largeTitle = false,
+    this.autoTopPadding = false,
   }) : slivers = null,
        scrollChildren = null,
        scrollPadding = null,
@@ -126,7 +165,8 @@ class TpNavScaffold extends StatefulWidget {
          scrollChildren != null || slivers != null,
          'Provide either scrollChildren or slivers to TpNavScaffold.scrollable',
        ),
-       body = null;
+       body = null,
+       autoTopPadding = false;
 
   final String title;
   final String? subtitle;
@@ -153,6 +193,11 @@ class TpNavScaffold extends StatefulWidget {
   /// top of the scroll view that gracefully wraps long titles and crossfades
   /// into the compact frosted [TpAppBar] once scrolled out of view.
   final bool largeTitle;
+
+  /// When true on the default [TpNavScaffold] constructor, automatically pads
+  /// [body] below the frosted [TpAppBar] via [TpChromeSafeBody] so static or
+  /// centered layouts never sink underneath the bar.
+  final bool autoTopPadding;
 
   /// Key attached to the collapsible large title header in scrollable mode.
   static const Key largeTitleKey = ValueKey<String>(
@@ -191,11 +236,10 @@ class _TpNavScaffoldState extends State<TpNavScaffold> {
     final double next = notification.metrics.pixels.clamp(0.0, 400.0);
     final bool wasScrolled = _scrollOffset > 2;
     final bool isScrolled = next > 2;
-    final bool titleMorphChanged = widget.largeTitle &&
-        _isScrollablePreset &&
+    final bool morphChanged =
         (next - _scrollOffset).abs() >= 1.5 &&
         (next <= 96 || _scrollOffset <= 96);
-    if (wasScrolled != isScrolled || titleMorphChanged) {
+    if (wasScrolled != isScrolled || morphChanged) {
       setState(() => _scrollOffset = next);
     }
     return false;
@@ -211,7 +255,8 @@ class _TpNavScaffoldState extends State<TpNavScaffold> {
     final bool extendBehindTop = widget.glassAppBar;
     final bool extendBehindBottom = widget.extendBody && hasBottomBar;
 
-    final double topClearance = media.padding.top + barHeight;
+    final double statusTop = math.max(media.padding.top, media.viewPadding.top);
+    final double topClearance = statusTop + barHeight;
     final double bottomClearance = hasBottomBar
         ? media.padding.bottom +
             TpBottomNavBar.barHeight +
@@ -224,6 +269,7 @@ class _TpNavScaffoldState extends State<TpNavScaffold> {
     );
 
     final bool scrolledUnder = _scrollOffset > 2;
+    final double scrollProgress = (_scrollOffset / 56).clamp(0.0, 1.0);
     final double compactTitleOpacity =
         widget.largeTitle && _isScrollablePreset
             ? ((_scrollOffset - 24) / 36).clamp(0.0, 1.0)
@@ -231,7 +277,9 @@ class _TpNavScaffoldState extends State<TpNavScaffold> {
 
     final Widget resolvedBody = _isScrollablePreset
         ? _buildScrollableBody(context, colors, chromeInsets)
-        : widget.body!;
+        : widget.autoTopPadding
+            ? TpChromeSafeBody(child: widget.body!)
+            : widget.body!;
 
     // Augment MediaQuery.padding around the body so standard ListView /
     // CustomScrollView / SafeArea widgets automatically clear the frosted
@@ -258,11 +306,12 @@ class _TpNavScaffoldState extends State<TpNavScaffold> {
         bottom: widget.bottom,
         glass: widget.glassAppBar,
         scrolledUnder: scrolledUnder,
+        scrollProgress: scrollProgress,
         titleOpacity: compactTitleOpacity,
       ),
       body: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
-        child: _TpChromeInsetsScope(
+        child: TpChromeInsetsScope(
           insets: chromeInsets,
           child: MediaQuery(
             data: bodyMedia,

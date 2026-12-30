@@ -284,7 +284,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
     // Mobile camera scanning runs on Android / iOS / OHOS; desktop keeps manual.
     final canScanWithCamera = ScannerPage.supportsCamera;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

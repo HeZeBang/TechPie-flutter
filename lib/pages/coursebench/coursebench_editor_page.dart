@@ -263,7 +263,7 @@ class _CourseBenchEditorPageState extends State<CourseBenchEditorPage> {
     );
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -330,6 +330,7 @@ class _CourseBenchEditorPageState extends State<CourseBenchEditorPage> {
                       size: TpButtonSize.small,
                       onPressed: _discardDraft,
                     ),
+                    const SizedBox(width: TpTokens.space1),
                     TpButton(
                       label: '恢复',
                       variant: TpButtonVariant.text,

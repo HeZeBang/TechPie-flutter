@@ -35,7 +35,7 @@ class _WatchSettingsPageState extends State<WatchSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

@@ -44,7 +44,7 @@ class CourseBenchCourseDetailPage extends StatelessWidget {
     final colors = context.tpColors;
     final title = initialCourse != null ? '${initialCourse!.code} ${initialCourse!.name}' : '课程评教详情';
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -326,10 +326,12 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
     final colors = context.tpColors;
     final service = _service;
     if (service == null) {
-      return const Center(
-        child: TpStateCard.error(
-          title: 'CourseBench 服务不可用',
-          message: '请稍后重试',
+      return const TpChromeSafeBody(
+        child: Center(
+          child: TpStateCard.error(
+            title: 'CourseBench 服务不可用',
+            message: '请稍后重试',
+          ),
         ),
       );
     }
@@ -361,13 +363,15 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
     }
 
     if (_error != null && _detail == null) {
-      return Padding(
-        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
-        child: Center(
-          child: TpStateCard.error(
-            title: '加载课程详情失败',
-            message: _error,
-            onPrimaryAction: () => unawaited(_loadAll()),
+      return TpChromeSafeBody(
+        child: Padding(
+          padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+          child: Center(
+            child: TpStateCard.error(
+              title: '加载课程详情失败',
+              message: _error,
+              onPrimaryAction: () => unawaited(_loadAll()),
+            ),
           ),
         ),
       );
@@ -375,7 +379,9 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
 
     final course = _detail?.course ?? widget.initialCourse;
     if (course == null) {
-      return const Center(child: TpStateCard.empty(title: '未找到课程'));
+      return const TpChromeSafeBody(
+        child: Center(child: TpStateCard.empty(title: '未找到课程')),
+      );
     }
 
     final detail = _detail;

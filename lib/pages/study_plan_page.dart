@@ -208,7 +208,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     final showInitialSkeleton = _busy && plan == null && _error == null;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -292,16 +292,18 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               fallbackText: '请登录并绑定 IDS 后查看培养计划',
             )
           : isGraduate
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                    child: TpPageBody(
-                      maxWidth: 520,
-                      child: TpStateCard.empty(
-                        icon: TpIcons.graduation,
-                        title: '仅支持本科教务培养计划',
-                        message:
-                            '当前绑定为研究生账号，本科教务系统暂不支持查询研究生培养计划，请前往 eGate 研究生系统查看。',
+              ? const TpChromeSafeBody(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                      child: TpPageBody(
+                        maxWidth: 520,
+                        child: TpStateCard.empty(
+                          icon: TpIcons.graduation,
+                          title: '仅支持本科教务培养计划',
+                          message:
+                              '当前绑定为研究生账号，本科教务系统暂不支持查询研究生培养计划，请前往 eGate 研究生系统查看。',
+                        ),
                       ),
                     ),
                   ),

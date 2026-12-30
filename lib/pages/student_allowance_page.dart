@@ -38,7 +38,7 @@ class StudentAllowancePage extends StatelessWidget {
       TpTokens.pageHorizontalPadding,
       AppShellMetrics.bottomContentPaddingOf(context),
     );
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

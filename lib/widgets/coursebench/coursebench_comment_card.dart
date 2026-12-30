@@ -263,6 +263,8 @@ class _CourseBenchCommentCardState extends State<CourseBenchCommentCard> {
                   color: colors.textSecondary,
                   onPressed: widget.onEdit,
                 ),
+              if (isOwn && widget.onEdit != null && widget.onDelete != null)
+                const SizedBox(width: TpTokens.space1),
               if (isOwn && widget.onDelete != null)
                 TpIconButton(
                   tooltip: '删除评教',

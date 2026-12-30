@@ -285,7 +285,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
       extra: TpTokens.space3,
     );
 
-    final page = Scaffold(
+    final page = AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -316,7 +316,9 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
             null => null,
           };
           if (_workspaceChanged || (widget.deadline != null && current == null)) {
-            return const Center(child: Text('此 Deadline 已无法访问'));
+            return const TpChromeSafeBody(
+              child: Center(child: Text('此 Deadline 已无法访问')),
+            );
           }
           return ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

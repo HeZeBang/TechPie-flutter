@@ -221,7 +221,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
       extra: TpTokens.space4,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

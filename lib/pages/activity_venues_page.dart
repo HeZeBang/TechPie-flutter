@@ -107,7 +107,7 @@ class _VenueCatalogState extends State<_VenueCatalog> {
   Widget build(BuildContext context) {
     const title = ActivityVenuesPage._title;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: context.tpColors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(

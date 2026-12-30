@@ -52,8 +52,10 @@ class AcademicCertificatesPage extends StatelessWidget {
             .dependOnInheritedWidgetOfExactType<ServiceProvider>()
             ?.certificates;
     if (s == null) {
-      return Scaffold(
+      return AdaptiveNavigationScaffold(
         backgroundColor: context.tpColors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: '成绩单与证明',
@@ -250,7 +252,7 @@ class _CertificatesState extends State<_Certificates> {
     final native = s.canApply(kind);
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -331,16 +333,18 @@ class _CertificatesState extends State<_Certificates> {
                       ?.scheduleService
                       .isGraduate ==
                   true)
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                    child: TpPageBody(
-                      maxWidth: 520,
-                      child: TpStateCard.empty(
-                        icon: TpIcons.graduation,
-                        title: '仅支持本科教务证明办理',
-                        message:
-                            '当前绑定为研究生账号，本科教务系统暂不支持研究生办理成绩单与证明，请前往 eGate 研究生系统办理。',
+              ? const TpChromeSafeBody(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                      child: TpPageBody(
+                        maxWidth: 520,
+                        child: TpStateCard.empty(
+                          icon: TpIcons.graduation,
+                          title: '仅支持本科教务证明办理',
+                          message:
+                              '当前绑定为研究生账号，本科教务系统暂不支持研究生办理成绩单与证明，请前往 eGate 研究生系统办理。',
+                        ),
                       ),
                     ),
                   ),

@@ -267,7 +267,7 @@ class _CourseBenchUserPageState extends State<CourseBenchUserPage> {
         ? '/user/${_resolvedUserId ?? widget.userId}'
         : '/';
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -311,7 +311,9 @@ class _CourseBenchUserPageState extends State<CourseBenchUserPage> {
         ),
       ),
       body: service == null
-          ? const Center(child: TpStateCard.error(title: 'CourseBench 服务不可用'))
+          ? const TpChromeSafeBody(
+              child: Center(child: TpStateCard.error(title: 'CourseBench 服务不可用')),
+            )
           : _loading && _profile == null && _resolvedUserId == null
               ? TpPageBody(
                   maxWidth: 800,
@@ -330,13 +332,15 @@ class _CourseBenchUserPageState extends State<CourseBenchUserPage> {
                   ),
                 )
               : _error != null && _profile == null && _resolvedUserId == null
-                  ? Padding(
-                      padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                      child: Center(
-                        child: TpStateCard.error(
-                          title: '加载个人信息失败',
-                          message: _error,
-                          onPrimaryAction: () => unawaited(_load()),
+                  ? TpChromeSafeBody(
+                      child: Padding(
+                        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                        child: Center(
+                          child: TpStateCard.error(
+                            title: '加载个人信息失败',
+                            message: _error,
+                            onPrimaryAction: () => unawaited(_load()),
+                          ),
                         ),
                       ),
                     )

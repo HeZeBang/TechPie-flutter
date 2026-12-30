@@ -342,14 +342,11 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final service = _service;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
-      context,
-      extra: TpTokens.space3,
-    );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: 'CourseBench 评教',
@@ -420,7 +417,6 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                 final master = _buildMasterColumn(
                   context,
                   service,
-                  topInset: topInset,
                   isSplit: isSplit,
                 );
 
@@ -433,26 +429,23 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                     SizedBox(width: 390, child: master),
                     const TpDivider.vertical(width: 1),
                     Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(top: topInset - TpTokens.space3),
-                        child: _selectedSplitCourse == null
-                            ? const Center(
-                                child: TpStateCard.empty(
-                                  icon: TpIcons.courseBench,
-                                  title: '选择一门课程',
-                                  message: '在左侧课程列表或最新评教中点击课程，即可在此查看详细评分与同学评价',
-                                ),
-                              )
-                            : CourseBenchCourseDetailView(
-                                key: ValueKey(_selectedSplitCourse!.id),
-                                courseId: _selectedSplitCourse!.id,
-                                initialCourse: _selectedSplitCourse,
-                                embedded: true,
-                                onDataChanged: () => unawaited(
-                                  _loadSegmentData(_segment, forceRefresh: true),
-                                ),
+                      child: _selectedSplitCourse == null
+                          ? const Center(
+                              child: TpStateCard.empty(
+                                icon: TpIcons.courseBench,
+                                title: '选择一门课程',
+                                message: '在左侧课程列表或最新评教中点击课程，即可在此查看详细评分与同学评价',
                               ),
-                      ),
+                            )
+                          : CourseBenchCourseDetailView(
+                              key: ValueKey(_selectedSplitCourse!.id),
+                              courseId: _selectedSplitCourse!.id,
+                              initialCourse: _selectedSplitCourse,
+                              embedded: true,
+                              onDataChanged: () => unawaited(
+                                _loadSegmentData(_segment, forceRefresh: true),
+                              ),
+                            ),
                     ),
                   ],
                 );
@@ -464,16 +457,15 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   Widget _buildMasterColumn(
     BuildContext context,
     CourseBenchService service, {
-    required double topInset,
     required bool isSplit,
   }) {
     final colors = context.tpColors;
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(
+          padding: const EdgeInsets.fromLTRB(
             TpTokens.pageHorizontalPadding,
-            topInset,
+            TpTokens.space3,
             TpTokens.pageHorizontalPadding,
             TpTokens.space2,
           ),

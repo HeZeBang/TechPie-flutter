@@ -144,7 +144,7 @@ class _CounselingPanelsState extends State<CounselingPanels> {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

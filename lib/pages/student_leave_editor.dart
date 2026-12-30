@@ -360,8 +360,11 @@ class _LeaveEditorState extends State<_LeaveEditor> {
     final title = edit ? '编辑请假' : '填写请假申请';
     return PopScope(
       canPop: !busy,
-      child: Scaffold(
+      child: AdaptiveNavigationScaffold(
         backgroundColor: context.tpColors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: title,
@@ -700,6 +703,7 @@ class _RegionSearchState extends State<_RegionSearch> {
               showClearButton: false,
               suffix: Row(
                 mainAxisSize: MainAxisSize.min,
+                spacing: TpTokens.space1,
                 children: [
                   if (keyword.isNotEmpty)
                     TpIconButton(

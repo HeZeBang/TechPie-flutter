@@ -187,7 +187,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
         final selectedAll =
             hiddenKeys.isNotEmpty && _selected.length == hiddenKeys.length;
 
-        return Scaffold(
+        return AdaptiveNavigationScaffold(
           backgroundColor: colors.canvas,
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -314,8 +314,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                 )
               : null,
           body: hiddenKeys.isEmpty
-              ? Padding(
-                  padding: EdgeInsets.only(top: topPad),
+              ? TpChromeSafeBody(
                   child: _buildEmptyState(colors),
                 )
               : _buildList(context, service, hiddenKeys, colors, topPad),

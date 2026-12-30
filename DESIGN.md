@@ -86,9 +86,13 @@
 ### 3.1 液态玻璃与磨砂顶栏（`TpGlassSurface`、`TpAppBar`、`TpNavScaffold`）
 
 - **玻璃材质（[lib/utils/glass.dart](lib/utils/glass.dart)）**：遵循 Telegram 12.4.0+ `blur3` 配方——高斯模糊（默认 `sigma = 24`）+ `3×` 饱和度提升 + `0.4dp` 顶/底不对称微高光描边 + `TgGlass.solveSrcColor` 逆向叠色，以及 32-stop 五次平滑步进 `TgEdgeFadeStrip` 消除滚动边缘色带（Mach banding）。
-- **统一长内容顶栏体验**：凡含可滚动长内容的页面，统一使用 `TpNavScaffold` + `TpAppBar`，让内容自然从磨砂顶栏下方滚过并自动切换 `scrolledUnder`（顶部偏移 `0` 时与画布无割裂融为一体，滚动后自动淡入磨砂玻璃、底部分割线与 `edgeFade`），禁止每个页面手算顶部安全区间距。
-- **标题截断与首屏锁标过渡**：`TpAppBar` 标题单行省略并支持桌面悬停 `TpTooltip`；需要大标题或首屏品牌锁标时（如移动端首页左上角 TechPie Logo），通过 `unscrolledTitle` 与 `titleOpacity` 平滑交叉淡入为滚动后的紧凑问候语/标题，避免留白单调。
-- **顶栏图标按钮形态**：顶栏左上/右上动作按钮统一采用**圆形**触控形态（`TpIconButton`），避免圆角矩形与圆形混用。
+- **统一长内容顶栏与安全区注入（杜绝内容沉入顶栏下）**：
+  - 业务页面**禁止**使用裸 `Scaffold(appBar: BlurredAppBar(...))`，必须统一使用 `AdaptiveNavigationScaffold` 或 `TpNavScaffold`，由壳层自动按真实 `max(padding.top, viewPadding.top) + appBar.preferredSize.height`（自动含 `appBar.bottom`）注入 `TpChromeInsetsScope`。
+  - **可滚动长内容页**：通过 `TpChromeInsets.of(context)` / `AdaptiveNavigationScaffold.contentTopInsetOf(context)` 给首屏内容留白，让内容初始停在顶栏下方、上滑自然穿透磨砂玻璃；`PageRefreshIndicator` / `TpRefreshIndicator` 自动读取 `TpChromeInsets.maybeOf(context)?.top` 作为默认 `edgeOffset`，无需每页手写。
+  - **固定 / 非滚动 / `Column` 顶部带筛选或 Tab 的页面**：直接传 `insetBodyTop: true`（或对静态空态/错误态/提示分支使用 `TpChromeSafeBody`），自动在顶栏下方留白并将内部子树的 `TpChromeInsets.top` 归零，杜绝漏留白与双倍留白；`CampusPrerequisiteView` 已内置 `TpChromeSafeBody`，调用方无需再额外包 `Padding(top: topInset)`。
+  - 架构守卫 [design_system_guard_test.dart](test/architecture/design_system_guard_test.dart) 自动拦截 `Scaffold` + `BlurredAppBar` 漂移。
+- **标题截断与全站统一的渐进毛玻璃顶栏（`TpFrostedBarSurface`）**：`TpAppBar` 与 `BlurredAppBar` 统一复用 `TpFrostedBarSurface`（杜绝首页与子页材质不一致）——未滚动（`scrollProgress == 0`）时完全透明无缝融入画布；随垂直滚动（`0 → 56dp`）连续拉起克制的高斯模糊（`0 → 12`）+ 渐进 `1× → 3×` 饱和度（`TgGlass.backdrop`）+ 扎实毛玻璃底色（浅色 `86%` `surface` / 深色 `84%` `surface`，避免过透夺取视线）+ `0.5dp` 细描边，**浅色（Bright）模式同步渐入柔和向下投影**（禁止二元跳变）；需要大标题或首屏品牌锁标时通过 `unscrolledTitle` 与 `titleOpacity` 平滑交叉过渡。
+- **顶栏图标按钮形态与间距**：顶栏左上/右上动作按钮统一采用**无外框圆形**触控形态（`TpIconButtonVariant.standard`，纯图标 + 圆形水波纹，对齐 Telegram 12.4 设置页，不套玻璃外框圈）。多动作按钮间距由 `TpAppBar` / `BlurredAppBar` **组件层统一注入**（相邻可见按钮间固定 **`TpTokens.space2` = 8dp**、最右侧固定 **`TpTokens.space3` = 12dp**，且自动过滤移动端不渲染的 `PageRefreshButton` 与多余空 `SizedBox`），业务页严禁在 `actions` 里手写零散间距或让按钮 0 间距紧贴。
 
 ### 3.2 导航栏与侧边栏（`TpBottomNavBar`、`TpSidebar`）
 
@@ -105,7 +109,9 @@
 
 ### 3.4 按钮、浮层、抽屉与滑动操作
 
-- **`TpButton` 保守反馈**：通用 Fallback UI 遵循克制的 Material 3 质感——轻度压感与 `TpRipple` 水波纹，**禁止夸张的弹性放大/回弹动画**；危险操作二次确认优先使用 `TpButton.confirm`，异步提交直接传 `loading: true`。
+- **`TpButton` 保守反馈与按钮组间距铁律**：通用 Fallback UI 遵循克制的 Material 3 质感——轻度压感与 `TpRipple` 水波纹，**禁止夸张的弹性放大/回弹动画**；危险操作二次确认优先使用 `TpButton.confirm`，异步提交直接传 `loading: true`。因为 PieUI 的 `TpIconButton` / `TpButton` 绘制可见圆形/胶囊边界（不像原生 Material `IconButton` 自带隐形大留白），**严禁把两个及以上按钮/图标按钮以 0 间距直接塞进 `Row`**：
+  - 顶栏 `actions` 由 `TpAppBar` / `BlurredAppBar` 自动按 `TpTokens.space2 (8dp)` 间隔；
+  - 卡片行尾、输入框后缀、工具条或提示条中的相邻 `TpIconButton` / `TpButton` 必须显式设置 `Row(spacing: TpTokens.space1)`（紧凑操作至少 `4dp`）或 `TpTokens.space2`（标准按钮组 `8dp`），`Wrap` 必须设置 `spacing` 与 `runSpacing`。
 - **`TpBottomSheet` 单手势上滑全屏**：内容可能超出默认高度的抽屉，必须启用 `expandable: true` 或传 `scrollBuilder`——基于统一 `ScrollPosition` + `FrictionSimulation` 物理引擎，支持**一次上滑带惯性连续展开为 100% 全屏子页**（边距 `8→0`、圆角 `24→0`、宽度平铺全窗口覆盖背景）并无缝把剩余滑动/惯性移交给内部列表，无需二次滑动。
 - **`TpPopupMenuButton` / `TpContextMenuRegion`**：上下文菜单默认优先在**锚点右侧**弹出，仅当右侧可用宽度不足时自动翻转至左侧；群组头像等带圆角容器的悬停/水波纹必须正确留白或独立裁切，不得切掉头像外圈描边。
 - **`TpDismissible` 滑动操作**：
@@ -191,4 +197,5 @@
 - [ ] **加载态合规**：首次无缓存加载的骨架与真实 UI 结构 1:1 匹配（高度误差 ≤ 4dp）；已有缓存刷新未用骨架覆盖旧数据；动态/表单页未硬套失配骨架；无任何通用万能模板残留。
 - [ ] **动效与无障碍合规**：所有动效均使用 `TgMotion` / `TgSprings`；在 `MediaQueryData(disableAnimations: true)` 下无崩溃、无循环动画残留、无 `AnimatedSize(Duration.zero)` 风险。
 - [ ] **视觉与响应式验收**：在 Light / Dark（含 AMOLED）模式下核验对比度与对齐；核验移动端窄屏（`320dp` + `2.0×` 字体）与桌面端宽屏（`≥ 960dp`）均无溢出；如新增或调整了 PieUI 基础组件，已同步更新 Gallery 展示与单测。
+- [ ] **顶栏安全区与按钮间距**：所有带顶栏页面均通过 `AdaptiveNavigationScaffold` 或 `TpNavScaffold` 自动注入 `TpChromeInsetsScope`（严禁裸 `Scaffold` + `BlurredAppBar`）；空态/错误态/固定体分支均使用 `insetBodyTop: true` 或 `TpChromeSafeBody`；相邻 `TpIconButton` / `TpButton` 不得出现 0 间距紧贴（顶栏自动 `8dp`，行内至少 `4dp`）。
 - [ ] **静态检查与回归**：`flutter analyze --no-pub` 0 问题，相关与全量 `flutter test --no-pub` 全部通过。
