@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_button.dart';
+import 'package:techpie/components/tp_glass_surface.dart';
 import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/assignment_overrides.dart';
 import 'package:techpie/models/third_party_account.dart';
@@ -838,7 +840,7 @@ void main() {
       await tester.tap(find.text('删除'));
       await tester.pumpAndSettle();
       expect(find.text('删除此 Deadline？'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, '删除').last);
+      await tester.tap(find.text('删除').last);
       await tester.pumpAndSettle();
       expect(writes, [{key: 'remove'}]);
       expect(linkedKeys, isEmpty);
@@ -888,14 +890,12 @@ void main() {
           final label = find.text('编辑');
           final popup = find.ancestor(
             of: label,
-            matching: find.byWidgetPredicate(
-              (widget) => widget is Material && widget.type == MaterialType.card,
-            ),
+            matching: find.byType(TpGlassSurface),
           );
           final popupSize = tester.getSize(popup);
-          expect(popupSize.width, lessThan(84));
-          expect(popupSize.height, lessThan(48));
-          expect((tester.getCenter(label) - tester.getCenter(popup)).distance, lessThan(0.5));
+          expect(popupSize.width, lessThanOrEqualTo(240));
+          expect(popupSize.height, lessThan(64));
+          expect((tester.getCenter(label).dy - tester.getCenter(popup).dy).abs(), lessThan(1.0));
           await tester.tap(label);
           await tester.pumpAndSettle();
         }
@@ -1029,7 +1029,7 @@ void main() {
 
       bool canSave() => isIos
           ? bar().trailingItems.singleWhere((item) => item.id == 'saveReminders').enabled
-          : tester.widget<TextButton>(find.widgetWithText(TextButton, '保存')).onPressed != null;
+          : tester.widget<TpButton>(find.widgetWithText(TpButton, '保存')).onPressed != null;
 
       Future<void> save() async {
         expect(canSave(), isTrue);
@@ -1069,10 +1069,14 @@ void main() {
       expect(linkedKeys, {secondKey, 'unrelated'});
 
       await openSelection();
-      expect(find.byIcon(TpIcons.checkCircle), findsOneWidget);
-      await tester.tap(find.byIcon(TpIcons.checkCircle));
+      final pageChecks = find.descendant(
+        of: find.byType(AssignmentsPage),
+        matching: find.byIcon(TpIcons.checkCircle),
+      );
+      expect(pageChecks, findsOneWidget);
+      await tester.tap(pageChecks);
       await tester.pumpAndSettle();
-      expect(find.byIcon(TpIcons.checkCircle), findsNothing);
+      expect(pageChecks, findsNothing);
       await save();
       expect(exported, isEmpty);
       expect(removed, [secondKey]);

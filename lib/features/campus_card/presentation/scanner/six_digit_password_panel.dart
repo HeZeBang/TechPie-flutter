@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:techpie/components/components.dart';
 
 import '../../domain/ports/platform_ports.dart';
 import '../icons/platform_icons.dart';
@@ -67,10 +68,10 @@ class _SixDigitPasswordPanelState extends State<SixDigitPasswordPanel> {
                 style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
               ),
               const Spacer(),
-              IconButton(
+              TpIconButton(
                 tooltip: '取消',
                 onPressed: widget.onCancel,
-                icon: Icon(GpPlatformIcons.closeCircleFilled(context)),
+                icon: GpPlatformIcons.closeCircleFilled(context),
               ),
             ],
           ),
@@ -170,7 +171,7 @@ final class _PasswordRow extends StatelessWidget {
   }
 }
 
-final class _PasswordKey extends StatefulWidget {
+final class _PasswordKey extends StatelessWidget {
   const _PasswordKey({
     this.label,
     this.icon,
@@ -184,54 +185,33 @@ final class _PasswordKey extends StatefulWidget {
   final FeedbackPort? feedback;
 
   @override
-  State<_PasswordKey> createState() => _PasswordKeyState();
-}
-
-final class _PasswordKeyState extends State<_PasswordKey> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (_pressed == value) return;
-    setState(() => _pressed = value);
-    if (value) {
-      unawaited(widget.feedback?.play(FeedbackEvent.selection));
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final normalColor =
-        widget.label == null ? Colors.transparent : context.gpColors.surface;
-    final pressedColor = Color.alphaBlend(
-      context.gpColors.textPrimary.withValues(alpha: 0.14),
-      context.gpColors.surface,
-    );
-    final identifier = widget.label ?? 'delete';
+        label == null ? Colors.transparent : context.gpColors.surface;
+    final identifier = label ?? 'delete';
+    final radius = BorderRadius.circular(12);
     return Listener(
       key: Key('password-key-$identifier'),
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onTapCancel: () => _setPressed(false),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: ColoredBox(
-            key: Key('password-key-$identifier-surface'),
-            color: _pressed ? pressedColor : normalColor,
-            child: Center(
-              child: widget.icon == null
-                  ? Text(
-                      widget.label!,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    )
-                  : Icon(widget.icon, size: 23),
-            ),
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => unawaited(feedback?.play(FeedbackEvent.selection)),
+      child: TpRipple(
+        onTap: onTap,
+        borderRadius: radius,
+        pressedScale: 0.96,
+        rippleAlpha: 0.14,
+        child: ColoredBox(
+          key: Key('password-key-$identifier-surface'),
+          color: normalColor,
+          child: Center(
+            child: icon == null
+                ? Text(
+                    label!,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  )
+                : Icon(icon, size: 23),
           ),
         ),
       ),

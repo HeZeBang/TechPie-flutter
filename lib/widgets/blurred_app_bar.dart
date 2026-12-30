@@ -1,12 +1,14 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:techpie/components/tp_icon_button.dart';
+import 'package:techpie/theme/theme.dart';
 import 'package:techpie/utils/glass.dart';
 import 'package:techpie/utils/platform.dart';
 
 /// AppBar with a fixed elevation, RepaintBoundary-isolated Gaussian blur
-/// backdrop, and a subtle optical hairline separator inspired by Telegram's
-/// chrome bars.
+/// backdrop, PieUI circular glass leading/action button chrome, and a subtle
+/// optical hairline separator + edge fade inspired by Telegram 12.4+.
 class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
   const BlurredAppBar({
     super.key,
@@ -45,8 +47,9 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.tpColors;
     final appBarTheme = theme.appBarTheme;
-    final baseColor = appBarTheme.backgroundColor ?? theme.colorScheme.surface;
+    final baseColor = appBarTheme.backgroundColor ?? colors.surface;
 
     if (usesLegacyIosChrome()) {
       return AppBar(
@@ -68,11 +71,24 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
       );
     }
 
+    final bool canPop = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
+    final Widget? resolvedLeading = leading ??
+        (automaticallyImplyLeading && canPop
+            ? Center(
+                child: TpIconButton(
+                  icon: TpIcons.chevronLeft,
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => Navigator.maybePop(context),
+                ),
+              )
+            : null);
+
     return RepaintBoundary(
       child: ClipRect(
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
           child: DecoratedBox(
+            position: DecorationPosition.foreground,
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -81,22 +97,30 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
             ),
-            child: AppBar(
-              leading: leading,
-              automaticallyImplyLeading: automaticallyImplyLeading,
-              title: title,
-              actions: actions,
-              bottom: bottom,
-              centerTitle: centerTitle,
-              titleSpacing: titleSpacing,
-              leadingWidth: leadingWidth,
-              toolbarHeight: adaptiveTopBarHeight(),
-              backgroundColor: baseColor.withValues(alpha: backgroundOpacity),
-              foregroundColor: foregroundColor,
-              surfaceTintColor: Colors.transparent,
-              elevation: elevation,
-              scrolledUnderElevation: elevation,
-              shadowColor: theme.colorScheme.shadow,
+            child: TpIconButtonTheme(
+              defaultVariant: TpIconButtonVariant.glass,
+              child: AppBar(
+                leading: resolvedLeading,
+                automaticallyImplyLeading: false,
+                title: title,
+                actions: actions == null
+                    ? null
+                    : <Widget>[
+                        ...actions!,
+                        const SizedBox(width: TpTokens.space1),
+                      ],
+                bottom: bottom,
+                centerTitle: centerTitle,
+                titleSpacing: titleSpacing,
+                leadingWidth: leadingWidth,
+                toolbarHeight: adaptiveTopBarHeight(),
+                backgroundColor: baseColor.withValues(alpha: backgroundOpacity),
+                foregroundColor: foregroundColor,
+                surfaceTintColor: Colors.transparent,
+                elevation: elevation,
+                scrolledUnderElevation: elevation,
+                shadowColor: theme.colorScheme.shadow,
+              ),
             ),
           ),
         ),

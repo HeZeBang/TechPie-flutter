@@ -26,6 +26,7 @@ enum TpPopupMenuItemKind { item, gap, section }
 @immutable
 class TpPopupMenuItem {
   const TpPopupMenuItem({
+    this.key,
     required this.label,
     this.icon,
     this.shortcutHint,
@@ -35,7 +36,7 @@ class TpPopupMenuItem {
     this.enabled = true,
   }) : kind = TpPopupMenuItemKind.item;
 
-  const TpPopupMenuItem.gap()
+  const TpPopupMenuItem.gap({this.key})
     : kind = TpPopupMenuItemKind.gap,
       label = '',
       icon = null,
@@ -45,7 +46,7 @@ class TpPopupMenuItem {
       destructive = false,
       enabled = false;
 
-  const TpPopupMenuItem.section({required this.label})
+  const TpPopupMenuItem.section({this.key, required this.label})
     : kind = TpPopupMenuItemKind.section,
       icon = null,
       shortcutHint = null,
@@ -54,6 +55,7 @@ class TpPopupMenuItem {
       destructive = false,
       enabled = false;
 
+  final Key? key;
   final TpPopupMenuItemKind kind;
   final String label;
   final IconData? icon;
@@ -611,6 +613,7 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
     final bool hasLeading = leadingCheck || item.icon != null;
 
     return Opacity(
+      key: item.key,
       opacity: item.enabled ? 1 : 0.45,
       child: DecoratedBox(
         decoration: BoxDecoration(

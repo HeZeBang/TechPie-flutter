@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_circular_progress.dart';
+import 'package:techpie/components/tp_switch.dart';
 import 'package:techpie/features/campus_card/app/app_providers.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
@@ -191,11 +192,11 @@ void main() {
     await tester.pump();
     final spinner = find.descendant(
       of: find.byKey(const ValueKey('payment-code-refresh-spinner')),
-      matching: find.byType(CupertinoActivityIndicator),
+      matching: find.byType(TpCircularProgress),
     );
     expect(spinner, findsOneWidget);
     expect(
-      tester.widget<CupertinoActivityIndicator>(spinner).color,
+      tester.widget<TpCircularProgress>(spinner).color,
       GpTokens.campusRed,
     );
 
@@ -372,7 +373,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('当前延迟'), findsOneWidget);
       expect(find.text('离线付款码'), findsWidgets);
-      expect(find.byType(Switch), findsOneWidget);
+      expect(find.byType(TpSwitch), findsOneWidget);
       await tester.tapAt(const Offset(8, 8));
       await tester.pumpAndSettle();
 

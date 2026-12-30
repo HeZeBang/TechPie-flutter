@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/oa_gym.dart';
 import '../../services/oa_gym_service.dart';
 import '../../services/service_provider.dart';
@@ -9,7 +10,6 @@ import '../../theme/theme.dart';
 import '../adaptive_button.dart';
 import '../adaptive_feedback.dart';
 import '../app_shell/app_shell_metrics.dart';
-import '../design_system/design_system.dart';
 
 class GymProfileTab extends StatefulWidget {
   const GymProfileTab({super.key});
@@ -145,7 +145,6 @@ class _GymProfileTabState extends State<GymProfileTab>
             ? ids!.name!
             : (ids?.account.isNotEmpty == true ? ids!.account : 'TechPie 用户');
     final studentId = service.bookingStudentId;
-    final avatarText = displayName.characters.firstOrNull ?? 'U';
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -163,7 +162,10 @@ class _GymProfileTabState extends State<GymProfileTab>
                 padding: const EdgeInsets.all(TpTokens.space4),
                 child: Row(
                   children: [
-                    TpAvatarBadge(text: avatarText, size: 46),
+                    TpAvatar(
+                      name: displayName.characters.firstOrNull ?? 'U',
+                      size: 46,
+                    ),
                     const SizedBox(width: TpTokens.space3),
                     Expanded(
                       child: Column(
@@ -221,7 +223,7 @@ class _GymProfileTabState extends State<GymProfileTab>
                     ),
                     const SizedBox(height: TpTokens.space3),
                     if (service.profileSyncing) ...[
-                      const LinearProgressIndicator(),
+                      const TpProgressBar(),
                       const SizedBox(height: TpTokens.space2),
                       Text(
                         '正在从 OA 同步个人信息…',
@@ -252,36 +254,27 @@ class _GymProfileTabState extends State<GymProfileTab>
                       accessibilityLabel: '从 OA 同步个人信息',
                     ),
                     const SizedBox(height: TpTokens.space4),
-                    TextField(
+                    TpTextField(
                       controller: _name,
                       enabled: !_saving,
                       textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: '姓名',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: '姓名',
                     ),
                     const SizedBox(height: TpTokens.space3),
-                    TextField(
+                    TpTextField(
                       controller: _phone,
                       enabled: !_saving,
                       textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: '手机号',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: '手机号',
                       keyboardType: TextInputType.phone,
                     ),
                     const SizedBox(height: TpTokens.space3),
-                    TextField(
+                    TpTextField(
                       controller: _email,
                       enabled: !_saving,
                       textInputAction: TextInputAction.done,
                       onSubmitted: (_) => unawaited(_save()),
-                      decoration: const InputDecoration(
-                        labelText: '邮箱',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: '邮箱',
                       keyboardType: TextInputType.emailAddress,
                     ),
                     const SizedBox(height: TpTokens.space4),

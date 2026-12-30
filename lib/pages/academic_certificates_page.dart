@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/academic_certificate.dart';
 import '../models/feature.dart';
 import '../services/academic_certificate_service.dart';
@@ -11,17 +12,16 @@ import '../services/campus/campus_file_share.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'generic_webview_page.dart';
@@ -169,8 +169,9 @@ class _CertificatesState extends State<_Certificates> {
     });
     final form = opened;
     if (form == null || !mounted || generation != s.generation) return;
-    final values = await showDialog<Map<String, String>>(
+    final values = await showTgMorphDialog<Map<String, String>>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (context) =>
           _FormDialog(form: form, kind: kind, service: s, generation: generation),
     );
@@ -295,9 +296,9 @@ class _CertificatesState extends State<_Certificates> {
         material: () => BlurredAppBar(
           title: const Text('成绩单与证明'),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '在 EAMS 网页中办理',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: s.ready ? web : null,
             ),
             PageRefreshButton(
@@ -306,9 +307,9 @@ class _CertificatesState extends State<_Certificates> {
               refreshing: busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新记录',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: busy || !s.ready ? null : refresh,
               ),
           ],
@@ -375,7 +376,7 @@ class _CertificatesState extends State<_Certificates> {
                         ),
                         if (busy && _activeDownloadKey == null) ...[
                           const SizedBox(height: TpTokens.space2),
-                          const LinearProgressIndicator(),
+                          const TpProgressBar(),
                         ],
                         if (error != null) ...[
                           const SizedBox(height: TpTokens.space3),
@@ -389,16 +390,15 @@ class _CertificatesState extends State<_Certificates> {
                         const SizedBox(height: TpTokens.space3),
                         Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: FilledButton.icon(
-                            icon: Icon(
-                              native ? TpIcons.add : TpIcons.externalLink,
-                            ),
+                          child: TpButton(
+                            variant: TpButtonVariant.primary,
+                            icon: native ? TpIcons.add : TpIcons.externalLink,
                             onPressed: busy
                                 ? null
                                 : native
                                     ? apply
                                     : web,
-                            label: Text(native ? '新申请' : '在 EAMS 网页中办理'),
+                            label: native ? '新申请' : '在 EAMS 网页中办理',
                           ),
                         ),
                         const SizedBox(height: TpTokens.space3),
@@ -449,16 +449,12 @@ class _CertificatesState extends State<_Certificates> {
                                           crossAxisAlignment:
                                               WrapCrossAlignment.center,
                                           children: [
-                                            TextButton.icon(
-                                              icon: downloading
-                                                  ? const AdaptiveActivityIndicator(
-                                                      size: 16,
-                                                      strokeWidth: 2,
-                                                    )
-                                                  : const Icon(
-                                                      TpIcons.document,
-                                                    ),
-                                              label: Text(download.label),
+                                            TpButton(
+                                              variant: TpButtonVariant.text,
+                                              size: TpButtonSize.small,
+                                              icon: TpIcons.document,
+                                              loading: downloading,
+                                              label: download.label,
                                               onPressed: busy
                                                   ? null
                                                   : () => present(
@@ -468,11 +464,12 @@ class _CertificatesState extends State<_Certificates> {
                                                       ),
                                             ),
                                             if (_canShareCertificate)
-                                              IconButton(
+                                              TpIconButton(
                                                 tooltip:
                                                     '分享${download.label}',
-                                                icon:
-                                                    const Icon(TpIcons.share),
+                                                size: 36,
+                                                iconSize: TpTokens.iconS + 2,
+                                                icon: TpIcons.share,
                                                 onPressed: busy
                                                     ? null
                                                     : () => present(
@@ -539,83 +536,95 @@ class _FormDialogState extends State<_FormDialog> {
     super.dispose();
   }
 
+  void _submit() {
+    try {
+      widget.form.values(values);
+      Navigator.pop(context, values);
+    } on FormatException catch (e) {
+      setState(() => error = e.message);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text('申请${widget.kind.label}'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final field in widget.form.fields)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: TpTokens.space3),
-                  child: field.options.isEmpty
-                      ? TextFormField(
-                          initialValue: field.value,
-                          readOnly: field.readOnly,
-                          enabled: !field.readOnly,
-                          minLines: field.multiline ? 3 : 1,
-                          maxLines: field.multiline ? 6 : 1,
-                          decoration: InputDecoration(labelText: field.label),
-                          onChanged: field.readOnly
-                              ? null
-                              : (v) {
-                                  values[field.name] = v;
-                                  if (error != null) {
-                                    setState(() => error = null);
-                                  }
-                                },
-                        )
-                      : AdaptiveSelect(
-                          label: field.label,
-                          width: double.infinity,
-                          enabled: !field.readOnly,
-                          value: field.options.containsKey(
-                                  values[field.name] ?? field.value,
-                                )
-                              ? (values[field.name] ?? field.value)
-                              : null,
-                          placeholder: '请选择${field.label}',
-                          options: [
-                            for (final opt in field.options.entries)
-                              AdaptiveSelectOption(
-                                value: opt.key,
-                                label: opt.value,
-                              ),
-                          ],
-                          onChanged: (v) {
-                            setState(() {
-                              values[field.name] = v;
-                              error = null;
-                            });
-                          },
-                        ),
+  Widget build(BuildContext context) => TpDialog(
+        title: '申请${widget.kind.label}',
+        scrollable: true,
+        actions: const <TpDialogAction>[],
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final field in widget.form.fields)
+              Padding(
+                padding: const EdgeInsets.only(bottom: TpTokens.space3),
+                child: field.options.isEmpty
+                    ? TpTextFormField(
+                        initialValue: field.value,
+                        readOnly: field.readOnly,
+                        enabled: !field.readOnly,
+                        minLines: field.multiline ? 3 : 1,
+                        maxLines: field.multiline ? 6 : 1,
+                        label: field.label,
+                        onChanged: field.readOnly
+                            ? null
+                            : (v) {
+                                values[field.name] = v;
+                                if (error != null) {
+                                  setState(() => error = null);
+                                }
+                              },
+                      )
+                    : AdaptiveSelect(
+                        label: field.label,
+                        width: double.infinity,
+                        enabled: !field.readOnly,
+                        value: field.options.containsKey(
+                                values[field.name] ?? field.value,
+                              )
+                            ? (values[field.name] ?? field.value)
+                            : null,
+                        placeholder: '请选择${field.label}',
+                        options: [
+                          for (final opt in field.options.entries)
+                            AdaptiveSelectOption(
+                              value: opt.key,
+                              label: opt.value,
+                            ),
+                        ],
+                        onChanged: (v) {
+                          setState(() {
+                            values[field.name] = v;
+                            error = null;
+                          });
+                        },
+                      ),
+              ),
+            if (error != null)
+              Text(
+                error!,
+                style: TpTypography.itemMeta(context.tpColors)
+                    .copyWith(color: context.tpColors.dangerRed),
+              ),
+            const SizedBox(height: TpTokens.space4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  onPressed: () => Navigator.pop(context),
+                  label: '取消',
                 ),
-              if (error != null)
-                Text(
-                  error!,
-                  style: TpTypography.itemMeta(context.tpColors)
-                      .copyWith(color: context.tpColors.dangerRed),
+                const SizedBox(width: TpTokens.space2),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  size: TpButtonSize.small,
+                  onPressed: _submit,
+                  label: '核对申请',
                 ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              try {
-                widget.form.values(values);
-                Navigator.pop(context, values);
-              } on FormatException catch (e) {
-                setState(() => error = e.message);
-              }
-            },
-            child: const Text('核对申请'),
-          ),
-        ],
       );
 }

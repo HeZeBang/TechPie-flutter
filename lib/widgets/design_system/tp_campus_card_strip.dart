@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../components/tp_icon_button.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_icons.dart';
 import '../../theme/tp_tokens.dart';
@@ -695,37 +696,15 @@ class _BalanceEyeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = hidden ? '显示余额' : '隐藏余额';
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(TpTokens.radiusS),
-    );
-    return Tooltip(
-      message: label,
-      child: Semantics(
-        button: true,
-        label: label,
-        child: Material(
-          color: Colors.transparent,
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: const ValueKey('home.campus-card-balance-toggle'),
-            onTap: onTap,
-            customBorder: shape,
-            hoverColor: color.withValues(alpha: 0.10),
-            splashColor: color.withValues(alpha: 0.16),
-            child: SizedBox.square(
-              dimension: hitSize,
-              child: Center(
-                child: Icon(
-                  hidden ? TpIcons.eyeOff : TpIcons.eye,
-                  size: iconSize,
-                  color: color,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return TpIconButton(
+      key: const ValueKey('home.campus-card-balance-toggle'),
+      icon: hidden ? TpIcons.eyeOff : TpIcons.eye,
+      size: hitSize,
+      iconSize: iconSize,
+      color: color,
+      tooltip: label,
+      semanticLabel: label,
+      onPressed: onTap,
     );
   }
 }

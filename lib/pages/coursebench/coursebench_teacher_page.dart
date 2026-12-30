@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -12,7 +13,6 @@ import '../../widgets/adaptive_progress_indicator.dart';
 import '../../widgets/blurred_app_bar.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import 'coursebench_course_detail_page.dart';
@@ -118,9 +118,9 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
         material: () => BlurredAppBar(
           title: Text(title),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(
                 openCourseBenchWebPage(context, '/teacher/${widget.teacherId}'),
               ),
@@ -274,31 +274,23 @@ class _CourseItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          title: Text(course.name, style: TpTypography.itemTitle(colors)),
-          subtitle: Text(
-            '${course.code} · ${course.commentNum} 条评教',
-            style: TpTypography.itemMeta(colors),
+    return TpCell(
+      title: course.name,
+      subtitle: '${course.code} · ${course.commentNum} 条评教',
+      showDivider: showDivider,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CourseBenchRatingBadge(
+            score: course.averageScore,
+            commentNum: course.commentNum,
+            compact: true,
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CourseBenchRatingBadge(
-                score: course.averageScore,
-                commentNum: course.commentNum,
-                compact: true,
-              ),
-              const SizedBox(width: TpTokens.space1),
-              Icon(TpIcons.chevronRight, size: TpTokens.iconS, color: colors.textMuted),
-            ],
-          ),
-          onTap: onTap,
-        ),
-        if (showDivider) Divider(height: 1, color: colors.divider),
-      ],
+          const SizedBox(width: TpTokens.space1),
+          Icon(TpIcons.chevronRight, size: TpTokens.iconS, color: colors.textMuted),
+        ],
+      ),
+      onTap: onTap,
     );
   }
 }

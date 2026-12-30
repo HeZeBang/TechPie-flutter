@@ -18,6 +18,7 @@ class TpFab extends StatelessWidget {
     this.label,
     this.onPressed,
     this.variant = TpFabVariant.primary,
+    this.size = 56,
     this.tooltip,
     this.semanticLabel,
   });
@@ -26,6 +27,7 @@ class TpFab extends StatelessWidget {
   final String? label;
   final VoidCallback? onPressed;
   final TpFabVariant variant;
+  final double size;
   final String? tooltip;
   final String? semanticLabel;
 
@@ -61,13 +63,19 @@ class TpFab extends StatelessWidget {
               ],
             ),
           )
-        : Center(child: Icon(icon, size: TpTokens.iconL, color: fg));
+        : Center(
+            child: Icon(
+              icon,
+              size: size < 52 ? TpTokens.iconM : TpTokens.iconL,
+              color: fg,
+            ),
+          );
 
     final Widget sized = ConstrainedBox(
-      constraints: const BoxConstraints(
-        minWidth: 56,
-        minHeight: 56,
-        maxHeight: 56,
+      constraints: BoxConstraints(
+        minWidth: size,
+        minHeight: size,
+        maxHeight: size,
       ),
       child: content,
     );

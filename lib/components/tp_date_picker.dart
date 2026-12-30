@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/tp_colors.dart';
 import '../theme/tp_icons.dart';
@@ -18,6 +19,10 @@ Future<DateTime?> showTpDatePicker({
   DateTime? initialDate,
   DateTime? firstDate,
   DateTime? lastDate,
+  String? helpText,
+  Locale? locale,
+  bool useRootNavigator = true,
+  TransitionBuilder? builder,
 }) {
   final TpColors colors = context.tpColors;
   final DateTime now = DateTime.now();
@@ -26,8 +31,11 @@ Future<DateTime?> showTpDatePicker({
     initialDate: initialDate ?? now,
     firstDate: firstDate ?? DateTime(now.year - 5),
     lastDate: lastDate ?? DateTime(now.year + 5),
+    helpText: helpText,
+    locale: locale,
+    useRootNavigator: useRootNavigator,
     builder: (BuildContext context, Widget? child) {
-      return Theme(
+      final Widget themed = Theme(
         data: Theme.of(context).copyWith(
           colorScheme: Theme.of(context).colorScheme.copyWith(
             primary: colors.brand,
@@ -41,6 +49,7 @@ Future<DateTime?> showTpDatePicker({
         ),
         child: child ?? const SizedBox.shrink(),
       );
+      return builder != null ? builder(context, themed) : themed;
     },
   );
 }
@@ -51,26 +60,44 @@ Future<DateTimeRange?> showTpDateRangePicker({
   DateTimeRange? initialDateRange,
   DateTime? firstDate,
   DateTime? lastDate,
+  String? helpText,
+  String? saveText,
+  bool useRootNavigator = true,
 }) {
-  final TpColors colors = context.tpColors;
+  final ThemeData hostTheme = Theme.of(context);
+  final TpColors? explicitColors = hostTheme.extension<TpColors>();
+  final TpColors colors = explicitColors ?? context.tpColors;
+  final Color primary = explicitColors?.brand ?? hostTheme.colorScheme.primary;
+  final SystemUiOverlayStyle overlayStyle = colors.isDark
+      ? SystemUiOverlayStyle.light
+      : SystemUiOverlayStyle.dark;
   final DateTime now = DateTime.now();
   return showDateRangePicker(
     context: context,
     initialDateRange: initialDateRange,
     firstDate: firstDate ?? DateTime(now.year - 5),
     lastDate: lastDate ?? DateTime(now.year + 5),
+    helpText: helpText,
+    saveText: saveText,
+    useRootNavigator: useRootNavigator,
     builder: (BuildContext context, Widget? child) {
+      final ThemeData currentTheme = Theme.of(context);
       return Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: Theme.of(context).colorScheme.copyWith(
-            primary: colors.brand,
+        data: currentTheme.copyWith(
+          colorScheme: currentTheme.colorScheme.copyWith(
+            primary: primary,
             surface: colors.surface,
+          ),
+          appBarTheme: currentTheme.appBarTheme.copyWith(
+            systemOverlayStyle: overlayStyle,
           ),
           datePickerTheme: DatePickerThemeData(
             backgroundColor: colors.surface,
             headerBackgroundColor: colors.surfaceSubtle,
             headerForegroundColor: colors.textPrimary,
-            rangeSelectionBackgroundColor: colors.brandSoft,
+            rangeSelectionBackgroundColor: primary.withValues(
+              alpha: colors.isDark ? 0.24 : 0.14,
+            ),
           ),
         ),
         child: child ?? const SizedBox.shrink(),

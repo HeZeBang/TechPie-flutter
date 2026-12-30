@@ -15,13 +15,18 @@ class TpDialogAction {
     required this.label,
     this.onPressed,
     this.destructive = false,
+    this.isDefault = false,
     this.enabled = true,
     this.result,
+    this.resultBuilder,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final bool destructive;
+
+  /// Renders this action with a filled accent capsule for primary confirmation.
+  final bool isDefault;
 
   /// Controls whether this action can be tapped. Defaults to `true` so cancel
   /// actions (`const TpDialogAction(label: '取消')`) and result-returning actions
@@ -29,8 +34,12 @@ class TpDialogAction {
   /// callbacks.
   final bool enabled;
 
-  /// Value handed back by `Navigator.pop` when this action is chosen.
+  /// Static value handed back by `Navigator.pop` when this action is chosen.
   final Object? result;
+
+  /// Lazy value evaluated at tap time (preferred when reading live controller
+  /// state so rapid input + tap never returns a stale value).
+  final Object? Function()? resultBuilder;
 }
 
 /// Telegram 12.4.0+ Liquid Glass alert dialog: 24 dp (`TpTokens.radiusL`)
@@ -47,6 +56,9 @@ class TpDialog extends StatelessWidget {
     this.message,
     this.content,
     required this.actions,
+    this.centerContent = false,
+    this.scrollable = false,
+    this.maxWidth = 380,
     this.semanticLabel,
   });
 
@@ -54,6 +66,9 @@ class TpDialog extends StatelessWidget {
   final String? message;
   final Widget? content;
   final List<TpDialogAction> actions;
+  final bool centerContent;
+  final bool scrollable;
+  final double maxWidth;
   final String? semanticLabel;
 
   static Future<T?> show<T>({
@@ -63,6 +78,10 @@ class TpDialog extends StatelessWidget {
     Widget? content,
     required List<TpDialogAction> actions,
     bool barrierDismissible = true,
+    bool useRootNavigator = true,
+    bool centerContent = false,
+    bool scrollable = false,
+    double maxWidth = 380,
     Rect? sourceRect,
     String? semanticLabel,
   }) {
@@ -70,6 +89,7 @@ class TpDialog extends StatelessWidget {
       context: context,
       sourceRect: sourceRect,
       barrierDismissible: barrierDismissible,
+      useRootNavigator: useRootNavigator,
       barrierLabel: '关闭',
       barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (BuildContext dialogContext) => TpDialog(
@@ -77,6 +97,9 @@ class TpDialog extends StatelessWidget {
         message: message,
         content: content,
         actions: actions,
+        centerContent: centerContent,
+        scrollable: scrollable,
+        maxWidth: maxWidth,
         semanticLabel: semanticLabel,
       ),
     );
@@ -117,13 +140,62 @@ class TpDialog extends StatelessWidget {
 
   void _handle(BuildContext context, TpDialogAction action) {
     if (!action.enabled) return;
-    Navigator.of(context).pop(action.result);
+    final Object? value = action.resultBuilder != null
+        ? action.resultBuilder!()
+        : action.result;
+    Navigator.of(context).pop(value);
     action.onPressed?.call();
   }
 
   @override
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
+    final TextAlign align = centerContent ? TextAlign.center : TextAlign.start;
+    final bool equalTwoButtons = centerContent && actions.length == 2;
+
+    Widget bodyColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: centerContent
+          ? CrossAxisAlignment.stretch
+          : CrossAxisAlignment.start,
+      children: <Widget>[
+        if (title != null)
+          Text(
+            title!,
+            textAlign: align,
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w600,
+              height: 1.25,
+              letterSpacing: -0.3,
+              color: colors.textPrimary,
+              fontFamilyFallback: TpTypography.fontFamilyFallback,
+            ),
+          ),
+        if (title != null && (message != null || content != null))
+          const SizedBox(height: TpTokens.space3),
+        if (message != null)
+          Text(
+            message!,
+            textAlign: align,
+            style: TpTypography.itemTitle(colors).copyWith(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w400,
+              height: 1.45,
+              letterSpacing: 0,
+              color: colors.textSecondary,
+            ),
+          ),
+        if (content != null) ...<Widget>[
+          const SizedBox(height: TpTokens.space3),
+          if (scrollable) content! else Flexible(child: content!),
+        ],
+      ],
+    );
+
+    bodyColumn = Flexible(
+      child: scrollable ? SingleChildScrollView(child: bodyColumn) : bodyColumn,
+    );
 
     return Semantics(
       scopesRoute: true,
@@ -131,9 +203,12 @@ class TpDialog extends StatelessWidget {
       label: semanticLabel ?? title,
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: TpTokens.space5),
+          padding: const EdgeInsets.symmetric(
+            horizontal: TpTokens.space5,
+            vertical: TpTokens.space4,
+          ),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380),
+            constraints: BoxConstraints(maxWidth: maxWidth),
             child: TpGlassSurface(
               borderRadius: BorderRadius.circular(TpTokens.radiusL),
               alpha: colors.isDark ? 0.82 : 0.88,
@@ -144,59 +219,58 @@ class TpDialog extends StatelessWidget {
                     20,
                     20,
                     20,
-                    actions.isEmpty ? 12 : 12,
+                    actions.isEmpty ? 12 : 16,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      if (title != null)
-                        Text(
-                          title!,
-                          style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w600,
-                            height: 1.25,
-                            letterSpacing: -0.3,
-                            color: colors.textPrimary,
-                            fontFamilyFallback: TpTypography.fontFamilyFallback,
-                          ),
-                        ),
-                      if (title != null &&
-                          (message != null || content != null))
-                        const SizedBox(height: TpTokens.space3),
-                      if (message != null)
-                        Text(
-                          message!,
-                          style: TpTypography.itemTitle(colors).copyWith(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w400,
-                            height: 1.45,
-                            letterSpacing: 0,
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      if (content != null) ...<Widget>[
-                        const SizedBox(height: TpTokens.space3),
-                        content!,
-                      ],
+                      bodyColumn,
                       if (actions.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: TpTokens.space3),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: Wrap(
-                            spacing: TpTokens.space1,
-                            runSpacing: TpTokens.space1,
-                            alignment: WrapAlignment.end,
-                            children: <Widget>[
-                              for (final TpDialogAction action in actions)
-                                _TpDialogActionButton(
-                                  action: action,
-                                  onPressed: () => _handle(context, action),
-                                ),
+                        const SizedBox(height: TpTokens.space4),
+                        if (equalTwoButtons)
+                          Table(
+                            columnWidths: const <int, TableColumnWidth>{
+                              0: FlexColumnWidth(),
+                              1: FixedColumnWidth(TpTokens.space2),
+                              2: FlexColumnWidth(),
+                            },
+                            children: <TableRow>[
+                              TableRow(
+                                children: <Widget>[
+                                  _TpDialogActionButton(
+                                    action: actions[0],
+                                    expand: true,
+                                    onPressed: () =>
+                                        _handle(context, actions[0]),
+                                  ),
+                                  const SizedBox.shrink(),
+                                  _TpDialogActionButton(
+                                    action: actions[1],
+                                    expand: true,
+                                    onPressed: () =>
+                                        _handle(context, actions[1]),
+                                  ),
+                                ],
+                              ),
                             ],
+                          )
+                        else
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Wrap(
+                              spacing: TpTokens.space2,
+                              runSpacing: TpTokens.space1,
+                              alignment: WrapAlignment.end,
+                              children: <Widget>[
+                                for (final TpDialogAction action in actions)
+                                  _TpDialogActionButton(
+                                    action: action,
+                                    onPressed: () => _handle(context, action),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
                       ],
                     ],
                   ),
@@ -295,42 +369,62 @@ class _TpDialogInputBodyState extends State<_TpDialogInputBody> {
 }
 
 class _TpDialogActionButton extends StatelessWidget {
-  const _TpDialogActionButton({required this.action, required this.onPressed});
+  const _TpDialogActionButton({
+    required this.action,
+    required this.onPressed,
+    this.expand = false,
+  });
 
   final TpDialogAction action;
   final VoidCallback onPressed;
+  final bool expand;
 
   @override
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
-    final Color color = !action.enabled
+    final bool filled = action.isDefault && action.enabled;
+    final Color bg = !filled
+        ? Colors.transparent
+        : action.destructive
+        ? colors.dangerRed
+        : colors.brand;
+    final Color fg = !action.enabled
         ? colors.textMuted
+        : filled
+        ? colors.onBrand
         : action.destructive
         ? colors.dangerRed
         : colors.brandInk;
 
     return TpRipple(
       onTap: action.enabled ? onPressed : null,
-      color: color,
+      color: filled ? colors.onBrand : fg,
       rippleAlpha: 0.12,
       pressedScale: 0.985,
       borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 64, minHeight: 40),
-        child: Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: TpTokens.space3),
-            child: Text(
-              action.label,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.1,
-                color: color,
-                fontFamilyFallback: TpTypography.fontFamilyFallback,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 64, minHeight: 40),
+          child: Center(
+            widthFactor: expand ? null : 1,
+            heightFactor: 1,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: TpTokens.space3 + 2),
+              child: Text(
+                action.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.1,
+                  color: fg,
+                  fontFamilyFallback: TpTypography.fontFamilyFallback,
+                ),
               ),
             ),
           ),

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/tp_glass_surface.dart';
+import '../components/tp_ripple.dart';
 import '../theme/theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/platform.dart';
@@ -265,51 +267,66 @@ class _FeedbackBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = context.tpColors;
     final style = _FeedbackStyle.from(theme, entry.style);
-    final radius = BorderRadius.circular(rounded ? 16 : 10);
+    final radius = BorderRadius.circular(
+      rounded ? TpTokens.radiusL : TpTokens.radiusM,
+    );
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 520),
-      child: Material(
-        color: style.backgroundColor,
-        elevation: 6,
-        shadowColor: Colors.black.withValues(alpha: 0.25),
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: style.borderColor == null
-              ? BorderSide.none
-              : BorderSide(color: style.borderColor!),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: AnimatedContainer(
-          duration: repositionDuration,
-          curve: repositionCurve,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(style.icon, color: style.iconColor),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  entry.message,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: style.foregroundColor),
-                ),
-              ),
-              if (entry.actionLabel != null) ...[
-                const SizedBox(width: 8),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: style.actionColor,
-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
+      child: TpGlassSurface(
+        borderRadius: radius,
+        tintColor: style.tintColor,
+        alpha: colors.isDark ? 0.88 : 0.92,
+        child: Material(
+          type: MaterialType.transparency,
+          child: AnimatedContainer(
+            duration: repositionDuration,
+            curve: repositionCurve,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(style.icon, size: 19, color: style.iconColor),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    entry.message,
+                    style: TpTypography.itemTitle(colors).copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: style.foregroundColor,
+                    ),
                   ),
-                  onPressed: () =>
-                      adaptiveFeedbackHostKey.currentState?._runAction(entry),
-                  child: Text(entry.actionLabel!),
                 ),
+                if (entry.actionLabel != null) ...[
+                  const SizedBox(width: 8),
+                  TpRipple(
+                    onTap: () => adaptiveFeedbackHostKey.currentState
+                        ?._runAction(entry),
+                    color: style.actionColor,
+                    rippleAlpha: 0.12,
+                    borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        entry.actionLabel!,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: style.actionColor,
+                          fontFamilyFallback: TpTypography.fontFamilyFallback,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -319,49 +336,43 @@ class _FeedbackBanner extends StatelessWidget {
 
 class _FeedbackStyle {
   const _FeedbackStyle({
-    required this.backgroundColor,
+    required this.tintColor,
     required this.foregroundColor,
     required this.iconColor,
     required this.actionColor,
     required this.icon,
-    this.borderColor,
   });
 
-  final Color backgroundColor;
+  final Color tintColor;
   final Color foregroundColor;
   final Color iconColor;
   final Color actionColor;
-  final Color? borderColor;
   final IconData icon;
 
   static _FeedbackStyle from(ThemeData theme, AdaptiveFeedbackStyle style) {
-    final colors = theme.colorScheme;
-    final tp = TpColors.fromTheme(theme);
-    final ext = theme.extension<TpColors>() ?? tp;
+    final ext = theme.extension<TpColors>() ?? TpColors.fromTheme(theme);
 
     return switch (style) {
       AdaptiveFeedbackStyle.success => _FeedbackStyle(
-          backgroundColor: ext.opaqueSuccessContainer,
+          tintColor: ext.opaqueSuccessContainer,
           foregroundColor: ext.textPrimary,
           iconColor: ext.successGreen,
           actionColor: ext.successGreen,
-          borderColor: ext.successGreen.withValues(alpha: ext.isDark ? 0.36 : 0.26),
-          icon: Icons.check_circle_outline,
+          icon: TpIcons.checkCircle,
         ),
       AdaptiveFeedbackStyle.error => _FeedbackStyle(
-          backgroundColor: ext.opaqueDangerContainer,
+          tintColor: ext.opaqueDangerContainer,
           foregroundColor: ext.textPrimary,
           iconColor: ext.dangerRed,
           actionColor: ext.dangerRed,
-          borderColor: ext.dangerRed.withValues(alpha: ext.isDark ? 0.36 : 0.26),
-          icon: Icons.error_outline,
+          icon: TpIcons.alertCircle,
         ),
       AdaptiveFeedbackStyle.info => _FeedbackStyle(
-          backgroundColor: colors.inverseSurface,
-          foregroundColor: colors.onInverseSurface,
-          iconColor: colors.onInverseSurface,
-          actionColor: colors.inversePrimary,
-          icon: Icons.info_outline,
+          tintColor: ext.surface,
+          foregroundColor: ext.textPrimary,
+          iconColor: ext.brandInk,
+          actionColor: ext.brandInk,
+          icon: TpIcons.info,
         ),
     };
   }

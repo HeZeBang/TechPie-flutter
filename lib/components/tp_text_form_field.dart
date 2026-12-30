@@ -27,6 +27,7 @@ class TpTextFormField extends StatelessWidget {
     this.autovalidateMode = AutovalidateMode.disabled,
     this.obscureText = false,
     this.enabled = true,
+    this.readOnly = false,
     this.autofocus = false,
     this.minLines,
     this.maxLines = 1,
@@ -56,6 +57,7 @@ class TpTextFormField extends StatelessWidget {
   final AutovalidateMode autovalidateMode;
   final bool obscureText;
   final bool enabled;
+  final bool readOnly;
   final bool autofocus;
   final int? minLines;
   final int? maxLines;
@@ -91,6 +93,7 @@ class TpTextFormField extends StatelessWidget {
           errorText: field.errorText,
           obscureText: obscureText,
           enabled: enabled,
+          readOnly: readOnly,
           autofocus: autofocus,
           minLines: minLines,
           maxLines: maxLines,

@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_expansion_tile.dart';
 import 'package:techpie/models/ids_passkey.dart';
 import 'package:techpie/models/student_allowance.dart';
 import 'package:techpie/models/user_session.dart';
@@ -169,7 +170,7 @@ void main() {
     await tester.tap(find.text('查询津贴'));
     await tester.pumpAndSettle();
 
-    final tiles = find.byType(ExpansionTile);
+    final tiles = find.byType(TpExpansionTile);
     expect(tiles, findsNWidgets(3));
     final cards = tester.widgetList<Material>(
       find.ancestor(of: tiles, matching: find.byType(Material)),

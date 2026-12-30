@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_chip.dart';
 import 'package:techpie/models/home_layout.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -211,8 +212,8 @@ void main() {
     await tester.tap(find.text('羽毛球'));
     await tester.pumpAndSettle();
     expect(find.text('查询条件'), findsOneWidget);
-    final chip = tester.widget<FilterChip>(
-      find.widgetWithText(FilterChip, '羽毛球'),
+    final chip = tester.widget<TpChip>(
+      find.widgetWithText(TpChip, '羽毛球'),
     );
     expect(chip.selected, isTrue);
   });

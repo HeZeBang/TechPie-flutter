@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
+import '../components/tp_divider.dart';
+import '../components/tp_text_field.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'linked_account_input.dart';
@@ -59,7 +60,6 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
     final colors = context.tpColors;
     final background = embedded ? colors.surfaceSubtle : colors.surface;
     final borderColor = colors.isDark ? colors.border : colors.divider;
-    final separator = colors.divider;
     final radius = BorderRadius.circular(TpTokens.radiusS);
 
     return DecoratedBox(
@@ -78,16 +78,7 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
               for (var index = 0; index < items.length; index++) ...[
                 SizedBox(height: 56, child: _buildField(items[index])),
                 if (index < items.length - 1)
-                  SizedBox(
-                    height: 1,
-                    child: Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      indent: 16,
-                      endIndent: 16,
-                      color: separator,
-                    ),
-                  ),
+                  const TpDivider(indent: 16, endIndent: 16),
               ],
             ],
           ),
@@ -133,12 +124,10 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
         onSubmitted: item.onSubmitted,
       );
     } else {
-      field = TextField(
+      field = TpTextField(
         controller: item.controller,
-        decoration: InputDecoration(
-          hintText: item.placeholder,
-          hintFadeDuration: account?.hintFadeDuration(item.placeholder),
-        ),
+        hintText: item.placeholder,
+        hintFadeDuration: account?.hintFadeDuration(item.placeholder),
         keyboardType: item.keyboardType,
         autofillHints: autofillHints,
         autocorrect: account == null,
@@ -147,6 +136,7 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
         smartQuotesType: smartQuotes,
         textInputAction: item.textInputAction,
         enabled: item.enabled,
+        showClearButton: false,
         onChanged: item.onChanged,
         onSubmitted: item.onSubmitted,
       );

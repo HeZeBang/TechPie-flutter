@@ -12,12 +12,14 @@ class TpCircularProgress extends StatelessWidget {
     this.strokeWidth = 2,
     this.color,
     this.label,
+    this.semanticLabel,
   });
 
   final double size;
   final double strokeWidth;
   final Color? color;
   final String? label;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +29,7 @@ class TpCircularProgress extends StatelessWidget {
       height: size,
       child: CircularProgressIndicator(
         strokeWidth: strokeWidth,
+        semanticsLabel: semanticLabel,
         valueColor: AlwaysStoppedAnimation<Color>(color ?? colors.brand),
       ),
     );

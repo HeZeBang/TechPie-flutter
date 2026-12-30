@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/service_provider.dart';
 import '../services/wear/wear_engine_service.dart';
 import '../services/wear/wear_protocol.dart';
@@ -13,7 +14,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class HuaweiWatchPage extends StatelessWidget {
@@ -259,7 +259,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
             children: [
               // 1. Hero status & primary action card
               TpCard(
-                padding: const EdgeInsets.all(TpTokens.space5),
+                padding: const EdgeInsets.all(TpTokens.space4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -322,7 +322,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                         ),
                       ],
                     ),
-                    const SizedBox(height: TpTokens.space4),
+                    const SizedBox(height: TpTokens.space3),
                     Text(
                       connected
                           ? '同步手机当前显示的课表和待办。同步完成后可在手表离线查看。'
@@ -330,7 +330,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                       style: TpTypography.itemMeta(colors)
                           .copyWith(fontSize: 13.5, height: 1.45),
                     ),
-                    const SizedBox(height: TpTokens.space5),
+                    const SizedBox(height: TpTokens.space3),
                     if (service != null)
                       AdaptiveButton(
                         label: connected ? '同步到手表' : '授权并查找手表',
@@ -413,7 +413,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                 ),
               ],
 
-              // 2. Discovered watches list (preserves ListTile enabled contract)
+              // 2. Discovered watches list
               if (!connected && _devices.isNotEmpty) ...[
                 const SizedBox(height: TpTokens.sectionGap),
                 TpCard(
@@ -421,46 +421,24 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (var i = 0; i < _devices.length; i++) ...[
+                      for (var i = 0; i < _devices.length; i++)
                         Builder(
                           builder: (context) {
                             final device = _devices[i];
                             final deviceConnected =
                                 device['connected'] == true;
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: TpTokens.cardPaddingHorizontal,
-                                vertical: 2,
-                              ),
-                              leading: Icon(
-                                TpIcons.watch,
-                                size: TpTokens.iconM,
-                                color: deviceConnected
-                                    ? colors.brandInk
-                                    : colors.textMuted,
-                              ),
-                              title: Text(
-                                '${device['name'] ?? device['model'] ?? 'HUAWEI WATCH'}',
-                                style: TpTypography.itemTitle(colors).copyWith(
-                                  fontWeight: FontWeight.w500,
-                                  color: deviceConnected
-                                      ? colors.textPrimary
-                                      : colors.textMuted,
-                                ),
-                              ),
-                              subtitle: Text(
-                                deviceConnected
-                                    ? '点击连接 TechPie'
-                                    : '请先在运动健康中连接',
-                                style: TpTypography.itemMeta(colors),
-                              ),
-                              trailing: deviceConnected
-                                  ? Icon(
-                                      TpIcons.chevronRight,
-                                      size: TpTokens.iconS,
-                                      color: colors.textMuted,
-                                    )
-                                  : null,
+                            return TpCell(
+                              icon: TpIcons.watch,
+                              iconColor: deviceConnected
+                                  ? colors.brandInk
+                                  : colors.textMuted,
+                              title:
+                                  '${device['name'] ?? device['model'] ?? 'HUAWEI WATCH'}',
+                              subtitle: deviceConnected
+                                  ? '点击连接 TechPie'
+                                  : '请先在运动健康中连接',
+                              showChevron: deviceConnected,
+                              showDivider: i < _devices.length - 1,
                               enabled: !_busy && deviceConnected,
                               onTap: () => unawaited(
                                 _run(() async {
@@ -475,21 +453,6 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                             );
                           },
                         ),
-                        if (i < _devices.length - 1)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              left: TpTokens.cardPaddingHorizontal +
-                                  TpTokens.iconM +
-                                  TpTokens.space3,
-                              right: TpTokens.cardPaddingHorizontal,
-                            ),
-                            child: Divider(
-                              height: 1,
-                              thickness: 0.5,
-                              color: colors.divider,
-                            ),
-                          ),
-                      ],
                     ],
                   ),
                 ),
@@ -510,7 +473,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
               const SizedBox(height: TpTokens.sectionGap),
               TpCard(
                 title: '设备用户',
-                child: TpListRow(
+                child: TpCell(
                   icon: TpIcons.profile,
                   iconColor:
                       user != null ? colors.brandInk : colors.textMuted,
@@ -545,7 +508,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.deadlines,
                             iconColor: colors.brandInk,
                             title: '待办 DDL',
@@ -560,7 +523,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                                 : null,
                             showDivider: true,
                           ),
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.schedule,
                             iconColor: colors.brandInk,
                             title: '未来 7 天课表',
@@ -576,7 +539,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                             showDivider: true,
                           ),
                           if (hasReminders)
-                            TpListRow(
+                            TpCell(
                               icon: TpIcons.bell,
                               iconColor: colors.brandInk,
                               title: 'DDL 提醒',
@@ -595,7 +558,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                                 ),
                               ),
                             ),
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.qrCode,
                             iconColor: colors.brandInk,
                             title: '校园码',
@@ -608,7 +571,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                             showDivider: hasOfflineSm2,
                           ),
                           if (hasOfflineSm2)
-                            TpListRow(
+                            TpCell(
                               icon: TpIcons.lock,
                               iconColor: colors.brandInk,
                               title: '同步离线校园码授权',
@@ -635,7 +598,7 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
                 ),
                 const SizedBox(height: TpTokens.space3),
                 TpCard(
-                  child: TpListRow(
+                  child: TpCell(
                     icon: TpIcons.unlink,
                     title: '暂停自动同步',
                     destructive: true,
@@ -649,97 +612,67 @@ class _HuaweiWatchContentState extends State<HuaweiWatchContent>
               // 5. Connection guide
               const SizedBox(height: TpTokens.sectionGap),
               TpCard(
-                child: Theme(
-                  data: Theme.of(context).copyWith(
-                    dividerColor: Colors.transparent,
+                child: TpExpansionTile(
+                  leading: Icon(
+                    TpIcons.help,
+                    size: TpTokens.iconM,
+                    color: colors.brandInk,
                   ),
-                  child: ExpansionTile(
-                    tilePadding: const EdgeInsets.symmetric(
-                      horizontal: TpTokens.cardPaddingHorizontal,
+                  title: '连接帮助',
+                  children: [
+                    const _GuideStep(
+                      number: '1',
+                      title: '在运动健康中配对',
+                      detail: '开启蓝牙，确认手表显示已连接。',
                     ),
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    leading: Icon(
-                      TpIcons.help,
-                      size: TpTokens.iconM,
-                      color: colors.brandInk,
+                    const _GuideStep(
+                      number: '2',
+                      title: '打开手表上的 TechPie',
+                      detail: '打开应用后自动同步，断连时使用已保存的数据。',
                     ),
-                    title: Text(
-                      '连接帮助',
-                      style: TpTypography.itemTitle(colors).copyWith(
-                        fontWeight: FontWeight.w500,
+                    const _GuideStep(
+                      number: '3',
+                      title: '登录并授权手机 TechPie',
+                      detail: '点击“授权并查找手表”，选择你的手表。',
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        TpTokens.cardPaddingHorizontal,
+                        TpTokens.space2,
+                        TpTokens.cardPaddingHorizontal,
+                        TpTokens.space4,
+                      ),
+                      child: Text(
+                        '课表和待办可离线查看。校园码由已连接的手机联网获取。',
+                        style: TpTypography.itemMeta(colors),
                       ),
                     ),
-                    children: [
-                      const _GuideStep(
-                        number: '1',
-                        title: '在运动健康中配对',
-                        detail: '开启蓝牙，确认手表显示已连接。',
-                      ),
-                      const _GuideStep(
-                        number: '2',
-                        title: '打开手表上的 TechPie',
-                        detail: '打开应用后自动同步，断连时使用已保存的数据。',
-                      ),
-                      const _GuideStep(
-                        number: '3',
-                        title: '登录并授权手机 TechPie',
-                        detail: '点击“授权并查找手表”，选择你的手表。',
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          TpTokens.cardPaddingHorizontal,
-                          TpTokens.space2,
-                          TpTokens.cardPaddingHorizontal,
-                          TpTokens.space4,
-                        ),
-                        child: Text(
-                          '课表和待办可离线查看。校园码由已连接的手机联网获取。',
-                          style: TpTypography.itemMeta(colors),
-                        ),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
 
               if (kDebugMode) ...[
                 const SizedBox(height: TpTokens.space3),
                 TpCard(
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      dividerColor: Colors.transparent,
-                    ),
-                    child: ExpansionTile(
-                      tilePadding: const EdgeInsets.symmetric(
-                        horizontal: TpTokens.cardPaddingHorizontal,
-                      ),
-                      childrenPadding: const EdgeInsets.fromLTRB(
-                        TpTokens.cardPaddingHorizontal,
-                        0,
-                        TpTokens.cardPaddingHorizontal,
-                        TpTokens.space4,
-                      ),
-                      shape: const Border(),
-                      collapsedShape: const Border(),
-                      title: Text(
-                        '开发连接配置',
-                        style: TpTypography.itemTitle(colors).copyWith(
-                          fontWeight: FontWeight.w500,
+                  child: TpExpansionTile(
+                    title: '开发连接配置',
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          TpTokens.cardPaddingHorizontal,
+                          0,
+                          TpTokens.cardPaddingHorizontal,
+                          TpTokens.space4,
                         ),
-                      ),
-                      children: [
-                        TextField(
+                        child: TpTextField(
                           controller: _fingerprint,
                           enabled: !_busy && !connected,
                           autocorrect: false,
-                          decoration: const InputDecoration(
-                            labelText: '手表应用通信指纹',
-                            helperText: '使用已签名手表应用的 Wear Engine 指纹',
-                          ),
+                          label: '手表应用通信指纹',
+                          helperText: '使用已签名手表应用的 Wear Engine 指纹',
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ],

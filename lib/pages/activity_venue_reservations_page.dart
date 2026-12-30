@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/activity_venue_service.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/campus/emap_client.dart';
@@ -10,7 +11,6 @@ import '../theme/theme.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/egate_visit.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'activity_venue_applications_dialog.dart';
@@ -162,10 +162,10 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
         material: () => BlurredAppBar(
           title: const Text(title),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '刷新预约记录',
               onPressed: () => _openPage(1),
-              icon: const Icon(TpIcons.refresh),
+              icon: TpIcons.refresh,
             ),
           ],
         ),
@@ -177,7 +177,12 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
           if (page > 1)
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: TextButton(onPressed: () => _openPage(page - 1), child: const Text('上一页')),
+              child: TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                onPressed: () => _openPage(page - 1),
+                label: '上一页',
+              ),
             ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -185,10 +190,11 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
               if (_checkedSchoolHistory && _hasPendingApplications)
                 Padding(
                   padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
-                  child: OutlinedButton.icon(
+                  child: TpButton(
+                    variant: TpButtonVariant.secondary,
                     onPressed: _openApplicationChecks,
-                    icon: const Icon(TpIcons.refresh),
-                    label: const Text('待核对申请'),
+                    icon: TpIcons.refresh,
+                    label: '待核对申请',
                   ),
                 ),
               EgateQueryResult<ActivityVenueReservationPage>(
@@ -214,10 +220,12 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
                     if (result.hasNext)
                       Align(
                         alignment: AlignmentDirectional.centerEnd,
-                        child: TextButton(
+                        child: TpButton(
+                          variant: TpButtonVariant.text,
+                          size: TpButtonSize.small,
                           onPressed: () =>
                               _openPage(page + 1, offset: offset + result.receivedRows),
-                          child: const Text('下一页'),
+                          label: '下一页',
                         ),
                       ),
                   ],
@@ -243,7 +251,7 @@ class _ReservationHistoryState extends State<_ReservationHistory> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TpListRow(
+          TpCell(
             title: name,
             subtitle: expanded
                 ? null

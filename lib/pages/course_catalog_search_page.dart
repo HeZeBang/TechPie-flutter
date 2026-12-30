@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../models/catalog_course.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/course_catalog_service.dart';
@@ -17,7 +18,6 @@ import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/coursebench/coursebench_inline_card.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class CourseCatalogSearchPage extends StatefulWidget {
@@ -267,32 +267,61 @@ class _SearchState extends State<_Search> {
                       const SizedBox(height: TpTokens.space2),
                       Align(
                         alignment: AlignmentDirectional.centerStart,
-                        child: TextButton.icon(
+                        child: TpButton(
+                          variant: TpButtonVariant.text,
+                          size: TpButtonSize.small,
                           onPressed: () => _copyCourseCode(c.code),
-                          icon: const Icon(TpIcons.copy, size: TpTokens.iconS),
-                          label: Text('复制代码 ${c.code}'),
+                          icon: TpIcons.copy,
+                          label: '复制代码 ${c.code}',
                         ),
                       ),
                     ],
                     const SizedBox(height: TpTokens.space3),
-                    TpCard(
-                      child: Column(
-                        children: [
-                          for (final d in c.details.entries)
-                            if (d.value.isNotEmpty)
-                              ListTile(
-                                dense: true,
-                                title: Text(
-                                  d.key,
-                                  style: TpTypography.itemMeta(colors),
+                    Builder(
+                      builder: (_) {
+                        final entries = c.details.entries
+                            .where((d) => d.value.isNotEmpty)
+                            .toList();
+                        return TpCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < entries.length; i++) ...[
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: TpTokens.cardPaddingHorizontal,
+                                    vertical: TpTokens.space3,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        entries[i].key,
+                                        style: TpTypography.itemMeta(colors),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      SelectableText(
+                                        entries[i].value,
+                                        style: TpTypography.itemTitle(colors),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                subtitle: SelectableText(
-                                  d.value,
-                                  style: TpTypography.itemTitle(colors),
-                                ),
-                              ),
-                        ],
-                      ),
+                                if (i < entries.length - 1)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal:
+                                          TpTokens.cardPaddingHorizontal,
+                                    ),
+                                    child: TpDivider(),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
                     ),
                     CourseBenchInlineCard(
                       courseCode: c.code,
@@ -348,30 +377,33 @@ class _SearchState extends State<_Search> {
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),
                 children: [
-                      TextField(
+                      TpTextField(
                         controller: keyword,
-                        decoration: InputDecoration(
-                          labelText: '课程名称或代码',
-                          prefixIcon: const Icon(TpIcons.search),
-                          suffixIcon: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (keyword.text.isNotEmpty)
-                                IconButton(
-                                  tooltip: '清除搜索',
-                                  onPressed: () {
-                                    keyword.clear();
-                                    queueSearch();
-                                  },
-                                  icon: const Icon(TpIcons.close),
-                                ),
-                              IconButton(
-                                tooltip: '搜索',
-                                icon: const Icon(TpIcons.search),
-                                onPressed: () => search(),
+                        hintText: '课程名称或代码',
+                        prefixIcon: TpIcons.search,
+                        showClearButton: false,
+                        suffix: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (keyword.text.isNotEmpty)
+                              TpIconButton(
+                                tooltip: '清除搜索',
+                                size: 28,
+                                iconSize: TpTokens.iconS - 2,
+                                onPressed: () {
+                                  keyword.clear();
+                                  queueSearch();
+                                },
+                                icon: TpIcons.close,
                               ),
-                            ],
-                          ),
+                            TpIconButton(
+                              tooltip: '搜索',
+                              size: 28,
+                              iconSize: TpTokens.iconS,
+                              icon: TpIcons.search,
+                              onPressed: () => search(),
+                            ),
+                          ],
                         ),
                         textInputAction: TextInputAction.search,
                         onChanged: (_) => queueSearch(),
@@ -384,9 +416,10 @@ class _SearchState extends State<_Search> {
                           runSpacing: TpTokens.space1,
                           children: [
                             for (final h in widget.catalog.history)
-                              ActionChip(
-                                label: Text(h),
-                                onPressed: () {
+                              TpChip(
+                                label: h,
+                                variant: TpChipVariant.action,
+                                onTap: () {
                                   keyword.text = h;
                                   keyword.selection = TextSelection.collapsed(
                                     offset: h.length,
@@ -399,119 +432,122 @@ class _SearchState extends State<_Search> {
                       ],
                       const SizedBox(height: TpTokens.space3),
                       TpCard(
-                        child: Theme(
-                          data: Theme.of(context)
-                              .copyWith(dividerColor: Colors.transparent),
-                          child: ExpansionTile(
-                            maintainState: true,
-                            leading: const Icon(TpIcons.filter),
-                            title: Row(
-                              children: [
-                                const Text('筛选条件'),
-                                if (activeFilterCount > 0) ...[
-                                  const SizedBox(width: TpTokens.space2),
-                                  TpBadge(
-                                    label: '$activeFilterCount',
-                                    tone: TpBadgeTone.brand,
-                                  ),
-                                ],
-                              ],
-                            ),
-                            childrenPadding: const EdgeInsets.fromLTRB(
-                              TpTokens.space3,
-                              TpTokens.space2,
-                              TpTokens.space3,
-                              TpTokens.space3,
-                            ),
-                            children: [
-                              if (filterError != null)
-                                TextButton(
-                                  onPressed: loadOptions,
-                                  child: Text('$filterError · 重试'),
-                                ),
-                              for (final f in
-                                  CourseCatalogService.dictionaryFields.entries)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    bottom: TpTokens.space3,
-                                  ),
-                                  child: Builder(
-                                    builder: (context) {
-                                      final selected = filters[f.key] ?? '';
-                                      final valid = selected.isEmpty ||
-                                              (options[f.key]
-                                                      ?.containsKey(selected) ??
-                                                  false)
-                                          ? selected
-                                          : '';
-                                      return AdaptiveSelect(
-                                        key: ValueKey(
-                                          '${f.key}:${options[f.key]?.length ?? 0}:$valid',
-                                        ),
-                                        label: f.value,
-                                        width: double.infinity,
-                                        value: valid,
-                                        placeholder: '不限',
-                                        options: [
-                                          const AdaptiveSelectOption(
-                                            value: '',
-                                            label: '不限',
-                                          ),
-                                          for (final opt
-                                              in (options[f.key] ?? {})
-                                                  .entries
-                                                  .where((e) => e.key != ''))
-                                            AdaptiveSelectOption(
-                                              value: opt.key,
-                                              label: opt.value,
+                        child: TpExpansionTile(
+                          leading: Icon(
+                            TpIcons.filter,
+                            size: TpTokens.iconM,
+                            color: colors.textSecondary,
+                          ),
+                          title: '筛选条件',
+                          trailing: activeFilterCount > 0
+                              ? TpBadge(
+                                  label: '$activeFilterCount',
+                                  tone: TpBadgeTone.brand,
+                                )
+                              : null,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                TpTokens.space3,
+                                TpTokens.space2,
+                                TpTokens.space3,
+                                TpTokens.space3,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (filterError != null)
+                                    TpButton(
+                                      variant: TpButtonVariant.text,
+                                      size: TpButtonSize.small,
+                                      onPressed: loadOptions,
+                                      label: '$filterError · 重试',
+                                    ),
+                                  for (final f in
+                                      CourseCatalogService.dictionaryFields.entries)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: TpTokens.space3,
+                                      ),
+                                      child: Builder(
+                                        builder: (context) {
+                                          final selected = filters[f.key] ?? '';
+                                          final valid = selected.isEmpty ||
+                                                  (options[f.key]
+                                                          ?.containsKey(selected) ??
+                                                      false)
+                                              ? selected
+                                              : '';
+                                          return AdaptiveSelect(
+                                            key: ValueKey(
+                                              '${f.key}:${options[f.key]?.length ?? 0}:$valid',
                                             ),
-                                        ],
+                                            label: f.value,
+                                            width: double.infinity,
+                                            value: valid,
+                                            placeholder: '不限',
+                                            options: [
+                                              const AdaptiveSelectOption(
+                                                value: '',
+                                                label: '不限',
+                                              ),
+                                              for (final opt
+                                                  in (options[f.key] ?? {})
+                                                      .entries
+                                                      .where((e) => e.key != ''))
+                                                AdaptiveSelectOption(
+                                                  value: opt.key,
+                                                  label: opt.value,
+                                                ),
+                                            ],
+                                            onChanged: (v) {
+                                              setState(() => filters[f.key] = v);
+                                              queueSearch();
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  for (final f in _textFilterLabels.entries)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: TpTokens.space3,
+                                      ),
+                                      child: TpTextField(
+                                        controller: _filterControllers[f.key],
+                                        hintText: f.value,
+                                        keyboardType:
+                                            _numericFilterKeys.contains(f.key)
+                                                ? const TextInputType
+                                                    .numberWithOptions(
+                                                    decimal: true,
+                                                  )
+                                                : null,
                                         onChanged: (v) {
-                                          setState(() => filters[f.key] = v);
+                                          filters[f.key] = v.trim();
                                           queueSearch();
                                         },
-                                      );
-                                    },
-                                  ),
-                                ),
-                              for (final f in _textFilterLabels.entries)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    bottom: TpTokens.space3,
-                                  ),
-                                  child: TextField(
-                                    controller: _filterControllers[f.key],
-                                    keyboardType:
-                                        _numericFilterKeys.contains(f.key)
-                                            ? const TextInputType
-                                                .numberWithOptions(
-                                                decimal: true,
-                                              )
-                                            : null,
-                                    decoration: InputDecoration(
-                                      labelText: f.value,
+                                      ),
                                     ),
-                                    onChanged: (v) {
-                                      filters[f.key] = v.trim();
-                                      queueSearch();
-                                    },
-                                  ),
-                                ),
-                              if (hasFilters)
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton(
-                                    onPressed: resetFilters,
-                                    child: const Text('重置筛选'),
-                                  ),
-                                ),
-                            ],
-                          ),
+                                  if (hasFilters)
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TpButton(
+                                        variant: TpButtonVariant.text,
+                                        size: TpButtonSize.small,
+                                        onPressed: resetFilters,
+                                        label: '重置筛选',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       if (busy && page == 0) ...[
                         const SizedBox(height: TpTokens.space2),
-                        const LinearProgressIndicator(),
+                        const TpProgressBar(),
                       ],
                       if (error != null) ...[
                         const SizedBox(height: TpTokens.space3),
@@ -559,20 +595,15 @@ class _SearchState extends State<_Search> {
                           Padding(
                             padding: const EdgeInsets.only(bottom: TpTokens.space2),
                             child: TpCard(
-                              child: ListTile(
-                                title: Text(c.name),
-                                subtitle: Text(
-                                  [
-                                    c.code,
-                                    c.department,
-                                    if (c.credits.isNotEmpty) '${c.credits} 学分',
-                                    c.teacher,
-                                  ].where((s) => s.isNotEmpty).join(' · '),
-                                ),
-                                trailing: const Icon(
-                                  TpIcons.chevronRight,
-                                  size: TpTokens.iconS,
-                                ),
+                              child: TpCell(
+                                title: c.name,
+                                subtitle: [
+                                  c.code,
+                                  c.department,
+                                  if (c.credits.isNotEmpty) '${c.credits} 学分',
+                                  c.teacher,
+                                ].where((s) => s.isNotEmpty).join(' · '),
+                                showChevron: true,
                                 onTap: () => detail(c),
                               ),
                             ),
@@ -587,9 +618,11 @@ class _SearchState extends State<_Search> {
                         Padding(
                           padding: const EdgeInsets.only(top: TpTokens.space2),
                           child: Center(
-                            child: TextButton(
+                            child: TpButton(
+                              variant: TpButtonVariant.text,
+                              size: TpButtonSize.small,
                               onPressed: () => search(append: true),
-                              child: const Text('加载更多'),
+                              label: '加载更多',
                             ),
                           ),
                         ),

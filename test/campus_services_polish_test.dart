@@ -7,6 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_button.dart';
+import 'package:techpie/components/tp_checkbox.dart';
+import 'package:techpie/components/tp_text_field.dart';
+import 'package:techpie/components/tp_text_form_field.dart';
 import 'package:techpie/models/elearning_models.dart';
 import 'package:techpie/models/feature.dart';
 import 'package:techpie/models/oa_gym.dart';
@@ -404,11 +408,11 @@ void main() {
     await tester.tap(find.text('我的预约'));
     await tester.pumpAndSettle();
     expect(pages, [1]);
-    expect(find.widgetWithText(OutlinedButton, '待核对申请'), findsNothing);
+    expect(find.widgetWithText(TpButton, '待核对申请'), findsNothing);
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(find.text('三楼琴房'), findsOneWidget);
-    final pending = find.widgetWithText(OutlinedButton, '待核对申请');
+    final pending = find.widgetWithText(TpButton, '待核对申请');
     expect(pending, findsOneWidget);
     await tester.tap(pending);
     await tester.pumpAndSettle();
@@ -604,14 +608,20 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: GradesPage(service: service)));
     await tester.pumpAndSettle();
 
-    expect(find.text('Alpha'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is Text && w.data == 'Alpha'),
+      findsOneWidget,
+    );
     expect(find.text('Beta'), findsOneWidget);
 
     await tester.tap(find.byTooltip('搜索课程'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '搜索课程名称或代码'), 'Alpha');
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(ListTile, 'Alpha'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is Text && w.data == 'Alpha'),
+      findsOneWidget,
+    );
     expect(find.text('Beta'), findsNothing);
 
     await tester.tap(find.byTooltip('清除搜索'));
@@ -641,15 +651,15 @@ void main() {
     expect(find.byType(TpBadge), findsWidgets);
 
     // Unchecking the first identical trial course must leave the second checked.
-    final checkBoxes = find.byType(Checkbox);
-    final totalCheckboxes = tester.widgetList<Checkbox>(checkBoxes).length;
+    final checkBoxes = find.byType(TpCheckbox);
+    final totalCheckboxes = tester.widgetList<TpCheckbox>(checkBoxes).length;
     final firstTrialIdx = totalCheckboxes - 2;
     await tester.ensureVisible(checkBoxes.at(firstTrialIdx));
     await tester.tap(checkBoxes.at(firstTrialIdx));
     await tester.pumpAndSettle();
 
-    expect(tester.widget<Checkbox>(checkBoxes.at(firstTrialIdx)).value, isFalse);
-    expect(tester.widget<Checkbox>(checkBoxes.at(firstTrialIdx + 1)).value, isTrue);
+    expect(tester.widget<TpCheckbox>(checkBoxes.at(firstTrialIdx)).value, isFalse);
+    expect(tester.widget<TpCheckbox>(checkBoxes.at(firstTrialIdx + 1)).value, isTrue);
 
     // Removing one trial row individually leaves one.
     final removeBtn = find.byTooltip('移除假设课程').first;
@@ -897,7 +907,7 @@ void main() {
     );
     expect(dropdown.enabled, isFalse);
 
-    await tester.enterText(find.byType(TextFormField), '留学需要');
+    await tester.enterText(find.byType(TpTextFormField), '留学需要');
     await tester.tap(find.text('核对申请'));
     await tester.pumpAndSettle();
     expect(find.textContaining('语言 · 中文'), findsOneWidget);
@@ -1232,8 +1242,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.widgetWithText(TextField, '姓名'), '张三');
-    await tester.enterText(find.widgetWithText(TextField, '手机号'), '13800138000');
+    await tester.enterText(find.widgetWithText(TpTextField, '姓名'), '张三');
+    await tester.enterText(find.widgetWithText(TpTextField, '手机号'), '13800138000');
     final saveBtn = find.text('保存');
     await tester.ensureVisible(saveBtn);
     await tester.tap(saveBtn);

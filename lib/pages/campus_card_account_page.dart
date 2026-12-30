@@ -2,21 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../features/campus_card/core/errors/app_failure.dart';
 import '../features/campus_card/domain/models/auth_models.dart';
 import '../services/campus_card_service.dart';
 import '../services/ecard_bind_hijack.dart';
 import '../services/ecard_bind_service.dart';
 import '../services/service_provider.dart';
-import '../theme/tp_icons.dart';
-import '../theme/tp_tokens.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_ecard_wizard.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_text_field_group.dart';
-import '../widgets/design_system/tp_card.dart';
 import '../widgets/linked_account_input.dart';
 import 'ecard_wizard_copy.dart';
 import 'sync_settings_page.dart';
@@ -412,18 +411,35 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
       );
     }
 
+    final colors = context.tpColors;
+    Widget detailRow(String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: TpTokens.cardPaddingHorizontal,
+            vertical: TpTokens.space3,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label, style: TpTypography.itemTitle(colors)),
+              ),
+              const SizedBox(width: TpTokens.space3),
+              Text(value, style: TpTypography.itemMeta(colors)),
+            ],
+          ),
+        );
+
     final details = _card.configured && !_justConnected
         ? TpCard(
             child: Column(
               children: [
-                ListTile(
-                  title: Text(_text('Account', '账号')),
-                  trailing: Text(_card.maskedOpenId ?? '—'),
+                detailRow(_text('Account', '账号'), _card.maskedOpenId ?? '—'),
+                const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: TpTokens.cardPaddingHorizontal,
+                  ),
+                  child: TpDivider(height: 1),
                 ),
-                ListTile(
-                  title: Text(_text('Status', '状态')),
-                  trailing: Text(_text('Connected', '已连接')),
-                ),
+                detailRow(_text('Status', '状态'), _text('Connected', '已连接')),
               ],
             ),
           )

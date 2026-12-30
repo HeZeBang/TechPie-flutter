@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/study_plan.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/campus/campus_file_share.dart';
@@ -12,14 +13,12 @@ import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/coursebench/coursebench_inline_card.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 
@@ -260,18 +259,28 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               refreshing: _busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: _busy || !ready ? null : () => _load(refresh: true),
               ),
-            IconButton(
-              tooltip: '导出 PDF',
-              icon: _exporting
-                  ? const AdaptiveActivityIndicator(size: 18, strokeWidth: 2)
-                  : const Icon(TpIcons.document),
-              onPressed: _exporting || !ready ? null : _export,
-            ),
+            if (_exporting)
+              const TpTooltip(
+                message: '导出 PDF',
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Center(
+                    child: TpCircularProgress(size: 18, strokeWidth: 2),
+                  ),
+                ),
+              )
+            else
+              TpIconButton(
+                tooltip: '导出 PDF',
+                icon: TpIcons.document,
+                onPressed: !ready ? null : _export,
+              ),
           ],
         ),
       ),
@@ -326,9 +335,12 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                                 ),
                                 if (summary.completionPercent case final percent?) ...[
                                   const SizedBox(height: TpTokens.space2),
-                                  LinearProgressIndicator(
-                                    value: (percent / 100).clamp(0, 1),
-                                    semanticsLabel: '学分完成度',
+                                  Semantics(
+                                    label: '学分完成度',
+                                    child: TpProgressBar(
+                                      progress: (percent / 100).clamp(0, 1),
+                                      height: TpTokens.progressBarHeight,
+                                    ),
                                   ),
                                 ],
                                 if (modules.isNotEmpty) ...[
@@ -352,22 +364,24 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           },
                         ),
                         const SizedBox(height: TpTokens.space3),
-                        TextField(
+                        TpTextField(
                           controller: _searchCtrl,
-                          decoration: InputDecoration(
-                            labelText: '搜索模块、课程名或代码',
-                            prefixIcon: const Icon(TpIcons.search),
-                            suffixIcon: _query.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: '清除搜索',
-                                    icon: const Icon(TpIcons.close),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() => _query = '');
-                                    },
-                                  ),
-                          ),
+                          hintText: '搜索模块、课程名或代码',
+                          prefixIcon: TpIcons.search,
+                          textInputAction: TextInputAction.search,
+                          showClearButton: false,
+                          suffix: _query.isEmpty
+                              ? null
+                              : TpIconButton(
+                                  tooltip: '清除搜索',
+                                  size: 28,
+                                  iconSize: TpTokens.iconS - 2,
+                                  icon: TpIcons.close,
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                ),
                           onChanged: (v) =>
                               setState(() => _query = v.trim().toLowerCase()),
                         ),
@@ -377,7 +391,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           onChanged: (v) => setState(() => _unfinished = v),
                         ),
                         if (_busy) ...[
-                          const LinearProgressIndicator(),
+                          const TpProgressBar(),
                           const SizedBox(height: TpTokens.space2),
                         ],
                         if (_error != null) ...[
@@ -443,57 +457,51 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                     group.children.isNotEmpty)))) {
       return null;
     }
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        key: PageStorageKey((_full, group.depth, group.name, _query)),
-        initiallyExpanded: _query.isNotEmpty,
-        title: Text(group.name),
-        subtitle: group.requiredCredits == null
-            ? null
-            : Text(
-                '完成 ${_n(group.completed)} / ${_n(group.requiredCredits)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}',
-              ),
-        children: [
-          ...children,
-          for (final c in courses)
-            ListTile(
-              title: Text(c.name),
-              subtitle: Text(
-                [
-                  c.code,
-                  if (c.credits != null) '${_n(c.credits)} 学分',
-                  if (c.term.isNotEmpty) c.term,
-                  if (c.requiredCourse != null)
-                    c.requiredCourse! ? '必修' : '选修',
-                  if (c.department.isNotEmpty) c.department,
-                ].join(' · '),
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CourseBenchInlineBadge(
-                    courseCode: c.code,
-                    courseName: c.name,
+    return TpExpansionTile(
+      key: PageStorageKey((_full, group.depth, group.name, _query)),
+      initiallyExpanded: _query.isNotEmpty,
+      title: group.name,
+      subtitle: group.requiredCredits == null
+          ? null
+          : '完成 ${_n(group.completed)} / ${_n(group.requiredCredits)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}',
+      children: [
+        ...children,
+        for (var i = 0; i < courses.length; i++)
+          TpCell(
+            title: courses[i].name,
+            subtitle: [
+              courses[i].code,
+              if (courses[i].credits != null) '${_n(courses[i].credits)} 学分',
+              if (courses[i].term.isNotEmpty) courses[i].term,
+              if (courses[i].requiredCourse != null)
+                courses[i].requiredCourse! ? '必修' : '选修',
+              if (courses[i].department.isNotEmpty) courses[i].department,
+            ].join(' · '),
+            showDivider: i < courses.length - 1,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CourseBenchInlineBadge(
+                  courseCode: courses[i].code,
+                  courseName: courses[i].name,
+                ),
+                if (status(courses[i]) != PlanCourseStatus.unknown) ...[
+                  const SizedBox(width: TpTokens.space1),
+                  TpBadge(
+                    label: status(courses[i]).label,
+                    tone: switch (status(courses[i])) {
+                      PlanCourseStatus.passed => TpBadgeTone.success,
+                      PlanCourseStatus.studying => TpBadgeTone.info,
+                      PlanCourseStatus.failed => TpBadgeTone.danger,
+                      PlanCourseStatus.pending => TpBadgeTone.warning,
+                      PlanCourseStatus.unknown => TpBadgeTone.muted,
+                    },
                   ),
-                  if (status(c) != PlanCourseStatus.unknown) ...[
-                    const SizedBox(width: TpTokens.space1),
-                    TpBadge(
-                      label: status(c).label,
-                      tone: switch (status(c)) {
-                        PlanCourseStatus.passed => TpBadgeTone.success,
-                        PlanCourseStatus.studying => TpBadgeTone.info,
-                        PlanCourseStatus.failed => TpBadgeTone.danger,
-                        PlanCourseStatus.pending => TpBadgeTone.warning,
-                        PlanCourseStatus.unknown => TpBadgeTone.muted,
-                      },
-                    ),
-                  ],
                 ],
-              ),
+              ],
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 

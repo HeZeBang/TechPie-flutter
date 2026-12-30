@@ -27,6 +27,7 @@ class TpButton extends StatelessWidget {
   const TpButton({
     super.key,
     required this.label,
+    this.subtitle,
     this.onPressed,
     this.variant = TpButtonVariant.primary,
     this.size = TpButtonSize.medium,
@@ -34,6 +35,7 @@ class TpButton extends StatelessWidget {
     this.loading = false,
     this.expand = false,
     this.pill = false,
+    this.foregroundColor,
     this.onLongPress,
     this.semanticLabel,
   }) : _confirmTitle = null,
@@ -48,6 +50,7 @@ class TpButton extends StatelessWidget {
   const TpButton.confirm({
     super.key,
     required this.label,
+    this.subtitle,
     required String confirmTitle,
     required VoidCallback? onConfirmed,
     String? confirmMessage,
@@ -59,6 +62,7 @@ class TpButton extends StatelessWidget {
     this.loading = false,
     this.expand = false,
     this.pill = false,
+    this.foregroundColor,
     this.semanticLabel,
   }) : onPressed = null,
        onLongPress = null,
@@ -69,6 +73,7 @@ class TpButton extends StatelessWidget {
        _onConfirmed = onConfirmed;
 
   final String label;
+  final String? subtitle;
   final VoidCallback? onPressed;
   final TpButtonVariant variant;
   final TpButtonSize size;
@@ -82,6 +87,9 @@ class TpButton extends StatelessWidget {
 
   /// Renders with a full capsule radius ([TpTokens.radiusPill]).
   final bool pill;
+
+  /// Optional foreground color override (e.g. destructive tint on a text button).
+  final Color? foregroundColor;
 
   final VoidCallback? onLongPress;
   final String? semanticLabel;
@@ -116,7 +124,8 @@ class TpButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
     final Duration animDuration = appAnimationDuration(context, TgMotion.fast);
-    final (Color fg, Color bg, Color? border) = _resolveColors(colors);
+    final (Color baseFg, Color bg, Color? border) = _resolveColors(colors);
+    final Color fg = foregroundColor ?? baseFg;
     final (double height, double hPad, double fontSize, double iconSize, double baseRadius) =
         switch (size) {
           TpButtonSize.small => (36.0, 14.0, 13.0, 16.0, TpTokens.radiusS),
@@ -154,27 +163,62 @@ class TpButton extends StatelessWidget {
                   const SizedBox(width: TpTokens.space2),
                 ],
                 Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: fontSize,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.1,
-                      color: fg,
-                      fontFamilyFallback: TpTypography.fontFamilyFallback,
-                    ),
-                  ),
+                  child: subtitle != null && subtitle!.isNotEmpty
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: fontSize,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.1,
+                                color: fg,
+                                fontFamilyFallback:
+                                    TpTypography.fontFamilyFallback,
+                              ),
+                            ),
+                            Text(
+                              subtitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w400,
+                                color: fg.withValues(alpha: 0.78),
+                                fontFamilyFallback:
+                                    TpTypography.fontFamilyFallback,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: fontSize,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.1,
+                            color: fg,
+                            fontFamilyFallback: TpTypography.fontFamilyFallback,
+                          ),
+                        ),
                 ),
               ],
             ),
     );
 
     final Widget inner = Container(
-      height: height,
-      padding: EdgeInsets.symmetric(horizontal: hPad),
+      constraints: BoxConstraints(minHeight: height),
+      padding: EdgeInsets.symmetric(
+        horizontal: hPad,
+        vertical: subtitle != null && subtitle!.isNotEmpty ? 6 : 0,
+      ),
       alignment: expand ? Alignment.center : null,
       decoration: variant == TpButtonVariant.glass
           ? null

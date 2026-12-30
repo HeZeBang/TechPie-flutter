@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/widgets/adaptive_button.dart';
 import 'package:techpie/widgets/design_system/tp_press_scale.dart';
 
@@ -27,7 +28,7 @@ void main() {
       ),
     );
 
-    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byType(TpRipple), findsOneWidget);
     await tester.tap(find.text('Back up now'));
     expect(tapCount, 1);
   });

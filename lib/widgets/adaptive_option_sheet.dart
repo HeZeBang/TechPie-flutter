@@ -1,7 +1,11 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../components/tp_bottom_sheet.dart';
+import '../components/tp_cell.dart';
+import '../components/tp_dialog.dart';
 import '../theme/theme.dart';
+import '../utils/adaptive_layout.dart';
 import '../utils/platform.dart';
 import 'design_system/tp_list_row.dart';
 
@@ -134,36 +138,63 @@ Future<T?> showAdaptiveOptionSheet<T>({
     );
   }
 
-  return showDialog<T>(
-    context: context,
-    builder: (dialogContext) {
-      final colors = dialogContext.tpColors;
-      return SimpleDialog(
-        title: Text(title),
-        children: [
-          for (final option in options)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialogContext, option.value),
-              child: Row(
-                children: [
-                  Icon(
-                    option.value == selectedValue
-                        ? TpIcons.checkCircle
-                        : TpIcons.circleDot,
-                    size: 20,
-                    color: option.value == selectedValue
-                        ? colors.brandInk
-                        : colors.textMuted,
-                  ),
-                  const SizedBox(width: 12),
-                  Flexible(child: Text(option.label)),
-                ],
-              ),
+  if (usesSidebarLayout(context)) {
+    return TpDialog.show<T>(
+      context: context,
+      title: title,
+      message: message != null && message.isNotEmpty ? message : null,
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (var i = 0; i < options.length; i++)
+            Builder(
+              builder: (BuildContext rowContext) {
+                final TpColors colors = rowContext.tpColors;
+                final bool selected = options[i].value == selectedValue;
+                return TpCell(
+                  title: options[i].label,
+                  showDivider: i < options.length - 1,
+                  trailing: selected
+                      ? Icon(
+                          TpIcons.check,
+                          size: TpTokens.iconS,
+                          color: colors.brandInk,
+                        )
+                      : null,
+                  onTap: () => Navigator.of(rowContext).pop(options[i].value),
+                );
+              },
             ),
-          if (message != null && message.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(message),
+        ],
+      ),
+      actions: const <TpDialogAction>[TpDialogAction(label: '取消')],
+    );
+  }
+
+  return TpBottomSheet.show<T>(
+    context: context,
+    useRootNavigator: true,
+    title: title,
+    subtitle: message != null && message.isNotEmpty ? message : null,
+    showCloseButton: true,
+    builder: (BuildContext sheetContext) {
+      final TpColors colors = sheetContext.tpColors;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (var i = 0; i < options.length; i++)
+            TpCell(
+              title: options[i].label,
+              showDivider: i < options.length - 1,
+              trailing: options[i].value == selectedValue
+                  ? Icon(
+                      TpIcons.check,
+                      size: TpTokens.iconS,
+                      color: colors.brandInk,
+                    )
+                  : null,
+              onTap: () => Navigator.of(sheetContext).pop(options[i].value),
             ),
         ],
       );

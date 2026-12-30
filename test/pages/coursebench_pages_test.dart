@@ -334,7 +334,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(requestedPaths, contains('/v1/comment/course_group/92'));
-    await tester.scrollUntilVisible(find.text('该评教已被折叠'), 200);
+    final detailScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('该评教已被折叠'),
+      200,
+      scrollable: detailScroll,
+    );
     await tester.pumpAndSettle();
     expect(find.text('该评教已被折叠'), findsOneWidget);
     expect(find.text('需要点击展开才可见的正文', findRichText: true), findsNothing);
@@ -345,6 +350,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('需要点击展开才可见的正文', findRichText: true),
       150,
+      scrollable: detailScroll,
     );
     expect(
       find.text('需要点击展开才可见的正文', findRichText: true),

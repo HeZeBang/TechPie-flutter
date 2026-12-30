@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../components/components.dart';
 import '../../models/academic_certificate.dart';
 import '../../models/assignment.dart';
 import '../../models/campus_job.dart';
@@ -42,7 +43,6 @@ import '../../theme/theme.dart';
 import '../adaptive_button.dart';
 import '../adaptive_page_navigation.dart';
 import '../adaptive_progress_indicator.dart';
-import '../design_system/design_system.dart';
 import '../scanner/scan_page.dart';
 import 'home_refresh_coordinator.dart';
 import 'home_widget_chrome.dart';
@@ -322,14 +322,13 @@ class _CampusServiceCardState extends State<_CampusServiceCard> {
                   height: 44,
                   child: busy
                       ? const Center(child: AdaptiveActivityIndicator(size: 16))
-                      : IconButton(
+                      : TpIconButton(
                           key: ValueKey('home.widget-refresh-${id.key}'),
                           tooltip: '刷新${meta.title}',
-                          icon: Icon(
-                            TpIcons.refresh,
-                            size: TpTokens.iconXs,
-                            color: colors.textSecondary,
-                          ),
+                          icon: TpIcons.refresh,
+                          size: 40,
+                          iconSize: TpTokens.iconXs,
+                          color: colors.textSecondary,
                           onPressed: _refresh,
                         ),
                 )

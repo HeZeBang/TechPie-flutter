@@ -4,6 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_dialog.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/widgets/adaptive_text_input_dialog.dart';
 
 void main() {
@@ -95,13 +97,13 @@ void main() {
 
     await tester.enterText(fields.at(1), 'secret');
     await tester.pump();
-    final submitButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'OK'),
+    final submitButton = tester.widget<TpRipple>(
+      find.ancestor(of: find.text('OK'), matching: find.byType(TpRipple)),
     );
-    expect(submitButton.onPressed, isNotNull);
+    expect(submitButton.onTap, isNotNull);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(TpDialog), findsNothing);
     expect(result, 'secret');
   });
 }

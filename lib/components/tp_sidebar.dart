@@ -9,6 +9,7 @@ import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
 import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
+import '../widgets/app_shell/adaptive_destination_label.dart';
 import 'tp_avatar.dart';
 import 'tp_badge.dart';
 import 'tp_divider.dart';
@@ -22,19 +23,38 @@ class TpSidebarItem {
     required this.id,
     required this.label,
     required this.icon,
+    this.shortLabel,
     this.activeIcon,
     this.badgeCount,
+    this.badgeUrgent = true,
+    this.collapsedDot = false,
     this.section,
+    this.itemKey,
+    this.badgeKey,
+    this.badgeDotKey,
   });
 
   final String id;
   final String label;
+  final String? shortLabel;
   final IconData icon;
   final IconData? activeIcon;
   final int? badgeCount;
 
+  /// When true, renders the badge in [TpColors.dangerRed] / [TpColors.brand];
+  /// when false, uses calm [TpColors.surfaceSubtle].
+  final bool badgeUrgent;
+
+  /// Renders a compact dot indicator over the icon when collapsed instead of a
+  /// numeric badge, pairing with `'$label ($badgeCount)'` tooltip.
+  final bool collapsedDot;
+
   /// Optional group heading rendered above the first item carrying this name.
   final String? section;
+
+  final Key? itemKey;
+  final Key? badgeKey;
+  final Key? badgeDotKey;
 }
 
 /// Account summary entry anchored in the footer of [TpSidebar], matching the
@@ -71,9 +91,10 @@ class TpSidebarAccount {
 /// [TpBottomNavBar].
 ///
 /// Driven by a single continuous animation controller (`collapsed ↔ expanded`)
-/// so the width, section headings, labels, badges, and collapse/expand rail
-/// action glide in lockstep while keeping the brand [logo] and every nav icon
-/// pinned on the exact same vertical rail axis (zero horizontal jump).
+/// so the width, section headings, labels, search trigger, badges, and
+/// collapse/expand rail action glide in lockstep while keeping the brand
+/// [logo], bottom [account] avatar, and every nav icon pinned on the exact
+/// same vertical rail axis (zero horizontal jump).
 class TpSidebar extends StatefulWidget {
   const TpSidebar({
     super.key,
@@ -82,15 +103,25 @@ class TpSidebar extends StatefulWidget {
     required this.onSelected,
     this.collapsed = false,
     this.onCollapsedChanged,
+    this.showToggleButton = true,
+    this.topStrip,
     this.logo,
     this.onLogoTap,
     this.header,
+    this.searchHint,
+    this.searchShortcutHint,
+    this.searchTooltip,
+    this.onSearchTap,
     this.account,
     this.footer,
     this.collapseLabel = '收起侧栏',
     this.expandTooltip = '展开侧栏',
     this.expandedWidth = 220,
     this.collapsedWidth = 68,
+    this.brandKey,
+    this.searchTriggerKey,
+    this.accountWidgetKey,
+    this.toggleWidgetKey,
     this.semanticLabel,
   });
 
@@ -99,6 +130,10 @@ class TpSidebar extends StatefulWidget {
   final ValueChanged<String> onSelected;
   final bool collapsed;
   final ValueChanged<bool>? onCollapsedChanged;
+  final bool showToggleButton;
+
+  /// Optional top strip above the brand header (e.g. macOS window drag bar).
+  final Widget? topStrip;
 
   /// Square brand mark pinned to the top-left icon rail in BOTH expanded and
   /// collapsed states (e.g. `TpBrandMark(size: 24)`).
@@ -109,6 +144,12 @@ class TpSidebar extends StatefulWidget {
 
   /// Wordmark or title displayed beside [logo] when expanded.
   final Widget? header;
+
+  /// Optional command/search launcher pill below the brand header.
+  final String? searchHint;
+  final String? searchShortcutHint;
+  final String? searchTooltip;
+  final VoidCallback? onSearchTap;
 
   /// Optional account avatar entry anchored in the bottom chrome above the
   /// collapse/expand toggle.
@@ -125,15 +166,19 @@ class TpSidebar extends StatefulWidget {
 
   final double expandedWidth;
   final double collapsedWidth;
+  final Key? brandKey;
+  final Key? searchTriggerKey;
+  final Key? accountWidgetKey;
+  final Key? toggleWidgetKey;
   final String? semanticLabel;
 
-  /// Key of the collapse / expand toggle button, for tests.
+  /// Default key of the collapse / expand toggle button, for tests.
   static const Key toggleKey = ValueKey<String>('tp-sidebar-toggle');
 
-  /// Key of the bottom account avatar tile, for tests.
+  /// Default key of the bottom account avatar tile, for tests.
   static const Key accountKey = ValueKey<String>('tp-sidebar-account');
 
-  /// Key of an individual nav item tile, for tests.
+  /// Default key of an individual nav item tile, for tests.
   static Key itemKey(String id) => ValueKey<String>('tp-sidebar-item-$id');
 
   @override
@@ -191,6 +236,8 @@ class _TpSidebarState extends State<TpSidebar>
   @override
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
+    final bool hasToggle =
+        widget.showToggleButton && widget.onCollapsedChanged != null;
 
     return Semantics(
       container: true,
@@ -222,11 +269,18 @@ class _TpSidebarState extends State<TpSidebar>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
+                  if (widget.topStrip != null) widget.topStrip!,
                   if (widget.logo != null || widget.header != null)
                     _buildBrandHeader(
                       colors: colors,
                       t: t,
                       labelOpacity: labelOpacity,
+                    ),
+                  if (widget.onSearchTap != null)
+                    _buildSearchTrigger(
+                      colors: colors,
+                      labelOpacity: labelOpacity,
+                      showCollapsedAffordances: showCollapsedAffordances,
                     ),
                   Expanded(
                     child: ListView(
@@ -245,7 +299,7 @@ class _TpSidebarState extends State<TpSidebar>
                   ),
                   if (widget.footer != null ||
                       widget.account != null ||
-                      widget.onCollapsedChanged != null) ...<Widget>[
+                      hasToggle) ...<Widget>[
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: _outerPad),
                       child: TpDivider(),
@@ -263,8 +317,7 @@ class _TpSidebarState extends State<TpSidebar>
                         children: <Widget>[
                           if (widget.footer != null) ...<Widget>[
                             ClipRect(child: widget.footer!),
-                            if (widget.account != null ||
-                                widget.onCollapsedChanged != null)
+                            if (widget.account != null || hasToggle)
                               const SizedBox(height: TpTokens.space1),
                           ],
                           if (widget.account != null) ...<Widget>[
@@ -276,10 +329,10 @@ class _TpSidebarState extends State<TpSidebar>
                               showCollapsedAffordances:
                                   showCollapsedAffordances,
                             ),
-                            if (widget.onCollapsedChanged != null)
+                            if (hasToggle)
                               const SizedBox(height: TpTokens.space1),
                           ],
-                          if (widget.onCollapsedChanged != null)
+                          if (hasToggle)
                             _buildCollapseToggle(
                               context: context,
                               colors: colors,
@@ -308,7 +361,6 @@ class _TpSidebarState extends State<TpSidebar>
     final BorderRadius radius = BorderRadius.circular(TpTokens.radiusS);
     final bool hasLogo = widget.logo != null;
 
-    // When only a text header is supplied (no logo mark), fold it smoothly.
     if (!hasLogo) {
       return ClipRect(
         child: Align(
@@ -317,9 +369,9 @@ class _TpSidebarState extends State<TpSidebar>
           child: Opacity(
             opacity: labelOpacity,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 _outerPad + TpTokens.space1,
-                TpTokens.space3,
+                widget.topStrip != null ? TpTokens.space1 : TpTokens.space3,
                 _outerPad,
                 TpTokens.space2,
               ),
@@ -371,8 +423,9 @@ class _TpSidebarState extends State<TpSidebar>
     );
 
     final Widget brandTile = widget.onLogoTap == null
-        ? content
+        ? SizedBox(key: widget.brandKey, child: content)
         : TpRipple(
+            key: widget.brandKey,
             onTap: widget.onLogoTap,
             borderRadius: radius,
             pressedScale: 1,
@@ -381,13 +434,126 @@ class _TpSidebarState extends State<TpSidebar>
           );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         _outerPad,
-        TpTokens.space3,
+        widget.topStrip != null ? TpTokens.space1 : TpTokens.space3,
         _outerPad,
         TpTokens.space2,
       ),
       child: brandTile,
+    );
+  }
+
+  Widget _buildSearchTrigger({
+    required TpColors colors,
+    required double labelOpacity,
+    required bool showCollapsedAffordances,
+  }) {
+    final BorderRadius radius = BorderRadius.circular(TpTokens.radiusS);
+    final String hint = widget.searchHint ?? '搜索或跳转';
+
+    Widget trigger = TpRipple(
+      key: widget.searchTriggerKey,
+      onTap: widget.onSearchTap,
+      borderRadius: radius,
+      pressedScale: 1,
+      rippleAlpha: 0.08,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : colors.textPrimary.withValues(alpha: 0.055),
+          borderRadius: radius,
+        ),
+        child: SizedBox(
+          height: 34,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: AlignmentDirectional.centerStart,
+              minWidth: _expandedInnerWidth,
+              maxWidth: _expandedInnerWidth,
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: _iconSlotWidth,
+                    child: Center(
+                      child: Icon(
+                        TpIcons.search,
+                        size: 15,
+                        color: colors.textMuted,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Opacity(
+                      opacity: labelOpacity,
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              hint,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TpTypography.itemMeta(colors),
+                            ),
+                          ),
+                          if (widget.searchShortcutHint != null &&
+                              widget.searchShortcutHint!.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: TpTokens.space1),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surface.withValues(
+                                  alpha: colors.isDark ? 0.55 : 0.85,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  TpTokens.radiusXs,
+                                ),
+                                border: Border.all(
+                                  color: colors.divider,
+                                  width: 0.5,
+                                ),
+                              ),
+                              child: Text(
+                                widget.searchShortcutHint!,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.textMuted,
+                                  fontFamilyFallback:
+                                      TpTypography.fontFamilyFallback,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: TpTokens.space2),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (showCollapsedAffordances && widget.searchTooltip != null) {
+      trigger = TpTooltip(message: widget.searchTooltip!, child: trigger);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        _outerPad,
+        0,
+        _outerPad,
+        TpTokens.space2,
+      ),
+      child: trigger,
     );
   }
 
@@ -480,16 +646,54 @@ class _TpSidebarState extends State<TpSidebar>
 
     Widget icon = Icon(glyph, size: 19, color: fg);
     if (hasBadge) {
-      icon = TpCountBadge(
-        count: showCollapsedAffordances ? item.badgeCount! : 0,
-        child: icon,
-      );
+      if (item.collapsedDot) {
+        icon = Stack(
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            icon,
+            if (showCollapsedAffordances)
+              Positioned(
+                top: -2,
+                right: -3,
+                child: Container(
+                  key: item.badgeDotKey,
+                  width: 8.5,
+                  height: 8.5,
+                  decoration: BoxDecoration(
+                    color: item.badgeUrgent
+                        ? colors.dangerRed
+                        : colors.brand,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colors.surface, width: 1.5),
+                  ),
+                ),
+              ),
+          ],
+        );
+      } else {
+        icon = TpCountBadge(
+          count: showCollapsedAffordances ? item.badgeCount! : 0,
+          child: icon,
+        );
+      }
     }
+
+    final TextStyle labelStyle = TextStyle(
+      fontSize: 13.5,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      color: fg,
+      fontFamilyFallback: TpTypography.fontFamilyFallback,
+    );
+
+    final Color badgeBg = item.badgeUrgent
+        ? (item.collapsedDot ? colors.dangerRed : colors.brand)
+        : colors.surfaceSubtle;
+    final Color badgeFg = item.badgeUrgent ? colors.onBrand : colors.textMuted;
 
     Widget tile = Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: TpRipple(
-        key: TpSidebar.itemKey(item.id),
+        key: item.itemKey ?? TpSidebar.itemKey(item.id),
         onTap: () => widget.onSelected(item.id),
         borderRadius: radius,
         pressedScale: 1,
@@ -521,24 +725,23 @@ class _TpSidebarState extends State<TpSidebar>
                       child: Row(
                         children: <Widget>[
                           Expanded(
-                            child: Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: fg,
-                                fontFamilyFallback:
-                                    TpTypography.fontFamilyFallback,
-                              ),
-                            ),
+                            child: item.shortLabel != null
+                                ? AdaptiveDestinationLabel(
+                                    label: item.label,
+                                    shortLabel: item.shortLabel,
+                                    style: labelStyle,
+                                  )
+                                : Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: labelStyle,
+                                  ),
                           ),
-                          if (hasBadge) ...<Widget>[
+                          if (hasBadge && !showCollapsedAffordances) ...<Widget>[
                             const SizedBox(width: TpTokens.space2),
                             Container(
+                              key: item.badgeKey,
                               constraints: const BoxConstraints(minWidth: 18),
                               height: 18,
                               padding: const EdgeInsets.symmetric(
@@ -546,11 +749,7 @@ class _TpSidebarState extends State<TpSidebar>
                               ),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: selected
-                                    ? colors.brand
-                                    : colors.textPrimary.withValues(
-                                        alpha: colors.isDark ? 0.18 : 0.10,
-                                      ),
+                                color: badgeBg,
                                 borderRadius: BorderRadius.circular(
                                   TpTokens.radiusPill,
                                 ),
@@ -575,9 +774,7 @@ class _TpSidebarState extends State<TpSidebar>
                                   height: 1.0,
                                   leadingDistribution:
                                       TextLeadingDistribution.even,
-                                  color: selected
-                                      ? colors.onBrand
-                                      : colors.textMuted,
+                                  color: badgeFg,
                                   fontFeatures: TpTypography.tabularFigures,
                                   fontFamilyFallback:
                                       TpTypography.fontFamilyFallback,
@@ -599,7 +796,10 @@ class _TpSidebarState extends State<TpSidebar>
     );
 
     if (showCollapsedAffordances) {
-      tile = TpTooltip(message: item.label, child: tile);
+      final String tip = hasBadge && item.collapsedDot
+          ? '${item.label} (${item.badgeCount! > 99 ? '99+' : item.badgeCount})'
+          : item.label;
+      tile = Tooltip(message: tip, child: tile);
     }
 
     return Semantics(
@@ -722,7 +922,7 @@ class _TpSidebarState extends State<TpSidebar>
     );
 
     Widget tile = TpRipple(
-      key: TpSidebar.accountKey,
+      key: widget.accountWidgetKey ?? TpSidebar.accountKey,
       onTap: account.onTap,
       borderRadius: radius,
       pressedScale: 1,
@@ -735,7 +935,7 @@ class _TpSidebarState extends State<TpSidebar>
       final String tip = account.subtitle != null && account.subtitle!.isNotEmpty
           ? '${account.name} · ${account.subtitle}'
           : account.name;
-      tile = TpTooltip(message: tip, child: tile);
+      tile = Tooltip(message: tip, child: tile);
     }
 
     return Semantics(
@@ -756,7 +956,7 @@ class _TpSidebarState extends State<TpSidebar>
     final Duration duration = appAnimationDuration(context, TgMotion.fast);
 
     Widget button = TpRipple(
-      key: TpSidebar.toggleKey,
+      key: widget.toggleWidgetKey ?? TpSidebar.toggleKey,
       onTap: () => widget.onCollapsedChanged!(!widget.collapsed),
       borderRadius: radius,
       pressedScale: 1,
@@ -815,7 +1015,7 @@ class _TpSidebarState extends State<TpSidebar>
     );
 
     if (showCollapsedAffordances) {
-      button = TpTooltip(message: widget.expandTooltip, child: button);
+      button = Tooltip(message: widget.expandTooltip, child: button);
     }
 
     return Semantics(

@@ -2,6 +2,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_ripple.dart';
+import 'package:techpie/components/tp_sidebar.dart';
+import 'package:techpie/components/tp_switch.dart';
 import 'package:techpie/main.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
@@ -23,7 +26,6 @@ import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/app_shell/app_destination.dart';
 import 'package:techpie/widgets/app_shell/desktop/desktop_shell.dart';
 import 'package:techpie/widgets/app_shell/desktop/desktop_sidebar.dart';
-import 'package:techpie/widgets/app_shell/desktop/desktop_sidebar_item.dart';
 import 'package:techpie/widgets/app_shell/desktop/desktop_sidebar_tokens.dart';
 import 'package:techpie/widgets/app_shell/tg_bottom_nav_bar.dart';
 import 'package:techpie/widgets/design_system/tp_brand_mark.dart';
@@ -154,40 +156,29 @@ void main() {
 
     await pumpApp(tester);
 
-    final selectedItemFinder = find.byWidgetPredicate(
-      (widget) => widget is DesktopSidebarItem && widget.selected,
-    );
-    expect(selectedItemFinder, findsOneWidget);
-
-    final activeIndicator = tester.widget<Material>(
-      find.byKey(const ValueKey('desktop.sidebar-active-indicator')),
-    );
-    final inkWell = tester.widget<InkWell>(
-      find.descendant(of: selectedItemFinder, matching: find.byType(InkWell)),
-    );
-    final label = tester.widget<Text>(
-      find.descendant(of: selectedItemFinder, matching: find.byType(Text)),
-    );
+    expect(find.byType(TpSidebar), findsOneWidget);
+    final homeItem = find.byKey(const ValueKey('desktop.sidebar-nav-0'));
+    final scheduleItem = find.byKey(const ValueKey('desktop.sidebar-nav-1'));
+    expect(homeItem, findsOneWidget);
+    expect(scheduleItem, findsOneWidget);
 
     final tp = TpColors.light();
-    expect(activeIndicator.color, tp.brandSoft);
-    expect(inkWell.hoverColor, isNotNull);
-    expect(inkWell.hoverColor, isNot(Colors.transparent));
-    expect(inkWell.hoverColor!.a, lessThan(0.15));
-    expect(label.style?.color, tp.brandInk);
-
-    // Gliding active indicator lands smoothly on the newly tapped destination.
-    final indicatorBefore = tester.getTopLeft(
-      find.byKey(const ValueKey('desktop.sidebar-active-indicator')),
+    final homeSurface = tester.widget<AnimatedContainer>(
+      find.descendant(of: homeItem, matching: find.byType(AnimatedContainer)),
     );
-
-    // Hovering an unselected item, clicking it, and keeping the pointer on it
-    // must keep a constant subtle hover alpha (avoiding InkHighlight turning
-    // Colors.transparent into opaque black via Color(0x00000000).withAlpha(255)).
-    final scheduleItem = find.ancestor(
-      of: find.text('课表'),
-      matching: find.byType(DesktopSidebarItem),
+    expect(
+      (homeSurface.decoration! as BoxDecoration).color,
+      tp.opaqueBrandContainer,
     );
+    final homeLabel = tester.widget<Text>(
+      find.descendant(of: homeItem, matching: find.text('首页')),
+    );
+    expect(homeLabel.style?.color, tp.brandInk);
+
+    final homeRipple = tester.widget<TpRipple>(homeItem);
+    expect(homeRipple.rippleAlpha, lessThan(0.15));
+
+    // Hovering and clicking schedule highlights it and clears Home's pill.
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
@@ -196,22 +187,23 @@ void main() {
     await tester.tap(scheduleItem);
     await tester.pumpAndSettle();
 
-    final indicatorAfter = tester.getTopLeft(
-      find.byKey(const ValueKey('desktop.sidebar-active-indicator')),
-    );
-    expect(
-      indicatorAfter.dy - indicatorBefore.dy,
-      closeTo(
-        DesktopSidebarTokens.navItemHeight + DesktopSidebarTokens.navItemSpacing,
-        0.5,
+    final scheduleSurface = tester.widget<AnimatedContainer>(
+      find.descendant(
+        of: scheduleItem,
+        matching: find.byType(AnimatedContainer),
       ),
     );
-
-    final scheduleInkWell = tester.widget<InkWell>(
-      find.descendant(of: scheduleItem, matching: find.byType(InkWell)),
+    expect(
+      (scheduleSurface.decoration! as BoxDecoration).color,
+      tp.opaqueBrandContainer,
     );
-    expect(scheduleInkWell.hoverColor, isNot(Colors.transparent));
-    expect(scheduleInkWell.hoverColor!.a, lessThan(0.15));
+    final homeSurfaceAfter = tester.widget<AnimatedContainer>(
+      find.descendant(of: homeItem, matching: find.byType(AnimatedContainer)),
+    );
+    expect(
+      (homeSurfaceAfter.decoration! as BoxDecoration).color,
+      Colors.transparent,
+    );
   });
 
   testWidgets('SettingsPage toggles update live on wide desktop window',
@@ -242,12 +234,12 @@ void main() {
     expect(debugRow, findsOneWidget);
     final switchFinder = find.descendant(
       of: debugRow,
-      matching: find.byType(Switch),
+      matching: find.byType(TpSwitch),
     );
-    final before = tester.widget<Switch>(switchFinder).value;
+    final before = tester.widget<TpSwitch>(switchFinder).value;
     await tester.tap(debugRow);
     await tester.pumpAndSettle();
-    final after = tester.widget<Switch>(switchFinder).value;
+    final after = tester.widget<TpSwitch>(switchFinder).value;
     expect(after, isNot(before));
   });
 

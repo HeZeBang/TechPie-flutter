@@ -4,14 +4,15 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../models/third_party_account.dart';
 import '../services/ids/ids_client.dart' show IdsCaptchaRefresh, IdsVerificationAnswer;
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/credential_autofill_group.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/linked_account_input.dart';
 import '../widgets/secure_password_field.dart';
 
@@ -317,9 +318,11 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
                 semanticLabel: text('IDS verification image', 'IDS 验证码图片'),
               ),
             ),
-            TextButton(
+            TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _answer == null || _refreshing ? null : () => unawaited(_reload()),
-              child: Text(text('New image', '换一张')),
+              label: text('New image', '换一张'),
             ),
           ],
         ),
@@ -405,14 +408,16 @@ class _IdsBindFormState extends State<IdsBindForm> with WidgetsBindingObserver {
               ? _submitCaptcha
               : () => unawaited(_bind()),
       secondary: upgrade && !verifying
-          ? TextButton(
+          ? TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _busy
                   ? null
                   : () => setState(() {
                         _manual = true;
                         _account.text = widget.legacyAccount!.account;
                       }),
-              child: Text(text('Sign in manually', '手动登录')),
+              label: text('Sign in manually', '手动登录'),
             )
           : null,
       children: details,
@@ -461,9 +466,11 @@ class _IdsWizardLayout extends StatelessWidget {
                     alignment: AlignmentDirectional.centerEnd,
                     child: onCancel == null
                         ? null
-                        : TextButton(
+                        : TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
                             onPressed: onCancel,
-                            child: Text(_text(context, 'Cancel', '取消')),
+                            label: _text(context, 'Cancel', '取消'),
                           ),
                   ),
                 ),
@@ -521,27 +528,14 @@ class _IdsWizardLayout extends StatelessWidget {
                         Align(alignment: AlignmentDirectional.centerStart, child: secondary),
                         const SizedBox(height: TpTokens.space2),
                       ],
-                      FilledButton(
+                      TpButton(
+                        variant: TpButtonVariant.primary,
+                        size: TpButtonSize.large,
+                        pill: true,
+                        expand: true,
+                        loading: loading,
                         onPressed: loading ? null : onAction,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: colors.brand,
-                          foregroundColor: colors.onBrand,
-                          minimumSize: const Size.fromHeight(52),
-                          shape: const StadiumBorder(),
-                        ),
-                        child: loading
-                            ? SizedBox.square(
-                                dimension: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: colors.onBrand,
-                                ),
-                              )
-                            : Text(
-                                action,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                              ),
+                        label: action,
                       ),
                     ],
                   ),
@@ -590,7 +584,7 @@ class IdsDialogSession extends ChangeNotifier {
     _refresh = refresh;
     _busy = false;
     notifyListeners();
-    _dialog ??= showDialog<void>(
+    _dialog ??= showTgMorphDialog<void>(
       context: _context,
       barrierDismissible: false,
       builder: (context) {
@@ -705,74 +699,99 @@ class _IdsVerificationDialogState extends State<_IdsVerificationDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return AlertDialog(
-      title: Text(widget.withPassword ? 'IDS 解绑验证' : '输入验证码'),
-      scrollable: true,
-      content: SizedBox(
-        width: 400,
-        child: Column(
+    final media = MediaQuery.of(context);
+    final maxScrollHeight =
+        (media.size.height - media.viewInsets.bottom - media.padding.vertical - 220)
+            .clamp(120.0, 480.0);
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: TpDialog(
+        title: widget.withPassword ? 'IDS 解绑验证' : '输入验证码',
+        maxWidth: 440,
+        content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.withPassword) ...[
-              const Text(
-                '本地绑定已删除。完成验证可同时在 IDS 解绑此 Passkey；取消或验证失败不影响本地删除。',
-              ),
-              const SizedBox(height: TpTokens.space3),
-            ],
-            if (widget.error != null) ...[
-              Text(
-                widget.error!,
-                style: TpTypography.itemMeta(colors).copyWith(
-                  color: colors.dangerRed,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxScrollHeight),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.withPassword) ...[
+                      const Text(
+                        '本地绑定已删除。完成验证可同时在 IDS 解绑此 Passkey；取消或验证失败不影响本地删除。',
+                      ),
+                      const SizedBox(height: TpTokens.space3),
+                    ],
+                    if (widget.error != null) ...[
+                      Text(
+                        widget.error!,
+                        style: TpTypography.itemMeta(colors).copyWith(
+                          color: colors.dangerRed,
+                        ),
+                      ),
+                      const SizedBox(height: TpTokens.space3),
+                    ],
+                    if (widget.withPassword) ...[
+                      CredentialAutofillGroup(
+                        child: SecurePasswordField(
+                          controller: _password,
+                          placeholder: 'IDS 密码',
+                          enabled: !widget.busy,
+                          decoration: const InputDecoration(labelText: 'IDS 密码'),
+                          textInputAction: TextInputAction.next,
+                          linkedAccount: const LinkedAccountInput(loginField: LoginField.password),
+                        ),
+                      ),
+                      const SizedBox(height: TpTokens.space3),
+                    ],
+                    _IdsCaptchaInput(
+                      image: widget.image,
+                      controller: _captcha,
+                      autofocus: !widget.withPassword,
+                      onSubmitted: _submit,
+                      enabled: !widget.busy,
+                      onRefresh: widget.onRefresh,
+                    ),
+                    if (widget.busy)
+                      const Padding(
+                        padding: EdgeInsets.only(top: TpTokens.space3),
+                        child: TpProgressBar(),
+                      ),
+                  ],
                 ),
               ),
-              const SizedBox(height: TpTokens.space3),
-            ],
-            if (widget.withPassword) ...[
-              CredentialAutofillGroup(
-                child: SecurePasswordField(
-                  controller: _password,
-                  placeholder: 'IDS 密码',
-                  enabled: !widget.busy,
-                  decoration: const InputDecoration(labelText: 'IDS 密码'),
-                  textInputAction: TextInputAction.next,
-                  linkedAccount: const LinkedAccountInput(loginField: LoginField.password),
-                ),
-              ),
-              const SizedBox(height: TpTokens.space3),
-            ],
-            _IdsCaptchaInput(
-              image: widget.image,
-              controller: _captcha,
-              autofocus: !widget.withPassword,
-              onSubmitted: _submit,
-              enabled: !widget.busy,
-              onRefresh: widget.onRefresh,
             ),
-            if (widget.busy)
-              const Padding(
-                padding: EdgeInsets.only(top: TpTokens.space3),
-                child: LinearProgressIndicator(),
-              ),
+            const SizedBox(height: TpTokens.space3),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: TpTokens.space2,
+              runSpacing: TpTokens.space1,
+              children: [
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  onPressed: widget.busy ? null : () => Navigator.pop(context),
+                  label: widget.withPassword ? '仅删除本地' : '取消',
+                ),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  size: TpButtonSize.small,
+                  onPressed: widget.busy ? null : _submit,
+                  label: widget.busy
+                      ? '正在验证…'
+                      : widget.withPassword
+                          ? '验证并解绑 IDS'
+                          : '继续',
+                ),
+              ],
+            ),
           ],
         ),
+        actions: const [],
       ),
-      actions: [
-        TextButton(
-          onPressed: widget.busy ? null : () => Navigator.pop(context),
-          child: Text(widget.withPassword ? '仅删除本地' : '取消'),
-        ),
-        FilledButton(
-          onPressed: widget.busy ? null : _submit,
-          child: Text(
-            widget.busy
-                ? '正在验证…'
-                : widget.withPassword
-                    ? '验证并解绑 IDS'
-                    : '继续',
-          ),
-        ),
-      ],
     );
   }
 }
@@ -802,15 +821,17 @@ class IdsPasskeyHelp extends StatelessWidget {
           ),
         ),
         const SizedBox(height: TpTokens.space2),
-        TextButton.icon(
+        TpButton(
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
           onPressed: () => unawaited(
             launchUrl(
               idsAccountSecurityUrl,
               mode: LaunchMode.externalApplication,
             ),
           ),
-          icon: const Icon(TpIcons.externalLink, size: TpTokens.iconS),
-          label: const Text('打开 IDS 账号安全页面'),
+          icon: TpIcons.externalLink,
+          label: '打开 IDS 账号安全页面',
         ),
       ],
     );
@@ -837,7 +858,7 @@ class _IdsCaptchaInput extends StatelessWidget {
   Widget build(BuildContext context) => Row(
         children: [
           Expanded(
-            child: TextField(
+            child: TpTextField(
               controller: controller,
               autofocus: autofocus,
               enabled: enabled,
@@ -847,16 +868,19 @@ class _IdsCaptchaInput extends StatelessWidget {
               smartQuotesType: SmartQuotesType.disabled,
               autofillHints: null,
               textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(labelText: '验证码'),
+              label: '验证码',
               onSubmitted: (_) => onSubmitted(),
             ),
           ),
           const SizedBox(width: TpTokens.space3),
-          Tooltip(
+          TpTooltip(
             message: '更换验证码',
-            child: InkWell(
+            child: TpRipple(
               onTap: enabled ? onRefresh : null,
+              enabled: enabled,
               borderRadius: BorderRadius.circular(TpTokens.radiusXs),
+              pressedScale: 0.985,
+              rippleAlpha: 0.10,
               child: Image.memory(
                 image,
                 width: 112,

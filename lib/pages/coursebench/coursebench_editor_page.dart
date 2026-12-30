@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -16,7 +17,6 @@ import '../../widgets/adaptive_switch.dart';
 import '../../widgets/blurred_app_bar.dart';
 import '../../widgets/coursebench/coursebench_connect_dialog.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 
 /// Page for creating or editing a CourseBench review with 4-dimension ratings,
@@ -324,13 +324,17 @@ class _CourseBenchEditorPageState extends State<CourseBenchEditorPage> {
                         style: TpTypography.itemTitle(colors).copyWith(color: colors.brandInk),
                       ),
                     ),
-                    TextButton(
+                    TpButton(
+                      label: '丢弃',
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
                       onPressed: _discardDraft,
-                      child: const Text('丢弃'),
                     ),
-                    TextButton(
+                    TpButton(
+                      label: '恢复',
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
                       onPressed: _applyDraft,
-                      child: const Text('恢复'),
                     ),
                   ],
                 ),
@@ -433,28 +437,22 @@ class _CourseBenchEditorPageState extends State<CourseBenchEditorPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(
+                  TpTextField(
                     controller: _titleCtrl,
                     enabled: !_submitting,
                     maxLength: 200,
-                    decoration: const InputDecoration(
-                      labelText: '标题',
-                      hintText: '一句话概括你的上课体验',
-                    ),
+                    label: '标题',
+                    hintText: '一句话概括你的上课体验',
                   ),
                   const SizedBox(height: TpTokens.space3),
                   if (_editorMode == 0)
-                    TextField(
+                    TpTextField.area(
                       controller: _contentCtrl,
                       enabled: !_submitting,
                       minLines: 6,
                       maxLines: 14,
-                      keyboardType: TextInputType.multiline,
-                      decoration: const InputDecoration(
-                        labelText: '正文（支持 Markdown）',
-                        hintText: '可以从课程内容、作业工作量、给分与考核方式等方面分享…',
-                        alignLabelWithHint: true,
-                      ),
+                      label: '正文（支持 Markdown）',
+                      hintText: '可以从课程内容、作业工作量、给分与考核方式等方面分享…',
                     )
                   else
                     Container(
@@ -519,45 +517,22 @@ class _CourseBenchEditorPageState extends State<CourseBenchEditorPage> {
           ],
         ),
         const SizedBox(height: TpTokens.space2),
-        Row(
+        Wrap(
+          spacing: TpTokens.space2,
+          runSpacing: TpTokens.space2,
           children: [
-            for (var v = 1; v <= 5; v++) ...[
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                  onTap: _submitting
-                      ? null
-                      : () {
-                          setState(() => _scores[dim] = v);
-                          _scheduleDraftSave();
-                        },
-                  child: Container(
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: val == v
-                          ? CourseBenchScore.scaleColors[v - 1]
-                              .withValues(alpha: colors.isDark ? 0.25 : 0.16)
-                          : colors.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                      border: Border.all(
-                        color: val == v ? CourseBenchScore.scaleColors[v - 1] : colors.divider,
-                        width: val == v ? 1.25 : 0.75,
-                      ),
-                    ),
-                    child: Text(
-                      '$v',
-                      style: TpTypography.itemTitle(colors).copyWith(
-                        color: val == v
-                            ? CourseBenchScore.scaleColors[v - 1]
-                            : colors.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
+            for (var v = 1; v <= 5; v++)
+              TpChip(
+                label: '$v',
+                variant: TpChipVariant.choice,
+                selected: val == v,
+                enabled: !_submitting,
+                semanticLabel: '${CourseBenchScore.dimensionLabels[dim]} $v 分',
+                onTap: () {
+                  setState(() => _scores[dim] = v);
+                  _scheduleDraftSave();
+                },
               ),
-              if (v < 5) const SizedBox(width: TpTokens.space1),
-            ],
           ],
         ),
       ],

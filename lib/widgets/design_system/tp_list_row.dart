@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../components/tp_divider.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_density.dart';
 import '../../theme/tp_icons.dart';
@@ -158,12 +159,9 @@ class TpListRow extends StatelessWidget {
             child: row,
           ),
         if (showDivider)
-          Padding(
-            padding: EdgeInsets.only(
-              left: dividerIndent,
-              right: density.cardPaddingHorizontal,
-            ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+          TpDivider(
+            indent: dividerIndent,
+            endIndent: density.cardPaddingHorizontal,
           ),
       ],
     );

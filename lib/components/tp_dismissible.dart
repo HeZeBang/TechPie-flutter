@@ -63,7 +63,7 @@ class TpDismissible extends StatefulWidget {
     super.key,
     required this.itemKey,
     required this.child,
-    required this.onDismissed,
+    this.onDismissed,
     this.label = '删除',
     this.confirmDismiss,
     this.startAction,
@@ -78,7 +78,7 @@ class TpDismissible extends StatefulWidget {
   /// Stable identity of the dismissed item (name/id), used as the row key.
   final Object itemKey;
   final Widget child;
-  final VoidCallback onDismissed;
+  final VoidCallback? onDismissed;
 
   /// Fallback label for the default end-to-start delete action.
   final String label;
@@ -112,7 +112,7 @@ class TpDismissible extends StatefulWidget {
 }
 
 class _TpDismissibleState extends State<TpDismissible>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, AutomaticKeepAliveClientMixin {
   AnimationController? _movement;
   AnimationController? _collapse;
   AnimationController? _revealBounce;
@@ -125,6 +125,9 @@ class _TpDismissibleState extends State<TpDismissible>
   double _width = 1;
   bool _crossedThreshold = false;
   bool _dismissing = false;
+
+  @override
+  bool get wantKeepAlive => _dismissing;
 
   bool get _reduceMotion =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -154,6 +157,9 @@ class _TpDismissibleState extends State<TpDismissible>
     if (next > 0 && widget.startAction == null) {
       next = 0;
     }
+    if (next < 0 && widget.onDismissed == null) {
+      next = 0;
+    }
     final double absNext = next.abs();
     final double damped = absNext <= 0.85
         ? next
@@ -161,7 +167,8 @@ class _TpDismissibleState extends State<TpDismissible>
     _move.value = damped;
 
     final bool hasAction =
-        (damped > 0 && widget.startAction != null) || damped < 0;
+        (damped > 0 && widget.startAction != null) ||
+        (damped < 0 && widget.onDismissed != null);
     final bool crossed = hasAction && damped.abs() >= widget.threshold;
     if (crossed != _crossedThreshold) {
       _crossedThreshold = crossed;
@@ -199,7 +206,7 @@ class _TpDismissibleState extends State<TpDismissible>
       await _springBack(velocity: velocity * 0.25);
       return;
     }
-    if (value < 0) {
+    if (value < 0 && widget.onDismissed != null) {
       if (widget.confirmDismiss != null) {
         final bool confirmed = await widget.confirmDismiss!();
         if (!mounted) return;
@@ -216,13 +223,15 @@ class _TpDismissibleState extends State<TpDismissible>
   Future<void> _dismissToEnd() async {
     if (_dismissing) return;
     _dismissing = true;
+    updateKeepAlive();
     try {
       await _flyOff(-1);
       if (!mounted) return;
       await _collapseDown();
-      if (mounted) widget.onDismissed();
+      if (mounted) widget.onDismissed?.call();
     } finally {
-      if (mounted) _dismissing = false;
+      _dismissing = false;
+      if (mounted) updateKeepAlive();
     }
   }
 
@@ -275,6 +284,7 @@ class _TpDismissibleState extends State<TpDismissible>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final TpColors colors = context.tpColors;
     final TpSwipeAction resolvedEnd =
         widget.endAction ??

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../models/pnp_and_minor.dart';
 import '../services/campus/campus_errors.dart';
@@ -18,7 +19,6 @@ import '../widgets/adaptive_select.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'generic_webview_page.dart';
@@ -237,9 +237,9 @@ class _ApplicationsState extends State<_Applications> {
               refreshing: busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: busy || !s.ready ? null : () => refresh(),
               ),
           ],
@@ -297,7 +297,7 @@ class _ApplicationsState extends State<_Applications> {
                         ),
                         if (busy) ...[
                           const SizedBox(height: TpTokens.space2),
-                          const LinearProgressIndicator(),
+                          const TpProgressBar(),
                         ],
                         if (error != null) ...[
                           const SizedBox(height: TpTokens.space3),
@@ -310,9 +310,9 @@ class _ApplicationsState extends State<_Applications> {
                         ],
                         const SizedBox(height: TpTokens.space3),
                         TpCard(
-                          child: ListTile(
-                            title: Text(pnp ? 'P/NP 申请窗口' : '辅修报名窗口'),
-                            subtitle: Text(window.label),
+                          child: TpCell(
+                            title: pnp ? 'P/NP 申请窗口' : '辅修报名窗口',
+                            subtitle: window.label,
                             trailing: TpBadge(
                               label: window.label,
                               tone: switch (window) {
@@ -347,11 +347,12 @@ class _ApplicationsState extends State<_Applications> {
                           Align(
                             alignment: AlignmentDirectional.centerStart,
                             child: window == ApplicationWindow.open
-                                ? FilledButton.icon(
-                                    icon: const Icon(TpIcons.externalLink),
-                                    label: Text(
-                                      pnp ? '前往 EAMS 办理 P/NP' : '前往 EAMS 办理辅修报名',
-                                    ),
+                                ? TpButton(
+                                    variant: TpButtonVariant.primary,
+                                    icon: TpIcons.externalLink,
+                                    label: pnp
+                                        ? '前往 EAMS 办理 P/NP'
+                                        : '前往 EAMS 办理辅修报名',
                                     onPressed: () => pushAdaptivePage<void>(
                                       context,
                                       builder: (_) => GenericWebViewPage(
@@ -362,9 +363,10 @@ class _ApplicationsState extends State<_Applications> {
                                       ),
                                     ),
                                   )
-                                : OutlinedButton.icon(
-                                    icon: const Icon(TpIcons.externalLink),
-                                    label: const Text('前往 EAMS 查看或办理'),
+                                : TpButton(
+                                    variant: TpButtonVariant.secondary,
+                                    icon: TpIcons.externalLink,
+                                    label: '前往 EAMS 查看或办理',
                                     onPressed: () => pushAdaptivePage<void>(
                                       context,
                                       builder: (_) => GenericWebViewPage(
@@ -421,31 +423,37 @@ class _ApplicationsState extends State<_Applications> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      ListTile(
-                                        title: Text(r.title),
+                                      TpCell(
+                                        title: r.title,
                                         subtitle: r.fields.isEmpty
                                             ? null
-                                            : Text(
-                                                r.fields.entries
-                                                    .map(
-                                                      (f) =>
-                                                          '${f.key} · ${f.value}',
-                                                    )
-                                                    .join('\n'),
-                                              ),
+                                            : r.fields.entries
+                                                .map(
+                                                  (f) => '${f.key} · ${f.value}',
+                                                )
+                                                .join('\n'),
+                                        subtitleMaxLines: null,
                                       ),
                                       if (label == '本学期申请' && s.canRevoke(r))
-                                        Align(
-                                          alignment:
-                                              AlignmentDirectional.centerEnd,
-                                          child: TextButton(
-                                            style: TextButton.styleFrom(
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            TpTokens.space3,
+                                            0,
+                                            TpTokens.space3,
+                                            TpTokens.space2,
+                                          ),
+                                          child: Align(
+                                            alignment:
+                                                AlignmentDirectional.centerEnd,
+                                            child: TpButton(
+                                              variant: TpButtonVariant.text,
+                                              size: TpButtonSize.small,
                                               foregroundColor: colors.dangerRed,
+                                              onPressed: busy
+                                                  ? null
+                                                  : () => confirmRevoke(r),
+                                              label: '撤销申请',
                                             ),
-                                            onPressed: busy
-                                                ? null
-                                                : () => confirmRevoke(r),
-                                            child: const Text('撤销申请'),
                                           ),
                                         ),
                                     ],

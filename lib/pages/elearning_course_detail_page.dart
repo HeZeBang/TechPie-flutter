@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../models/elearning_models.dart';
 import '../models/feature.dart';
@@ -17,7 +18,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'elearning_hub_page.dart';
 import 'generic_webview_page.dart';
@@ -137,8 +137,8 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
         material: () => BlurredAppBar(
           title: Text(course.name),
           actions: [
-            IconButton(
-              icon: const Icon(TpIcons.externalLink),
+            TpIconButton(
+              icon: TpIcons.externalLink,
               tooltip: '打开 Blackboard 网页',
               onPressed: _openWeb,
             ),
@@ -227,43 +227,65 @@ class _GradesState extends State<_Grades> {
                         Padding(
                           padding: const EdgeInsets.only(bottom: TpTokens.space2),
                           child: TpCard(
-                            child: Theme(
-                              data: Theme.of(context)
-                                  .copyWith(dividerColor: Colors.transparent),
-                              child: ExpansionTile(
-                                title: Text(receipt.assignment),
-                                subtitle: Text(receipt.date),
-                                children: [
-                                  ListTile(
-                                    title: const Text('确认编号'),
-                                    subtitle: SelectableText(receipt.number),
+                            child: TpExpansionTile(
+                              title: receipt.assignment,
+                              subtitle: receipt.date,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: TpTokens.cardPaddingHorizontal,
+                                    vertical: TpTokens.space3,
                                   ),
-                                  if (receipt.submission.isNotEmpty ||
-                                      receipt.size.isNotEmpty)
-                                    ListTile(
-                                      title: const Text('提交'),
-                                      subtitle: Text(
-                                        [
-                                          if (receipt.submission.isNotEmpty)
-                                            receipt.submission,
-                                          if (receipt.size.isNotEmpty)
-                                            receipt.size,
-                                        ].join(' · '),
-                                      ),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '确认编号',
+                                          style: TpTypography.itemMeta(
+                                            context.tpColors,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        SelectableText(
+                                          receipt.number,
+                                          style: TpTypography.itemTitle(
+                                            context.tpColors,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                ],
-                              ),
+                                  ),
+                                ),
+                                if (receipt.submission.isNotEmpty ||
+                                    receipt.size.isNotEmpty)
+                                  TpCell(
+                                    title: '提交',
+                                    subtitle: [
+                                      if (receipt.submission.isNotEmpty)
+                                        receipt.submission,
+                                      if (receipt.size.isNotEmpty)
+                                        receipt.size,
+                                    ].join(' · '),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
                       if (page.receipts.length < page.total)
                         TpCard(
-                          child: ListTile(
-                            title: Text(
-                              '已显示 ${page.receipts.length} 条，共 ${page.total} 条',
+                          child: TpCell(
+                            title:
+                                '已显示 ${page.receipts.length} 条，共 ${page.total} 条',
+                            subtitle: '前往 Blackboard 查看完整列表',
+                            trailing: Icon(
+                              TpIcons.externalLink,
+                              size: TpTokens.iconS,
+                              color: context.tpColors.textMuted,
                             ),
-                            subtitle: const Text('前往 Blackboard 查看完整列表'),
-                            trailing: const Icon(TpIcons.externalLink),
                             onTap: () =>
                                 _web(context, '我的成绩', s.myGradesUrl(widget.course)),
                           ),
@@ -278,22 +300,33 @@ class _GradesState extends State<_Grades> {
                     TpCard(
                       child: Column(
                         children: [
-                          for (final g in items)
-                            ListTile(
-                              title: Text(g.title),
-                              subtitle: Text(
-                                [
-                                  if (g.score.isEmpty) '暂无分数' else g.score,
-                                  if (g.possible.isNotEmpty) '满分 ${g.possible}',
-                                  if (g.status.isNotEmpty) g.status,
-                                ].join(' · '),
-                              ),
-                              trailing: g.attemptUrl == null
+                          for (var i = 0; i < items.length; i++)
+                            TpCell(
+                              title: items[i].title,
+                              subtitle: [
+                                if (items[i].score.isEmpty)
+                                  '暂无分数'
+                                else
+                                  items[i].score,
+                                if (items[i].possible.isNotEmpty)
+                                  '满分 ${items[i].possible}',
+                                if (items[i].status.isNotEmpty) items[i].status,
+                              ].join(' · '),
+                              showDivider: i < items.length - 1,
+                              trailing: items[i].attemptUrl == null
                                   ? null
-                                  : const Icon(TpIcons.externalLink),
-                              onTap: g.attemptUrl == null
+                                  : Icon(
+                                      TpIcons.externalLink,
+                                      size: TpTokens.iconS,
+                                      color: context.tpColors.textMuted,
+                                    ),
+                              onTap: items[i].attemptUrl == null
                                   ? null
-                                  : () => _web(context, '成绩尝试明细', g.attemptUrl!),
+                                  : () => _web(
+                                        context,
+                                        '成绩尝试明细',
+                                        items[i].attemptUrl!,
+                                      ),
                             ),
                         ],
                       ),
@@ -346,10 +379,14 @@ class _NewsState extends State<_News> {
                       TpCard(
                         child: Column(
                           children: [
-                            for (final group in rows)
-                              ListTile(
-                                title: Text(group.name),
-                                subtitle: Text(group.description),
+                            for (var i = 0; i < rows.length; i++)
+                              TpCell(
+                                title: rows[i].name,
+                                subtitle: rows[i].description.isEmpty
+                                    ? null
+                                    : rows[i].description,
+                                subtitleMaxLines: null,
+                                showDivider: i < rows.length - 1,
                               ),
                           ],
                         ),
@@ -409,17 +446,13 @@ class _ContentsState extends State<_Contents> {
           TpCard(
             child: Column(
               children: [
-                for (final node in items)
-                  ListTile(
-                    leading: Icon(
-                      node.folder ? TpIcons.folder : TpIcons.document,
-                      color: context.tpColors.brandInk,
-                    ),
-                    title: Text(node.title),
-                    trailing: const Icon(
-                      TpIcons.chevronRight,
-                      size: TpTokens.iconS,
-                    ),
+                for (var i = 0; i < items.length; i++)
+                  TpCell(
+                    icon: items[i].folder ? TpIcons.folder : TpIcons.document,
+                    iconColor: context.tpColors.brandInk,
+                    title: items[i].title,
+                    showChevron: true,
+                    showDivider: i < items.length - 1,
                     onTap: () async {
                       final owner = widget.service.client.session.identity();
                       await pushAdaptivePage<void>(
@@ -429,7 +462,7 @@ class _ContentsState extends State<_Contents> {
                           builder: (context, s) => _ContentNodePage(
                             service: s,
                             course: widget.course,
-                            node: node,
+                            node: items[i],
                           ),
                         ),
                       );
@@ -464,14 +497,15 @@ class _ContentNodePage extends StatelessWidget {
         if (node.assignment) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: OutlinedButton.icon(
-              icon: const Icon(TpIcons.externalLink),
+            child: TpButton(
+              variant: TpButtonVariant.secondary,
+              icon: TpIcons.externalLink,
               onPressed: () => _web(
                 context,
                 '作业详情与提交记录',
                 service.assignmentUrl(course, node.id),
               ),
-              label: const Text('作业详情与提交记录'),
+              label: '作业详情与提交记录',
             ),
           ),
           const SizedBox(height: TpTokens.space3),
@@ -718,17 +752,20 @@ class _AttachmentTileState extends State<_AttachmentTile> {
   }
 
   @override
-  Widget build(BuildContext context) => ListTile(
-        title: Text(widget.file.name),
-        subtitle: const Text('下载并打开'),
+  Widget build(BuildContext context) => TpCell(
+        title: widget.file.name,
+        subtitle: '下载并打开',
         onTap: busy ? null : () => open(),
         leading: busy
-            ? const AdaptiveActivityIndicator(size: 20, strokeWidth: 2)
-            : const Icon(TpIcons.download),
+            ? const TpCircularProgress(size: 18, strokeWidth: 2)
+            : null,
+        icon: busy ? null : TpIcons.download,
         trailing: _canShare
-            ? IconButton(
+            ? TpIconButton(
                 tooltip: '分享附件',
-                icon: const Icon(TpIcons.share),
+                size: 36,
+                iconSize: TpTokens.iconS + 2,
+                icon: TpIcons.share,
                 onPressed: busy ? null : () => open(share: true),
               )
             : null,

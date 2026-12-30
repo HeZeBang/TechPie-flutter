@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_fab.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/data/storage/flutter_secure_credential_store.dart';
@@ -511,7 +512,7 @@ void main() {
       expect(headerWeek(1), findsOneWidget);
       expect(find.text('上周课程').hitTestable(), findsOneWidget);
       expect(tester.widget<CustomScrollView>(agenda).controller!.position, same(position));
-      final floatingToday = find.byType(FloatingActionButton);
+      final floatingToday = find.byType(TpFab);
       expect(floatingToday, findsOneWidget);
       expect(
         tester.widget<Icon>(find.descendant(of: floatingToday, matching: find.byType(Icon))).icon,
@@ -958,12 +959,7 @@ void main() {
     expect(find.text('恢复显示全部'), findsOneWidget);
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is PopupMenuItem<String> && widget.value == 'toggleExams',
-      ),
-    );
+    await tester.tap(find.text('显示考试'));
     await tester.pumpAndSettle();
     expect(find.text('体系结构期末考试'), findsOneWidget);
 
@@ -1908,7 +1904,7 @@ void main() {
       await tester.tap(find.text('日程'));
       await tester.pump();
       final fabIcon = tester.widget<Icon>(
-        find.descendant(of: find.byType(FloatingActionButton), matching: find.byType(Icon)),
+        find.descendant(of: find.byType(TpFab), matching: find.byType(Icon)),
       );
       expect(fabIcon.icon, TpIcons.expandLess);
 

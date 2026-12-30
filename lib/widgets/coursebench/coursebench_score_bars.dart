@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/coursebench_models.dart';
 import '../../theme/theme.dart';
+import '../design_system/design_system.dart';
 
 /// Displays the 4 CourseBench scoring dimensions as labeled progress bars.
 class CourseBenchScoreBars extends StatelessWidget {
@@ -71,14 +72,10 @@ class CourseBenchScoreBars extends StatelessWidget {
         ),
         const SizedBox(width: TpTokens.space2),
         Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-            child: LinearProgressIndicator(
-              value: fraction,
-              minHeight: 6,
-              backgroundColor: colors.surfaceSubtle,
-              valueColor: AlwaysStoppedAnimation<Color>(barColor),
-            ),
+          child: TpProgressBar(
+            progress: fraction,
+            color: barColor,
+            height: 6,
           ),
         ),
         const SizedBox(width: TpTokens.space3),

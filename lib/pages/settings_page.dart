@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../models/third_party_account.dart';
 import '../models/user_session.dart';
 import '../services/api_base_url.dart';
@@ -27,6 +28,7 @@ import '../utils/adaptive_layout.dart';
 import '../utils/platform.dart';
 import '../utils/product_version.dart';
 import '../utils/reactive_projections.dart';
+import '../utils/tg_springs.dart';
 import '../utils/user_display_name.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_button.dart';
@@ -37,7 +39,6 @@ import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/desktop_popup.dart';
 import '../widgets/experience_plan_notice.dart';
 import '../widgets/ids_rebind_banner.dart';
@@ -264,9 +265,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
             final spending = sp.spendingAlertService;
             final classReminders = sp.classReminderService;
             final libraryReminders = sp.librarySignInReminderService;
-            final hasDeadlineWidgets = !kIsWeb &&
-                defaultTargetPlatform == TargetPlatform.linux &&
-                sp.deadlineWidgetService != null;
+            final hasDeadlineWidgets =
+                isLinux() && sp.deadlineWidgetService != null;
             final hasIsland = island != null && island.supported;
             final hasSpending = spending != null && spending.supported;
             final hasClassReminders =
@@ -274,7 +274,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
 
             final deviceEntries = <Widget Function(bool showDivider)>[
               if (_showsHuaweiWatch)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       icon: TpIcons.watch,
                       iconColor: colors.textSecondary,
                       title: 'Huawei Watch',
@@ -288,7 +288,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (supportsAppleWatch())
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       icon: TpIcons.watch,
                       iconColor: colors.textSecondary,
                       title: 'Apple Watch',
@@ -302,7 +302,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasDeadlineWidgets)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.deadline-widgets'),
                       icon: TpIcons.activities,
                       iconColor: colors.textSecondary,
@@ -328,7 +328,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasIsland)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.island'),
                       icon: TpIcons.bellRing,
                       iconColor: colors.textSecondary,
@@ -345,7 +345,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasSpending)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.spending-alerts'),
                       icon: TpIcons.bell,
                       iconColor: colors.textSecondary,
@@ -361,7 +361,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           unawaited(spending.setEnabled(!spending.enabled)),
                     ),
               if (hasClassReminders)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.class-reminders'),
                       icon: TpIcons.clock,
                       iconColor: colors.textSecondary,
@@ -378,7 +378,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasClassReminders && classReminders.enabled)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.class-reminder-lead'),
                       icon: TpIcons.sliders,
                       iconColor: colors.textSecondary,
@@ -406,7 +406,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (libraryReminders != null && libraryReminders.supported)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.library-sign-in-reminders'),
                       icon: TpIcons.library,
                       iconColor: colors.textSecondary,
@@ -421,7 +421,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           unawaited(libraryReminders.setEnabled(!libraryReminders.enabled)),
                     ),
               if (libraryReminders != null && libraryReminders.needsNotificationPermission)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       title: '在系统设置中允许通知',
                       subtitle: 'TechPie 需要通知权限才能发送图书馆签到提醒。',
                       icon: TpIcons.bell,
@@ -431,7 +431,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       onTap: () => unawaited(libraryReminders.openNotificationSettings()),
                     ),
               if (libraryReminders != null && libraryReminders.needsExactAlarmPermission)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       title: '允许图书馆准时提醒',
                       icon: TpIcons.clock,
                       iconColor: colors.textSecondary,
@@ -513,7 +513,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         TpSectionCard(
                           title: '网络',
                           children: [
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.app-proxy-address'),
                               icon: TpIcons.globe,
                               iconColor: colors.textSecondary,
@@ -536,7 +536,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         title: '支持与关于',
                         children: [
                           if (sp.announcements case final announcements?)
-                            TpListRow(
+                            TpCell(
                               icon: TpIcons.bell,
                               iconColor: colors.textSecondary,
                               title: '历史公告',
@@ -548,7 +548,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                                 ),
                               ),
                             ),
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.feedback,
                             iconColor: colors.textSecondary,
                             title: '问题反馈 / 功能建议',
@@ -569,7 +569,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           ),
                           _SettingsLogRow(logger: logger),
                           if (sp.telemetry case final metrics?) ...[
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.usage-statistics'),
                               icon: TpIcons.privacy,
                               iconColor: colors.textSecondary,
@@ -584,19 +584,23 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                               onTap: () => changeExperiencePlan(context, metrics, !metrics.enabled),
                             ),
-                            TpListRow(
+                            TpCell(
                               icon: TpIcons.info,
                               iconColor: colors.textSecondary,
                               title: '查看用户体验计划说明',
                               showChevron: true,
                               showDivider: true,
-                              onTap: () => showDialog<void>(
-                                context: context,
-                                builder: (_) => const ExperiencePlanNotice(),
+                              onTap: () => unawaited(
+                                showTgMorphDialog<void>(
+                                  context: context,
+                                  barrierColor:
+                                      Colors.black.withValues(alpha: 0.42),
+                                  builder: (_) => const ExperiencePlanNotice(),
+                                ),
                               ),
                             ),
                           ],
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.privacy,
                             iconColor: colors.textSecondary,
                             title: '隐私政策与使用支持',
@@ -613,7 +617,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                             ),
                           ),
-                          TpListRow(
+                          TpCell(
                             key: const ValueKey('settings.contributors'),
                             icon: TpIcons.gitBranch,
                             iconColor: colors.textSecondary,
@@ -627,7 +631,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                             ),
                           ),
-                          TpListRow(
+                          TpCell(
                             key: const ValueKey('settings.check-update'),
                             icon: TpIcons.refresh,
                             iconColor: colors.textSecondary,
@@ -660,7 +664,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         TpSectionCard(
                           title: '账号操作',
                           children: [
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.logout'),
                               icon: TpIcons.logout,
                               iconColor: colors.textSecondary,
@@ -668,7 +672,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               showDivider: true,
                               onTap: () => unawaited(_confirmLogout(auth)),
                             ),
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.delete-account'),
                               icon: TpIcons.delete,
                               title: '注销账号',
@@ -732,9 +736,10 @@ class _SettingsBodyState extends State<_SettingsBody> {
               ),
               child: Row(
                 children: [
-                  TpAvatarBadge(
-                    text: userAvatarLabel(displayName),
+                  TpAvatar(
+                    name: userAvatarLabel(displayName),
                     size: 46,
+                    online: true,
                   ),
                   const SizedBox(width: TpTokens.space3),
                   Expanded(
@@ -825,13 +830,13 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 ],
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
+          const Padding(
+            padding: EdgeInsets.symmetric(
               horizontal: TpTokens.cardPaddingHorizontal,
             ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+            child: TpDivider(height: 1),
           ),
-          TpListRow(
+          TpCell(
             icon: TpIcons.linkedAccounts,
             iconColor: colors.textSecondary,
             title: '第三方账号',
@@ -846,7 +851,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
             ),
           ),
           if (auth.isLoggedIn)
-            TpListRow(
+            TpCell(
               icon: TpIcons.sync,
               iconColor: colors.textSecondary,
               title: '云同步',
@@ -872,7 +877,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
   ) {
     final hasNext = themeService.supportsColorSchemeSelection;
     return AdaptiveNavigationScaffold.adaptiveChrome(
-      ios: () => TpListRow(
+      ios: () => TpCell(
         icon: _themeModeIcon(themeService.mode),
         iconColor: colors.textSecondary,
         title: '主题模式',
@@ -907,7 +912,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
         ),
       ),
       material: () => Builder(
-        builder: (tileContext) => TpListRow(
+        builder: (tileContext) => TpCell(
           icon: _themeModeIcon(themeService.mode),
           iconColor: colors.textSecondary,
           title: '主题模式',
@@ -927,7 +932,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
   ) {
     final brightness = Theme.of(context).brightness;
     return AdaptiveNavigationScaffold.adaptiveChrome(
-      ios: () => TpListRow(
+      ios: () => TpCell(
         icon: TpIcons.sparkles,
         iconColor: colors.textSecondary,
         title: '主题色',
@@ -954,7 +959,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
         ),
       ),
       material: () => Builder(
-        builder: (tileContext) => TpListRow(
+        builder: (tileContext) => TpCell(
           icon: TpIcons.sparkles,
           iconColor: colors.textSecondary,
           title: '主题色',
@@ -1007,8 +1012,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
     StorageService storage,
     UniAuthService uniAuth,
   ) async {
-    final result = await showDialog<({bool enabled, String url})>(
+    final result = await showTgMorphDialog<({bool enabled, String url})>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (_) => _ProxySettingsDialog(
         initialEnabled: storage.appProxyEnabled,
         initialUrl: storage.appProxyUrl,
@@ -1055,7 +1061,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                   child: Text('选择主题模式', style: theme.textTheme.titleSmall),
                 ),
-                const Divider(height: 1),
+                const TpDivider(height: 1),
                 _ThemeModeOptions(
                   themeService: themeService,
                   desktop: true,
@@ -1073,18 +1079,19 @@ class _SettingsBodyState extends State<_SettingsBody> {
     }
 
     unawaited(
-      CNBottomSheet.show<void>(
+      AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        builder: (context) => SafeArea(
+        builder: (context, contentPadding) => Padding(
+          padding: EdgeInsets.only(bottom: contentPadding.bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Text(
                   '选择主题模式',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: TpTypography.cardTitle(context.tpColors),
                 ),
               ),
               _ThemeModeOptions(
@@ -1094,7 +1101,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   Navigator.pop(context);
                 },
               ),
-              const SizedBox(height: TpTokens.space2),
             ],
           ),
         ),
@@ -1130,7 +1136,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                   child: Text('选择主题色', style: theme.textTheme.titleSmall),
                 ),
-                const Divider(height: 1),
+                const TpDivider(height: 1),
                 for (final scheme in AppColorScheme.values)
                   DesktopMenuRow(
                     selected: themeService.colorScheme == scheme,
@@ -1174,25 +1180,26 @@ class _SettingsBodyState extends State<_SettingsBody> {
     }
 
     unawaited(
-      CNBottomSheet.show<void>(
+      AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        builder: (context) {
+        builder: (context, contentPadding) {
           final colors = context.tpColors;
           final brightness = Theme.of(context).brightness;
-          return SafeArea(
+          return Padding(
+            padding: EdgeInsets.only(bottom: contentPadding.bottom),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   child: Text(
                     '选择主题色',
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: TpTypography.cardTitle(colors),
                   ),
                 ),
                 for (final scheme in AppColorScheme.values)
-                  TpListRow(
+                  TpCell(
                     leading: _ColorSwatchDot(
                       color: themeService.previewColorForScheme(
                         scheme,
@@ -1212,7 +1219,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       Navigator.pop(context);
                     },
                   ),
-                const SizedBox(height: TpTokens.space2),
               ],
             ),
           );
@@ -1308,7 +1314,7 @@ class _ThemeModeOptions extends StatelessWidget {
               onTap: () => onSelected(mode),
             )
           else
-            TpListRow(
+            TpCell(
               icon: _iconForMode(mode),
               iconColor: themeService.mode == mode
                   ? colors.brandInk
@@ -1367,46 +1373,44 @@ class _ProxySettingsDialogState extends State<_ProxySettingsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return AlertDialog(
-      title: const Text('应用代理'),
-      content: SizedBox(
-        width: 340,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AdaptiveSwitchRow(
+    return TpDialog(
+      title: '应用代理',
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.tpColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(TpTokens.radiusS),
+            ),
+            child: AdaptiveSwitchRow(
               key: const ValueKey('settings.app-proxy-enabled'),
               title: '启用应用代理',
               subtitle: '使用自定义 HTTP 代理转发请求',
               value: _enabled,
               onChanged: (value) => setState(() => _enabled = value),
             ),
-            const SizedBox(height: TpTokens.space3),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '代理地址 (host:port)',
-                hintText: '127.0.0.1:7890',
-              ),
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpTextField(
+            controller: _controller,
+            autofocus: true,
+            label: '代理地址 (host:port)',
+            hintText: '127.0.0.1:7890',
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('保存'),
+      actions: <TpDialogAction>[
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: '保存',
+          isDefault: true,
+          resultBuilder: () => (enabled: _enabled, url: _controller.text.trim()),
         ),
       ],
     );
@@ -1427,7 +1431,7 @@ class _SettingsLogRow extends StatelessWidget {
           (logger.enabled, logger.enabled ? logger.entryCount : 0),
       builder: (context, value, _) {
         final (enabled, count) = value;
-        return TpListRow(
+        return TpCell(
           key: ValueKey(
             developer ? 'settings.developer-options' : 'settings.diagnostics-logs',
           ),

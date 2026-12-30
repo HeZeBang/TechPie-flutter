@@ -53,6 +53,11 @@ class TpTextField extends StatefulWidget {
     this.keyboardType,
     this.autofillHints,
     this.inputFormatters,
+    this.autocorrect,
+    this.enableSuggestions,
+    this.smartDashesType,
+    this.smartQuotesType,
+    this.hintFadeDuration,
     this.showClearButton = true,
     this.semanticLabel,
   }) : _isPassword = false,
@@ -87,6 +92,11 @@ class TpTextField extends StatefulWidget {
        minLines = 1,
        maxLines = 1,
        keyboardType = TextInputType.visiblePassword,
+       autocorrect = false,
+       enableSuggestions = false,
+       smartDashesType = null,
+       smartQuotesType = null,
+       hintFadeDuration = null,
        showClearButton = false,
        _isPassword = true,
        _isSearch = false;
@@ -120,6 +130,11 @@ class TpTextField extends StatefulWidget {
        keyboardType = TextInputType.text,
        autofillHints = null,
        inputFormatters = null,
+       autocorrect = null,
+       enableSuggestions = null,
+       smartDashesType = null,
+       smartQuotesType = null,
+       hintFadeDuration = null,
        showClearButton = true,
        _isPassword = false,
        _isSearch = true;
@@ -153,6 +168,11 @@ class TpTextField extends StatefulWidget {
        obscureText = false,
        keyboardType = TextInputType.multiline,
        autofillHints = null,
+       autocorrect = null,
+       enableSuggestions = null,
+       smartDashesType = null,
+       smartQuotesType = null,
+       hintFadeDuration = null,
        showClearButton = false,
        _isPassword = false,
        _isSearch = false;
@@ -187,6 +207,11 @@ class TpTextField extends StatefulWidget {
   final TextInputType? keyboardType;
   final Iterable<String>? autofillHints;
   final List<TextInputFormatter>? inputFormatters;
+  final bool? autocorrect;
+  final bool? enableSuggestions;
+  final SmartDashesType? smartDashesType;
+  final SmartQuotesType? smartQuotesType;
+  final Duration? hintFadeDuration;
 
   /// Shows a clear button while the field holds text (hidden for passwords).
   final bool showClearButton;
@@ -397,6 +422,7 @@ class _TpTextFieldState extends State<TpTextField>
             icon: _obscure ? TpIcons.eye : TpIcons.eyeOff,
             size: 32,
             iconSize: 18,
+            tooltip: _obscure ? '显示密码' : '隐藏密码',
             semanticLabel: _obscure ? '显示密码' : '隐藏密码',
             onPressed: widget.enabled
                 ? () => setState(() => _obscure = !_obscure)
@@ -472,9 +498,16 @@ class _TpTextFieldState extends State<TpTextField>
                 readOnly: widget.readOnly,
                 autofocus: widget.autofocus,
                 obscureText: effectiveObscure,
-                autocorrect: !effectiveObscure && !widget._isPassword,
-                enableSuggestions: !effectiveObscure && !widget._isPassword,
-                enableIMEPersonalizedLearning: !widget._isPassword,
+                autocorrect:
+                    widget.autocorrect ??
+                    (!effectiveObscure && !widget._isPassword),
+                enableSuggestions:
+                    widget.enableSuggestions ??
+                    (!effectiveObscure && !widget._isPassword),
+                smartDashesType: widget.smartDashesType,
+                smartQuotesType: widget.smartQuotesType,
+                enableIMEPersonalizedLearning:
+                    !effectiveObscure && !widget._isPassword,
                 minLines: widget.minLines,
                 maxLines: effectiveObscure ? 1 : widget.maxLines,
                 textInputAction: widget.textInputAction,
@@ -491,6 +524,7 @@ class _TpTextFieldState extends State<TpTextField>
                   isDense: true,
                   border: InputBorder.none,
                   hintText: effectiveHint,
+                  hintFadeDuration: widget.hintFadeDuration,
                   hintStyle: TpTypography.itemMeta(colors).copyWith(
                     fontSize: 15,
                   ),
@@ -618,6 +652,45 @@ class _TpTextFieldState extends State<TpTextField>
     final bool overLimit =
         widget.maxLength != null && charCount >= widget.maxLength!;
 
+    final Widget footer = showFooter
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(12, 5, 12, 0),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: hasError
+                      ? Text(
+                          widget.errorText!,
+                          style: TpTypography.itemMeta(colors).copyWith(
+                            color: colors.dangerRed,
+                            fontSize: 12,
+                          ),
+                        )
+                      : hasHelper
+                      ? Text(
+                          widget.helperText!,
+                          style: TpTypography.itemMeta(colors).copyWith(
+                            fontSize: 12,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                if (widget.maxLength != null)
+                  Text(
+                    '$charCount/${widget.maxLength}',
+                    style: TpTypography.itemMeta(colors).copyWith(
+                      fontSize: 12,
+                      color: overLimit
+                          ? colors.dangerRed
+                          : colors.textMuted,
+                      fontFeatures: TpTypography.tabularFigures,
+                    ),
+                  ),
+              ],
+            ),
+          )
+        : const SizedBox.shrink();
+
     return Semantics(
       label: widget.semanticLabel ?? widget.label,
       textField: true,
@@ -626,49 +699,15 @@ class _TpTextFieldState extends State<TpTextField>
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           interactiveField,
-          AnimatedSize(
-            duration: animDuration,
-            curve: TgMotion.easeOutQuint,
-            alignment: Alignment.topLeft,
-            child: showFooter
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 5, 12, 0),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: hasError
-                              ? Text(
-                                  widget.errorText!,
-                                  style: TpTypography.itemMeta(colors).copyWith(
-                                    color: colors.dangerRed,
-                                    fontSize: 12,
-                                  ),
-                                )
-                              : hasHelper
-                              ? Text(
-                                  widget.helperText!,
-                                  style: TpTypography.itemMeta(colors).copyWith(
-                                    fontSize: 12,
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                        if (widget.maxLength != null)
-                          Text(
-                            '$charCount/${widget.maxLength}',
-                            style: TpTypography.itemMeta(colors).copyWith(
-                              fontSize: 12,
-                              color: overLimit
-                                  ? colors.dangerRed
-                                  : colors.textMuted,
-                              fontFeatures: TpTypography.tabularFigures,
-                            ),
-                          ),
-                      ],
-                    ),
-                  )
-                : const SizedBox(width: double.infinity),
-          ),
+          if (animDuration == Duration.zero)
+            footer
+          else
+            AnimatedSize(
+              duration: animDuration,
+              curve: TgMotion.easeOutQuint,
+              alignment: Alignment.topLeft,
+              child: footer,
+            ),
         ],
       ),
     );

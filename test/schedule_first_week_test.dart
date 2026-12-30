@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
@@ -276,7 +277,7 @@ void main() {
       expect(tester.getRect(studio).overlaps(tester.getRect(lab)), isFalse);
       expect(find.ancestor(of: tutorial, matching: find.byType(Opacity)), findsNothing);
 
-      final studioButton = find.ancestor(of: studio, matching: find.byType(InkWell)).first;
+      final studioButton = find.ancestor(of: studio, matching: find.byType(TpRipple)).first;
       await tester.tap(studioButton, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
       await tester.pumpAndSettle();
       expect(find.text('编辑自定义课程'), findsOneWidget);

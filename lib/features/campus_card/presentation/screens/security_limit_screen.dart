@@ -5,6 +5,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
 import '../../app/app_providers.dart';
@@ -74,19 +76,33 @@ class _SecurityLimitScreenState extends ConsumerState<SecurityLimitScreen> {
     required MoneyFen perTransaction,
     required MoneyFen perDay,
     required bool needsPassword,
-  }) =>
-      CNBottomSheet.show<_LimitEdit>(
+  }) {
+    Widget buildSheet(BuildContext sheetContext) =>
+        ApplePinnedHeaderLayout.sheetInsets(
+          sheetContext,
+          _LimitEditorSheet(
+            title: title,
+            perTransaction: perTransaction,
+            perDay: perDay,
+            needsPassword: needsPassword,
+          ),
+        );
+    if (isIos()) {
+      return CNBottomSheet.show<_LimitEdit>(
         context: context,
         useRootNavigator: false,
         isScrollControlled: true,
         useSafeArea: true,
-        builder: (sheetContext) => ApplePinnedHeaderLayout.sheetInsets(sheetContext, _LimitEditorSheet(
-          title: title,
-          perTransaction: perTransaction,
-          perDay: perDay,
-          needsPassword: needsPassword,
-        ),),
+        builder: buildSheet,
       );
+    }
+    return TpBottomSheet.show<_LimitEdit>(
+      context: context,
+      useRootNavigator: false,
+      padding: EdgeInsets.zero,
+      builder: buildSheet,
+    );
+  }
 
   Future<void> _showMessage(String message) => showAdaptiveAlertDialog<void>(
         context: context,
@@ -171,9 +187,16 @@ class _SecurityLimitScreenState extends ConsumerState<SecurityLimitScreen> {
                     onRetry: () =>
                         ref.invalidate(spendingLimitsControllerProvider),
                   ),
-                _ => const Padding(
-                    padding: EdgeInsets.all(42),
-                    child: CupertinoActivityIndicator(radius: 13),
+                _ => Padding(
+                    padding: const EdgeInsets.all(42),
+                    child: Center(
+                      child: isIos()
+                          ? const CupertinoActivityIndicator(radius: 13)
+                          : const TpCircularProgress(
+                              size: 26,
+                              strokeWidth: 2.5,
+                            ),
+                    ),
                   ),
               },
             ],
@@ -194,8 +217,10 @@ final class _AmountField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
+    return TpTextField(
       controller: controller,
+      label: label,
+      prefixText: '¥ ',
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       inputFormatters: [
         LengthLimitingTextInputFormatter(8),
@@ -203,7 +228,6 @@ final class _AmountField extends StatelessWidget {
           return _validAmount.hasMatch(newValue.text) ? newValue : oldValue;
         }),
       ],
-      decoration: InputDecoration(labelText: label, prefixText: '¥ '),
     );
   }
 }
@@ -287,7 +311,7 @@ final class _LimitEditorSheetState extends State<_LimitEditorSheet> {
           20,
           10,
           20,
-          MediaQuery.viewInsetsOf(context).bottom + 24,
+          (isIos() ? MediaQuery.viewInsetsOf(context).bottom : 0) + 24,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -321,13 +345,12 @@ final class _LimitEditorSheetState extends State<_LimitEditorSheet> {
               ),
             ],
             const SizedBox(height: 18),
-            FilledButton(
+            TpButton(
+              label: '保存',
+              variant: TpButtonVariant.primary,
+              size: TpButtonSize.large,
+              expand: true,
               onPressed: _submit,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                backgroundColor: context.gpColors.action,
-              ),
-              child: const Text('保存'),
             ),
           ],
         ),

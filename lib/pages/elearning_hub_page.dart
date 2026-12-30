@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/elearning_models.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/campus/campus_session.dart';
@@ -14,7 +15,6 @@ import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'elearning_course_detail_page.dart';
 
@@ -120,9 +120,9 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
         material: () => BlurredAppBar(
           title: const Text('Blackboard 课程'),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '刷新',
-              icon: const Icon(TpIcons.refresh),
+              icon: TpIcons.refresh,
               onPressed: _refreshActiveTab,
             ),
           ],
@@ -161,22 +161,24 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                       ),
                       child: TpPageBody(
                         maxWidth: 880,
-                        child: TextField(
+                        child: TpTextField(
                           controller: _searchCtrl,
-                          decoration: InputDecoration(
-                            labelText: '搜索课程名称或代码',
-                            prefixIcon: const Icon(TpIcons.search),
-                            suffixIcon: query.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: '清除搜索',
-                                    icon: const Icon(TpIcons.close),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() => query = '');
-                                    },
-                                  ),
-                          ),
+                          hintText: '搜索课程名称或代码',
+                          prefixIcon: TpIcons.search,
+                          textInputAction: TextInputAction.search,
+                          showClearButton: false,
+                          suffix: query.isEmpty
+                              ? null
+                              : TpIconButton(
+                                  tooltip: '清除搜索',
+                                  size: 28,
+                                  iconSize: TpTokens.iconS - 2,
+                                  icon: TpIcons.close,
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => query = '');
+                                  },
+                                ),
                           onChanged: (value) =>
                               setState(() => query = value.trim().toLowerCase()),
                         ),
@@ -234,18 +236,19 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                               TpCard(
                                 child: Column(
                                   children: [
-                                    for (final course in item.entry.value)
-                                      ListTile(
-                                        title: Text(course.name),
-                                        subtitle: Text(course.code),
-                                        trailing: const Icon(
-                                          TpIcons.chevronRight,
-                                          size: TpTokens.iconS,
-                                        ),
+                                    for (var i = 0;
+                                        i < item.entry.value.length;
+                                        i++)
+                                      TpCell(
+                                        title: item.entry.value[i].name,
+                                        subtitle: item.entry.value[i].code,
+                                        showChevron: true,
+                                        showDivider:
+                                            i < item.entry.value.length - 1,
                                         onTap: () => openBlackboardCourse(
                                           context,
                                           widget.service,
-                                          course,
+                                          item.entry.value[i],
                                         ),
                                       ),
                                   ],
@@ -296,21 +299,18 @@ List<Widget> announcementRows(
           key: expanded == null ? null : ObjectKey(notice),
           padding: const EdgeInsets.only(bottom: TpTokens.space2),
           child: TpCard(
-            child: Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                title: Text(notice.title),
-                initiallyExpanded: identical(notice, expanded),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: SelectableText(notice.text),
-                    ),
+            child: TpExpansionTile(
+              title: notice.title,
+              initiallyExpanded: identical(notice, expanded),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SelectableText(notice.text),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -455,7 +455,7 @@ class BlackboardListState<T> extends State<BlackboardList<T>> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (loading) ...[
-                        const LinearProgressIndicator(),
+                        const TpProgressBar(),
                         const SizedBox(height: TpTokens.space2),
                       ],
                       if (snapshot.hasError) ...[
@@ -539,11 +539,13 @@ class _CourseMatchState extends State<_CourseMatch> {
           );
           return course == null
               ? const SizedBox.shrink()
-              : TextButton.icon(
-                  icon: const Icon(TpIcons.graduation),
+              : TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  icon: TpIcons.graduation,
                   onPressed: () =>
                       openBlackboardCourse(context, widget.service, course),
-                  label: const Text('打开 Blackboard 课件与公告'),
+                  label: '打开 Blackboard 课件与公告',
                 );
         },
       );

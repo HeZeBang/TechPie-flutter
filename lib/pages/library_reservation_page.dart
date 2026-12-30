@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/library_reservation_service.dart';
 import '../services/library_sign_in_reminder_service.dart';
@@ -21,7 +22,6 @@ import '../widgets/adaptive_switch.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/library_reservation_timeline.dart';
 import '../widgets/page_refresh.dart';
@@ -465,9 +465,11 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
               refreshing: _loading,
             ),
             if (_auth == null || _auth!.isLoggedIn)
-              TextButton(
+              TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: canOpenRecords ? _openRecords : null,
-                child: const Text('我的预约'),
+                label: '我的预约',
               ),
             const SizedBox(width: TpTokens.space1),
           ],
@@ -752,19 +754,21 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
                   selected: selected || inRange,
                   label: label,
                   child: ExcludeSemantics(
-                    child: Material(
-                      color: bgColor,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                        side: BorderSide(
-                          color: borderColor,
-                          width: selected ? 1.5 : 1,
+                    child: TpRipple(
+                      borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                      enabled: enabled,
+                      pressedScale: 0.985,
+                      rippleAlpha: 0.10,
+                      onTap: enabled ? () => _selectDate(day) : null,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: bgColor,
+                          borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                          border: Border.all(
+                            color: borderColor,
+                            width: selected ? 1.5 : 1,
+                          ),
                         ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: TpTapSurface(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                        onTap: enabled ? () => _selectDate(day) : null,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: TpTokens.space1,
@@ -1016,7 +1020,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
                   ],
                 );
 
-                final clearButton = Tooltip(
+                final clearButton = TpTooltip(
                   message: '清除已选时段',
                   child: AdaptiveButton(
                     accessibilityLabel: '清除已选时段',
@@ -1158,156 +1162,133 @@ class _DiscussionDialogState extends State<_DiscussionDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return AlertDialog(
-      backgroundColor: colors.surface,
+    return TpDialog(
       scrollable: true,
-      title: const Text('讨论室信息'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TpListRow(
-              title: '会议类型',
-              showDivider: true,
-              trailing: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: AdaptiveSelect(
-                  accessibilityLabel: '会议类型',
-                  value: _type,
-                  options: [
-                    for (final entry in widget.types.entries)
-                      AdaptiveSelectOption(
-                        value: entry.key,
-                        label: entry.value,
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _type = value),
-                ),
-              ),
-            ),
-            TpListRow(
-              title: '主题',
-              trailing: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: AdaptiveSelect(
-                  accessibilityLabel: '主题',
-                  value: _topic,
-                  options: [
-                    for (final entry in widget.topics.entries)
-                      AdaptiveSelectOption(
-                        value: entry.key,
-                        label: entry.value,
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _topic = value),
-                ),
-              ),
-            ),
-            const SizedBox(height: TpTokens.space3),
-            AdaptiveTextFieldGroup(
-              items: [
-                AdaptiveTextFieldGroupItem(
-                  controller: _search,
-                  placeholder: '同行人姓名或学号（可选）',
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => unawaited(_find()),
-                ),
-              ],
-            ),
-            const SizedBox(height: TpTokens.space2),
-            AdaptiveButton(
-              onPressed: _searching ? null : () => unawaited(_find()),
-              icon: TpIcons.search,
-              sfSymbol: 'magnifyingglass',
-              label: '搜索同行人',
-              role: AdaptiveButtonRole.plain,
-              loading: _searching,
-              height: 40,
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: TpTokens.space2),
-                child: Text(
-                  _error!,
-                  style: TpTypography.itemMeta(colors).copyWith(
-                    color: colors.dangerRed,
-                  ),
-                ),
-              ),
-            if (_results.isNotEmpty) ...[
-              const SizedBox(height: TpTokens.space2),
-              for (var i = 0; i < _results.length; i++)
-                Builder(
-                  builder: (context) {
-                    final person = _results[i];
-                    final isPicked = _selected.any(
-                      (item) => item.number == person.number,
-                    );
-                    return TpListRow(
-                      title: person.name,
-                      subtitle: person.number,
-                      showDivider: i < _results.length - 1,
-                      trailing: Icon(
-                        isPicked ? TpIcons.checkCircle : TpIcons.circleDot,
-                        size: TpTokens.iconM,
-                        color: isPicked ? colors.brandInk : colors.textMuted,
-                      ),
-                      onTap: () => _toggleParticipant(person),
-                    );
-                  },
-                ),
-            ],
-            if (_selected.isNotEmpty) ...[
-              const SizedBox(height: TpTokens.space3),
-              Wrap(
-                spacing: TpTokens.space2,
-                runSpacing: TpTokens.space2,
-                children: [
-                  for (final person in _selected)
-                    InputChip(
-                      label: Text(person.name),
-                      deleteIcon: const Icon(TpIcons.close, size: 14),
-                      onDeleted: () =>
-                          setState(() => _selected.remove(person)),
+      maxWidth: 460,
+      title: '讨论室信息',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpCell(
+            title: '会议类型',
+            showDivider: true,
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: AdaptiveSelect(
+                accessibilityLabel: '会议类型',
+                value: _type,
+                options: [
+                  for (final entry in widget.types.entries)
+                    AdaptiveSelectOption(
+                      value: entry.key,
+                      label: entry.value,
                     ),
                 ],
+                onChanged: (value) => setState(() => _type = value),
+              ),
+            ),
+          ),
+          TpCell(
+            title: '主题',
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: AdaptiveSelect(
+                accessibilityLabel: '主题',
+                value: _topic,
+                options: [
+                  for (final entry in widget.topics.entries)
+                    AdaptiveSelectOption(
+                      value: entry.key,
+                      label: entry.value,
+                    ),
+                ],
+                onChanged: (value) => setState(() => _topic = value),
+              ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          AdaptiveTextFieldGroup(
+            items: [
+              AdaptiveTextFieldGroupItem(
+                controller: _search,
+                placeholder: '同行人姓名或学号（可选）',
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => unawaited(_find()),
               ),
             ],
-          ],
-        ),
-      ),
-      actions: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 96),
-          child: AdaptiveButton(
-            onPressed: () => Navigator.pop(context),
-            label: '取消',
-            icon: TpIcons.close,
-            sfSymbol: 'xmark',
+          ),
+          const SizedBox(height: TpTokens.space2),
+          AdaptiveButton(
+            onPressed: _searching ? null : () => unawaited(_find()),
+            icon: TpIcons.search,
+            sfSymbol: 'magnifyingglass',
+            label: '搜索同行人',
             role: AdaptiveButtonRole.plain,
+            loading: _searching,
             height: 40,
           ),
-        ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 96),
-          child: AdaptiveButton(
-            onPressed: _type == null || _topic == null
-                ? null
-                : () => Navigator.pop(
-                      context,
-                      _DiscussionDetails(
-                        meetingType: _type!,
-                        topic: _topic!,
-                        participants: List.unmodifiable(_selected),
-                      ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: TpTokens.space2),
+              child: Text(
+                _error!,
+                style: TpTypography.itemMeta(colors).copyWith(
+                  color: colors.dangerRed,
+                ),
+              ),
+            ),
+          if (_results.isNotEmpty) ...[
+            const SizedBox(height: TpTokens.space2),
+            for (var i = 0; i < _results.length; i++)
+              Builder(
+                builder: (context) {
+                  final person = _results[i];
+                  final isPicked = _selected.any(
+                    (item) => item.number == person.number,
+                  );
+                  return TpCell(
+                    title: person.name,
+                    subtitle: person.number,
+                    showDivider: i < _results.length - 1,
+                    trailing: Icon(
+                      isPicked ? TpIcons.checkCircle : TpIcons.circleDot,
+                      size: TpTokens.iconM,
+                      color: isPicked ? colors.brandInk : colors.textMuted,
                     ),
-            label: '继续',
-            icon: TpIcons.chevronRight,
-            sfSymbol: 'chevron.right',
-            role: AdaptiveButtonRole.prominent,
-            height: 40,
+                    onTap: () => _toggleParticipant(person),
+                  );
+                },
+              ),
+          ],
+          if (_selected.isNotEmpty) ...[
+            const SizedBox(height: TpTokens.space3),
+            Wrap(
+              spacing: TpTokens.space2,
+              runSpacing: TpTokens.space2,
+              children: [
+                for (final person in _selected)
+                  TpChip(
+                    label: person.name,
+                    variant: TpChipVariant.choice,
+                    onDeleted: () =>
+                        setState(() => _selected.remove(person)),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: '继续',
+          isDefault: true,
+          enabled: _type != null && _topic != null,
+          resultBuilder: () => _DiscussionDetails(
+            meetingType: _type!,
+            topic: _topic!,
+            participants: List.unmodifiable(_selected),
           ),
         ),
       ],
@@ -1333,7 +1314,7 @@ class _TimeField extends StatelessWidget {
   final bool showDivider;
 
   @override
-  Widget build(BuildContext context) => TpListRow(
+  Widget build(BuildContext context) => TpCell(
         title: label,
         showDivider: showDivider,
         trailing: ConstrainedBox(

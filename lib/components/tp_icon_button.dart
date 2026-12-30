@@ -39,6 +39,7 @@ class TpIconButton extends StatelessWidget {
     this.iconSize,
     this.selected = false,
     this.variant,
+    this.color,
     this.tooltip,
     this.semanticLabel,
   });
@@ -53,6 +54,7 @@ class TpIconButton extends StatelessWidget {
   /// (e.g. circular glass chrome inside a frosted [TpAppBar]) or defaults to
   /// [TpIconButtonVariant.standard].
   final TpIconButtonVariant? variant;
+  final Color? color;
   final String? tooltip;
   final String? semanticLabel;
 
@@ -65,9 +67,11 @@ class TpIconButton extends StatelessWidget {
         TpIconButtonTheme.maybeOf(context)?.defaultVariant ??
         TpIconButtonVariant.standard;
     final bool isGlass = effectiveVariant == TpIconButtonVariant.glass;
-    final Color fg = selected || effectiveVariant == TpIconButtonVariant.tinted
-        ? colors.brandInk
-        : colors.textSecondary;
+    final Color fg =
+        color ??
+        (selected || effectiveVariant == TpIconButtonVariant.tinted
+            ? colors.brandInk
+            : colors.textSecondary);
     final BorderRadius radius = BorderRadius.circular(TpTokens.radiusPill);
 
     final Widget glyph = SizedBox(

@@ -104,26 +104,32 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       );
     }
 
+    final sizeDuration = appAnimationDuration(context, TpTokens.durationSlow);
+    final switcher = AnimatedSwitcher(
+      key: ValueKey((_auth.session?.userId, _schedule.campusAccountRevision)),
+      duration: appAnimationDuration(context, TpTokens.durationNormal),
+      switchInCurve: appAnimationCurve(Curves.easeOutCubic),
+      switchOutCurve: appAnimationCurve(
+        Curves.easeInCubic,
+        iosCurve: Curves.easeInOut,
+      ),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: content,
+    );
+
     return TpCard(
       key: const ValueKey('home.today-courses'),
       title: '今日课程',
       trailing: summary == null ? null : Text(summary),
-      child: AnimatedSize(
-        duration: appAnimationDuration(context, TpTokens.durationSlow),
-        curve: appAnimationCurve(Curves.easeOutCubic),
-        alignment: Alignment.topCenter,
-        child: AnimatedSwitcher(
-          key: ValueKey((_auth.session?.userId, _schedule.campusAccountRevision)),
-          duration: appAnimationDuration(context, TpTokens.durationNormal),
-          switchInCurve: appAnimationCurve(Curves.easeOutCubic),
-          switchOutCurve: appAnimationCurve(
-            Curves.easeInCubic,
-            iosCurve: Curves.easeInOut,
-          ),
-          transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
-          child: content,
-        ),
-      ),
+      child: sizeDuration == Duration.zero
+          ? switcher
+          : AnimatedSize(
+              duration: sizeDuration,
+              curve: appAnimationCurve(Curves.easeOutCubic),
+              alignment: Alignment.topCenter,
+              child: switcher,
+            ),
     );
   }
 
@@ -380,26 +386,32 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       ],
     );
 
+    final sizeDuration = appAnimationDuration(context, TpTokens.durationSlow);
+    final switcher = AnimatedSwitcher(
+      key: ValueKey(_assignments.identityEpoch),
+      duration: appAnimationDuration(context, TpTokens.durationNormal),
+      switchInCurve: appAnimationCurve(Curves.easeOutCubic),
+      switchOutCurve: appAnimationCurve(
+        Curves.easeInCubic,
+        iosCurve: Curves.easeInOut,
+      ),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: content,
+    );
+
     return TpCard(
       key: const ValueKey('home.deadlines'),
       title: 'Deadlines',
       trailing: pending.isEmpty ? null : Text('${pending.length} 项待完成'),
-      child: AnimatedSize(
-        duration: appAnimationDuration(context, TpTokens.durationSlow),
-        curve: appAnimationCurve(Curves.easeOutCubic),
-        alignment: Alignment.topCenter,
-        child: AnimatedSwitcher(
-          key: ValueKey(_assignments.identityEpoch),
-          duration: appAnimationDuration(context, TpTokens.durationNormal),
-          switchInCurve: appAnimationCurve(Curves.easeOutCubic),
-          switchOutCurve: appAnimationCurve(
-            Curves.easeInCubic,
-            iosCurve: Curves.easeInOut,
-          ),
-          transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
-          child: content,
-        ),
-      ),
+      child: sizeDuration == Duration.zero
+          ? switcher
+          : AnimatedSize(
+              duration: sizeDuration,
+              curve: appAnimationCurve(Curves.easeOutCubic),
+              alignment: Alignment.topCenter,
+              child: switcher,
+            ),
     );
   }
 
@@ -410,24 +422,29 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
     Color? foreground,
   }) {
     final ink = foreground ?? colors.brandInk;
-    return TpTapSurface(
-      style: TpTapFeedbackStyle.row,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TpTypography.cardMeta(colors).copyWith(color: ink),
+    return Semantics(
+      button: true,
+      child: TpRipple(
+        onTap: onTap,
+        color: ink,
+        rippleAlpha: 0.08,
+        pressedScale: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TpTypography.cardMeta(colors).copyWith(color: ink),
+                ),
               ),
-            ),
-            const SizedBox(width: TpTokens.space1),
-            Icon(TpIcons.chevronRight, size: TpTokens.iconXs, color: ink),
-          ],
+              const SizedBox(width: TpTokens.space1),
+              Icon(TpIcons.chevronRight, size: TpTokens.iconXs, color: ink),
+            ],
+          ),
         ),
       ),
     );

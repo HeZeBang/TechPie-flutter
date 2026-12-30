@@ -36,6 +36,9 @@ class TpSelect<T> extends StatelessWidget {
     this.label,
     this.prefixIcon,
     this.enabled = true,
+    this.width,
+    this.height,
+    this.shrinkWrap = false,
     this.semanticLabel,
   });
 
@@ -46,6 +49,9 @@ class TpSelect<T> extends StatelessWidget {
   final String? label;
   final IconData? prefixIcon;
   final bool enabled;
+  final double? width;
+  final double? height;
+  final bool shrinkWrap;
   final String? semanticLabel;
 
   @override
@@ -58,6 +64,9 @@ class TpSelect<T> extends StatelessWidget {
       trailingIcon: TpIcons.expandMore,
       muted: current == null,
       enabled: enabled,
+      width: width,
+      height: height,
+      shrinkWrap: shrinkWrap,
       semanticLabel: semanticLabel,
       onTap: (BuildContext fieldContext) => unawaited(
         _open(fieldContext, current),

@@ -237,7 +237,7 @@ class _TpSwitchState extends State<TpSwitch> with TickerProviderStateMixin {
                               thumbInset: _thumbInset,
                               checkedColor: colors.brand,
                               trackColor: colors.textPrimary.withValues(
-                                alpha: colors.isDark ? 0.24 : 0.16,
+                                alpha: colors.isDark ? 0.28 : 0.50,
                               ),
                             ),
                           ),

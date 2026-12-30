@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/services/campus/campus_file_share.dart';
 import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/utils/platform.dart';
@@ -145,7 +145,7 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
   }
 
   Future<void> _pickRange() async {
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
+    if (isIos()) {
       final selection = await _showCupertinoRangePicker();
       if (selection == null || !mounted) return;
       await ref.read(appRuntimeProvider).feedback.play(FeedbackEvent.selection);
@@ -162,7 +162,30 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
       return;
     }
     final now = DateTime.now();
-    final selected = await showDateRangePicker(
+    final overlay = Overlay.of(context);
+    final clearEntry = OverlayEntry(
+      builder: (overlayContext) => Positioned(
+        left: 24,
+        right: 24,
+        bottom: MediaQuery.paddingOf(overlayContext).bottom + 18,
+        child: Material(
+          color: Colors.transparent,
+          child: TpButton(
+            key: const Key('android-date-range-clear'),
+            label: '不指定日期',
+            variant: TpButtonVariant.secondary,
+            size: TpButtonSize.large,
+            expand: true,
+            pill: true,
+            onPressed: () => Navigator.of(
+              overlayContext,
+              rootNavigator: false,
+            ).pop<DateTimeRange>(_clearDateRangeSentinel),
+          ),
+        ),
+      ),
+    );
+    final pickerFuture = showTpDateRangePicker(
       context: context,
       useRootNavigator: false,
       initialDateRange: _range ??
@@ -171,21 +194,24 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
       lastDate: DateTime.now().add(const Duration(days: 1)),
       saveText: '完成',
       helpText: '日期范围',
-      builder: (pickerContext, child) => _AndroidDateRangePickerShell(
-        onClear: () => Navigator.of(
-          pickerContext,
-        ).pop<DateTimeRange>(_clearDateRangeSentinel),
-        child: child!,
-      ),
     );
+    overlay.insert(clearEntry);
+    DateTimeRange? selected;
+    try {
+      selected = await pickerFuture;
+    } finally {
+      if (clearEntry.mounted) clearEntry.remove();
+      clearEntry.dispose();
+    }
     if (selected == null || !mounted) return;
+    final picked = selected;
     await ref.read(appRuntimeProvider).feedback.play(FeedbackEvent.selection);
     if (!mounted) return;
     setState(() {
-      _range = selected.start == _clearDateRangeSentinel.start &&
-              selected.end == _clearDateRangeSentinel.end
+      _range = picked.start == _clearDateRangeSentinel.start &&
+              picked.end == _clearDateRangeSentinel.end
           ? null
-          : selected;
+          : picked;
     });
   }
 
@@ -282,113 +308,78 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
     if (end.isBefore(start)) end = start;
     var editingStart = true;
 
-    return showDialog<_DateRangeSelection>(
+    return TpDialog.show<_DateRangeSelection>(
       context: context,
       useRootNavigator: false,
-      builder: (dialogContext) => StatefulBuilder(
+      title: '日期范围',
+      maxWidth: 420,
+      content: StatefulBuilder(
         builder: (context, setDialogState) {
           final theme = Theme.of(context);
           final rangeLabel =
               '${DateFormat('yyyy-MM-dd').format(start)} 至 ${DateFormat('yyyy-MM-dd').format(end)}';
-          return Dialog(
-            backgroundColor: theme.colorScheme.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: theme.dividerColor.withValues(alpha: 0.4)),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                    child: Text(
-                      '日期范围',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const TpDivider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
+                child: Column(
+                  children: [
+                    AdaptiveSegmentedControl(
+                      value: editingStart ? 0 : 1,
+                      segments: const ['开始日期', '结束日期'],
+                      onChanged: (index) =>
+                          setDialogState(() => editingStart = index == 0),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      rangeLabel,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: context.gpColors.textPrimary
+                            .withValues(alpha: 0.65),
                       ),
                     ),
-                  ),
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Column(
-                      children: [
-                        AdaptiveSegmentedControl(
-                          value: editingStart ? 0 : 1,
-                          segments: const ['开始日期', '结束日期'],
-                          onChanged: (index) =>
-                              setDialogState(() => editingStart = index == 0),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          rangeLabel,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: context.gpColors.textPrimary
-                                .withValues(alpha: 0.65),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  CalendarDatePicker(
-                    key: ValueKey(editingStart),
-                    initialDate: editingStart ? start : end,
-                    firstDate: firstDay,
-                    lastDate: lastDay,
-                    onDateChanged: (value) {
-                      setDialogState(() {
-                        if (editingStart) {
-                          start = value;
-                          if (end.isBefore(start)) end = start;
-                        } else {
-                          end = value;
-                          if (start.isAfter(end)) start = end;
-                        }
-                      });
-                    },
-                  ),
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(
-                            dialogContext,
-                            const _DateRangeSelection.clear(),
-                          ),
-                          child: const Text('不指定日期'),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () => Navigator.pop(dialogContext),
-                          child: const Text('取消'),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(
-                            dialogContext,
-                            _DateRangeSelection.range(
-                              DateTimeRange(start: start, end: end),
-                            ),
-                          ),
-                          child: const Text('完成'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+              CalendarDatePicker(
+                key: ValueKey(editingStart),
+                initialDate: editingStart ? start : end,
+                firstDate: firstDay,
+                lastDate: lastDay,
+                onDateChanged: (value) {
+                  setDialogState(() {
+                    if (editingStart) {
+                      start = value;
+                      if (end.isBefore(start)) end = start;
+                    } else {
+                      end = value;
+                      if (start.isAfter(end)) start = end;
+                    }
+                  });
+                },
+              ),
+              const TpDivider(height: 1),
+            ],
           );
         },
       ),
+      actions: [
+        const TpDialogAction(
+          label: '不指定日期',
+          result: _DateRangeSelection.clear(),
+        ),
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: '完成',
+          isDefault: true,
+          resultBuilder: () => _DateRangeSelection.range(
+            DateTimeRange(start: start, end: end),
+          ),
+        ),
+      ],
     );
   }
 
@@ -424,13 +415,16 @@ class _CardManageScreenState extends ConsumerState<CardManageScreen>
                   onRetry: () => ref.invalidate(cardControllerProvider),
                 ),
               ),
-            AsyncLoading() when card == null => const Center(
-                child: CupertinoActivityIndicator(radius: 13),
+            AsyncLoading() when card == null => Center(
+                child: isIos()
+                    ? const CupertinoActivityIndicator(radius: 13)
+                    : const TpCircularProgress(size: 26, strokeWidth: 2.5),
               ),
             _ when card == null => Center(
-                child: FilledButton(
+                child: TpButton(
+                  label: '绑定卡片',
+                  variant: TpButtonVariant.primary,
                   onPressed: () => unawaited(pushCampusCardPage<void>(context, builder: (_) => const BindCardScreen())),
-                  child: const Text('绑定卡片'),
                 ),
               ),
             _ => CustomScrollView(
@@ -623,124 +617,119 @@ final class _InformationTab extends ConsumerWidget {
 
   Future<void> _showRechargeGuide(BuildContext context, WidgetRef ref) {
     final c = context.gpColors;
-    return showModalBottomSheet<void>(
+    return TpBottomSheet.show<void>(
       context: context,
       useRootNavigator: false,
-      backgroundColor: c.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+      padding: EdgeInsets.zero,
       builder: (sheetContext) => ApplePinnedHeaderLayout.sheetInsets(
         sheetContext,
-        SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(GpPlatformIcons.recharge(sheetContext), color: c.action),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '校园卡充值指引',
-                        style: TextStyle(
-                          color: c.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
+        SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(GpPlatformIcons.recharge(sheetContext), color: c.action),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '校园卡充值指引',
+                      style: TextStyle(
+                        color: c.textPrimary,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    IconButton(
-                      icon: Icon(
-                        GpPlatformIcons.close(sheetContext),
-                        color: c.textSecondary,
+                  ),
+                  TpIconButton(
+                    icon: GpPlatformIcons.close(sheetContext),
+                    color: c.textSecondary,
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.pop(sheetContext),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: c.action.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '当前绑定卡号 / 账户标识',
+                            style: TextStyle(
+                              color: c.textSecondary,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            card.id.isNotEmpty ? card.id : card.maskedNumber,
+                            style: TextStyle(
+                              color: c.textPrimary,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      onPressed: () => Navigator.pop(sheetContext),
+                    ),
+                    TpButton(
+                      key: const Key('ecard-copy-card-id'),
+                      label: '复制',
+                      icon: TpIcons.copy,
+                      variant: TpButtonVariant.secondary,
+                      size: TpButtonSize.small,
+                      onPressed: () async {
+                        final copyVal =
+                            card.id.isNotEmpty ? card.id : card.maskedNumber;
+                        await Clipboard.setData(ClipboardData(text: copyVal));
+                        await ref
+                            .read(appRuntimeProvider)
+                            .feedback
+                            .play(FeedbackEvent.selection);
+                        if (!sheetContext.mounted) return;
+                        showAdaptiveFeedback(
+                          context: sheetContext,
+                          message: '已复制卡号',
+                          style: AdaptiveFeedbackStyle.success,
+                        );
+                      },
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: c.action.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '当前绑定卡号 / 账户标识',
-                              style: TextStyle(
-                                color: c.textSecondary,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              card.id.isNotEmpty ? card.id : card.maskedNumber,
-                              style: TextStyle(
-                                color: c.textPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      FilledButton.tonalIcon(
-                        key: const Key('ecard-copy-card-id'),
-                        onPressed: () async {
-                          final copyVal =
-                              card.id.isNotEmpty ? card.id : card.maskedNumber;
-                          await Clipboard.setData(ClipboardData(text: copyVal));
-                          await ref
-                              .read(appRuntimeProvider)
-                              .feedback
-                              .play(FeedbackEvent.selection);
-                          if (!sheetContext.mounted) return;
-                          showAdaptiveFeedback(
-                            context: sheetContext,
-                            message: '已复制卡号',
-                            style: AdaptiveFeedbackStyle.success,
-                          );
-                        },
-                        icon: const Icon(TpIcons.copy, size: 16),
-                        label: const Text('复制'),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const _RechargeStepRow(
-                  step: '1',
-                  title: '支付宝充值（推荐）',
-                  detail: '打开支付宝 → 搜索「完美校园」或「支付宝校园一卡通」→ 选择「上海科技大学」，输入学工号/姓名即可实时充值。',
-                ),
-                const SizedBox(height: 12),
-                const _RechargeStepRow(
-                  step: '2',
-                  title: '微信 / 企业微信充值',
-                  detail: '进入微信「上海科技大学企业号 → 校园一卡通」在线充值。充值后可在校园卡页面下拉刷新余额，桌面端可点击刷新按钮。',
-                ),
-                const SizedBox(height: 12),
-                const _RechargeStepRow(
-                  step: '3',
-                  title: '线下自助圈存机',
-                  detail: '各食堂及宿舍楼大厅配备自助圈存终端，支持实体卡贴卡查询与充值领款。',
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 16),
+              const _RechargeStepRow(
+                step: '1',
+                title: '支付宝充值（推荐）',
+                detail: '打开支付宝 → 搜索「完美校园」或「支付宝校园一卡通」→ 选择「上海科技大学」，输入学工号/姓名即可实时充值。',
+              ),
+              const SizedBox(height: 12),
+              const _RechargeStepRow(
+                step: '2',
+                title: '微信 / 企业微信充值',
+                detail: '进入微信「上海科技大学企业号 → 校园一卡通」在线充值。充值后可在校园卡页面下拉刷新余额，桌面端可点击刷新按钮。',
+              ),
+              const SizedBox(height: 12),
+              const _RechargeStepRow(
+                step: '3',
+                title: '线下自助圈存机',
+                detail: '各食堂及宿舍楼大厅配备自助圈存终端，支持实体卡贴卡查询与充值领款。',
+              ),
+            ],
           ),
         ),
       ),
@@ -883,7 +872,6 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.gpColors;
     final range = widget.range;
     final query = (
       begin: range == null
@@ -954,42 +942,10 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: c.surface,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: TextField(
-                  key: const Key('ecard-tx-search'),
-                  controller: widget.searchController,
-                  textInputAction: TextInputAction.search,
-                  style: TextStyle(color: c.textPrimary, fontSize: 15),
-                  decoration: InputDecoration(
-                    hintText: '搜索商户、备注或金额',
-                    hintStyle: TextStyle(color: c.textSecondary, fontSize: 14.5),
-                    prefixIcon: Icon(
-                      TpIcons.search,
-                      size: 18,
-                      color: c.textSecondary,
-                    ),
-                    suffixIcon: searchText.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清除搜索',
-                            icon: Icon(
-                              GpPlatformIcons.closeCircleFilled(context),
-                              size: 18,
-                              color: c.textSecondary,
-                            ),
-                            onPressed: widget.searchController.clear,
-                          ),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                  ),
-                ),
+              TpTextField.search(
+                key: const Key('ecard-tx-search'),
+                controller: widget.searchController,
+                hintText: '搜索商户、备注或金额',
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -998,11 +954,12 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   for (final kind in TransactionFilterKind.values)
-                    ChoiceChip(
+                    TpChip(
                       key: ValueKey('ecard-filter-${kind.name}'),
-                      label: Text(kind.label),
+                      label: kind.label,
+                      variant: TpChipVariant.choice,
                       selected: filterKind == kind,
-                      onSelected: (_) => widget.onFilterChanged(kind),
+                      onTap: () => widget.onFilterChanged(kind),
                     ),
                   if (transactions case AsyncData(:final value))
                     Builder(
@@ -1010,19 +967,15 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
                         if (!value.hasMore && matching(value.items).isEmpty) {
                           return const SizedBox.shrink();
                         }
-                        return ActionChip(
+                        return TpChip(
                           key: const Key('ecard-tx-export-csv'),
-                          avatar: Icon(
-                            TpIcons.download,
-                            size: 15,
-                            color: c.action,
+                          label: _exporting ? '正在导出' : '导出 CSV',
+                          variant: TpChipVariant.action,
+                          icon: TpIcons.download,
+                          enabled: !_exporting,
+                          onTap: () => unawaited(
+                            _exportCsv(ref.read(provider.notifier), matching),
                           ),
-                          label: Text(_exporting ? '正在导出' : '导出 CSV'),
-                          onPressed: _exporting
-                              ? null
-                              : () => unawaited(
-                                    _exportCsv(ref.read(provider.notifier), matching),
-                                  ),
                         );
                       },
                     ),
@@ -1065,11 +1018,16 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
                         ),
                       ),
                     if (searching)
-                      const SliverToBoxAdapter(
+                      SliverToBoxAdapter(
                         child: Center(
                           child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: CupertinoActivityIndicator(radius: 13),
+                            padding: const EdgeInsets.all(16),
+                            child: isIos()
+                                ? const CupertinoActivityIndicator(radius: 13)
+                                : const TpCircularProgress(
+                                    size: 26,
+                                    strokeWidth: 2.5,
+                                  ),
                           ),
                         ),
                       )
@@ -1077,13 +1035,18 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: CupertinoButton(
-                            onPressed: () => unawaited(
-                              ref
-                                  .read(transactionFeedProvider(query).notifier)
-                                  .loadMore(),
+                          child: Center(
+                            child: TpButton(
+                              label: '加载更多',
+                              variant: TpButtonVariant.text,
+                              onPressed: () => unawaited(
+                                ref
+                                    .read(
+                                      transactionFeedProvider(query).notifier,
+                                    )
+                                    .loadMore(),
+                              ),
                             ),
-                            child: const Text('加载更多'),
                           ),
                         ),
                       ),
@@ -1097,10 +1060,14 @@ final class _ActivitySliverState extends ConsumerState<_ActivitySliver> {
                 onRetry: () => ref.invalidate(transactionFeedProvider(query)),
               ),
             ),
-          _ => const SliverToBoxAdapter(
+          _ => SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.all(42),
-                child: CupertinoActivityIndicator(radius: 13),
+                padding: const EdgeInsets.all(42),
+                child: Center(
+                  child: isIos()
+                      ? const CupertinoActivityIndicator(radius: 13)
+                      : const TpCircularProgress(size: 26, strokeWidth: 2.5),
+                ),
               ),
             ),
         },
@@ -1245,58 +1212,4 @@ final class _DateRangeSelection {
 
   final bool clear;
   final DateTimeRange? range;
-}
-
-final class _AndroidDateRangePickerShell extends StatelessWidget {
-  const _AndroidDateRangePickerShell({
-    required this.child,
-    required this.onClear,
-  });
-
-  final Widget child;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final actionColor = context.gpColors.action;
-    final theme = Theme.of(context);
-    return Theme(
-      data: theme.copyWith(
-        appBarTheme: theme.appBarTheme.copyWith(
-          systemOverlayStyle: theme.brightness == Brightness.dark
-              ? SystemUiOverlayStyle.light
-              : SystemUiOverlayStyle.dark,
-        ),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          child,
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: MediaQuery.paddingOf(context).bottom + 18,
-            child: Material(
-              color: Colors.transparent,
-              child: OutlinedButton(
-                key: const Key('android-date-range-clear'),
-                onPressed: onClear,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  foregroundColor: actionColor,
-                  backgroundColor: Color.alphaBlend(
-                    actionColor.withValues(alpha: 0.08),
-                    context.gpColors.surface,
-                  ),
-                  side: BorderSide(color: actionColor.withValues(alpha: 0.28)),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('不指定日期'),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

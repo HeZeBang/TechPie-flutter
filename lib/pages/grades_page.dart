@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../components/components.dart';
 import '../models/grade_record.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/grade_service.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_checkbox.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
@@ -19,7 +21,6 @@ import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/coursebench/coursebench_inline_card.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 
@@ -166,8 +167,9 @@ class _GradesViewState extends State<_GradesView> {
 
   Future<void> addCourse() async {
     final generation = widget.grades.generation;
-    final grade = await showDialog<CourseGrade>(
+    final grade = await showTgMorphDialog<CourseGrade>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (_) => const _TrialDialog(),
     );
     if (grade != null && mounted && generation == widget.grades.generation) {
@@ -285,9 +287,9 @@ class _GradesViewState extends State<_GradesView> {
           title: const Text('成绩与 GPA'),
           actions: [
             if (!english && service.ready)
-              IconButton(
+              TpIconButton(
                 tooltip: _showSearch ? '收起搜索' : '搜索课程',
-                icon: Icon(_showSearch ? TpIcons.close : TpIcons.search),
+                icon: _showSearch ? TpIcons.close : TpIcons.search,
                 onPressed: () => setState(() {
                   _showSearch = !_showSearch;
                   if (!_showSearch) {
@@ -302,12 +304,12 @@ class _GradesViewState extends State<_GradesView> {
               refreshing: busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
                 onPressed: busy || !service.ready
                     ? null
                     : () => refresh(clearTrial: false),
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
               ),
           ],
         ),
@@ -381,23 +383,25 @@ class _GradesViewState extends State<_GradesView> {
                           Row(
                             children: [
                               Expanded(
-                                child: TextField(
+                                child: TpTextField(
                                   controller: _searchCtrl,
+                                  hintText: '搜索课程名称或代码',
+                                  prefixIcon: TpIcons.search,
+                                  textInputAction: TextInputAction.search,
+                                  showClearButton: false,
+                                  suffix: _query.isEmpty
+                                      ? null
+                                      : TpIconButton(
+                                          tooltip: '清除搜索',
+                                          size: 28,
+                                          iconSize: TpTokens.iconS - 2,
+                                          onPressed: () {
+                                            _searchCtrl.clear();
+                                            setState(() => _query = '');
+                                          },
+                                          icon: TpIcons.close,
+                                        ),
                                   onChanged: (v) => setState(() => _query = v),
-                                  decoration: InputDecoration(
-                                    labelText: '搜索课程名称或代码',
-                                    prefixIcon: const Icon(TpIcons.search),
-                                    suffixIcon: _query.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            tooltip: '清除搜索',
-                                            onPressed: () {
-                                              _searchCtrl.clear();
-                                              setState(() => _query = '');
-                                            },
-                                            icon: const Icon(TpIcons.close),
-                                          ),
-                                  ),
                                 ),
                               ),
                             ],
@@ -435,7 +439,7 @@ class _GradesViewState extends State<_GradesView> {
                         ],
                         if (busy) ...[
                           const SizedBox(height: TpTokens.space2),
-                          const LinearProgressIndicator(),
+                          const TpProgressBar(),
                         ],
                         if (error != null) ...[
                           const SizedBox(height: TpTokens.space3),
@@ -494,7 +498,7 @@ class _GradesViewState extends State<_GradesView> {
                                     '更新于 ${DateFormat('yyyy-MM-dd HH:mm').format(updated.toLocal())}',
                                     style: TpTypography.itemMeta(colors),
                                   ),
-                                const Divider(height: TpTokens.space5),
+                                const TpDivider(height: TpTokens.space5),
                                 AdaptiveSwitchRow(
                                   title: '本地 GPA 试算',
                                   value: simulating,
@@ -509,17 +513,21 @@ class _GradesViewState extends State<_GradesView> {
                                   Wrap(
                                     spacing: TpTokens.space2,
                                     children: [
-                                      TextButton.icon(
+                                      TpButton(
+                                        variant: TpButtonVariant.text,
+                                        size: TpButtonSize.small,
                                         onPressed: addCourse,
-                                        icon: const Icon(TpIcons.add),
-                                        label: const Text('添加假设课程'),
+                                        icon: TpIcons.add,
+                                        label: '添加假设课程',
                                       ),
                                       if (_hypothetical.isNotEmpty ||
                                           _omittedCourseKeys.isNotEmpty)
-                                        TextButton.icon(
+                                        TpButton(
+                                          variant: TpButtonVariant.text,
+                                          size: TpButtonSize.small,
                                           onPressed: _resetSimulation,
-                                          icon: const Icon(TpIcons.reset),
-                                          label: const Text('重置试算'),
+                                          icon: TpIcons.reset,
+                                          label: '重置试算',
                                         ),
                                     ],
                                   ),
@@ -540,35 +548,42 @@ class _GradesViewState extends State<_GradesView> {
                             TpCard(
                               child: Column(
                                 children: [
-                                  for (final (courseKey, g) in keyedShown)
+                                  for (var i = 0; i < keyedShown.length; i++)
                                     _gradeRow(
                                       context,
-                                      grade: g,
+                                      grade: keyedShown[i].$2,
                                       simulating: simulating,
-                                      included:
-                                          !_omittedCourseKeys.contains(courseKey),
+                                      included: !_omittedCourseKeys
+                                          .contains(keyedShown[i].$1),
+                                      showDivider: i < keyedShown.length - 1 ||
+                                          _hypothetical.isNotEmpty,
                                       onToggle: () => setState(() {
-                                        if (!_omittedCourseKeys.remove(courseKey)) {
+                                        final courseKey = keyedShown[i].$1;
+                                        if (!_omittedCourseKeys
+                                            .remove(courseKey)) {
                                           _omittedCourseKeys.add(courseKey);
                                         }
                                       }),
                                     ),
-                                  for (final entry in _hypothetical)
+                                  for (var i = 0; i < _hypothetical.length; i++)
                                     _gradeRow(
                                       context,
-                                      grade: entry.grade,
+                                      grade: _hypothetical[i].grade,
                                       simulating: simulating,
-                                      included:
-                                          !_omittedTrialIds.contains(entry.id),
+                                      included: !_omittedTrialIds
+                                          .contains(_hypothetical[i].id),
+                                      showDivider: i < _hypothetical.length - 1,
                                       onToggle: () => setState(() {
-                                        if (!_omittedTrialIds.remove(entry.id)) {
-                                          _omittedTrialIds.add(entry.id);
+                                        final entryId = _hypothetical[i].id;
+                                        if (!_omittedTrialIds.remove(entryId)) {
+                                          _omittedTrialIds.add(entryId);
                                         }
                                       }),
                                       onDelete: () => setState(() {
-                                        _omittedTrialIds.remove(entry.id);
+                                        final entryId = _hypothetical[i].id;
+                                        _omittedTrialIds.remove(entryId);
                                         _hypothetical.removeWhere(
-                                          (e) => e.id == entry.id,
+                                          (e) => e.id == entryId,
                                         );
                                       }),
                                     ),
@@ -587,16 +602,16 @@ class _GradesViewState extends State<_GradesView> {
                             TpCard(
                               child: Column(
                                 children: [
-                                  for (final g in englishRows)
-                                    ListTile(
-                                      title: Text(g.exam),
-                                      subtitle: Text(
-                                        [g.semester, g.status]
-                                            .where((s) => s.isNotEmpty)
-                                            .join(' · '),
-                                      ),
+                                  for (var i = 0; i < englishRows.length; i++)
+                                    TpCell(
+                                      title: englishRows[i].exam,
+                                      subtitle: [
+                                        englishRows[i].semester,
+                                        englishRows[i].status,
+                                      ].where((s) => s.isNotEmpty).join(' · '),
+                                      showDivider: i < englishRows.length - 1,
                                       trailing: TpBadge(
-                                        label: g.score,
+                                        label: englishRows[i].score,
                                         tone: TpBadgeTone.brand,
                                       ),
                                     ),
@@ -618,68 +633,117 @@ class _GradesViewState extends State<_GradesView> {
     required CourseGrade grade,
     required bool simulating,
     required bool included,
+    required bool showDivider,
     required VoidCallback onToggle,
     VoidCallback? onDelete,
   }) {
     final colors = context.tpColors;
-    return ListTile(
-      leading: simulating
-          ? AdaptiveCheckbox(
-              value: included,
-              semanticLabel: grade.courseName,
-              onChanged: (_) => onToggle(),
-            )
-          : null,
-      title: Row(
-        children: [
-          Expanded(child: Text(grade.courseName)),
-          CourseBenchInlineBadge(
-            courseCode: grade.courseCode,
-            courseName: grade.courseName,
-            margin: const EdgeInsets.only(left: TpTokens.space2),
+    final subtitleText = [
+      grade.semester,
+      grade.courseCode,
+      grade.courseType,
+      '${grade.credits} 学分',
+      if (grade.isRetake) '重修／补考',
+      if (grade.passed != null) grade.passed! ? '通过' : '未通过',
+    ].where((s) => s.isNotEmpty).join(' · ');
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: TpTokens.cardPaddingHorizontal,
+            vertical: TpTokens.space3,
           ),
-          if (grade.isRetake) ...[
-            const SizedBox(width: TpTokens.space2),
-            const TpBadge(label: '重修/补考', tone: TpBadgeTone.warning),
-          ],
-        ],
-      ),
-      subtitle: Text(
-        [
-          grade.semester,
-          grade.courseCode,
-          grade.courseType,
-          '${grade.credits} 学分',
-          if (grade.isRetake) '重修／补考',
-          if (grade.passed != null) grade.passed! ? '通过' : '未通过',
-        ].where((s) => s.isNotEmpty).join(' · '),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            [
-              grade.scoreText,
-              if (grade.gradePoint != null) '绩点 ${grade.gradePoint}',
-            ].where((s) => s.isNotEmpty).join('\n'),
-            textAlign: TextAlign.end,
-            style: TpTypography.itemTitle(colors).copyWith(
-              color: grade.passed == false
-                  ? colors.dangerRed
-                  : colors.textPrimary,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          child: Row(
+            children: [
+              if (simulating) ...[
+                AdaptiveCheckbox(
+                  value: included,
+                  semanticLabel: grade.courseName,
+                  onChanged: (_) => onToggle(),
+                ),
+                const SizedBox(width: TpTokens.space2),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            grade.courseName,
+                            style: TpTypography.itemTitle(colors).copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        CourseBenchInlineBadge(
+                          courseCode: grade.courseCode,
+                          courseName: grade.courseName,
+                          margin: const EdgeInsets.only(left: TpTokens.space2),
+                        ),
+                        if (grade.isRetake) ...[
+                          const SizedBox(width: TpTokens.space2),
+                          const TpBadge(
+                            label: '重修/补考',
+                            tone: TpBadgeTone.warning,
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (subtitleText.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitleText,
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: TpTokens.space2),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    [
+                      grade.scoreText,
+                      if (grade.gradePoint != null) '绩点 ${grade.gradePoint}',
+                    ].where((s) => s.isNotEmpty).join('\n'),
+                    textAlign: TextAlign.end,
+                    style: TpTypography.itemTitle(colors).copyWith(
+                      color: grade.passed == false
+                          ? colors.dangerRed
+                          : colors.textPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (onDelete != null) ...[
+                    const SizedBox(width: TpTokens.space1),
+                    TpIconButton(
+                      tooltip: '移除假设课程',
+                      size: 32,
+                      iconSize: TpTokens.iconS,
+                      icon: TpIcons.delete,
+                      onPressed: onDelete,
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ),
-          if (onDelete != null) ...[
-            const SizedBox(width: TpTokens.space1),
-            IconButton(
-              tooltip: '移除假设课程',
-              icon: const Icon(TpIcons.delete, size: TpTokens.iconS),
-              onPressed: onDelete,
+        ),
+        if (showDivider)
+          const Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: TpTokens.cardPaddingHorizontal,
             ),
-          ],
-        ],
-      ),
+            child: TpDivider(),
+          ),
+      ],
     );
   }
 }
@@ -724,32 +788,30 @@ class _TrialDialogState extends State<_TrialDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return AlertDialog(
+    return TpDialog(
       scrollable: true,
-      title: const Text('添加假设课程'),
+      title: '添加假设课程',
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: TextField(
+            child: TpTextField(
               autofocus: true,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: '学分'),
+              label: '学分',
               onChanged: (v) => setState(() => credits = double.tryParse(v.trim())),
             ),
           ),
-          TextField(
+          TpTextField(
             controller: _pointCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: '预期绩点',
-              helperText: '请输入 0.0 - 4.0 之间的绩点',
-            ),
+            label: '预期绩点',
+            helperText: '请输入 0.0 - 4.0 之间的绩点',
             onChanged: (v) => setState(() => point = double.tryParse(v.trim())),
           ),
           const SizedBox(height: TpTokens.space2),
@@ -758,10 +820,11 @@ class _TrialDialogState extends State<_TrialDialog> {
             runSpacing: TpTokens.space1,
             children: [
               for (final preset in _gpaPresets)
-                ChoiceChip(
-                  label: Text(preset.toStringAsFixed(1)),
+                TpChip(
+                  label: preset.toStringAsFixed(1),
+                  variant: TpChipVariant.choice,
                   selected: point == preset,
-                  onSelected: (_) => setState(() {
+                  onTap: () => setState(() {
                     point = preset;
                     _pointCtrl.text = preset.toStringAsFixed(1);
                   }),
@@ -769,8 +832,8 @@ class _TrialDialogState extends State<_TrialDialog> {
             ],
           ),
           const SizedBox(height: TpTokens.space3),
-          TextField(
-            decoration: const InputDecoration(labelText: '课程名称（选填）'),
+          TpTextField(
+            label: '课程名称（选填）',
             onChanged: (v) => _courseName = v.trim(),
           ),
           if ((credits != null || point != null) && !_valid) ...[
@@ -784,30 +847,23 @@ class _TrialDialogState extends State<_TrialDialog> {
           ],
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _valid
-              ? () => Navigator.pop(
-                    context,
-                    CourseGrade(
-                      semester: '',
-                      courseCode: '',
-                      courseName:
-                          _courseName.isEmpty ? '假设课程' : _courseName,
-                      courseType: '试算',
-                      credits: credits!,
-                      scoreText: '',
-                      gradePoint: point,
-                      passed: point! > 0,
-                      isRetake: false,
-                    ),
-                  )
-              : null,
-          child: const Text('添加'),
+      actions: <TpDialogAction>[
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: '添加',
+          isDefault: true,
+          enabled: _valid,
+          resultBuilder: () => CourseGrade(
+            semester: '',
+            courseCode: '',
+            courseName: _courseName.isEmpty ? '假设课程' : _courseName,
+            courseType: '试算',
+            credits: credits!,
+            scoreText: '',
+            gradePoint: point,
+            passed: point! > 0,
+            isRetake: false,
+          ),
         ),
       ],
     );

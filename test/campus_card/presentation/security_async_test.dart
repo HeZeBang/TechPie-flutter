@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_button.dart';
 import 'package:techpie/features/campus_card/app/app_providers.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
@@ -32,8 +33,8 @@ void main() {
     await tester.enterText(fields.at(0), '123456');
     await tester.enterText(fields.at(1), '654321');
     await tester.enterText(fields.at(2), '654321');
-    await tester.ensureVisible(find.byType(FilledButton));
-    await tester.tap(find.byType(FilledButton));
+    await tester.ensureVisible(find.byType(TpButton));
+    await tester.tap(find.byType(TpButton));
     await tester.pump();
     expect(security.passwordCalls, 1);
     await tester.pumpWidget(const SizedBox.shrink());

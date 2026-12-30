@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/announcement_service.dart';
 import '../theme/tp_icons.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
@@ -123,7 +124,11 @@ class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
         material: () => BlurredAppBar(
           title: const Text('历史公告'),
           actions: [
-            IconButton(tooltip: '刷新公告', onPressed: _refresh, icon: const Icon(TpIcons.refresh)),
+            TpIconButton(
+              tooltip: '刷新公告',
+              onPressed: _refresh,
+              icon: TpIcons.refresh,
+            ),
           ],
         ),
       ),
@@ -132,24 +137,30 @@ class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
           builder: (context) {
             if (widget.service.failed) {
               return Center(
-                child: TextButton(
+                child: TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: _refresh,
-                  child: const Text('公告加载失败，点击重试'),
+                  label: '公告加载失败，点击重试',
                 ),
               );
             }
-            if (!_verified) return const Center(child: CircularProgressIndicator());
+            if (!_verified) {
+              return const Center(
+                child: TpCircularProgress(size: 28, strokeWidth: 2.5),
+              );
+            }
             if (notices.isEmpty) return const Center(child: Text('暂无公告'));
             return ListView.separated(
               itemCount: notices.length,
-              separatorBuilder: (_, index) => const Divider(height: 1),
+              separatorBuilder: (_, index) => const TpDivider(height: 1),
               itemBuilder: (_, i) {
                 final n = notices[i];
                 final time = DateTime.fromMillisecondsSinceEpoch(n.publishedAt);
-                return ListTile(
-                  title: Text(n.title),
-                  subtitle: Text(MaterialLocalizations.of(context).formatMediumDate(time)),
-                  trailing: const Icon(TpIcons.chevronRight),
+                return TpCell(
+                  title: n.title,
+                  subtitle: MaterialLocalizations.of(context).formatMediumDate(time),
+                  showChevron: true,
                   onTap: () => _open(n),
                 );
               },

@@ -11,6 +11,7 @@ import '../theme/tp_typography.dart';
 import '../utils/adaptive_motion.dart';
 import '../utils/haptics.dart';
 import '../utils/motion.dart';
+import '../widgets/app_shell/adaptive_destination_label.dart';
 import 'tp_badge.dart';
 import 'tp_glass_surface.dart';
 
@@ -19,6 +20,7 @@ class TpNavDestination {
   const TpNavDestination({
     required this.icon,
     required this.label,
+    this.shortLabel,
     this.activeIcon,
     this.badgeCount,
   });
@@ -26,6 +28,7 @@ class TpNavDestination {
   final IconData icon;
   final IconData? activeIcon;
   final String label;
+  final String? shortLabel;
   final int? badgeCount;
 }
 
@@ -293,7 +296,7 @@ class _TpBottomNavBarState extends State<TpBottomNavBar>
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
     final double bottomInset =
-        widget.respectSafeArea ? MediaQuery.paddingOf(context).bottom : 0;
+        widget.respectSafeArea ? MediaQuery.viewPaddingOf(context).bottom : 0;
     const BorderRadius capsule = BorderRadius.all(
       Radius.circular(TpBottomNavBar.barHeight / 2),
     );
@@ -438,18 +441,39 @@ class _TpBottomNavBarState extends State<TpBottomNavBar>
                 const SizedBox(height: 2),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Text(
-                    destination.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: t > 0.5 ? FontWeight.w600 : FontWeight.w500,
-                      color: tint,
-                      height: 1.1,
-                      fontFamilyFallback: TpTypography.fontFamilyFallback,
-                    ),
+                  child: ExcludeSemantics(
+                    child: destination.shortLabel != null
+                        ? AdaptiveDestinationLabel(
+                            label: destination.label,
+                            shortLabel: destination.shortLabel,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: t > 0.5
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: tint,
+                              height: 1.1,
+                              fontFamilyFallback:
+                                  TpTypography.fontFamilyFallback,
+                            ),
+                          )
+                        : Text(
+                            destination.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: t > 0.5
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: tint,
+                              height: 1.1,
+                              fontFamilyFallback:
+                                  TpTypography.fontFamilyFallback,
+                            ),
+                          ),
                   ),
                 ),
               ],

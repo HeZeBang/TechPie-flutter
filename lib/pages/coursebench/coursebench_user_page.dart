@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -17,7 +18,6 @@ import '../../widgets/coursebench/coursebench_comment_card.dart';
 import '../../widgets/coursebench/coursebench_connect_dialog.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_reply_sheet.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import '../../widgets/uni_auth_login.dart';
@@ -303,9 +303,9 @@ class _CourseBenchUserPageState extends State<CourseBenchUserPage> {
         material: () => BlurredAppBar(
           title: Text(title),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(openCourseBenchWebPage(context, webTarget)),
             ),
           ],

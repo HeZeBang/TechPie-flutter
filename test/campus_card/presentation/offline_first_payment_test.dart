@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_switch.dart';
 import 'package:techpie/features/campus_card/app/app_providers.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
@@ -334,13 +335,13 @@ void main() {
       matching: find.byType(GestureDetector),
     ),);
     await _pump(tester);
-    expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+    expect(tester.widget<TpSwitch>(find.byType(TpSwitch)).enabled, isFalse);
 
     h.credentials.readGate!.complete();
     await _pump(tester);
-    expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNotNull);
+    expect(tester.widget<TpSwitch>(find.byType(TpSwitch)).enabled, isTrue);
     expect(h.online.pending.isCompleted, isFalse);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(TpSwitch));
     await _pump(tester);
     expect(h.container.read(manualOfflineModeProvider), isTrue);
     expect(find.byKey(const Key('payment-code-qr')), findsOneWidget);
@@ -384,7 +385,7 @@ void main() {
     await h.mount(tester);
     await tester.tap(find.bySemanticsLabel('在线状态'));
     await _pump(tester);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(TpSwitch));
     await _pump(tester);
     expect(h.container.read(manualOfflineModeProvider), isFalse);
     expect(h.online.calls, 1);
@@ -425,7 +426,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('payment-online-status-indicator')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(TpSwitch));
     await tester.pumpAndSettle();
     expect(find.text('离线付款码'), findsOneWidget);
     expect(h.credentials.reservations, 1);
@@ -449,7 +450,7 @@ void main() {
     await _pump(tester);
     await tester.tap(find.byKey(const Key('payment-online-status-indicator')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(TpSwitch));
     await tester.pumpAndSettle();
     expect(find.text('离线付款码'), findsOneWidget);
 
@@ -500,7 +501,7 @@ void main() {
     // Turn the mode on the way the user does, through the status sheet.
     await tester.tap(find.byKey(const Key('payment-online-status-indicator')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(TpSwitch));
     await tester.pumpAndSettle();
     expect(h.container.read(manualOfflineModeProvider), isTrue);
     expect(find.text('离线付款码'), findsOneWidget);
@@ -540,7 +541,7 @@ void main() {
         find.byKey(const Key('payment-online-status-indicator')),
       );
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+      expect(tester.widget<TpSwitch>(find.byType(TpSwitch)).enabled, isFalse);
       expect(find.textContaining('没有可用的离线授权'), findsOneWidget);
       expect(h.container.read(manualOfflineModeProvider), isFalse);
       await h.close(tester);
@@ -555,7 +556,7 @@ void main() {
     await _pump(tester);
     await tester.tap(find.byKey(const Key('payment-online-status-indicator')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(TpSwitch));
     await tester.pumpAndSettle();
     expect(find.text('离线付款码'), findsOneWidget);
 

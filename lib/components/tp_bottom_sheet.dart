@@ -70,6 +70,7 @@ class TpBottomSheet {
     double maxChildSize = 1.0,
     bool isScrollControlled = true,
     bool isDismissible = true,
+    bool useRootNavigator = false,
   }) {
     assert(
       builder != null || scrollBuilder != null,
@@ -78,7 +79,7 @@ class TpBottomSheet {
     final bool useExpandable = expandable || scrollBuilder != null;
 
     if (useExpandable) {
-      return Navigator.of(context, rootNavigator: false).push<T>(
+      return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
         _TpExpandableSheetRoute<T>(
           title: title,
           subtitle: subtitle,
@@ -102,6 +103,7 @@ class TpBottomSheet {
       backgroundColor: Colors.transparent,
       isScrollControlled: isScrollControlled,
       isDismissible: isDismissible,
+      useRootNavigator: useRootNavigator,
       useSafeArea: false,
       barrierColor: Colors.black.withValues(alpha: 0.36),
       builder: (BuildContext sheetContext) {

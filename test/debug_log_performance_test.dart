@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_cell.dart';
+import 'package:techpie/components/tp_expansion_tile.dart';
 import 'package:techpie/pages/debug_log_page.dart';
 import 'package:techpie/pages/settings_page.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -22,7 +24,6 @@ import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
-import 'package:techpie/widgets/design_system/design_system.dart';
 
 void main() {
   testWidgets('log tiles stay lazy and keep expansion on rollover', (
@@ -53,7 +54,7 @@ void main() {
       'OPERATION-500',
     );
     await tester.pumpAndSettle();
-    expect(find.byType(ExpansionTile), findsOneWidget);
+    expect(find.byType(TpExpansionTile), findsOneWidget);
     expect(find.text('operation-500'), findsOneWidget);
     expect(find.text('operation-499'), findsNothing);
   });
@@ -65,8 +66,8 @@ void main() {
 
     final diagnostics = find.byKey(const ValueKey('settings.diagnostics-logs'));
     final other = find.byKey(const ValueKey('settings.contributors'));
-    final diagnosticsBefore = tester.widget<TpListRow>(diagnostics);
-    final otherBefore = tester.widget<TpListRow>(other);
+    final diagnosticsBefore = tester.widget<TpCell>(diagnostics);
+    final otherBefore = tester.widget<TpCell>(other);
     expect(diagnosticsBefore.subtitle, contains('0 条'));
 
     for (var index = 0; index < 20; index++) {
@@ -74,8 +75,8 @@ void main() {
     }
     await tester.pumpAndSettle();
 
-    expect(tester.widget<TpListRow>(diagnostics).subtitle, contains('20 条'));
-    expect(tester.widget<TpListRow>(other), same(otherBefore));
+    expect(tester.widget<TpCell>(diagnostics).subtitle, contains('20 条'));
+    expect(tester.widget<TpCell>(other), same(otherBefore));
   });
 }
 

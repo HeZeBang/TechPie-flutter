@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../components/tp_divider.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
@@ -98,14 +99,11 @@ class TpAccentRow extends StatelessWidget {
             child: row,
           ),
         if (showDivider)
-          Padding(
-            padding: const EdgeInsets.only(
-              left: TpTokens.cardPaddingHorizontal +
-                  TpTokens.accentBarWidth +
-                  TpTokens.space3,
-              right: TpTokens.cardPaddingHorizontal,
-            ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+          const TpDivider(
+            indent: TpTokens.cardPaddingHorizontal +
+                TpTokens.accentBarWidth +
+                TpTokens.space3,
+            endIndent: TpTokens.cardPaddingHorizontal,
           ),
       ],
     );

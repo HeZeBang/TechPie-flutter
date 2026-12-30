@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_segmented_control.dart';
 import 'package:techpie/widgets/blurred_app_bar.dart';
@@ -347,9 +348,10 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
         placementGroup: placementGroup,
       );
 
-  Widget _materialButton(CampusCardHeaderAction action) => IconButton(
+  Widget _materialButton(CampusCardHeaderAction action) => TpIconButton(
         key: action.key,
-        icon: Icon(action.icon, size: action.iconSize),
+        icon: action.icon,
+        iconSize: action.iconSize,
         tooltip: action.label,
         onPressed: action.onPressed,
       );
@@ -450,13 +452,10 @@ final class CampusWalletCard extends StatelessWidget {
           ),
           child: onTap == null
               ? cardView
-              : Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(radius),
-                    onTap: onTap,
-                    child: cardView,
-                  ),
+              : TpRipple(
+                  borderRadius: BorderRadius.circular(radius),
+                  onTap: onTap,
+                  child: cardView,
                 ),
         ),
       ),
@@ -488,27 +487,17 @@ final class AppleSegmentedControl extends StatelessWidget {
         ),
       );
     }
-    final c = context.gpColors;
+    if (labels.isEmpty) return const SizedBox.shrink();
+    final clamped = selectedIndex.clamp(0, labels.length - 1);
     return SizedBox(
       width: double.infinity,
-      child: CupertinoSlidingSegmentedControl<int>(
-        groupValue: selectedIndex,
-        children: {
-          for (var index = 0; index < labels.length; index++)
-            index: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Text(
-                labels[index],
-                style: TextStyle(
-                  color: c.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-        },
-        onValueChanged: (value) {
-          if (value != null) onChanged(value);
+      child: TpTabStrip(
+        tabs: [
+          for (final label in labels) TpTabItem(label: label),
+        ],
+        selected: {clamped},
+        onChanged: (next) {
+          if (next.isNotEmpty) onChanged(next.first);
         },
       ),
     );
@@ -561,7 +550,7 @@ final class AppleSection extends StatelessWidget {
                   if (index != children.length - 1)
                     Padding(
                       padding: const EdgeInsets.only(left: 18, right: 18),
-                      child: Divider(height: 1, color: c.border),
+                      child: TpDivider(height: 1, color: c.border),
                     ),
                 ],
               ],
@@ -618,7 +607,6 @@ final class AppleListRow extends StatelessWidget {
         onTap: onTap,
         child: _ImmediatePressSurface(
           onTap: onTap,
-          pressedColor: c.surfaceDisabled,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 56),
             child: Padding(
@@ -805,7 +793,7 @@ final class _TransactionListState extends State<TransactionList> {
               if (!last)
                 Padding(
                   padding: const EdgeInsets.only(left: 72, right: 18),
-                  child: Divider(height: 1, color: context.gpColors.border),
+                  child: TpDivider(height: 1, color: context.gpColors.border),
                 ),
             ],
           ),
@@ -857,7 +845,6 @@ final class _TransactionRow extends StatelessWidget {
     final icon = transactionIcon(context, record);
     return _ImmediatePressSurface(
       onTap: onTap == null ? null : () => onTap!(record),
-      pressedColor: c.surfaceDisabled,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         child: Row(
@@ -924,49 +911,22 @@ final class _TransactionRow extends StatelessWidget {
   }
 }
 
-final class _ImmediatePressSurface extends StatefulWidget {
+final class _ImmediatePressSurface extends StatelessWidget {
   const _ImmediatePressSurface({
     required this.onTap,
-    required this.pressedColor,
     required this.child,
   });
 
   final VoidCallback? onTap;
-  final Color pressedColor;
   final Widget child;
 
   @override
-  State<_ImmediatePressSurface> createState() => _ImmediatePressSurfaceState();
-}
-
-final class _ImmediatePressSurfaceState extends State<_ImmediatePressSurface> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (_pressed == value || (value && widget.onTap == null)) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  void didUpdateWidget(covariant _ImmediatePressSurface oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.onTap == null && _pressed) _pressed = false;
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-        onPointerDown: (_) => _setPressed(true),
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onTapCancel: widget.onTap == null ? null : () => _setPressed(false),
-          child: ColoredBox(
-            color: _pressed ? widget.pressedColor : Colors.transparent,
-            child: widget.child,
-          ),
-        ),
+  Widget build(BuildContext context) => TpRipple(
+        onTap: onTap,
+        rippleAlpha: 0.08,
+        pressedScale: 1,
+        enabled: onTap != null,
+        child: child,
       );
 }
 

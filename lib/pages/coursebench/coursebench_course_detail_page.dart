@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -20,7 +21,6 @@ import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
 import '../../widgets/coursebench/coursebench_reply_sheet.dart';
 import '../../widgets/coursebench/coursebench_score_bars.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import 'coursebench_editor_page.dart';
@@ -80,9 +80,9 @@ class CourseBenchCourseDetailPage extends StatelessWidget {
         material: () => BlurredAppBar(
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(openCourseBenchWebPage(context, '/course/$courseId')),
             ),
           ],
@@ -470,14 +470,16 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
                       spacing: TpTokens.space2,
                       runSpacing: TpTokens.space2,
                       children: [
-                        _GroupChip(
+                        TpChip(
                           label: '全部授课组 (${detail.course.commentNum})',
+                          variant: TpChipVariant.choice,
                           selected: _selectedGroupId == null,
                           onTap: () => unawaited(_selectGroup(null)),
                         ),
                         for (final g in detail.groups)
-                          _GroupChip(
+                          TpChip(
                             label: '${g.teacherDisplay} (${g.commentNum})',
+                            variant: TpChipVariant.choice,
                             selected: _selectedGroupId == g.id,
                             onTap: () => unawaited(_selectGroup(g.id)),
                           ),
@@ -490,10 +492,11 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
                         runSpacing: TpTokens.space1,
                         children: [
                           for (final t in _uniqueRealTeachers(detail))
-                            ActionChip(
-                              avatar: Icon(TpIcons.profile, size: 14, color: colors.brandInk),
-                              label: Text('教师主页：${t.name}'),
-                              onPressed: () => unawaited(
+                            TpChip(
+                              label: '教师主页：${t.name}',
+                              variant: TpChipVariant.action,
+                              icon: TpIcons.profile,
+                              onTap: () => unawaited(
                                 pushAdaptivePage<void>(
                                   context,
                                   builder: (_) => CourseBenchTeacherPage(
@@ -598,47 +601,5 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
       }
     }
     return out;
-  }
-}
-
-class _GroupChip extends StatelessWidget {
-  const _GroupChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return InkWell(
-      borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: TpTokens.space3,
-          vertical: TpTokens.space1 + 3,
-        ),
-        decoration: BoxDecoration(
-          color: selected ? colors.brandSoft : colors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-          border: Border.all(
-            color: selected ? colors.brand : colors.divider,
-            width: selected ? 1.0 : 0.75,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TpTypography.itemMeta(colors).copyWith(
-            color: selected ? colors.brandInk : colors.textSecondary,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-          ),
-        ),
-      ),
-    );
   }
 }

@@ -127,18 +127,28 @@ class _TpExpansionTileState extends State<TpExpansionTile>
             ),
           ),
         ),
-        AnimatedSize(
-          duration: sizeDuration,
-          curve: TgMotion.easeOutQuint,
-          alignment: Alignment.topCenter,
-          child: _expanded
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: widget.children,
-                )
-              : const SizedBox(width: double.infinity),
-        ),
+        if (sizeDuration == Duration.zero)
+          if (_expanded)
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: widget.children,
+            )
+          else
+            const SizedBox.shrink()
+        else
+          AnimatedSize(
+            duration: sizeDuration,
+            curve: TgMotion.easeOutQuint,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: widget.children,
+                  )
+                : const SizedBox.shrink(),
+          ),
       ],
     );
   }

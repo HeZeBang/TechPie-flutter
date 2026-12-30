@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
 import '../services/service_provider.dart';
@@ -20,7 +21,6 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
@@ -630,11 +630,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (loading)
-                  const SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
-                  )
+                  const TpCircularProgress(size: 28, strokeWidth: 2.5)
                 else
                   Container(
                     width: 56,
@@ -699,9 +695,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                 ),
               ),
             ),
-            TextButton(
+            TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _busy ? null : retry,
-              child: const Text('重试'),
+              label: '重试',
             ),
           ],
         ),
@@ -936,30 +934,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TpCard(
-                padding: const EdgeInsets.symmetric(horizontal: TpTokens.space3, vertical: 2),
-                child: TextField(
-                  controller: _searchCtrl,
-                  textAlignVertical: TextAlignVertical.center,
-                  onChanged: (value) => setState(() => _searchQuery = value),
-                  decoration: InputDecoration(
-                    hintText: '搜索课程名称或编号',
-                    filled: false,
-                    isDense: true,
-                    border: InputBorder.none,
-                    prefixIcon: Icon(TpIcons.search, size: TpTokens.iconS, color: colors.textMuted),
-                    suffixIcon: _searchQuery.isEmpty
-                        ? null
-                        : IconButton(
-                            icon: const Icon(TpIcons.close, size: TpTokens.iconS),
-                            tooltip: '清除搜索',
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          ),
-                  ),
-                ),
+              TpTextField.search(
+                controller: _searchCtrl,
+                hintText: '搜索课程名称或编号',
+                onChanged: (value) => setState(() => _searchQuery = value),
+                onClear: () => setState(() => _searchQuery = ''),
               ),
               if (_error != null) ...[
                 const SizedBox(height: TpTokens.sectionGap),
@@ -989,7 +968,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             ),
             buildRow: (course, isLast) {
               final subtitle = _courseSubtitle(course);
-              return TpListRow(
+              return TpCell(
                 icon: TpIcons.recordings,
                 iconColor: colors.brandInk,
                 title: course.name,
@@ -1186,9 +1165,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             automaticallyImplyLeading: _selectedCourse == null,
             leading: _selectedCourse == null
                 ? null
-                : IconButton(
+                : TpIconButton(
                     onPressed: _busy ? null : _showCourses,
-                    icon: const Icon(TpIcons.chevronLeft),
+                    icon: TpIcons.chevronLeft,
                     tooltip: '返回课程列表',
                   ),
             title: Text(
@@ -1198,14 +1177,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             ),
             actions: [
               if (_supportsEmbeddedPlayback && !_webVisible && !_starting)
-                IconButton(
+                TpIconButton(
                   tooltip: '刷新',
                   onPressed: _busy
                       ? null
                       : _selectedCourse == null
                           ? _retryCourses
                           : () => _retryLessons(_selectedCourse!),
-                  icon: const Icon(TpIcons.refresh, size: TpTokens.iconM),
+                  icon: TpIcons.refresh,
+                  iconSize: TpTokens.iconM,
                 ),
             ],
           ),
@@ -1241,7 +1221,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                   !_webVisible)
                 const Align(
                   alignment: Alignment.topCenter,
-                  child: LinearProgressIndicator(),
+                  child: TpProgressBar(),
                 ),
             ],
           ),

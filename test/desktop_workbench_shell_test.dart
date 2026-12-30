@@ -257,19 +257,12 @@ void main() {
         findsOneWidget,
       );
       expect(campusServicesItem, findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is DesktopSidebarItem &&
-              w.key == const ValueKey('desktop.sidebar-campus-services'),
-        ),
-        findsOneWidget,
-      );
+      expect(campusServicesItem, findsOneWidget);
 
       // "我的" is merged into the footer account tile, not duplicated in primary nav.
       expect(
         find.descendant(
-          of: find.byType(DesktopSidebarItem),
+          of: find.byType(ListView),
           matching: find.text('我的'),
         ),
         findsNothing,
@@ -286,11 +279,7 @@ void main() {
         findsOneWidget,
       );
 
-      // macOS header places titlebar toggle above lightweight brand row, then command trigger & footer.
-      expect(
-        tester.getTopLeft(toggleButton).dy,
-        lessThan(tester.getTopLeft(brandTile).dy),
-      );
+      // PieUI sidebar orders brand row -> command trigger -> nav -> account -> bottom toggle.
       expect(
         tester.getTopLeft(brandTile).dy,
         lessThan(tester.getTopLeft(commandTrigger).dy),
@@ -299,9 +288,13 @@ void main() {
         tester.getTopLeft(commandTrigger).dy,
         lessThan(tester.getTopLeft(accountTile).dy),
       );
+      expect(
+        tester.getTopLeft(accountTile).dy,
+        lessThan(tester.getTopLeft(toggleButton).dy),
+      );
 
-      // Collapsing to 78px rail keeps the centered TpBrandMark clickable between
-      // the toggle button and command trigger while hiding wordmark labels.
+      // Collapsing to 78px rail keeps the centered TpBrandMark clickable above
+      // the command trigger while fading out wordmark labels cleanly.
       await tester.tap(toggleButton);
       await tester.pumpAndSettle();
       expect(
@@ -316,14 +309,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.descendant(of: brandTile, matching: find.text('TechPie')), findsNothing);
-      expect(
-        tester.getTopLeft(toggleButton).dy,
-        lessThan(tester.getTopLeft(brandTile).dy),
-      );
       expect(
         tester.getTopLeft(brandTile).dy,
         lessThan(tester.getTopLeft(commandTrigger).dy),
+      );
+      expect(
+        tester.getSize(toggleButton).width,
+        closeTo(tester.getSize(accountTile).width, 0.5),
       );
       await tester.tap(toggleButton);
       await tester.pumpAndSettle();
@@ -333,36 +325,32 @@ void main() {
         findsOneWidget,
       );
 
-      // Tapping account footer opens Settings, highlights the account tile,
-      // and fades out the upper nav sliding indicator.
+      // Tapping account footer opens Settings and highlights the account tile.
+      final tp = TpColors.light();
+      Color? tileBg(Finder tile) => (tester
+              .widget<AnimatedContainer>(
+                find.descendant(
+                  of: tile,
+                  matching: find.byType(AnimatedContainer),
+                ),
+              )
+              .decoration! as BoxDecoration)
+          .color;
+
       await tester.tap(accountTile);
       await tester.pumpAndSettle();
       expect(find.byType(SettingsPage), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('desktop.sidebar-account-active-bar')),
-        findsOneWidget,
-      );
-      final fadedIndicator = tester.widget<AnimatedOpacity>(
-        find.byKey(const ValueKey('desktop.sidebar-active-indicator-opacity')),
-      );
-      expect(fadedIndicator.opacity, 0.0);
+      expect(tileBg(accountTile), tp.opaqueBrandContainer);
 
       await _sendChord(
         tester,
         LogicalKeyboardKey.digit1,
         modifier: LogicalKeyboardKey.metaLeft,
       );
-      expect(
-        find.byKey(const ValueKey('desktop.sidebar-account-active-bar')),
-        findsNothing,
-      );
-      final activeIndicator = tester.widget<AnimatedOpacity>(
-        find.byKey(const ValueKey('desktop.sidebar-active-indicator-opacity')),
-      );
-      expect(activeIndicator.opacity, 1.0);
+      expect(tileBg(accountTile), Colors.transparent);
 
       // Tapping Campus Services switches to the root destination (no back arrow),
-      // preserves the upper sliding indicator, and opens/pops shortcut editor subpages.
+      // highlights the Campus Services nav tile, and opens/pops shortcut editor subpages.
       await tester.tap(campusServicesItem);
       await tester.pumpAndSettle();
       expect(find.byType(CampusServicesPage), findsOneWidget);
@@ -371,22 +359,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(AppBar), findsNothing);
-      expect(
-        tester
-            .widget<DesktopSidebarItem>(campusServicesItem)
-            .selected,
-        isTrue,
-      );
-      expect(
-        tester
-            .widget<AnimatedOpacity>(
-              find.byKey(
-                const ValueKey('desktop.sidebar-active-indicator-opacity'),
-              ),
-            )
-            .opacity,
-        1.0,
-      );
+      expect(tileBg(campusServicesItem), tp.opaqueBrandContainer);
 
       // Root tab cannot pop further via Cmd+[.
       await _sendChord(

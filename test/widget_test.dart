@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show Response;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/main.dart';
 import 'package:techpie/models/feature.dart';
@@ -130,8 +131,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(input.widget.controller.text, password);
 
-    final confirm = find.widgetWithText(FilledButton, '合并绑定并恢复');
-    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    final confirm = find.ancestor(
+      of: find.text('合并绑定并恢复'),
+      matching: find.byType(TpRipple),
+    );
+    expect(tester.widget<TpRipple>(confirm).onTap, isNotNull);
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('输入主密码恢复'), findsNothing);
@@ -275,7 +279,13 @@ void main() {
         final plan = find.byKey(const ValueKey('settings.usage-statistics'));
         await tester.scrollUntilVisible(plan, 240, scrollable: find.byType(Scrollable).last);
         final review = find.text('查看用户体验计划说明');
+        await tester.scrollUntilVisible(
+          review,
+          240,
+          scrollable: find.byType(Scrollable).last,
+        );
         await tester.ensureVisible(review);
+        await tester.pumpAndSettle();
         await tester.tap(review);
         await tester.pumpAndSettle();
         await tester.tap(find.text('关闭'));

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../theme/theme.dart';
@@ -14,7 +15,6 @@ import '../adaptive_progress_indicator.dart';
 import '../adaptive_segmented_control.dart';
 import '../adaptive_switch.dart';
 import '../adaptive_text_input_dialog.dart';
-import '../design_system/design_system.dart';
 import 'coursebench_connect_dialog.dart';
 
 /// Opens the modal reply discussion sheet for a CourseBench review.
@@ -334,7 +334,7 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
                               ),
                             ),
             ),
-            const Divider(height: TpTokens.space4),
+            const TpDivider(height: TpTokens.space4),
             if (_replyingTo != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: TpTokens.space2),
@@ -350,9 +350,11 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
                         style: TpTypography.itemMeta(colors).copyWith(color: colors.brandInk),
                       ),
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(TpIcons.close, size: TpTokens.iconS, color: colors.textMuted),
+                    TpIconButton(
+                      size: 32,
+                      iconSize: TpTokens.iconS,
+                      icon: TpIcons.close,
+                      color: colors.textMuted,
                       onPressed: () => setState(() => _replyingTo = null),
                     ),
                   ],
@@ -361,15 +363,13 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: TpTextField(
                     controller: _composerCtrl,
                     minLines: 1,
                     maxLines: 3,
                     enabled: !_submitting,
-                    decoration: InputDecoration(
-                      hintText: _replyingTo == null ? '写下你的回复…' : '输入回复内容…',
-                      isDense: true,
-                    ),
+                    hintText: _replyingTo == null ? '写下你的回复…' : '输入回复内容…',
+                    showClearButton: false,
                   ),
                 ),
                 const SizedBox(width: TpTokens.space2),
@@ -449,42 +449,52 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             spacing: TpTokens.space2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton.icon(
+              TpButton(
+                label: '${reply.like}',
+                icon: TpIcons.thumbsUp,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                foregroundColor:
+                    reply.likeStatus == 1 ? colors.brandInk : colors.textMuted,
                 onPressed: () => unawaited(_toggleReplyLike(reply, 1)),
-                icon: Icon(
-                  TpIcons.thumbsUp,
-                  size: TpTokens.iconXs,
-                  color: reply.likeStatus == 1 ? colors.brandInk : colors.textMuted,
-                ),
-                label: Text('${reply.like}'),
               ),
-              TextButton.icon(
+              TpButton(
+                label: '${reply.dislike}',
+                icon: TpIcons.thumbsDown,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                foregroundColor:
+                    reply.likeStatus == 2 ? colors.dangerRed : colors.textMuted,
                 onPressed: () => unawaited(_toggleReplyLike(reply, 2)),
-                icon: Icon(
-                  TpIcons.thumbsDown,
-                  size: TpTokens.iconXs,
-                  color: reply.likeStatus == 2 ? colors.dangerRed : colors.textMuted,
-                ),
-                label: Text('${reply.dislike}'),
               ),
-              TextButton.icon(
+              TpButton(
+                label: '回复',
+                icon: TpIcons.reply,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                foregroundColor: colors.textSecondary,
                 onPressed: () => setState(() => _replyingTo = reply),
-                icon: Icon(TpIcons.reply, size: TpTokens.iconXs, color: colors.textSecondary),
-                label: const Text('回复'),
               ),
               if (reply.hasSubReplies || reply.parentReplyId != null)
-                TextButton(
+                TpButton(
+                  label: chain != null ? '收起上下文' : '查看回复链',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: loadingChain ? null : () => unawaited(_toggleChain(reply)),
-                  child: Text(chain != null ? '收起上下文' : '查看回复链'),
                 ),
               if (isOwn) ...[
-                TextButton(
+                TpButton(
+                  label: '编辑',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: () => unawaited(_editReply(reply)),
-                  child: const Text('编辑'),
                 ),
-                TextButton(
+                TpButton(
+                  label: '删除',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  foregroundColor: colors.dangerRed,
                   onPressed: () => unawaited(_deleteReply(reply)),
-                  child: Text('删除', style: TextStyle(color: colors.dangerRed)),
                 ),
               ],
             ],
@@ -495,7 +505,7 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
               child: AdaptiveActivityIndicator(size: 16),
             ),
           if (chain != null) ...[
-            const Divider(height: TpTokens.space2),
+            const TpDivider(height: TpTokens.space2),
             if (chain.ancestors.isNotEmpty) ...[
               Text('上文：', style: TpTypography.cardMeta(colors)),
               for (final anc in chain.ancestors)

@@ -4,8 +4,12 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/tp_dialog.dart';
+import '../components/tp_icon_button.dart';
+import '../components/tp_text_field.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import 'credential_autofill_group.dart';
 
 Future<String?> showAdaptiveTextInputDialog({
@@ -44,8 +48,9 @@ Future<String?> showAdaptiveTextInputDialog({
     );
   }
 
-  return showDialog<String>(
+  return showTgMorphDialog<String>(
     context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.42),
     builder: (dialogContext) => _AdaptiveTextInputDialog(
       title: title,
       message: message,
@@ -258,27 +263,25 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
       );
     }
 
-    return TextField(
+    return TpTextField(
       controller: controller,
       focusNode: focusNode,
+      label: label,
+      hintText: hint,
       obscureText: _obscured,
-      autofillHints: autofillHints,
+      autofillHints: autofillHints.isEmpty ? null : autofillHints,
       autofocus: autofocus,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        border: const OutlineInputBorder(),
-        suffixIcon: widget.obscureText
-            ? IconButton(
-                tooltip: _obscured ? '显示密码' : '隐藏密码',
-                icon: Icon(
-                  _obscured ? TpIcons.eye : TpIcons.eyeOff,
-                  size: TpTokens.iconS,
-                ),
-                onPressed: () => setState(() => _obscured = !_obscured),
-              )
-            : null,
-      ),
+      showClearButton: false,
+      suffix: widget.obscureText
+          ? TpIconButton(
+              size: 32,
+              iconSize: TpTokens.iconS,
+              tooltip: _obscured ? '显示密码' : '隐藏密码',
+              semanticLabel: _obscured ? '显示密码' : '隐藏密码',
+              icon: _obscured ? TpIcons.eye : TpIcons.eyeOff,
+              onPressed: () => setState(() => _obscured = !_obscured),
+            )
+          : null,
       textInputAction: action,
       onChanged: _onChanged,
       onSubmitted: onSubmitted,
@@ -308,19 +311,17 @@ class _AdaptiveTextInputDialogState extends State<_AdaptiveTextInputDialog> {
       );
     }
 
-    final colors = context.tpColors;
-    return AlertDialog(
-      title: Text(widget.title),
-      content: SingleChildScrollView(child: _buildFields()),
-      actions: [
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
-          onPressed: _close,
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _canSubmit ? _submit : null,
-          child: Text(widget.confirmLabel),
+    return TpDialog(
+      title: widget.title,
+      scrollable: true,
+      content: _buildFields(),
+      actions: <TpDialogAction>[
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: widget.confirmLabel,
+          isDefault: true,
+          enabled: _canSubmit,
+          resultBuilder: () => _result,
         ),
       ],
     );

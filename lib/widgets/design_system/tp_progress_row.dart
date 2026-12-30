@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/tp_divider.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
@@ -128,11 +129,9 @@ class TpProgressRow extends StatelessWidget {
             child: body,
           ),
         if (showDivider)
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: TpTokens.cardPaddingHorizontal,
-            ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+          const TpDivider(
+            indent: TpTokens.cardPaddingHorizontal,
+            endIndent: TpTokens.cardPaddingHorizontal,
           ),
       ],
     );

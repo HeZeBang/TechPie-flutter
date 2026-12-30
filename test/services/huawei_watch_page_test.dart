@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_cell.dart';
 import 'package:techpie/pages/huawei_watch_page.dart';
 import 'package:techpie/services/wear/wear_engine_service.dart';
 import 'package:techpie/services/wear/wear_protocol.dart';
@@ -133,7 +134,7 @@ void main() {
     await tester.tap(find.text('授权并查找手表'));
     await tester.pumpAndSettle();
     expect(find.text('GT 6 Pro'), findsOneWidget);
-    final offlineTile = tester.widget<ListTile>(find.widgetWithText(ListTile, 'GT 3'));
+    final offlineTile = tester.widget<TpCell>(find.widgetWithText(TpCell, 'GT 3'));
     expect(offlineTile.enabled, false);
     final opened = service.open('watch', watchFingerprint: fingerprint);
     await tester.pumpAndSettle();

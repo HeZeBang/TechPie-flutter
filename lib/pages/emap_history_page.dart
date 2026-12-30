@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/campus/emap_account_cache.dart';
@@ -13,7 +14,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'generic_webview_page.dart';
@@ -94,7 +94,8 @@ class _AccountHistoryState extends State<_AccountHistory> {
     final loaded = page.service.values.containsKey('history');
     final schoolFormButton = Align(
       alignment: AlignmentDirectional.centerStart,
-      child: FilledButton.icon(
+      child: TpButton(
+        variant: TpButtonVariant.primary,
         onPressed: () => pushAdaptivePage<void>(
           context,
           builder: (_) => GenericWebViewPage(
@@ -103,8 +104,8 @@ class _AccountHistoryState extends State<_AccountHistory> {
             cookieType: CookieType.egateApp,
           ),
         ),
-        icon: const Icon(TpIcons.externalLink),
-        label: Text(page.webLabel),
+        icon: TpIcons.externalLink,
+        label: page.webLabel,
       ),
     );
     return Scaffold(
@@ -147,9 +148,9 @@ class _AccountHistoryState extends State<_AccountHistory> {
               refreshing: busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: busy || !ready ? null : refresh,
               ),
           ],
@@ -191,7 +192,7 @@ class _AccountHistoryState extends State<_AccountHistory> {
                             schoolFormButton,
                         const SizedBox(height: TpTokens.sectionGap),
                         if (busy) ...[
-                          const LinearProgressIndicator(),
+                          const TpProgressBar(),
                           const SizedBox(height: TpTokens.space2),
                         ],
                         if (error != null) ...[

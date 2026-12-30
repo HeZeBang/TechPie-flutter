@@ -50,10 +50,11 @@ Future<T?> showTgMorphDialog<T>({
   required WidgetBuilder builder,
   Rect? sourceRect,
   bool barrierDismissible = true,
+  bool useRootNavigator = true,
   String barrierLabel = '关闭',
   Color? barrierColor,
 }) {
-  return Navigator.of(context, rootNavigator: true).push<T>(
+  return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
     TgModalMorphRoute<T>(
       builder: builder,
       reduceMotion: MediaQuery.maybeDisableAnimationsOf(context) ?? false,

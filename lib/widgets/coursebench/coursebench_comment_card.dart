@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../theme/theme.dart';
-import '../design_system/design_system.dart';
 import 'coursebench_markdown.dart';
 import 'coursebench_rating_badge.dart';
 
@@ -76,8 +76,10 @@ class _CourseBenchCommentCardState extends State<CourseBenchCommentCard> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (widget.showCourseHeader && c.course != null) ...[
-            InkWell(
+            TpRipple(
               borderRadius: BorderRadius.circular(TpTokens.radiusS),
+              pressedScale: 1,
+              rippleAlpha: 0.08,
               onTap: widget.onTapCourse,
               child: Container(
                 padding: const EdgeInsets.symmetric(
@@ -122,19 +124,19 @@ class _CourseBenchCommentCardState extends State<CourseBenchCommentCard> {
           ],
           Row(
             children: [
-              InkWell(
+              TpRipple(
                 borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+                pressedScale: 1,
+                rippleAlpha: 0.08,
                 onTap: canTapAuthor ? widget.onTapUser : null,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    CircleAvatar(
-                      radius: 14,
-                      backgroundColor: colors.brandSoft,
-                      child: Text(
-                        c.isAnonymous ? '匿' : (authorName.isNotEmpty ? authorName[0] : '同'),
-                        style: TpTypography.badge(colors.brandInk),
-                      ),
+                    TpAvatar(
+                      name: c.isAnonymous
+                          ? '匿'
+                          : (authorName.isNotEmpty ? authorName : '同'),
+                      size: 28,
                     ),
                     const SizedBox(width: TpTokens.space2),
                     Text(
@@ -192,9 +194,11 @@ class _CourseBenchCommentCardState extends State<CourseBenchCommentCard> {
                     ),
                   ),
                   if (c.isFold)
-                    TextButton(
+                    TpButton(
+                      label: _expanded ? '收起' : '展开原文',
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
                       onPressed: () => setState(() => _expanded = !_expanded),
-                      child: Text(_expanded ? '收起' : '展开原文'),
                     ),
                 ],
               ),
@@ -252,15 +256,19 @@ class _CourseBenchCommentCardState extends State<CourseBenchCommentCard> {
               ),
               const Spacer(),
               if (isOwn && widget.onEdit != null)
-                IconButton(
+                TpIconButton(
                   tooltip: '编辑评教',
-                  icon: Icon(TpIcons.edit, size: TpTokens.iconS, color: colors.textSecondary),
+                  icon: TpIcons.edit,
+                  iconSize: TpTokens.iconS,
+                  color: colors.textSecondary,
                   onPressed: widget.onEdit,
                 ),
               if (isOwn && widget.onDelete != null)
-                IconButton(
+                TpIconButton(
                   tooltip: '删除评教',
-                  icon: Icon(TpIcons.delete, size: TpTokens.iconS, color: colors.dangerRed),
+                  icon: TpIcons.delete,
+                  iconSize: TpTokens.iconS,
+                  color: colors.dangerRed,
                   onPressed: widget.onDelete,
                 ),
             ],
@@ -323,8 +331,11 @@ class _ActionPill extends StatelessWidget {
         ? activeColor.withValues(alpha: colors.isDark ? 0.18 : 0.10)
         : colors.surfaceSubtle;
 
-    return InkWell(
+    return TpRipple(
       borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+      color: active ? activeColor : null,
+      pressedScale: 0.985,
+      rippleAlpha: 0.10,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(

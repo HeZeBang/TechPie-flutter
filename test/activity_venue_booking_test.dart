@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_dialog.dart';
+import 'package:techpie/components/tp_text_form_field.dart';
 import 'package:techpie/pages/activity_venue_applications_dialog.dart';
 import 'package:techpie/pages/activity_venue_booking_dialog.dart';
 import 'package:techpie/services/activity_venue_service.dart';
@@ -382,7 +384,7 @@ void main() {
       await tester.tap(find.text('其他').last);
     }
     await tester.pumpAndSettle();
-    final fields = find.byType(TextFormField);
+    final fields = find.byType(TpTextFormField);
     expect(find.text('请输入有效人数'), findsNothing);
     await tester.tap(find.text('核对申请'));
     await tester.pumpAndSettle();
@@ -404,7 +406,7 @@ void main() {
     await tester.pumpAndSettle();
     final reviewTitle = find.text('确认提交场馆申请？');
     expect(reviewTitle, findsOneWidget);
-    final review = find.ancestor(of: reviewTitle, matching: find.byType(AlertDialog));
+    final review = find.ancestor(of: reviewTitle, matching: find.byType(TpDialog));
     expect(find.descendant(of: review, matching: find.textContaining('小组活动')), findsOneWidget);
     final reviewScroll = find.descendant(of: review, matching: find.byType(Scrollable));
     final scrollPosition = tester.state<ScrollableState>(reviewScroll).position;
@@ -458,7 +460,7 @@ void main() {
     final select = tester.widget<AdaptiveSelect>(find.byType(AdaptiveSelect));
     select.onChanged('99');
     await tester.pump();
-    final fields = find.byType(TextFormField);
+    final fields = find.byType(TpTextFormField);
     await tester.enterText(fields.at(0), '活动小组');
     await tester.enterText(fields.at(1), '3');
     await tester.enterText(fields.at(2), '小组活动');
@@ -712,10 +714,11 @@ void main() {
     checkGate.complete();
     await tester.pumpAndSettle();
     expect(submittedCallbacks, 0);
-    final openEgate = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '打开 Egate'),
-    );
-    expect(openEgate.onPressed, isNull);
+    final openEgate = tester
+        .widget<TpDialog>(find.byType(TpDialog))
+        .actions
+        .singleWhere((action) => action.label == '打开 Egate');
+    expect(openEgate.enabled, isFalse);
   });
 }
 

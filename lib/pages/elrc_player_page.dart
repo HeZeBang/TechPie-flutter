@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../components/components.dart';
 import '../services/elrc_client.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
@@ -346,10 +348,12 @@ document.querySelectorAll('video, audio').forEach(media => {
                     children: [
                       for (var index = 0; index < widget.sources.length; index++) ...[
                         if (index > 0) const SizedBox(width: 8),
-                        ChoiceChip(
-                          label: Text(widget.sources[index].label),
+                        TpChip(
+                          label: widget.sources[index].label,
+                          variant: TpChipVariant.choice,
                           selected: index == _selected,
-                          onSelected: _loading ? null : (_) => unawaited(_load(index)),
+                          enabled: !_loading,
+                          onTap: _loading ? null : () => unawaited(_load(index)),
                         ),
                       ],
                     ],
@@ -370,7 +374,7 @@ document.querySelectorAll('video, audio').forEach(media => {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              CircularProgressIndicator(),
+                              TpCircularProgress(size: 32, strokeWidth: 3),
                               SizedBox(height: 16),
                               Text('正在加载视频'),
                             ],
@@ -384,13 +388,14 @@ document.querySelectorAll('video, audio').forEach(media => {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.error_outline, size: 40),
+                              const Icon(TpIcons.alertCircle, size: 40),
                               const SizedBox(height: 12),
                               Text(_error!),
                               const SizedBox(height: 16),
-                              FilledButton(
+                              TpButton(
+                                variant: TpButtonVariant.primary,
                                 onPressed: () => unawaited(_load(_selected)),
-                                child: const Text('重新加载'),
+                                label: '重新加载',
                               ),
                             ],
                           ),

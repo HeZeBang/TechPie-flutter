@@ -4,6 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
 import '../../app/app_providers.dart';
@@ -87,9 +89,13 @@ final class _AuthorizationBody extends ConsumerWidget {
           error,
           onRetry: () => ref.invalidate(offlineAuthorizationProvider(cardId)),
         ),
-      AsyncLoading() => const Padding(
-          padding: EdgeInsets.all(42),
-          child: CupertinoActivityIndicator(radius: 13),
+      AsyncLoading() => Padding(
+          padding: const EdgeInsets.all(42),
+          child: Center(
+            child: isIos()
+                ? const CupertinoActivityIndicator(radius: 13)
+                : const TpCircularProgress(size: 26, strokeWidth: 2.5),
+          ),
         ),
       AsyncData(:final value) => Column(
           children: [
@@ -117,7 +123,12 @@ final class _AuthorizationBody extends ConsumerWidget {
             const SizedBox(height: 18),
             if (value.state == OfflineAuthorizationState.unavailable ||
                 value.state == OfflineAuthorizationState.missingCredential)
-              FilledButton(
+              TpButton(
+                label: '立即开通',
+                variant: TpButtonVariant.primary,
+                size: TpButtonSize.large,
+                expand: true,
+                pill: true,
                 onPressed: () => unawaited(
                   _runAction(
                     context,
@@ -127,12 +138,6 @@ final class _AuthorizationBody extends ConsumerWidget {
                         .activate(),
                   ),
                 ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: context.gpColors.action,
-                  minimumSize: const Size.fromHeight(54),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('立即开通'),
               )
             else ...[
               AppleSection(
@@ -257,9 +262,11 @@ final class _PlainAuthorizationError extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
-            TextButton(
+            TpButton(
+              label: '重试',
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: onRetry,
-              child: const Text('重试'),
             ),
           ],
         ),

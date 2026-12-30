@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/activity_venue_service.dart';
 import '../services/campus/campus_errors.dart';
 import '../theme/theme.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/egate_visit.dart';
@@ -19,7 +21,7 @@ Future<ActivityVenueReceipt?> showActivityVenueBookingDialog(
   Listenable? accountChanges,
   String? initialSlot,
 }) =>
-    showDialog<ActivityVenueReceipt>(
+    showTgMorphDialog<ActivityVenueReceipt>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _ActivityVenueBookingDialog(
@@ -242,37 +244,63 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
     final action = awaitingConfirmation ? _checkPendingApplication : _submit;
     final actionLabel = awaitingConfirmation ? '查询学校记录' : '核对申请';
     final blocked = _busy || _staleAccount;
+    final media = MediaQuery.of(context);
     return PopScope(
       canPop: !_busy,
-      child: AlertDialog(
-        title: Text('预约${widget.venue.name}'),
-        scrollable: true,
-        content: SizedBox(
-          width: 420,
-          child: EgateQueryResult<List<ActivityVenueDepartment>>(
-            load: () => widget.service.prepareBooking(widget.venue),
-            builder: _fields,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+        child: TpDialog(
+          title: '预约${widget.venue.name}',
+          maxWidth: 460,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: EgateQueryResult<List<ActivityVenueDepartment>>(
+                    load: () => widget.service.prepareBooking(widget.venue),
+                    builder: _fields,
+                  ),
+                ),
+              ),
+              const SizedBox(height: TpTokens.space3),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                children: [
+                  TpButton(
+                    variant: TpButtonVariant.text,
+                    size: TpButtonSize.small,
+                    onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                    label: '关闭',
+                  ),
+                  TpButton(
+                    variant: TpButtonVariant.text,
+                    size: TpButtonSize.small,
+                    onPressed: blocked
+                        ? null
+                        : () {
+                            Navigator.of(context).pop();
+                            widget.onOpenWeb();
+                          },
+                    label: '在 Egate 办理或核对',
+                  ),
+                  TpButton(
+                    variant: TpButtonVariant.primary,
+                    size: TpButtonSize.small,
+                    onPressed: blocked || (_department == null && !awaitingConfirmation)
+                        ? null
+                        : action,
+                    label: _busy ? '请稍候…' : actionLabel,
+                  ),
+                ],
+              ),
+            ],
           ),
+          actions: const [],
         ),
-        actions: [
-          TextButton(
-            onPressed: _busy ? null : () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
-          ),
-          TextButton(
-            onPressed: blocked
-                ? null
-                : () {
-                    Navigator.of(context).pop();
-                    widget.onOpenWeb();
-                  },
-            child: const Text('在 Egate 办理或核对'),
-          ),
-          FilledButton(
-            onPressed: blocked || (_department == null && !awaitingConfirmation) ? null : action,
-            child: Text(_busy ? '请稍候…' : actionLabel),
-          ),
-        ],
       ),
     );
   }
@@ -292,20 +320,18 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
             runSpacing: TpTokens.space1,
             children: [
               for (final slot in widget.slots)
-                FilterChip(
-                  label: Text(slot.time),
+                TpChip(
+                  label: slot.time,
+                  variant: TpChipVariant.filter,
                   selected: _selected.contains(slot.id),
-                  onSelected: _busy || _staleAccount
-                      ? null
-                      : (value) => setState(() {
-                            if (value) {
-                              _selected.add(slot.id);
-                            } else {
-                              _selected.remove(slot.id);
-                            }
-                            _pendingNumber = null;
-                            _error = null;
-                          }),
+                  enabled: !(_busy || _staleAccount),
+                  onTap: () => setState(() {
+                    if (!_selected.remove(slot.id)) {
+                      _selected.add(slot.id);
+                    }
+                    _pendingNumber = null;
+                    _error = null;
+                  }),
                 ),
             ],
           ),
@@ -323,31 +349,35 @@ class _ActivityVenueBookingDialogState extends State<_ActivityVenueBookingDialog
             onChanged: (id) =>
                 setState(() => _department = departments.firstWhere((item) => item.id == id)),
           ),
-          if (_department?.id == '99')
-            TextFormField(
+          if (_department?.id == '99') ...[
+            const SizedBox(height: TpTokens.space2),
+            TpTextFormField(
               controller: _otherDepartment,
               autovalidateMode: AutovalidateMode.onUserInteractionIfError,
               enabled: fieldsEnabled,
               maxLength: 200,
-              decoration: const InputDecoration(labelText: '其他部门名称'),
+              label: '其他部门名称',
               validator: (value) => (value ?? '').trim().isEmpty ? '请填写部门名称' : null,
             ),
-          TextFormField(
+          ],
+          const SizedBox(height: TpTokens.space2),
+          TpTextFormField(
             controller: _people,
             autovalidateMode: AutovalidateMode.onUserInteractionIfError,
             enabled: fieldsEnabled,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: '活动人数'),
+            label: '活动人数',
             validator: (value) => (_parsePeople(value) ?? 0) < 1 ? '请输入有效人数' : null,
           ),
-          TextFormField(
+          const SizedBox(height: TpTokens.space2),
+          TpTextFormField(
             controller: _reason,
             autovalidateMode: AutovalidateMode.onUserInteractionIfError,
             enabled: fieldsEnabled,
             minLines: 2,
             maxLines: 4,
             maxLength: 3000,
-            decoration: const InputDecoration(labelText: '申请理由'),
+            label: '申请理由',
             validator: (value) => (value ?? '').trim().isEmpty ? '请填写申请理由' : null,
           ),
           if (_error case final message?) ...[

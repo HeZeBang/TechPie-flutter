@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_switch.dart';
 import 'package:techpie/widgets/page_refresh.dart';
@@ -749,17 +750,16 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                       },
                     if (debugMode && card != null) ...[
                       const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () => ref
-                              .read(
-                                paymentCodeControllerProvider.notifier,
-                              )
-                              .debugComplete(),
-                          icon: Icon(GpPlatformIcons.debug(context)),
-                          label: const Text('调试：触发支付成功'),
-                        ),
+                      TpButton(
+                        label: '调试：触发支付成功',
+                        icon: GpPlatformIcons.debug(context),
+                        variant: TpButtonVariant.secondary,
+                        expand: true,
+                        onPressed: () => ref
+                            .read(
+                              paymentCodeControllerProvider.notifier,
+                            )
+                            .debugComplete(),
                       ),
                     ],
                     if (showOfflineAuthorizationBanner) ...[
@@ -779,28 +779,16 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                     ],
                     if (_offlineError != null) ...[
                       const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: context.gpColors.danger.withValues(
-                            alpha: 0.09,
+                      TpBanner(
+                        tone: TpBannerTone.danger,
+                        message: _offlineError!,
+                        actionLabel: '离线授权',
+                        onAction: () => unawaited(
+                          pushCampusCardPage<void>(
+                            context,
+                            builder: (_) =>
+                                const OfflineAuthorizationScreen(),
                           ),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(_offlineError!)),
-                            TextButton(
-                              onPressed: () => unawaited(
-                                pushCampusCardPage<void>(
-                                  context,
-                                  builder: (_) =>
-                                      const OfflineAuthorizationScreen(),
-                                ),
-                              ),
-                              child: const Text('离线授权'),
-                            ),
-                          ],
                         ),
                       ),
                     ],
@@ -865,9 +853,14 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                           borderRadius: BorderRadius.circular(24),
                         ),
                         child: Center(
-                          child: CupertinoActivityIndicator(
-                            color: context.gpColors.textSecondary,
-                          ),
+                          child: isIos()
+                              ? CupertinoActivityIndicator(
+                                  color: context.gpColors.textSecondary,
+                                )
+                              : TpCircularProgress(
+                                  size: 20,
+                                  color: context.gpColors.textSecondary,
+                                ),
                         ),
                       ),
                     ),
@@ -907,85 +900,95 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
   }
 
   Future<void> _showStatusSheet({required CampusCard card}) async {
-    final selected = await CNBottomSheet.show<bool>(
-      context: context,
-      useRootNavigator: false,
-      isScrollControlled: true,
-      useSafeArea: true,
-      // A fixed-height sheet: iOS shows no grabber on one.
-      showDragHandle: Theme.of(context).platform != TargetPlatform.iOS,
-      builder: (sheetContext) => ApplePinnedHeaderLayout.sheetInsets(
-        sheetContext,
-        Consumer(
-          builder: (context, ref, _) {
-            final payment = ref.watch(paymentCodeControllerProvider);
-            final networkState =
-                ref.watch(campusNetworkStateProvider).valueOrNull ??
-                _networkStatus.state;
-            final manualOffline = ref.watch(manualOfflineModeProvider);
-            final authorization = ref
-                .watch(offlineAuthorizationProvider(card.id))
-                .valueOrNull
-                ?.state;
-            final canToggleOffline =
-                manualOffline ||
-                authorization == OfflineAuthorizationState.active ||
-                authorization == OfflineAuthorizationState.renewalDue;
-            final stateLabel = switch (networkState) {
-              PaymentConnectionState.disconnected => '网络已断开',
-              PaymentConnectionState.apiError => '服务响应异常或响应较慢',
-              _ => '网络正常',
-            };
-            final latency = payment.requestLatency == null
-                ? '--'
-                : '${payment.requestLatency!.inMilliseconds} ms';
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                Theme.of(context).platform == TargetPlatform.iOS ? 24 : 0,
-                20,
-                28,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AppleSection(
-                    children: [
-                      AppleListRow(label: '在线状态', value: stateLabel),
-                      AppleListRow(label: '当前延迟', value: latency),
-                      AppleListRow(
-                        label: '离线付款码',
-                        verticalPadding: 4,
-                        trailing: AdaptiveSwitch(
-                          // The switch is the user's mode, not "an offline code happens
-                          // to be on screen". An unavailable grant only blocks turning
-                          // the mode on; turning it off remains available.
-                          value: manualOffline,
-                          enabled: canToggleOffline,
-                          semanticLabel: '离线付款码',
-                          onChanged: (value) =>
-                              Navigator.pop(sheetContext, value),
+    Widget buildContent(BuildContext sheetContext) =>
+        ApplePinnedHeaderLayout.sheetInsets(
+          sheetContext,
+          Consumer(
+            builder: (context, ref, _) {
+              final payment = ref.watch(paymentCodeControllerProvider);
+              final networkState =
+                  ref.watch(campusNetworkStateProvider).valueOrNull ??
+                  _networkStatus.state;
+              final manualOffline = ref.watch(manualOfflineModeProvider);
+              final authorization = ref
+                  .watch(offlineAuthorizationProvider(card.id))
+                  .valueOrNull
+                  ?.state;
+              final canToggleOffline =
+                  manualOffline ||
+                  authorization == OfflineAuthorizationState.active ||
+                  authorization == OfflineAuthorizationState.renewalDue;
+              final stateLabel = switch (networkState) {
+                PaymentConnectionState.disconnected => '网络已断开',
+                PaymentConnectionState.apiError => '服务响应异常或响应较慢',
+                _ => '网络正常',
+              };
+              final latency = payment.requestLatency == null
+                  ? '--'
+                  : '${payment.requestLatency!.inMilliseconds} ms';
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  isIos() ? 24 : 8,
+                  20,
+                  28,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppleSection(
+                      children: [
+                        AppleListRow(label: '在线状态', value: stateLabel),
+                        AppleListRow(label: '当前延迟', value: latency),
+                        AppleListRow(
+                          label: '离线付款码',
+                          verticalPadding: 4,
+                          trailing: AdaptiveSwitch(
+                            // The switch is the user's mode, not "an offline code happens
+                            // to be on screen". An unavailable grant only blocks turning
+                            // the mode on; turning it off remains available.
+                            value: manualOffline,
+                            enabled: canToggleOffline,
+                            semanticLabel: '离线付款码',
+                            onChanged: (value) =>
+                                Navigator.pop(sheetContext, value),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    !canToggleOffline
-                        ? '没有可用的离线授权：请先开通或联网续期，之后才能使用离线码。'
-                        : manualOffline
-                        ? '离线模式：只用本机生成的付款码，本地即时刷新，不请求在线付款码。'
-                        : '开启后只用本机生成的离线码（每次刷新消耗一次授权次数）。关闭或重启 App 后会保留设置。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: context.gpColors.textSecondary),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    );
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      !canToggleOffline
+                          ? '没有可用的离线授权：请先开通或联网续期，之后才能使用离线码。'
+                          : manualOffline
+                          ? '离线模式：只用本机生成的付款码，本地即时刷新，不请求在线付款码。'
+                          : '开启后只用本机生成的离线码（每次刷新消耗一次授权次数）。关闭或重启 App 后会保留设置。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: context.gpColors.textSecondary),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+
+    final selected = await (isIos()
+        ? CNBottomSheet.show<bool>(
+            context: context,
+            useRootNavigator: false,
+            isScrollControlled: true,
+            useSafeArea: true,
+            // A fixed-height sheet: iOS shows no grabber on one.
+            showDragHandle: false,
+            builder: buildContent,
+          )
+        : TpBottomSheet.show<bool>(
+            context: context,
+            useRootNavigator: false,
+            padding: EdgeInsets.zero,
+            builder: buildContent,
+          ));
     if (selected != null && mounted) await _setOfflineMode(card, selected);
   }
 }
@@ -1024,10 +1027,20 @@ final class _PaymentCodeActivityIndicator extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => CupertinoActivityIndicator(
-        color: color ?? GpTokens.campusRed,
+  Widget build(BuildContext context) {
+    final resolvedColor = color ?? GpTokens.campusRed;
+    if (isIos()) {
+      return CupertinoActivityIndicator(
+        color: resolvedColor,
         radius: radius,
       );
+    }
+    return TpCircularProgress(
+      size: radius * 2,
+      strokeWidth: radius >= 14 ? 2.5 : 2,
+      color: resolvedColor,
+    );
+  }
 }
 
 final class _OfflineAuthorizationBanner extends StatelessWidget {
@@ -1041,38 +1054,27 @@ final class _OfflineAuthorizationBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      label: '开通离线付款码，以便在网络不稳定时继续支付。',
-      child: Container(
-        key: const Key('offline-authorization-banner'),
-        padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
-        decoration: BoxDecoration(
-          color: context.gpColors.warning.withValues(alpha: 0.11),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: context.gpColors.warning.withValues(alpha: 0.22),
+    return Stack(
+      children: [
+        TpBanner(
+          key: const Key('offline-authorization-banner'),
+          tone: TpBannerTone.warning,
+          message: '开通离线付款码，以便在网络不稳定时继续支付。',
+          actionLabel: '离线授权',
+          onAction: onActivate,
+          onDismiss: () => unawaited(onDismiss()),
+        ),
+        const Positioned(
+          top: 12,
+          right: 12,
+          width: 28,
+          height: 28,
+          child: Listener(
+            key: Key('offline-authorization-banner-close'),
+            behavior: HitTestBehavior.translucent,
           ),
         ),
-        child: Row(
-          children: [
-            const Expanded(
-              child: Text(
-                '开通离线付款码，以便在网络不稳定时继续支付。',
-                style: TextStyle(fontWeight: FontWeight.w500),
-              ),
-            ),
-            TextButton(onPressed: onActivate, child: const Text('立即开通')),
-            IconButton(
-              key: const Key('offline-authorization-banner-close'),
-              tooltip: '关闭',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => unawaited(onDismiss()),
-              icon: Icon(GpPlatformIcons.close(context), size: 17),
-            ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 }
@@ -1706,14 +1708,11 @@ final class _ActivationRequired extends StatelessWidget {
           style: TextStyle(color: Color(0xFF303034)),
         ),
         const SizedBox(height: 14),
-        FilledButton(
+        TpButton(
+          label: '立即开通',
+          variant: TpButtonVariant.primary,
+          pill: true,
           onPressed: onActivate,
-          style: FilledButton.styleFrom(
-            backgroundColor: GpTokens.campusRed,
-            foregroundColor: Colors.white,
-            shape: const StadiumBorder(),
-          ),
-          child: const Text('立即开通'),
         ),
       ],
     );
@@ -1736,10 +1735,12 @@ final class _CodeFailure extends StatelessWidget {
           style: const TextStyle(color: Color(0xFF303034)),
         ),
         const SizedBox(height: 8),
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: GpTokens.campusRed),
+        TpButton(
+          label: '重试',
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
+          foregroundColor: GpTokens.campusRed,
           onPressed: onRetry,
-          child: const Text('重试'),
         ),
       ],
     );

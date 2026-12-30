@@ -22,11 +22,13 @@ class TpRefreshIndicator extends StatelessWidget {
     required this.onRefresh,
     required this.child,
     this.edgeOffset,
+    this.notificationPredicate = defaultScrollNotificationPredicate,
   });
 
   final RefreshCallback onRefresh;
   final Widget child;
   final double? edgeOffset;
+  final ScrollNotificationPredicate notificationPredicate;
 
   @override
   Widget build(BuildContext context) {
@@ -39,6 +41,7 @@ class TpRefreshIndicator extends StatelessWidget {
       backgroundColor: colors.surface,
       displacement: 32,
       edgeOffset: resolvedOffset,
+      notificationPredicate: notificationPredicate,
       child: child,
     );
   }

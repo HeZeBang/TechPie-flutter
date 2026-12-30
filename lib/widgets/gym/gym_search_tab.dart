@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/oa_gym.dart';
 import '../../services/service_provider.dart';
 import '../../theme/theme.dart';
@@ -9,7 +10,6 @@ import '../adaptive_button.dart';
 import '../adaptive_date_picker.dart';
 import '../adaptive_progress_indicator.dart';
 import '../app_shell/app_shell_metrics.dart';
-import '../design_system/design_system.dart';
 import 'gym_shared.dart';
 
 class GymSearchTab extends StatefulWidget {
@@ -231,15 +231,12 @@ class _GymSearchTabState extends State<GymSearchTab>
                       spacing: TpTokens.space2,
                       runSpacing: TpTokens.space2,
                       children: [
-                        FilterChip(
+                        TpChip(
+                          label: '所有场地',
+                          variant: TpChipVariant.choice,
                           selected: _sports.isEmpty && _venues.isEmpty,
-                          label: const Text('所有场地'),
-                          avatar: const Icon(TpIcons.activities, size: 16),
-                          showCheckmark: false,
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                          onSelected: (_) {
+                          icon: TpIcons.activities,
+                          onTap: () {
                             setState(() {
                               _invalidateSearch();
                               _sports.clear();
@@ -248,15 +245,12 @@ class _GymSearchTabState extends State<GymSearchTab>
                           },
                         ),
                         for (final sport in OaSport.values)
-                          FilterChip(
+                          TpChip(
+                            label: sport.label,
+                            variant: TpChipVariant.choice,
                             selected: _sports.contains(sport),
-                            label: Text(sport.label),
-                            avatar: Icon(gymSportIcon(sport), size: 16),
-                            showCheckmark: false,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            onSelected: (_) {
+                            icon: gymSportIcon(sport),
+                            onTap: () {
                               setState(() {
                                 _invalidateSearch();
                                 if (_sports.contains(sport)) {
@@ -303,14 +297,11 @@ class _GymSearchTabState extends State<GymSearchTab>
                           children: [
                             for (final venue
                                 in groupedVenues[sport] ?? const <String>[])
-                              FilterChip(
+                              TpChip(
+                                label: venue,
+                                variant: TpChipVariant.filter,
                                 selected: _venues.contains(venue),
-                                label: Text(venue),
-                                showCheckmark: false,
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                                onSelected: (_) {
+                                onTap: () {
                                   setState(() {
                                     _invalidateSearch();
                                     if (_venues.contains(venue)) {
@@ -400,73 +391,60 @@ class _GymSearchTabState extends State<GymSearchTab>
                     label: '$totalResults 条记录',
                     tone: TpBadgeTone.brand,
                   ),
-                  child: Theme(
-                    data: Theme.of(context)
-                        .copyWith(dividerColor: Colors.transparent),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final dateGroup in groupedResults)
-                          ExpansionTile(
-                            title: Text(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final dateGroup in groupedResults)
+                        TpExpansionTile(
+                          title:
                               '${dateGroup.date}（${dateGroup.timeSlots.length} 个时段）',
-                              style: TpTypography.itemTitle(colors)
-                                  .copyWith(fontSize: 14.5),
-                            ),
-                            tilePadding: const EdgeInsets.symmetric(
-                              horizontal: TpTokens.cardPaddingHorizontal,
-                            ),
-                            childrenPadding: const EdgeInsets.only(
-                              bottom: TpTokens.space3,
-                            ),
-                            children: [
-                              for (final timeGroup in dateGroup.timeSlots) ...[
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    TpTokens.cardPaddingHorizontal,
-                                    TpTokens.space2,
-                                    TpTokens.cardPaddingHorizontal,
-                                    TpTokens.space1,
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      '${timeGroup.timeRange}（${timeGroup.items.length} 条）',
-                                      style: TpTypography.cardMeta(colors)
-                                          .copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                          children: [
+                            for (final timeGroup in dateGroup.timeSlots) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  TpTokens.cardPaddingHorizontal,
+                                  TpTokens.space2,
+                                  TpTokens.cardPaddingHorizontal,
+                                  TpTokens.space1,
+                                ),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    '${timeGroup.timeRange}（${timeGroup.items.length} 条）',
+                                    style: TpTypography.cardMeta(colors)
+                                        .copyWith(
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
-                                for (var i = 0; i < timeGroup.items.length; i++)
-                                  TpAccentRow(
-                                    accentColor: colors.brand,
-                                    title: timeGroup.items[i].venue,
-                                    subtitle: [
-                                      if (timeGroup.items[i].user.isNotEmpty)
-                                        timeGroup.items[i].user,
-                                      if (timeGroup
-                                          .items[i].bookingDate.isNotEmpty)
-                                        timeGroup.items[i].bookingDate,
-                                      if (timeGroup.items[i].useDate.isNotEmpty)
-                                        timeGroup.items[i].useDate,
-                                    ].join(' · '),
-                                    trailing:
-                                        timeGroup.items[i].status.isNotEmpty
-                                            ? TpBadge(
-                                                label:
-                                                    timeGroup.items[i].status,
-                                                tone: TpBadgeTone.muted,
-                                              )
-                                            : null,
-                                    showDivider: i < timeGroup.items.length - 1,
-                                  ),
-                              ],
+                              ),
+                              for (var i = 0; i < timeGroup.items.length; i++)
+                                TpAccentRow(
+                                  accentColor: colors.brand,
+                                  title: timeGroup.items[i].venue,
+                                  subtitle: [
+                                    if (timeGroup.items[i].user.isNotEmpty)
+                                      timeGroup.items[i].user,
+                                    if (timeGroup
+                                        .items[i].bookingDate.isNotEmpty)
+                                      timeGroup.items[i].bookingDate,
+                                    if (timeGroup.items[i].useDate.isNotEmpty)
+                                      timeGroup.items[i].useDate,
+                                  ].join(' · '),
+                                  trailing:
+                                      timeGroup.items[i].status.isNotEmpty
+                                          ? TpBadge(
+                                              label: timeGroup.items[i].status,
+                                              tone: TpBadgeTone.muted,
+                                            )
+                                          : null,
+                                  showDivider: i < timeGroup.items.length - 1,
+                                ),
                             ],
-                          ),
-                      ],
-                    ),
+                            const SizedBox(height: TpTokens.space3),
+                          ],
+                        ),
+                    ],
                   ),
                 )
               else if (!_loading && _error == null)
@@ -495,38 +473,12 @@ class _DatePickChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Material(
-      color: colors.surfaceSubtle,
-      borderRadius: BorderRadius.circular(TpTokens.radiusS),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: colors.textPrimary.withValues(
-          alpha: colors.isDark ? 0.06 : 0.04,
-        ),
-        splashColor: colors.brandSoft,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: TpTokens.space3,
-            vertical: TpTokens.space2 + 2,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: TpTypography.cardMeta(colors)),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: TpTypography.itemTitle(colors).copyWith(
-                  fontSize: 14,
-                  fontFeatures: TpTypography.tabularFigures,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return TpFieldShell(
+      label: label,
+      text: value,
+      trailingIcon: TpIcons.calendar,
+      height: 40,
+      onTap: (_) => onTap(),
     );
   }
 }

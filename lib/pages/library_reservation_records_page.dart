@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/ics/ics_export_service.dart';
 import '../services/ics/ics_file_saver.dart';
@@ -22,7 +23,6 @@ import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 
@@ -405,10 +405,10 @@ class _LibraryReservationRecordsPageState
               refreshing: _loading,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新预约记录',
                 onPressed: canRefresh ? () => unawaited(_load(page: 1)) : null,
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
               ),
           ],
         ),
@@ -472,7 +472,7 @@ class _LibraryReservationRecordsPageState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TpListRow(
+              TpCell(
                 title: '系统签到提醒',
                 subtitle: '签到截止前 15 分钟通知',
                 showDivider: needsNotifications || hasExactAlarmRow || hasPreviewRow,
@@ -484,7 +484,7 @@ class _LibraryReservationRecordsPageState
                 ),
               ),
               if (needsNotifications)
-                TpListRow(
+                TpCell(
                   icon: TpIcons.bell,
                   iconColor: colors.textSecondary,
                   title: '在系统设置中允许通知',
@@ -494,7 +494,7 @@ class _LibraryReservationRecordsPageState
                   onTap: () => unawaited(reminders.openNotificationSettings()),
                 ),
               if (hasExactAlarmRow)
-                TpListRow(
+                TpCell(
                   icon: TpIcons.clock,
                   iconColor: colors.textSecondary,
                   title: '允许准时提醒',
@@ -503,7 +503,7 @@ class _LibraryReservationRecordsPageState
                   onTap: () => unawaited(reminders.openExactAlarmSettings()),
                 ),
               if (hasPreviewRow)
-                TpListRow(
+                TpCell(
                   icon: TpIcons.bell,
                   iconColor: colors.textSecondary,
                   title: '发送测试通知',
@@ -556,14 +556,15 @@ class _LibraryReservationRecordsPageState
         TpCard(
           color: colors.opaqueDangerContainer,
           borderColor: colors.dangerRed.withValues(alpha: 0.35),
-          child: TpListRow(
+          child: TpCell(
             icon: TpIcons.alertCircle,
             iconColor: colors.dangerRed,
             title: _error!,
-            trailing: IconButton(
+            trailing: TpIconButton(
               tooltip: '重试',
               onPressed: () => unawaited(_load()),
-              icon: Icon(TpIcons.refresh, color: colors.dangerRed),
+              icon: TpIcons.refresh,
+              color: colors.dangerRed,
             ),
           ),
         ),

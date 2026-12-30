@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../models/holiday_travel.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/holiday_travel_service.dart';
@@ -13,7 +14,6 @@ import '../widgets/adaptive_date_picker.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_switch.dart';
-import '../widgets/design_system/design_system.dart';
 import 'emap_history_page.dart';
 
 class HolidayTravelPage extends StatelessWidget {
@@ -455,24 +455,32 @@ class _RegistrationsState extends State<_Registrations> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    ListTile(
-                      title: [r['DJXN'], r.status]
-                              .where((v) => v.isNotEmpty)
-                              .isEmpty
-                          ? null
-                          : Text(
-                              [r['DJXN'], r.status]
-                                  .where((v) => v.isNotEmpty)
-                                  .join(' · '),
-                            ),
-                      subtitle: Text(
-                        [
+                    Builder(
+                      builder: (context) {
+                        final rowTitle = [r['DJXN'], r.status]
+                            .where((v) => v.isNotEmpty)
+                            .join(' · ');
+                        final rowSubtitle = [
                           if (r['LXRQ'].isNotEmpty) '离校　${r['LXRQ']}',
                           if (r['YJFXRQ'].isNotEmpty) '预计返校　${r['YJFXRQ']}',
                           if (r.region.isNotEmpty) '去向　${r.region}',
                           if (r['DJRQ'].isNotEmpty) '登记日期　${r['DJRQ']}',
-                        ].join('\n'),
-                      ),
+                        ].join('\n');
+                        if (rowTitle.isNotEmpty) {
+                          return TpCell(
+                            title: rowTitle,
+                            subtitle: rowSubtitle.isEmpty ? null : rowSubtitle,
+                            subtitleMaxLines: null,
+                          );
+                        }
+                        return Padding(
+                          padding: context.tpDensity.rowPadding,
+                          child: Text(
+                            rowSubtitle,
+                            style: TpTypography.itemMeta(colors),
+                          ),
+                        );
+                      },
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
@@ -484,18 +492,22 @@ class _RegistrationsState extends State<_Registrations> {
                       child: Wrap(
                         spacing: TpTokens.space2,
                         children: [
-                          TextButton(
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
                             onPressed: (preparing || submitting)
                                 ? null
                                 : () => reuse(r),
-                            child: const Text('复用此记录的去向'),
+                            label: '复用此记录的去向',
                           ),
                           if (r['WID'].isNotEmpty)
-                            TextButton(
+                            TpButton(
+                              variant: TpButtonVariant.text,
+                              size: TpButtonSize.small,
                               onPressed: (preparing || submitting)
                                   ? null
                                   : () => confirmReturn(r),
-                              child: const Text('确认返校'),
+                              label: '确认返校',
                             ),
                         ],
                       ),
@@ -511,16 +523,18 @@ class _RegistrationsState extends State<_Registrations> {
                 : (source!.holiday.isEmpty
                     ? '登记去向'
                     : '沿用${source!.holiday}去向'),
-            trailing: TextButton(
+            trailing: TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: submitting ? null : _cancelCompose,
-              child: const Text('取消编辑'),
+              label: '取消编辑',
             ),
             padding: const EdgeInsets.all(TpTokens.space4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (preparing)
-                  const LinearProgressIndicator()
+                  const TpProgressBar()
                 else ...[
                   if (message != null) ...[
                     TpCard(
@@ -537,74 +551,71 @@ class _RegistrationsState extends State<_Registrations> {
                   ],
                   Align(
                     alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
+                    child: TpButton(
+                      variant: TpButtonVariant.secondary,
                       onPressed: submitting ? null : chooseDates,
-                      icon: const Icon(TpIcons.calendar),
-                      label: Text(
-                        dates == null
-                            ? '添加本次离返校日期'
-                            : '${dateLabel(dates!.start)} 至 ${dateLabel(dates!.end)}',
-                      ),
+                      icon: TpIcons.calendar,
+                      label: dates == null
+                          ? '添加本次离返校日期'
+                          : '${dateLabel(dates!.start)} 至 ${dateLabel(dates!.end)}',
                     ),
                   ),
                   const SizedBox(height: TpTokens.space2),
-                  TextField(
+                  TpTextField(
                     key: const ValueKey('holiday-code'),
                     controller: holidayCodeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: '节假日代码（选填）',
-                      hintText: '留空或由学校当前批次自动匹配',
-                    ),
+                    label: '节假日代码（选填）',
+                    hintText: '留空或由学校当前批次自动匹配',
                   ),
                   const SizedBox(height: TpTokens.space2),
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: TpTextField(
                           key: const ValueKey('holiday-province'),
                           controller: provinceCtrl,
+                          showClearButton: false,
                           onChanged: (_) => _syncSummaryFromFields(),
-                          decoration:
-                              const InputDecoration(labelText: '省/直辖市'),
+                          label: '省/直辖市',
                         ),
                       ),
                       const SizedBox(width: TpTokens.space2),
                       Expanded(
-                        child: TextField(
+                        child: TpTextField(
                           key: const ValueKey('holiday-city'),
                           controller: cityCtrl,
+                          showClearButton: false,
                           onChanged: (_) => _syncSummaryFromFields(),
-                          decoration: const InputDecoration(labelText: '市'),
+                          label: '市',
                         ),
                       ),
                       const SizedBox(width: TpTokens.space2),
                       Expanded(
-                        child: TextField(
+                        child: TpTextField(
                           key: const ValueKey('holiday-district'),
                           controller: districtCtrl,
+                          showClearButton: false,
                           onChanged: (_) => _syncSummaryFromFields(),
-                          decoration: const InputDecoration(labelText: '区/县'),
+                          label: '区/县',
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: TpTokens.space2),
-                  TextField(
+                  TpTextField(
                     key: const ValueKey('holiday-address'),
                     controller: addressCtrl,
                     onChanged: (_) => _syncSummaryFromFields(),
-                    decoration: const InputDecoration(labelText: '详细去向地址'),
+                    label: '详细去向地址',
                   ),
                   const SizedBox(height: TpTokens.space2),
-                  TextField(
+                  TpTextField(
                     key: const ValueKey('holiday-phone'),
                     controller: phoneCtrl,
                     keyboardType: TextInputType.phone,
                     onChanged: (_) => _syncSummaryFromFields(),
-                    decoration: const InputDecoration(
-                      labelText: '紧急联系人电话',
-                      helperText: '仅用于本次页面填报，不写入本地缓存与日志。',
-                    ),
+                    label: '紧急联系人电话',
+                    helperText: '仅用于本次页面填报，不写入本地缓存与日志。',
                   ),
                   AdaptiveSwitchRow(
                     title: '是否出国/出境',
@@ -616,33 +627,33 @@ class _RegistrationsState extends State<_Registrations> {
                     },
                   ),
                   const SizedBox(height: TpTokens.space2),
-                  TextField(
+                  TpTextField(
                     key: const ValueKey('holiday-summary'),
                     controller: summary,
                     minLines: 3,
                     maxLines: 8,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: '本次登记摘要',
-                      hintText: '填写本次去向',
-                      helperText: '可直接点击提交离校登记，也可复制后到校园网页核对填报。',
-                    ),
+                    label: '本次登记摘要',
+                    hintText: '填写本次去向',
+                    helperText: '可直接点击提交离校登记，也可复制后到校园网页核对填报。',
                   ),
                   const SizedBox(height: TpTokens.space3),
                   Wrap(
                     spacing: TpTokens.space2,
                     runSpacing: TpTokens.space2,
                     children: [
-                      FilledButton.icon(
+                      TpButton(
+                        variant: TpButtonVariant.primary,
                         onPressed: submitting ? null : submitDepartureForm,
-                        icon: const Icon(TpIcons.checkCircle),
-                        label: Text(submitting ? '提交中…' : '提交离校登记'),
+                        icon: TpIcons.checkCircle,
+                        label: submitting ? '提交中…' : '提交离校登记',
                       ),
-                      OutlinedButton.icon(
+                      TpButton(
+                        variant: TpButtonVariant.secondary,
                         onPressed:
                             summary.text.trim().isEmpty ? null : copy,
-                        icon: const Icon(TpIcons.copy),
-                        label: const Text('复制摘要'),
+                        icon: TpIcons.copy,
+                        label: '复制摘要',
                       ),
                     ],
                   ),
@@ -659,9 +670,10 @@ class _RegistrationsState extends State<_Registrations> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (records.isNotEmpty)
-                  OutlinedButton.icon(
-                    icon: const Icon(TpIcons.repeat),
-                    label: Text(latest == null ? '选择历史去向' : '复用上次登记去向'),
+                  TpButton(
+                    variant: TpButtonVariant.secondary,
+                    icon: TpIcons.repeat,
+                    label: latest == null ? '选择历史去向' : '复用上次登记去向',
                     onPressed: () {
                       if (latest != null) {
                         unawaited(reuse(latest));
@@ -670,9 +682,10 @@ class _RegistrationsState extends State<_Registrations> {
                       }
                     },
                   ),
-                FilledButton.icon(
-                  icon: const Icon(TpIcons.edit),
-                  label: const Text('新建离校登记'),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  icon: TpIcons.edit,
+                  label: '新建离校登记',
                   onPressed: _startFresh,
                 ),
                 if (records.isEmpty) const Text('暂无历史记录，可直接新建离校登记'),

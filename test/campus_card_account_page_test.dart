@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_button.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/core/errors/app_failure.dart';
@@ -200,7 +201,7 @@ void main() {
     expect(find.textContaining('OPENID'), findsNothing);
     expect(find.textContaining('Step '), findsNothing);
     expect(find.byKey(const Key('ecard-bind-code-field')), findsNothing);
-    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byType(TpButton), findsOneWidget);
     expect(find.byType(CNButton), findsNothing);
     await showPermission(tester);
     expect(find.text('Allow a temporary VPN'), findsOneWidget);

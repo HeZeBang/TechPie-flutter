@@ -22,6 +22,7 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.unscrolledTitle,
     this.leading,
     this.showBack = false,
     this.onBack,
@@ -36,6 +37,11 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   final String title;
   final String? subtitle;
+
+  /// Optional widget shown in the title slot while [titleOpacity] is low
+  /// (e.g., a compact brand lockup at scroll offset 0 that crossfades out as
+  /// the compact scrolled [title] glides in over it).
+  final Widget? unscrolledTitle;
   final Widget? leading;
   final bool showBack;
   final VoidCallback? onBack;
@@ -80,39 +86,97 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     final bool showGlassChrome = glass && scrolledUnder;
     final double clampedTitleOpacity = titleOpacity.clamp(0.0, 1.0);
 
-    final Widget titleColumn = AnimatedOpacity(
-      opacity: clampedTitleOpacity,
-      duration: animDuration,
-      curve: TgMotion.easeOutQuint,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          TpTooltip(
-            message: title,
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.3,
-                color: colors.textPrimary,
-                fontFamilyFallback: TpTypography.fontFamilyFallback,
-              ),
-            ),
+    final Widget scrolledTitle = IgnorePointer(
+      ignoring: clampedTitleOpacity < 0.05,
+      child: Opacity(
+        opacity: clampedTitleOpacity,
+        child: Transform.translate(
+          offset: Offset(
+            0,
+            unscrolledTitle != null ? (1.0 - clampedTitleOpacity) * 6.0 : 0.0,
           ),
-          if (subtitle != null && subtitle!.isNotEmpty)
-            Text(
-              subtitle!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TpTypography.itemMeta(colors),
-            ),
-        ],
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              TpTooltip(
+                message: title,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.3,
+                    color: colors.textPrimary,
+                    fontFamilyFallback: TpTypography.fontFamilyFallback,
+                  ),
+                ),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty)
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TpTypography.itemMeta(colors),
+                ),
+            ],
+          ),
+        ),
       ),
     );
+
+    final Widget titleColumn = unscrolledTitle == null
+        ? AnimatedOpacity(
+            opacity: clampedTitleOpacity,
+            duration: animDuration,
+            curve: TgMotion.easeOutQuint,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                TpTooltip(
+                  message: title,
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.3,
+                      color: colors.textPrimary,
+                      fontFamilyFallback: TpTypography.fontFamilyFallback,
+                    ),
+                  ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty)
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TpTypography.itemMeta(colors),
+                  ),
+              ],
+            ),
+          )
+        : Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: <Widget>[
+              IgnorePointer(
+                ignoring: clampedTitleOpacity > 0.95,
+                child: Opacity(
+                  opacity: (1.0 - clampedTitleOpacity).clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset(0, -clampedTitleOpacity * 6.0),
+                    child: unscrolledTitle,
+                  ),
+                ),
+              ),
+              scrolledTitle,
+            ],
+          );
 
     final Widget content = SafeArea(
       bottom: false,
@@ -132,18 +196,19 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
                 height: 48,
                 child: Row(
                   children: <Widget>[
-                    if (leading != null)
-                      leading!
-                    else if (showBack)
+                    if (leading != null) ...<Widget>[
+                      leading!,
+                      const SizedBox(width: TpTokens.space2),
+                    ] else if (showBack) ...<Widget>[
                       TpIconButton(
                         icon: TpIcons.chevronLeft,
                         tooltip: '返回',
                         onPressed:
                             onBack ?? () => Navigator.of(context).maybePop(),
-                      )
-                    else
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                    ] else
                       const SizedBox(width: TpTokens.space1),
-                    const SizedBox(width: TpTokens.space2),
                     Expanded(child: titleColumn),
                     if (actions.isNotEmpty) ...<Widget>[
                       const SizedBox(width: TpTokens.space2),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../components/components.dart';
 import '../models/renew_status.dart';
 import '../models/third_party_account.dart';
 import '../services/service_provider.dart';
@@ -16,7 +17,6 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'campus_card_account_page.dart';
 import 'ids_bind_page.dart';
@@ -200,7 +200,7 @@ class ThirdPartyAccountsPage extends StatelessWidget {
                     const SizedBox(height: TpTokens.sectionGap),
 
                     // Group 1: Campus Unified Identity (IDS + derived sessions)
-                    const _AccountGroupLabel(title: '校园统一身份'),
+                    const TpSectionHeader(title: '校园统一身份'),
                     TpCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -254,12 +254,12 @@ class ThirdPartyAccountsPage extends StatelessWidget {
                     const SizedBox(height: TpTokens.sectionGap),
 
                     // Group 2: Campus Card & Learning Platforms
-                    const _AccountGroupLabel(title: '校园卡与课程平台'),
+                    const TpSectionHeader(title: '校园卡与课程平台'),
                     TpCard(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.wallet,
                             iconColor: campusCard.configured
                                 ? colors.brandInk
@@ -328,30 +328,6 @@ class ThirdPartyAccountsPage extends StatelessWidget {
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _AccountGroupLabel extends StatelessWidget {
-  const _AccountGroupLabel({required this.title});
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        TpTokens.space2,
-        0,
-        TpTokens.space2,
-        TpTokens.space2,
-      ),
-      child: Text(
-        title,
-        style: TpTypography.cardMeta(colors).copyWith(
-          fontWeight: FontWeight.w600,
-        ),
       ),
     );
   }
@@ -435,7 +411,7 @@ class _TopLevelTileState extends State<_TopLevelTile> {
     final acc = widget.account;
 
     if (acc == null) {
-      return TpListRow(
+      return TpCell(
         icon: _icon,
         iconColor: colors.textMuted,
         title: widget.platform.label,
@@ -483,9 +459,10 @@ class _TopLevelTileState extends State<_TopLevelTile> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
+        TpRipple(
           onTap: () => unawaited(_openDetails(context)),
-          splashColor: colors.brandSoft,
+          rippleAlpha: 0.08,
+          pressedScale: 1,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: TpTokens.cardPaddingHorizontal,
@@ -535,20 +512,17 @@ class _TopLevelTileState extends State<_TopLevelTile> {
                 if (_refreshing)
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 10),
-                    child: SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
+                    child: TpCircularProgress(size: 18, strokeWidth: 2),
                   )
                 else
-                  IconButton(
-                    icon: const Icon(TpIcons.refresh, size: TpTokens.iconS),
+                  TpIconButton(
+                    icon: TpIcons.refresh,
+                    iconSize: TpTokens.iconS,
+                    size: 36,
                     tooltip: '立即刷新',
                     onPressed: needsUpgrade
                         ? null
                         : () => unawaited(_refresh(context)),
-                    visualDensity: VisualDensity.compact,
                   ),
                 AdaptiveNavigationScaffold.adaptiveChrome(
                   ios: () => AdaptiveConfirmationButton(
@@ -562,15 +536,13 @@ class _TopLevelTileState extends State<_TopLevelTile> {
                     onConfirmed: () =>
                         unawaited(_unbind(context, widget.platform)),
                   ),
-                  material: () => TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: colors.dangerRed,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(0, 36),
-                    ),
+                  material: () => TpButton(
+                    variant: TpButtonVariant.text,
+                    size: TpButtonSize.small,
+                    foregroundColor: colors.dangerRed,
                     onPressed: () =>
                         unawaited(_confirmUnbind(context, widget.platform)),
-                    child: const Text('解绑'),
+                    label: '解绑',
                   ),
                 ),
               ],
@@ -578,11 +550,11 @@ class _TopLevelTileState extends State<_TopLevelTile> {
           ),
         ),
         if (widget.showDivider)
-          Padding(
-            padding: const EdgeInsets.symmetric(
+          const Padding(
+            padding: EdgeInsets.symmetric(
               horizontal: TpTokens.cardPaddingHorizontal,
             ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+            child: TpDivider(height: 1),
           ),
       ],
     );
@@ -716,7 +688,7 @@ class _ChildSessionTileState extends State<_ChildSessionTile> {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
+          TpRipple(
             onTap: () => unawaited(
               pushAdaptivePage<void>(
                 context,
@@ -725,6 +697,8 @@ class _ChildSessionTileState extends State<_ChildSessionTile> {
                     const ThirdPartyBindPage(platform: ThirdPartyPlatform.ids),
               ),
             ),
+            rippleAlpha: 0.08,
+            pressedScale: 1,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
                 TpTokens.space6,
@@ -763,12 +737,12 @@ class _ChildSessionTileState extends State<_ChildSessionTile> {
             ),
           ),
           if (widget.showDivider)
-            Padding(
-              padding: const EdgeInsets.only(
+            const Padding(
+              padding: EdgeInsets.only(
                 left: TpTokens.space6,
                 right: TpTokens.cardPaddingHorizontal,
               ),
-              child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+              child: TpDivider(height: 1),
             ),
         ],
       );
@@ -783,8 +757,10 @@ class _ChildSessionTileState extends State<_ChildSessionTile> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        InkWell(
+        TpRipple(
           onTap: () => unawaited(_openDetails(context)),
+          rippleAlpha: 0.08,
+          pressedScale: 1,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
               TpTokens.space6,
@@ -824,30 +800,27 @@ class _ChildSessionTileState extends State<_ChildSessionTile> {
                 if (_refreshing)
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 10),
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
+                    child: TpCircularProgress(size: 16, strokeWidth: 2),
                   )
                 else
-                  IconButton(
-                    icon: const Icon(TpIcons.refresh, size: TpTokens.iconS),
+                  TpIconButton(
+                    icon: TpIcons.refresh,
+                    iconSize: TpTokens.iconS,
+                    size: 36,
                     tooltip: '立即刷新',
                     onPressed: () => unawaited(_refresh(context)),
-                    visualDensity: VisualDensity.compact,
                   ),
               ],
             ),
           ),
         ),
         if (widget.showDivider)
-          Padding(
-            padding: const EdgeInsets.only(
+          const Padding(
+            padding: EdgeInsets.only(
               left: TpTokens.space6,
               right: TpTokens.cardPaddingHorizontal,
             ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+            child: TpDivider(height: 1),
           ),
       ],
     );
@@ -1014,8 +987,9 @@ Future<bool?> _showAccountDetailSheet(
                             .copyWith(fontSize: 18),
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(TpIcons.close, size: TpTokens.iconM),
+                    TpIconButton(
+                      icon: TpIcons.close,
+                      iconSize: TpTokens.iconM,
                       tooltip: '关闭',
                       onPressed: () => Navigator.pop(sheetContext),
                     ),
@@ -1056,11 +1030,7 @@ Future<bool?> _showAccountDetailSheet(
                             ),
                           ),
                       if (cookieText != null && cookieText.isNotEmpty) ...[
-                        Divider(
-                          height: 12,
-                          thickness: 0.5,
-                          color: colors.divider,
-                        ),
+                        const TpDivider(height: 12),
                         Row(
                           children: [
                             SizedBox(
@@ -1080,11 +1050,9 @@ Future<bool?> _showAccountDetailSheet(
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            IconButton(
-                              icon: const Icon(
-                                TpIcons.copy,
-                                size: TpTokens.iconS,
-                              ),
+                            TpIconButton(
+                              icon: TpIcons.copy,
+                              iconSize: TpTokens.iconS,
                               tooltip: '复制 Cookie',
                               onPressed: () {
                                 unawaited(
@@ -1115,43 +1083,42 @@ Future<bool?> _showAccountDetailSheet(
                   runSpacing: TpTokens.space2,
                   children: [
                     if (needsUpgrade)
-                      FilledButton.icon(
-                        icon: const Icon(TpIcons.lock, size: TpTokens.iconS),
-                        label: const Text('升级为 Passkey'),
+                      TpButton(
+                        variant: TpButtonVariant.primary,
+                        size: TpButtonSize.small,
+                        icon: TpIcons.lock,
+                        label: '升级为 Passkey',
                         onPressed: () => Navigator.pop(sheetContext, true),
                       )
                     else
-                      OutlinedButton.icon(
-                        icon: const Icon(TpIcons.refresh, size: TpTokens.iconS),
-                        label: const Text('立即刷新'),
+                      TpButton(
+                        variant: TpButtonVariant.secondary,
+                        size: TpButtonSize.small,
+                        icon: TpIcons.refresh,
+                        label: '立即刷新',
                         onPressed: () {
                           Navigator.pop(sheetContext);
                           onRefresh();
                         },
                       ),
                     if (onProbe != null)
-                      OutlinedButton.icon(
-                        icon: const Icon(
-                          TpIcons.activity,
-                          size: TpTokens.iconS,
-                        ),
-                        label: const Text('检测'),
+                      TpButton(
+                        variant: TpButtonVariant.secondary,
+                        size: TpButtonSize.small,
+                        icon: TpIcons.activity,
+                        label: '检测',
                         onPressed: () {
                           Navigator.pop(sheetContext);
                           onProbe();
                         },
                       ),
                     if (onUnbind != null)
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: colors.dangerRed,
-                        ),
-                        icon: Icon(
-                          TpIcons.delete,
-                          size: TpTokens.iconS,
-                          color: colors.dangerRed,
-                        ),
-                        label: const Text('解绑'),
+                      TpButton(
+                        variant: TpButtonVariant.secondary,
+                        size: TpButtonSize.small,
+                        foregroundColor: colors.dangerRed,
+                        icon: TpIcons.delete,
+                        label: '解绑',
                         onPressed: () {
                           Navigator.pop(sheetContext);
                           onUnbind();

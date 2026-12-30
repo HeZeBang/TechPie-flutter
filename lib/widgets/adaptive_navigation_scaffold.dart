@@ -2,6 +2,7 @@ import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../components/tp_bottom_sheet.dart';
 import '../utils/platform.dart';
 import 'ios/ios_native_navigation_bar.dart';
 
@@ -71,14 +72,24 @@ class AdaptiveNavigationScaffold extends StatefulWidget {
         builder,
     bool useRootNavigator = true,
   }) {
-    final ios = isIos();
-    return CNBottomSheet.show<T>(
+    if (isIos()) {
+      return CNBottomSheet.show<T>(
+        context: context,
+        useRootNavigator: useRootNavigator,
+        showDragHandle: false,
+        builder: (sheetContext) => builder(
+          sheetContext,
+          const EdgeInsets.fromLTRB(24, 28, 24, 32),
+        ),
+      );
+    }
+    return TpBottomSheet.show<T>(
       context: context,
       useRootNavigator: useRootNavigator,
-      showDragHandle: !ios,
+      padding: EdgeInsets.zero,
       builder: (sheetContext) => builder(
         sheetContext,
-        EdgeInsets.fromLTRB(24, ios ? 28 : 0, 24, 32),
+        const EdgeInsets.fromLTRB(20, 8, 20, 24),
       ),
     );
   }

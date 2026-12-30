@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_dialog.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
 void main() {
@@ -44,10 +46,16 @@ void main() {
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
 
-        final dialog = find.byType(AlertDialog);
+        final dialog = find.byType(TpDialog);
         final titleText = find.text(title);
-        final continueAction = find.widgetWithText(FilledButton, continueLabel);
-        final discardAction = find.widgetWithText(TextButton, discardLabel);
+        final continueAction = find.ancestor(
+          of: find.text(continueLabel),
+          matching: find.byType(TpRipple),
+        );
+        final discardAction = find.ancestor(
+          of: find.text(discardLabel),
+          matching: find.byType(TpRipple),
+        );
         final first = tester.getRect(continueAction);
         final second = tester.getRect(discardAction);
         final center = tester.getCenter(dialog).dx;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../models/third_party_account.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
@@ -12,7 +13,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_area.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/credential_autofill_group.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/linked_account_input.dart';
 import 'ids_bind_page.dart';
 
@@ -394,9 +394,11 @@ class _ThirdPartyBindPageState extends State<ThirdPartyBindPage> with WidgetsBin
             ),
           ),
         );
-        secondary = TextButton(
+        secondary = TpButton(
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
           onPressed: () => _setRenewal(false),
-          child: Text(_text('Keep automatic sign-in off', '关闭自动登录')),
+          label: _text('Keep automatic sign-in off', '关闭自动登录'),
         );
         action = _text('Allow automatic sign-in', '允许自动登录');
         onAction = () => _setRenewal(true);

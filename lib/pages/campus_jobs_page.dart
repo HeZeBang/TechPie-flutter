@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/campus_job.dart';
 import '../models/feature.dart';
 import '../services/campus/campus_errors.dart';
@@ -9,6 +10,7 @@ import '../services/campus/emap_client.dart';
 import '../services/campus_job_service.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
@@ -16,7 +18,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/egate_visit.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
@@ -128,7 +129,7 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
 
   Future<void> _openApplyDialog(CampusJobOpening job) async {
     final currentProgram = program;
-    final submittedMessage = await showDialog<String>(
+    final submittedMessage = await showTgMorphDialog<String>(
       context: context,
       builder: (_) => _JobApplyDialog(
         service: service,
@@ -146,6 +147,11 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
     load(1, currentProgram);
   }
 
+  String _formatFields(Map<String, String> values) => [
+        for (final entry in values.entries)
+          if (entry.value.isNotEmpty) '${entry.key}　${entry.value}',
+      ].join('\n');
+
   Widget fields(Map<String, String> values) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -158,14 +164,15 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ListTile(
-              title: Text(job.title),
-              subtitle: fields({
+            TpCell(
+              title: job.title,
+              subtitle: _formatFields({
                 '单位': job.unit.isEmpty ? job.unitCode : job.unit,
                 '学年': job.year,
                 '学期': job.term,
                 '类别': job.category,
               }),
+              subtitleMaxLines: null,
               trailing:
                   Icon(selected == job ? TpIcons.expandLess : TpIcons.expandMore),
               onTap: () => toggleDetail(job),
@@ -198,10 +205,10 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
                             '月度上限': detail.monthlyLimit,
                           }),
                         const SizedBox(height: TpTokens.space2),
-                        FilledButton.icon(
+                        TpButton(
                           onPressed: () => _openApplyDialog(merged),
-                          icon: const Icon(TpIcons.document),
-                          label: const Text('申请岗位'),
+                          icon: TpIcons.document,
+                          label: '申请岗位',
                         ),
                       ],
                     );
@@ -212,13 +219,11 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
         ),
       );
 
-  Widget record(CampusJobRecord item) => ListTile(
-        title: Text(
-          item.job.isNotEmpty
-              ? item.job
-              : (item.reference.isEmpty ? '岗位记录' : item.reference),
-        ),
-        subtitle: fields({
+  Widget record(CampusJobRecord item) => TpCell(
+        title: item.job.isNotEmpty
+            ? item.job
+            : (item.reference.isEmpty ? '岗位记录' : item.reference),
+        subtitle: _formatFields({
           '单位': item.unit,
           '申请日期': item.applied,
           '审核状态': item.status,
@@ -226,6 +231,7 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
           '开始日期': item.start,
           '结束日期': item.end,
         }),
+        subtitleMaxLines: null,
       );
 
   Widget payPanel(CampusJobEmployment data) {
@@ -239,16 +245,16 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TpCard(
-          child: ListTile(
-            title: const Text('累计发放'),
-            subtitle: Text(
-              data.totalError ?? (data.total.isEmpty ? '暂无金额' : amount(data.total)),
-            ),
+          child: TpCell(
+            title: '累计发放',
+            subtitle: data.totalError ??
+                (data.total.isEmpty ? '暂无金额' : amount(data.total)),
+            subtitleMaxLines: null,
             trailing: !canTogglePay
                 ? null
-                : IconButton(
+                : TpIconButton(
                     tooltip: showPay ? '隐藏金额' : '显示金额',
-                    icon: Icon(showPay ? TpIcons.eyeOff : TpIcons.eye),
+                    icon: showPay ? TpIcons.eyeOff : TpIcons.eye,
                     onPressed: () => setState(() => showPay = !showPay),
                   ),
           ),
@@ -259,9 +265,9 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
           child: Column(
             children: [
               if (data.positionsError != null)
-                ListTile(title: Text(data.positionsError!))
+                TpCell(title: data.positionsError!)
               else if (data.positions.isEmpty)
-                const ListTile(title: Text('暂无上岗记录')),
+                const TpCell(title: '暂无上岗记录'),
               ...data.positions.map(record),
             ],
           ),
@@ -272,18 +278,19 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
           child: Column(
             children: [
               if (data.paymentsError != null)
-                ListTile(title: Text(data.paymentsError!))
+                TpCell(title: data.paymentsError!)
               else if (data.payments.isEmpty)
-                const ListTile(title: Text('暂无发放记录')),
+                const TpCell(title: '暂无发放记录'),
               for (final pay in data.payments)
-                ListTile(
-                  title: Text(pay.month.isEmpty ? '发放记录' : pay.month),
-                  subtitle: fields({
+                TpCell(
+                  title: pay.month.isEmpty ? '发放记录' : pay.month,
+                  subtitle: _formatFields({
                     '工时': pay.hours,
                     '报酬标准': amount(pay.rate),
                     '结算金额': amount(pay.calculated),
                     '实发金额': amount(pay.paid),
                   }),
+                  subtitleMaxLines: null,
                 ),
             ],
           ),
@@ -334,9 +341,9 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
           actions: [
             PageRefreshButton(onRefresh: _refresh),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: () => unawaited(_refresh()),
               ),
           ],
@@ -360,36 +367,26 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
                   '我的申请',
                   if (program == CampusJobProgram.workStudy) '在岗薪资',
                 ].indexed)
-                  ChoiceChip(
+                  TpChip(
                     selected: panel == i,
-                    label: Text(label),
-                    onSelected: (_) => load(i, program),
+                    label: label,
+                    variant: TpChipVariant.choice,
+                    onTap: () => load(i, program),
                   ),
               ],
             ),
             if (panel == 0)
-              TextField(
+              TpTextField.search(
                 controller: _searchCtrl,
+                hintText: '搜索岗位、用工单位或类别',
                 onChanged: (v) => setState(() => _query = v),
-                decoration: InputDecoration(
-                  labelText: '搜索岗位、用工单位或类别',
-                  prefixIcon: const Icon(TpIcons.search),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清除搜索',
-                          icon: const Icon(TpIcons.close),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                ),
+                onClear: () => setState(() => _query = ''),
               ),
-            OutlinedButton.icon(
+            TpButton(
+              variant: TpButtonVariant.secondary,
               onPressed: openWeb,
-              icon: const Icon(TpIcons.externalLink),
-              label: Text('前往${program.label}网页办理'),
+              icon: TpIcons.externalLink,
+              label: '前往${program.label}网页办理',
             ),
             if (panel == 0)
               EgateQueryResult(
@@ -432,7 +429,7 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
                 builder: (items) => TpCard(
                   child: Column(
                     children: [
-                      if (items.isEmpty) const ListTile(title: Text('暂无申请记录')),
+                      if (items.isEmpty) const TpCell(title: '暂无申请记录'),
                       ...items.map(record),
                     ],
                   ),
@@ -538,94 +535,121 @@ class _JobApplyDialogState extends State<_JobApplyDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final media = MediaQuery.of(context);
+    final maxScrollHeight =
+        (media.size.height - media.viewInsets.bottom - media.padding.vertical - 220)
+            .clamp(120.0, 480.0);
     final ta = widget.program == CampusJobProgram.teachingAssistant;
-    return AlertDialog(
-      scrollable: true,
-      title: Text('申请${widget.job.title}'),
-      content: SizedBox(
-        width: 420,
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                ta ? '最多可申请 3 个助教岗位；申请理由不少于 20 字' : '请核对岗位与联系方式后提交申请',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: TpTokens.space3),
-              if (!ta) ...[
-                TextFormField(
-                  key: const ValueKey('job-apply-phone'),
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: '联系电话'),
-                  validator: (v) =>
-                      (v ?? '').trim().isEmpty ? '请填写联系电话' : null,
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: TpDialog(
+        maxWidth: 460,
+        title: '申请${widget.job.title}',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxScrollHeight),
+              child: SingleChildScrollView(
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        ta ? '最多可申请 3 个助教岗位；申请理由不少于 20 字' : '请核对岗位与联系方式后提交申请',
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                      const SizedBox(height: TpTokens.space3),
+                      if (!ta) ...[
+                        TpTextFormField(
+                          key: const ValueKey('job-apply-phone'),
+                          controller: phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          label: '联系电话',
+                          validator: (v) =>
+                              (v ?? '').trim().isEmpty ? '请填写联系电话' : null,
+                        ),
+                        const SizedBox(height: TpTokens.space2),
+                      ],
+                      TpTextFormField(
+                        key: const ValueKey('job-apply-reason'),
+                        controller: reasonCtrl,
+                        minLines: 3,
+                        maxLines: 6,
+                        label: ta ? '申请理由（不少于 20 字）' : '申请理由',
+                        validator: (v) {
+                          final text = (v ?? '').trim();
+                          if (text.isEmpty) return '请填写申请理由';
+                          if (ta && text.length < 20) return '申请理由不少于 20 字';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: TpTokens.space2),
+                      TpTextFormField(
+                        key: const ValueKey('job-apply-intro'),
+                        controller: introCtrl,
+                        minLines: 2,
+                        maxLines: 4,
+                        label: '自我介绍（选填）',
+                      ),
+                      if (!ta)
+                        AdaptiveSwitchRow(
+                          title: '服从跨部门调剂',
+                          value: acceptAdjustment,
+                          enabled: !busy,
+                          onChanged: (v) => setState(() => acceptAdjustment = v),
+                        ),
+                      if (error != null) ...[
+                        const SizedBox(height: TpTokens.space2),
+                        Text(
+                          error!,
+                          style: TextStyle(color: colors.dangerRed),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: TpTokens.space2),
+              ),
+            ),
+            const SizedBox(height: TpTokens.space3),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: TpTokens.space2,
+              runSpacing: TpTokens.space1,
+              children: [
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  onPressed: busy ? null : () => Navigator.of(context).pop(),
+                  label: '取消',
+                ),
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  onPressed: busy
+                      ? null
+                      : () {
+                          Navigator.of(context).pop();
+                          widget.onWeb();
+                        },
+                  label: '网页申请',
+                ),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  size: TpButtonSize.small,
+                  onPressed: busy ? null : _submit,
+                  label: busy ? '提交中…' : '提交申请',
+                ),
               ],
-              TextFormField(
-                key: const ValueKey('job-apply-reason'),
-                controller: reasonCtrl,
-                minLines: 3,
-                maxLines: 6,
-                decoration: InputDecoration(
-                  labelText: ta ? '申请理由（不少于 20 字）' : '申请理由',
-                ),
-                validator: (v) {
-                  final text = (v ?? '').trim();
-                  if (text.isEmpty) return '请填写申请理由';
-                  if (ta && text.length < 20) return '申请理由不少于 20 字';
-                  return null;
-                },
-              ),
-              const SizedBox(height: TpTokens.space2),
-              TextFormField(
-                key: const ValueKey('job-apply-intro'),
-                controller: introCtrl,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: '自我介绍（选填）'),
-              ),
-              if (!ta)
-                AdaptiveSwitchRow(
-                  title: '服从跨部门调剂',
-                  value: acceptAdjustment,
-                  enabled: !busy,
-                  onChanged: (v) => setState(() => acceptAdjustment = v),
-                ),
-              if (error != null) ...[
-                const SizedBox(height: TpTokens.space2),
-                Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-            ],
-          ),
+            ),
+          ],
         ),
+        actions: const [],
       ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        TextButton(
-          onPressed: busy
-              ? null
-              : () {
-                  Navigator.of(context).pop();
-                  widget.onWeb();
-                },
-          child: const Text('网页申请'),
-        ),
-        FilledButton(
-          onPressed: busy ? null : _submit,
-          child: Text(busy ? '提交中…' : '提交申请'),
-        ),
-      ],
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart'
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../components/components.dart';
 import '../models/student_allowance.dart';
 import '../services/service_provider.dart';
 import '../services/student_allowance_service.dart';
@@ -14,7 +15,6 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/schedule_picker_sheet.dart';
@@ -268,13 +268,11 @@ class _AllowanceQueryState extends State<_AllowanceQuery> {
               TpCard(
                 leadingIcon: TpIcons.calendar,
                 title: '发放月份',
-                trailing: IconButton(
+                trailing: TpIconButton(
                   tooltip: _hideAmounts ? '显示金额' : '隐藏金额',
                   onPressed: () => setState(() => _hideAmounts = !_hideAmounts),
-                  icon: Icon(
-                    _hideAmounts ? TpIcons.eyeOff : TpIcons.eye,
-                    size: TpTokens.iconS,
-                  ),
+                  icon: _hideAmounts ? TpIcons.eyeOff : TpIcons.eye,
+                  iconSize: TpTokens.iconS,
                 ),
                 padding: const EdgeInsets.fromLTRB(
                   TpTokens.cardPaddingHorizontal,
@@ -290,14 +288,14 @@ class _AllowanceQueryState extends State<_AllowanceQuery> {
                       runSpacing: TpTokens.space1,
                       children: [
                         for (final (label, presetStart) in presets)
-                          ChoiceChip(
-                            label: Text(label),
+                          TpChip(
+                            label: label,
+                            variant: TpChipVariant.choice,
                             selected:
                                 _start == presetStart && _end == _currentMonth,
-                            onSelected: _loading
-                                ? null
-                                : (_) =>
-                                    _applyPreset(presetStart, _currentMonth),
+                            enabled: !_loading,
+                            onTap: () =>
+                                _applyPreset(presetStart, _currentMonth),
                           ),
                       ],
                     ),
@@ -306,16 +304,20 @@ class _AllowanceQueryState extends State<_AllowanceQuery> {
                       spacing: TpTokens.space2,
                       runSpacing: TpTokens.space2,
                       children: [
-                        OutlinedButton(
+                        TpButton(
+                          variant: TpButtonVariant.secondary,
+                          size: TpButtonSize.small,
                           onPressed:
                               _loading ? null : () => _selectMonth(start: true),
-                          child: Text('开始：${_monthText(_start)}'),
+                          label: '开始：${_monthText(_start)}',
                         ),
-                        OutlinedButton(
+                        TpButton(
+                          variant: TpButtonVariant.secondary,
+                          size: TpButtonSize.small,
                           onPressed: _loading
                               ? null
                               : () => _selectMonth(start: false),
-                          child: Text('结束：${_monthText(_end)}'),
+                          label: '结束：${_monthText(_end)}',
                         ),
                       ],
                     ),
@@ -422,73 +424,70 @@ class _AllowanceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     return TpCard(
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          title: Text(
-            title,
-            style: TpTypography.itemTitle(colors),
-          ),
-          subtitle: Text(
-            '实发 ${_amount(entry.netFen)}',
-            style: TpTypography.itemMeta(colors).copyWith(
-              color: isTotal ? colors.brandInk : colors.textSecondary,
-              fontWeight: FontWeight.w600,
+      child: TpExpansionTile(
+        title: title,
+        subtitle: '实发 ${_amount(entry.netFen)}',
+        trailing: isTotal
+            ? const TpBadge(label: '合计', tone: TpBadgeTone.brand)
+            : null,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              TpTokens.cardPaddingHorizontal,
+              0,
+              TpTokens.cardPaddingHorizontal,
+              TpTokens.space4,
             ),
-          ),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          childrenPadding: const EdgeInsets.fromLTRB(
-            TpTokens.cardPaddingHorizontal,
-            0,
-            TpTokens.cardPaddingHorizontal,
-            TpTokens.space4,
-          ),
-          children: [
-            Wrap(
-              spacing: TpTokens.space4,
-              runSpacing: TpTokens.space1,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '应发 ${_amount(entry.grossFen)}',
-                  style: TpTypography.itemMeta(colors),
+                Wrap(
+                  spacing: TpTokens.space4,
+                  runSpacing: TpTokens.space1,
+                  children: [
+                    Text(
+                      '应发 ${_amount(entry.grossFen)}',
+                      style: TpTypography.itemMeta(colors),
+                    ),
+                    Text(
+                      '扣款 ${_amount(entry.deductionsFen)}',
+                      style: TpTypography.itemMeta(colors),
+                    ),
+                    Text(
+                      '扣税 ${_amount(entry.taxFen)}',
+                      style: TpTypography.itemMeta(colors),
+                    ),
+                  ],
                 ),
-                Text(
-                  '扣款 ${_amount(entry.deductionsFen)}',
-                  style: TpTypography.itemMeta(colors),
-                ),
-                Text(
-                  '扣税 ${_amount(entry.taxFen)}',
-                  style: TpTypography.itemMeta(colors),
-                ),
-              ],
-            ),
-            for (final category in entry.categories) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: TpTokens.space2),
-                child: Divider(height: 1, thickness: 0.5, color: colors.divider),
-              ),
-              Text(
-                category.label,
-                style: TpTypography.itemTitle(colors).copyWith(fontSize: 14),
-              ),
-              const SizedBox(height: 2),
-              Wrap(
-                spacing: TpTokens.space4,
-                runSpacing: TpTokens.space1,
-                children: [
-                  Text(
-                    '应发 ${_amount(category.grossFen)}',
-                    style: TpTypography.itemMeta(colors),
+                for (final category in entry.categories) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: TpTokens.space2),
+                    child: TpDivider(height: 1),
                   ),
                   Text(
-                    '实发 ${_amount(category.netFen)}',
-                    style: TpTypography.itemMeta(colors),
+                    category.label,
+                    style: TpTypography.itemTitle(colors).copyWith(fontSize: 14),
+                  ),
+                  const SizedBox(height: 2),
+                  Wrap(
+                    spacing: TpTokens.space4,
+                    runSpacing: TpTokens.space1,
+                    children: [
+                      Text(
+                        '应发 ${_amount(category.grossFen)}',
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                      Text(
+                        '实发 ${_amount(category.netFen)}',
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

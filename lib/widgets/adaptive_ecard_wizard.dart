@@ -1,11 +1,13 @@
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../pages/ecard_wizard_copy.dart';
 import '../theme/ecard_wizard_tokens.dart';
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../utils/platform.dart';
+import 'blurred_app_bar.dart';
 import 'ios/ios_native_navigation_bar.dart';
 import 'wizard_card_face.dart';
 
@@ -72,23 +74,22 @@ class AdaptiveEcardWizard extends StatelessWidget {
               ],
               onItemPressed: (_) => onBack(),
             )
-          : AppBar(
-              backgroundColor: background,
-              surfaceTintColor: Colors.transparent,
-              toolbarHeight: 64,
+          : BlurredAppBar(
+              title: const Text('eCard'),
               automaticallyImplyLeading: false,
               leading: ModalRoute.of(context)?.impliesAppBarDismissal == true
-                  ? IconButton(
-                      icon: const Icon(TpIcons.chevronLeft),
-                      tooltip: backLabel,
-                      onPressed: backEnabled ? onBack : null,
+                  ? Center(
+                      child: TpIconButton(
+                        icon: TpIcons.chevronLeft,
+                        tooltip: backLabel,
+                        onPressed: backEnabled ? onBack : null,
+                      ),
                     )
                   : null,
-              title: const Text('eCard'),
             ),
       body: SafeArea(
         top: false,
-        child: loading ? const Center(child: CircularProgressIndicator()) : _content(context),
+        child: loading ? const Center(child: TpCircularProgress()) : _content(context),
       ),
     );
   }
@@ -252,23 +253,14 @@ class AdaptiveEcardWizardButton extends StatelessWidget {
         ),
       );
     }
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
-      child: primary
-          ? FilledButton(
-              key: buttonKey,
-              onPressed: enabled,
-              style: FilledButton.styleFrom(
-                backgroundColor: color,
-                foregroundColor: ThemeData.estimateBrightnessForColor(color) == Brightness.light
-                    ? Colors.black
-                    : Colors.white,
-                shape: const StadiumBorder(),
-                textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              ),
-              child: Text(label),
-            )
-          : TextButton(key: buttonKey, onPressed: enabled, child: Text(label)),
+    return TpButton(
+      key: buttonKey,
+      label: label,
+      variant: primary ? TpButtonVariant.primary : TpButtonVariant.text,
+      size: TpButtonSize.large,
+      expand: true,
+      pill: true,
+      onPressed: enabled,
     );
   }
 }

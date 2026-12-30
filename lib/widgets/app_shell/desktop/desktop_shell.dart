@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../theme/tp_colors.dart';
+import '../../../components/tp_divider.dart';
+import '../../../components/tp_icon_button.dart';
+import '../../../theme/theme.dart';
 import '../app_destination.dart';
 import 'desktop_sidebar.dart';
 import 'desktop_sidebar_tokens.dart';
@@ -131,40 +133,32 @@ class _DesktopShellState extends State<DesktopShell> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
       backgroundColor: colors.canvas,
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final sidebarWidth = widget.sidebarCollapsed
-              ? DesktopSidebarTokens.collapsedWidth
-              : math.min(
-                  constraints.maxWidth * DesktopSidebarTokens.expandedWidthFactor,
-                  DesktopSidebarTokens.maxExpandedWidth,
-                );
+          final expandedSidebarWidth = math.min(
+            constraints.maxWidth * DesktopSidebarTokens.expandedWidthFactor,
+            DesktopSidebarTokens.maxExpandedWidth,
+          );
           final canShowInspector = constraints.maxWidth >= 1040;
           return Row(
             children: [
               RepaintBoundary(
-                child: AnimatedContainer(
-                  duration:
-                      reduceMotion ? Duration.zero : DesktopSidebarTokens.widthAnimationDuration,
-                  curve: DesktopSidebarTokens.widthAnimationCurve,
-                  width: sidebarWidth,
-                  child: DesktopSidebar(
-                    destinations: widget.destinations,
-                    selectedIndex: widget.selectedIndex,
-                    collapsed: widget.sidebarCollapsed,
-                    showToggleButton: widget.showToggleButton,
-                    badges: widget.badges,
-                    onSelected: widget.onDestinationSelected,
-                    onToggleCollapsed: widget.onToggleSidebarCollapsed,
-                    onOpenCommandPalette: widget.onOpenCommandPalette,
-                    onBrandTap: widget.onBrandTap,
-                    accountSummary: widget.accountSummary,
-                    accountDestinationIndex: widget.accountDestinationIndex,
-                    onOpenAccount: widget.onOpenAccount,
-                  ),
+                child: DesktopSidebar(
+                  destinations: widget.destinations,
+                  selectedIndex: widget.selectedIndex,
+                  collapsed: widget.sidebarCollapsed,
+                  showToggleButton: widget.showToggleButton,
+                  expandedWidth: expandedSidebarWidth,
+                  badges: widget.badges,
+                  onSelected: widget.onDestinationSelected,
+                  onToggleCollapsed: widget.onToggleSidebarCollapsed,
+                  onOpenCommandPalette: widget.onOpenCommandPalette,
+                  onBrandTap: widget.onBrandTap,
+                  accountSummary: widget.accountSummary,
+                  accountDestinationIndex: widget.accountDestinationIndex,
+                  onOpenAccount: widget.onOpenAccount,
                 ),
               ),
               VerticalDivider(width: 1, thickness: 0.5, color: colors.divider),
@@ -194,18 +188,36 @@ class _DesktopShellState extends State<DesktopShell> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  ListTile(
-                                    title: Text(
-                                      _inspector._title ?? '',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      TpTokens.space4,
+                                      TpTokens.space3,
+                                      TpTokens.space2,
+                                      TpTokens.space3,
                                     ),
-                                    trailing: IconButton(
-                                      tooltip: '关闭详情',
-                                      onPressed: _inspector.close,
-                                      icon: const Icon(Icons.close),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            _inspector._title ?? '',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TpTypography.cardTitle(
+                                              colors,
+                                            ),
+                                          ),
+                                        ),
+                                        TpIconButton(
+                                          icon: TpIcons.close,
+                                          size: 34,
+                                          iconSize: TpTokens.iconS,
+                                          tooltip: '关闭详情',
+                                          onPressed: _inspector.close,
+                                        ),
+                                      ],
                                     ),
                                   ),
+                                  const TpDivider(),
                                   Expanded(child: Builder(builder: builder)),
                                 ],
                               ),

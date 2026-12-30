@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 
 import '../../app/app_providers.dart';
 import '../../domain/models/bill_models.dart';
@@ -51,10 +53,15 @@ final class BillTransactionScreen extends ConsumerWidget {
                     switch (detail) {
                       AsyncData(:final value) => _Detail(record: value),
                       AsyncError(:final error) => GpStateView.error(error),
-                      _ => const Padding(
-                          padding: EdgeInsets.all(48),
+                      _ => Padding(
+                          padding: const EdgeInsets.all(48),
                           child: Center(
-                            child: CupertinoActivityIndicator(radius: 13),
+                            child: isIos()
+                                ? const CupertinoActivityIndicator(radius: 13)
+                                : const TpCircularProgress(
+                                    size: 26,
+                                    strokeWidth: 2.5,
+                                  ),
                           ),
                         ),
                     },
@@ -294,23 +301,29 @@ final class _MerchantActionsState extends ConsumerState<_MerchantActions> {
                         : '此收款终端尚未收录',
                   ),
                 ),
-                TextButton(
+                TpButton(
+                  label: '跳过',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: () => setState(() => _invitation = false),
-                  child: const Text('跳过'),
                 ),
               ],
             ),
           if (_unknown)
-            TextButton.icon(
+            TpButton(
+              label: '补充商户资料',
+              icon: GpPlatformIcons.infoCircle(context),
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: () => _open(correction: false),
-              icon: Icon(GpPlatformIcons.infoCircle(context)),
-              label: const Text('补充商户资料'),
             ),
           if (known)
-            TextButton.icon(
+            TpButton(
+              label: '纠正商户资料',
+              icon: GpPlatformIcons.adjustment(context),
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: () => _open(correction: true),
-              icon: Icon(GpPlatformIcons.adjustment(context)),
-              label: const Text('纠正商户资料'),
             ),
         ],
       ),
@@ -329,21 +342,30 @@ Future<void> _editLocalMerchantNote(
   required String? initialNote,
   required String placeholder,
 }) async {
-  final result = await CNBottomSheet.show<String>(
-    context: context,
-    useRootNavigator: false,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (sheetContext) => ApplePinnedHeaderLayout.sheetInsets(
-      sheetContext,
-      _LocalMerchantNoteSheet(
-        merchantId: merchantId,
-        posCode: posCode,
-        initialNote: initialNote,
-        placeholder: placeholder,
-      ),
-    ),
-  );
+  Widget buildSheet(BuildContext sheetContext) =>
+      ApplePinnedHeaderLayout.sheetInsets(
+        sheetContext,
+        _LocalMerchantNoteSheet(
+          merchantId: merchantId,
+          posCode: posCode,
+          initialNote: initialNote,
+          placeholder: placeholder,
+        ),
+      );
+  final result = await (isIos()
+      ? CNBottomSheet.show<String>(
+          context: context,
+          useRootNavigator: false,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: buildSheet,
+        )
+      : TpBottomSheet.show<String>(
+          context: context,
+          useRootNavigator: false,
+          padding: EdgeInsets.zero,
+          builder: buildSheet,
+        ));
   if (result == null) return;
   await ref.read(localMerchantNotesProvider.notifier).setNote(
         merchantId: merchantId,
@@ -395,7 +417,7 @@ final class _LocalMerchantNoteSheetState extends State<_LocalMerchantNoteSheet> 
         20,
         10,
         20,
-        MediaQuery.viewInsetsOf(context).bottom + 24,
+        (isIos() ? MediaQuery.viewInsetsOf(context).bottom : 0) + 24,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -416,42 +438,37 @@ final class _LocalMerchantNoteSheetState extends State<_LocalMerchantNoteSheet> 
             ),
           ),
           const SizedBox(height: 16),
-          TextField(
+          TpTextField(
             key: const Key('local-merchant-note-input'),
             controller: _controller,
             autofocus: true,
-            maxLength: LocalMerchantNotesController.maxNoteLength,
+            label: '自定义名称',
+            hintText: '例如：${widget.placeholder}',
             inputFormatters: [
               LengthLimitingTextInputFormatter(
                 LocalMerchantNotesController.maxNoteLength,
               ),
             ],
-            decoration: InputDecoration(
-              labelText: '自定义名称',
-              hintText: '例如：${widget.placeholder}',
-              counterText: '',
-            ),
             onSubmitted: (value) => Navigator.pop(context, value.trim()),
           ),
           const SizedBox(height: 18),
-          FilledButton(
+          TpButton(
             key: const Key('local-merchant-note-save'),
+            label: '保存备注',
+            variant: TpButtonVariant.primary,
+            size: TpButtonSize.large,
+            expand: true,
             onPressed: () => Navigator.pop(context, _controller.text.trim()),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(50),
-              backgroundColor: context.gpColors.action,
-            ),
-            child: const Text('保存备注'),
           ),
           if (widget.initialNote != null && widget.initialNote!.isNotEmpty) ...[
             const SizedBox(height: 8),
-            TextButton(
+            TpButton(
               key: const Key('local-merchant-note-clear'),
+              label: '清除本地备注',
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
+              foregroundColor: context.gpColors.danger,
               onPressed: () => Navigator.pop(context, ''),
-              child: Text(
-                '清除本地备注',
-                style: TextStyle(color: context.gpColors.danger),
-              ),
             ),
           ],
         ],

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -19,7 +20,6 @@ import '../../widgets/coursebench/coursebench_connect_dialog.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
 import '../../widgets/coursebench/coursebench_reply_sheet.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import 'coursebench_course_detail_page.dart';
@@ -394,9 +394,9 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         material: () => BlurredAppBar(
           title: const Text('CourseBench 评教'),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '我的评教',
-              icon: const Icon(TpIcons.profile),
+              icon: TpIcons.profile,
               onPressed: () => unawaited(
                 pushAdaptivePage<void>(context, builder: (_) => const CourseBenchUserPage()),
               ),
@@ -405,9 +405,9 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
               onRefresh: () => _loadSegmentData(_segment, forceRefresh: true),
               refreshing: _loadingCourses || _loadingRecent || _loadingTeachers,
             ),
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开 CourseBench',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(openCourseBenchWebPage(context, '/')),
             ),
           ],
@@ -432,7 +432,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                 return Row(
                   children: [
                     SizedBox(width: 390, child: master),
-                    VerticalDivider(width: 1, color: colors.divider),
+                    const TpDivider.vertical(width: 1),
                     Expanded(
                       child: Padding(
                         padding: EdgeInsets.only(top: topInset - TpTokens.space3),
@@ -507,10 +507,12 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                           style: TpTypography.itemMeta(colors),
                         ),
                       ),
-                      TextButton(
+                      TpButton(
+                        label: '重试',
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
                         onPressed: () =>
                             unawaited(_loadSegmentData(_segment, forceRefresh: true)),
-                        child: const Text('重试'),
                       ),
                     ],
                   ),
@@ -518,20 +520,9 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
               ],
               if (_segment == 0 || _segment == 2) ...[
                 const SizedBox(height: TpTokens.space2),
-                TextField(
+                TpTextField.search(
                   controller: _searchCtrl,
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(TpIcons.search, size: TpTokens.iconS),
-                    hintText: _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院',
-                    isDense: true,
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清空',
-                            icon: const Icon(TpIcons.close, size: TpTokens.iconS),
-                            onPressed: _searchCtrl.clear,
-                          ),
-                  ),
+                  hintText: _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院',
                 ),
                 const SizedBox(height: TpTokens.space2),
                 if (_segment == 0)
