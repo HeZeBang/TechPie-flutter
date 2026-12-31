@@ -26,6 +26,7 @@ import 'package:techpie/services/schedule_service.dart';
 import 'package:techpie/services/storage_service.dart';
 import 'package:techpie/services/third_party_auth_service.dart';
 import 'package:techpie/services/uni_auth_service.dart';
+import 'package:techpie/utils/today_courses.dart';
 
 import 'support/eams_transport.dart';
 import 'support/fake_ids_client.dart';
@@ -1610,6 +1611,42 @@ void main() {
       await schedule.loadCachedData();
       expect(schedule.courseTable, isNull);
       expect(storage.graduateScheduleOwner, isNull);
+    });
+  }
+
+  for (final graduate in [false, true]) {
+    test('mixed exam cache follows the timetable source (graduate: $graduate)', () async {
+      final h = await harness(graduate: graduate, timetable: fixtureWithStart());
+      addTearDown(h.schedule.dispose);
+      await h.schedule.fetchAll();
+      final active = graduate ? semester : 'undergrad-term';
+      expect(h.schedule.selectedSemesterId, active);
+      final day = DateTime(2026, 9, 7);
+      await h.storage.saveCachedAssignments([
+        for (final term in ['undergrad-term', semester, 'graduate:20252'])
+          ExamAssignment(
+            id: term,
+            title: term,
+            semesterId: term,
+            due: day.add(const Duration(hours: 9)),
+            lateDue: day.add(const Duration(hours: 10)),
+            course: 'Test',
+            location: 'Room 201',
+            batchName: '',
+          ).toJson(),
+      ]);
+      final assignments = AssignmentService(h.storage, h.httpClient, h.auth, h.tp, h.schedule);
+      addTearDown(assignments.dispose);
+      assignments.loadCached();
+      expect(
+        assignments.visibleAssignments.map((item) => item.id),
+        unorderedEquals([active, if (graduate) 'graduate:20252']),
+      );
+      final courses = coursesOnDay(h.schedule, assignments, day);
+      expect(
+        courses.map((course) => course.source).whereType<ExamCourseSource>().map((exam) => exam.id),
+        [active],
+      );
     });
   }
 
