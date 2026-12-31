@@ -8,6 +8,7 @@ import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/deadline_detail_sheet.dart';
 import 'package:techpie/pages/elearning_course_detail_page.dart';
 import 'package:techpie/pages/elearning_hub_page.dart';
+import 'package:techpie/pages/generic_webview_page.dart';
 import 'package:techpie/services/assignment_service.dart';
 import 'package:techpie/services/auth_service.dart';
 import 'package:techpie/services/campus/campus_clients.dart';
@@ -953,6 +954,176 @@ void main() {
     expect(y26Summer, lessThan(y26Spring));
     expect(y26Spring, lessThan(y25Fall));
     expect(y25Fall, lessThan(yOther));
+  });
+
+  test('contentWebUrl points to assignment, folder, parent folder, or course page', () {
+    final f = CampusFixture('https://elearning.shanghaitech.edu.cn:8443', (r) => respond({}));
+    final service = ElearningService(ElearningClient(f.session));
+
+    expect(
+      service.contentWebUrl(
+        '_10_1',
+        const BlackboardContent('_99_1', 'HW1', '', false, true, parentId: '_20_1'),
+      ).toString(),
+      'https://elearning.shanghaitech.edu.cn:8443/webapps/assignment/uploadAssignment?content_id=_99_1&course_id=_10_1&mode=view',
+    );
+    expect(
+      service.contentWebUrl(
+        '_10_1',
+        const BlackboardContent('_20_1', 'Slides', '', true, false),
+      ).toString(),
+      'https://elearning.shanghaitech.edu.cn:8443/webapps/blackboard/content/listContent.jsp?course_id=_10_1&content_id=_20_1',
+    );
+    expect(
+      service.contentWebUrl(
+        '_10_1',
+        const BlackboardContent('_30_1', 'Embedded PDF', '', false, false, parentId: '_20_1'),
+      ).toString(),
+      'https://elearning.shanghaitech.edu.cn:8443/webapps/blackboard/content/listContent.jsp?course_id=_10_1&content_id=_20_1',
+    );
+    expect(
+      service.contentWebUrl(
+        '_10_1',
+        const BlackboardContent('_40_1', 'Top PDF', '', false, false),
+      ).toString(),
+      'https://elearning.shanghaitech.edu.cn:8443/webapps/blackboard/execute/launcher?type=Course&id=_10_1&url',
+    );
+  });
+
+  testWidgets('Blackboard shows browser fallback card when content attachments return HTTP 400',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    await storage.saveSession(
+      UserSession(
+        userId: 'user',
+        userName: 'User',
+        schoolName: 'ShanghaiTech',
+        createdAt: DateTime(2026),
+      ),
+    );
+    await storage.saveThirdPartyAccount(FakeIdsClient.account('bound'));
+    final logger = DebugLogger();
+    final http = LoggingHttpClient(logger);
+    final uniAuth = UniAuthService();
+    final auth = AuthService(storage, http, uniAuth);
+    await auth.loadSession();
+    final tpAuth = ThirdPartyAuthService(storage, http, idsClient: FakeIdsClient());
+    await tpAuth.initialize();
+    final schedule = ScheduleService(storage, http, auth, tpAuth);
+    final assignments = AssignmentService(storage, http, auth, tpAuth, schedule);
+    final egate = EgateAppService(auth, storage, tpAuth);
+    final oa = OaGymService(auth, storage, tpAuth);
+    final card = CampusCardService(storage: storage);
+    final sync = SyncService(auth, tpAuth, storage, ecard: card);
+    final theme = ThemeService(storage);
+    final bind = EcardBindService();
+    final allowance = StudentAllowanceService(auth, tpAuth);
+    final update = UpdateService();
+    final f = CampusFixture('https://elearning.shanghaitech.edu.cn:8443', (r) {
+      final path = r.uri.path;
+      if (path.endsWith('/courses/c/contents')) {
+        return respond({
+          'results': [
+            {
+              'id': 'folder_1',
+              'title': '课件目录',
+              'body': '',
+              'hasChildren': true,
+              'contentHandler': {'id': 'resource/x-bb-folder'},
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/folder_1/attachments')) {
+        return respond({'status': 400, 'message': 'unsupported'}, status: 400);
+      }
+      if (path.endsWith('/folder_1/children')) {
+        return respond({
+          'results': [
+            {
+              'id': 'pdf_page_1',
+              'parentId': 'folder_1',
+              'title': '内嵌 PDF 课件',
+              'body': '',
+              'hasChildren': false,
+              'contentHandler': {'id': 'resource/x-bb-blankpage'},
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/pdf_page_1/attachments')) {
+        return respond({'status': 400, 'message': 'unsupported'}, status: 400);
+      }
+      return respond({'results': <Object>[]});
+    });
+
+    final clients = _FixtureCampusClients(auth, tpAuth, ElearningClient(f.session), storage);
+    addTearDown(() {
+      clients.blackboard.dispose();
+      clients.dispose();
+      schedule.dispose();
+      assignments.dispose();
+      egate.dispose();
+      oa.dispose();
+      card.dispose();
+      allowance.dispose();
+      http.close();
+    });
+
+    await tester.pumpWidget(
+      ServiceProvider(
+        authService: auth,
+        debugLogger: logger,
+        storageService: storage,
+        themeService: theme,
+        scheduleService: schedule,
+        assignmentService: assignments,
+        thirdPartyAuthService: tpAuth,
+        oaGymService: oa,
+        egateAppService: egate,
+        campusClients: clients,
+        studentAllowanceService: allowance,
+        uniAuthService: uniAuth,
+        syncService: sync,
+        updateService: update,
+        campusCardService: card,
+        ecardBindService: bind,
+        child: const MaterialApp(
+          home: ElearningCourseDetailPage(
+            course: BlackboardCourse('c', 'CS101', '计算机导论', '秋'),
+            owner: (user: 'user', ids: 'bound'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Opening a folder whose /attachments returns HTTP 400 shows the fallback card
+    // alongside the folder's children.
+    await tester.tap(find.text('课件目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('不支持显示该文件（校园服务返回 400）'), findsOneWidget);
+    expect(find.text('在浏览器中打开'), findsOneWidget);
+    expect(find.text('内嵌 PDF 课件'), findsOneWidget);
+
+    // Opening a non-folder item whose /attachments returns HTTP 400 also shows
+    // the fallback card and opens the parent folder URL in the in-app browser.
+    await tester.tap(find.text('内嵌 PDF 课件'));
+    await tester.pumpAndSettle();
+    expect(find.text('不支持显示该文件（校园服务返回 400）'), findsOneWidget);
+    expect(find.text('在浏览器中打开'), findsOneWidget);
+
+    await tester.tap(find.text('在浏览器中打开'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final webView = tester.widget<GenericWebViewPage>(find.byType(GenericWebViewPage));
+    expect(
+      webView.url,
+      'https://elearning.shanghaitech.edu.cn:8443/webapps/blackboard/content/listContent.jsp?course_id=c&content_id=folder_1',
+    );
+    expect(webView.allowExternalBrowser, isTrue);
   });
 }
 

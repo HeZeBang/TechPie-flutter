@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
+import '../components/tp_text_field.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'linked_account_input.dart';
@@ -39,12 +39,10 @@ class AdaptiveTextArea extends StatelessWidget {
     final smartQuotes = account == null ? null : SmartQuotesType.disabled;
     final Widget field;
     if (!isIos()) {
-      field = TextField(
+      field = TpTextField(
         controller: controller,
-        decoration: InputDecoration(
-          hintText: placeholder,
-          hintFadeDuration: account?.hintFadeDuration(placeholder),
-        ),
+        hintText: placeholder,
+        hintFadeDuration: account?.hintFadeDuration(placeholder),
         keyboardType: keyboardType,
         autofillHints: autofillHints,
         autocorrect: account == null,
@@ -55,6 +53,7 @@ class AdaptiveTextArea extends StatelessWidget {
         minLines: minLines,
         maxLines: maxLines,
         enabled: enabled,
+        showClearButton: false,
         onChanged: onChanged,
       );
     } else {

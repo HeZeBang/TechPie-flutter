@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -10,7 +11,6 @@ import '../../widgets/adaptive_button.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_navigation_scaffold.dart';
 import '../../widgets/adaptive_page_navigation.dart';
-import '../../widgets/adaptive_progress_indicator.dart';
 import '../../widgets/adaptive_segmented_control.dart';
 import '../../widgets/adaptive_select.dart';
 import '../../widgets/blurred_app_bar.dart';
@@ -19,7 +19,6 @@ import '../../widgets/coursebench/coursebench_connect_dialog.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
 import '../../widgets/coursebench/coursebench_reply_sheet.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import 'coursebench_course_detail_page.dart';
@@ -343,14 +342,11 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final service = _service;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
-      context,
-      extra: TpTokens.space3,
-    );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: 'CourseBench 评教',
@@ -394,9 +390,9 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         material: () => BlurredAppBar(
           title: const Text('CourseBench 评教'),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '我的评教',
-              icon: const Icon(TpIcons.profile),
+              icon: TpIcons.profile,
               onPressed: () => unawaited(
                 pushAdaptivePage<void>(context, builder: (_) => const CourseBenchUserPage()),
               ),
@@ -405,9 +401,9 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
               onRefresh: () => _loadSegmentData(_segment, forceRefresh: true),
               refreshing: _loadingCourses || _loadingRecent || _loadingTeachers,
             ),
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开 CourseBench',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(openCourseBenchWebPage(context, '/')),
             ),
           ],
@@ -421,7 +417,6 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                 final master = _buildMasterColumn(
                   context,
                   service,
-                  topInset: topInset,
                   isSplit: isSplit,
                 );
 
@@ -432,28 +427,25 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                 return Row(
                   children: [
                     SizedBox(width: 390, child: master),
-                    VerticalDivider(width: 1, color: colors.divider),
+                    const TpDivider.vertical(width: 1),
                     Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(top: topInset - TpTokens.space3),
-                        child: _selectedSplitCourse == null
-                            ? const Center(
-                                child: TpStateCard.empty(
-                                  icon: TpIcons.courseBench,
-                                  title: '选择一门课程',
-                                  message: '在左侧课程列表或最新评教中点击课程，即可在此查看详细评分与同学评价',
-                                ),
-                              )
-                            : CourseBenchCourseDetailView(
-                                key: ValueKey(_selectedSplitCourse!.id),
-                                courseId: _selectedSplitCourse!.id,
-                                initialCourse: _selectedSplitCourse,
-                                embedded: true,
-                                onDataChanged: () => unawaited(
-                                  _loadSegmentData(_segment, forceRefresh: true),
-                                ),
+                      child: _selectedSplitCourse == null
+                          ? const Center(
+                              child: TpStateCard.empty(
+                                icon: TpIcons.courseBench,
+                                title: '选择一门课程',
+                                message: '在左侧课程列表或最新评教中点击课程，即可在此查看详细评分与同学评价',
                               ),
-                      ),
+                            )
+                          : CourseBenchCourseDetailView(
+                              key: ValueKey(_selectedSplitCourse!.id),
+                              courseId: _selectedSplitCourse!.id,
+                              initialCourse: _selectedSplitCourse,
+                              embedded: true,
+                              onDataChanged: () => unawaited(
+                                _loadSegmentData(_segment, forceRefresh: true),
+                              ),
+                            ),
                     ),
                   ],
                 );
@@ -465,16 +457,15 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   Widget _buildMasterColumn(
     BuildContext context,
     CourseBenchService service, {
-    required double topInset,
     required bool isSplit,
   }) {
     final colors = context.tpColors;
     return Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(
+          padding: const EdgeInsets.fromLTRB(
             TpTokens.pageHorizontalPadding,
-            topInset,
+            TpTokens.space3,
             TpTokens.pageHorizontalPadding,
             TpTokens.space2,
           ),
@@ -507,10 +498,12 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                           style: TpTypography.itemMeta(colors),
                         ),
                       ),
-                      TextButton(
+                      TpButton(
+                        label: '重试',
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
                         onPressed: () =>
                             unawaited(_loadSegmentData(_segment, forceRefresh: true)),
-                        child: const Text('重试'),
                       ),
                     ],
                   ),
@@ -518,20 +511,9 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
               ],
               if (_segment == 0 || _segment == 2) ...[
                 const SizedBox(height: TpTokens.space2),
-                TextField(
+                TpTextField.search(
                   controller: _searchCtrl,
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(TpIcons.search, size: TpTokens.iconS),
-                    hintText: _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院',
-                    isDense: true,
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清空',
-                            icon: const Icon(TpIcons.close, size: TpTokens.iconS),
-                            onPressed: _searchCtrl.clear,
-                          ),
-                  ),
+                  hintText: _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院',
                 ),
                 const SizedBox(height: TpTokens.space2),
                 if (_segment == 0)
@@ -604,7 +586,19 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     required bool isSplit,
   }) {
     if (_loadingCourses && service.courses.isEmpty) {
-      return const Center(child: AdaptiveActivityIndicator());
+      return TpSkeletonScope(
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space1,
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space6,
+          ),
+          itemCount: 6,
+          separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space2),
+          itemBuilder: (_, index) => _CourseCardSkeleton(index: index),
+        ),
+      );
     }
     if (_coursesError != null && service.courses.isEmpty) {
       return Padding(
@@ -700,7 +694,19 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     required bool isSplit,
   }) {
     if (_loadingRecent && _recentComments.isEmpty) {
-      return const Center(child: AdaptiveActivityIndicator());
+      return TpSkeletonScope(
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space1,
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space6,
+          ),
+          itemCount: 3,
+          separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
+          itemBuilder: (_, index) => _RecentCommentCardSkeleton(index: index),
+        ),
+      );
     }
     if (_recentError != null && _recentComments.isEmpty) {
       return Padding(
@@ -775,7 +781,19 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
   Widget _buildTeachersList(BuildContext context, CourseBenchService service) {
     if (_loadingTeachers && service.teachers.isEmpty) {
-      return const Center(child: AdaptiveActivityIndicator());
+      return TpSkeletonScope(
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space1,
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space6,
+          ),
+          itemCount: 6,
+          separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space2),
+          itemBuilder: (_, index) => _TeacherCardSkeleton(index: index),
+        ),
+      );
     }
     if (_teachersError != null && service.teachers.isEmpty) {
       return Padding(
@@ -863,6 +881,219 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _CourseCardSkeleton extends StatelessWidget {
+  const _CourseCardSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _titleFactors = [0.74, 0.58, 0.82, 0.64, 0.70, 0.60];
+  static const List<double> _codeWidths = [60, 74, 64, 68, 56, 72];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final titleFactor = _titleFactors[index % _titleFactors.length];
+    final codeWidth = _codeWidths[index % _codeWidths.length];
+
+    return TpCard(
+      padding: const EdgeInsets.all(TpTokens.space3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: TpTokens.space1,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const TpSkeleton.pill(width: 50, height: 20),
+                    TpSkeleton.pill(width: codeWidth, height: 20),
+                  ],
+                ),
+                const SizedBox(height: TpTokens.space1 + 2),
+                TpSkeletonText(
+                  style: TpTypography.itemTitle(colors),
+                  widthFactor: titleFactor,
+                ),
+                const SizedBox(height: 2),
+                TpSkeletonText(
+                  style: TpTypography.itemMeta(colors),
+                  widthFactor: 0.44,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: TpTokens.space2),
+          const TpSkeleton.pill(width: 82, height: 22),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecentCommentCardSkeleton extends StatelessWidget {
+  const _RecentCommentCardSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _titleFactors = [0.62, 0.48, 0.70];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final titleFactor = _titleFactors[index % _titleFactors.length];
+
+    return TpCard(
+      padding: const EdgeInsets.all(TpTokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: TpTokens.space3,
+              vertical: TpTokens.space2,
+            ),
+            decoration: BoxDecoration(
+              color: colors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(TpTokens.radiusS),
+            ),
+            child: Row(
+              children: [
+                const TpSkeleton.pill(width: 48, height: 20),
+                const SizedBox(width: TpTokens.space2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TpSkeletonText(
+                        style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+                        widthFactor: 0.74,
+                      ),
+                      TpSkeletonText(
+                        style: TpTypography.itemMeta(colors),
+                        widthFactor: 0.34,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: TpTokens.space2),
+                const TpSkeleton(
+                  width: TpTokens.iconS,
+                  height: TpTokens.iconS,
+                  borderRadius: TpTokens.radiusXs,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          Row(
+            children: [
+              const TpAvatarSkeleton(size: 28),
+              const SizedBox(width: TpTokens.space2),
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+                width: 72,
+              ),
+              const SizedBox(width: TpTokens.space2),
+              const TpSkeleton.pill(width: 56, height: 20),
+            ],
+          ),
+          const SizedBox(height: 2),
+          TpSkeletonText(
+            style: TpTypography.itemMeta(colors).copyWith(fontSize: 11.5),
+            width: 108,
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(
+            style: TpTypography.cardTitle(colors),
+            widthFactor: titleFactor,
+          ),
+          const SizedBox(height: TpTokens.space2),
+          const Wrap(
+            spacing: TpTokens.space2,
+            runSpacing: TpTokens.space1,
+            children: [
+              TpSkeleton.pill(width: 74, height: 20),
+              TpSkeleton.pill(width: 78, height: 20),
+              TpSkeleton.pill(width: 70, height: 20),
+              TpSkeleton.pill(width: 76, height: 20),
+            ],
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(
+            style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+            lines: 2,
+            lastLineWidthFactor: 0.66,
+          ),
+          const SizedBox(height: TpTokens.space3),
+          const Row(
+            children: [
+              TpSkeleton.pill(width: 52, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 52, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 58, height: 26),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TeacherCardSkeleton extends StatelessWidget {
+  const _TeacherCardSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _nameFactors = [0.28, 0.36, 0.30, 0.40, 0.32, 0.34];
+  static const List<double> _metaFactors = [0.62, 0.50, 0.68, 0.54, 0.58, 0.48];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final nameFactor = _nameFactors[index % _nameFactors.length];
+    final metaFactor = _metaFactors[index % _metaFactors.length];
+
+    return TpCard(
+      padding: const EdgeInsets.symmetric(
+        horizontal: TpTokens.space3,
+        vertical: TpTokens.space2 + 2,
+      ),
+      child: Row(
+        children: [
+          const TpAvatarSkeleton(size: 36),
+          const SizedBox(width: TpTokens.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TpSkeletonText(
+                  style: TpTypography.itemTitle(colors),
+                  widthFactor: nameFactor,
+                ),
+                TpSkeletonText(
+                  style: TpTypography.itemMeta(colors),
+                  widthFactor: metaFactor,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: TpTokens.space2),
+          const TpSkeleton(
+            width: TpTokens.iconS,
+            height: TpTokens.iconS,
+            borderRadius: TpTokens.radiusXs,
+          ),
+        ],
       ),
     );
   }

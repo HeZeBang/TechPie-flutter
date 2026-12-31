@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 
 import '../../../../widgets/adaptive_page_navigation.dart';
 import '../../app/app_providers.dart';
@@ -243,12 +246,10 @@ final class _SessionRestoreWaitingPageState
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: _showIndicator
-          ? const Center(
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator.adaptive(strokeWidth: 2.5),
-              ),
+          ? Center(
+              child: isIos()
+                  ? const CupertinoActivityIndicator(radius: 12)
+                  : const TpCircularProgress(size: 24, strokeWidth: 2.5),
             )
           : const SizedBox.shrink(),
     );

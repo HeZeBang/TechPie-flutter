@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_button.dart';
+import 'package:techpie/components/tp_refresh_indicator.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/core/errors/app_failure.dart';
@@ -207,7 +209,7 @@ void main() {
     expect(find.textContaining('OPENID'), findsNothing);
     expect(find.textContaining('Step '), findsNothing);
     expect(find.byKey(const Key('ecard-bind-code-field')), findsNothing);
-    expect(find.byType(FilledButton), findsOneWidget);
+    expect(find.byType(TpButton), findsOneWidget);
     expect(find.byType(CNButton), findsNothing);
     await showPermission(tester);
     expect(find.text('Allow a temporary VPN'), findsOneWidget);
@@ -259,11 +261,12 @@ void main() {
     await tester.pumpWidget(app);
     await tester.pumpAndSettle();
     expect(find.text(service.maskedOpenId!), findsOneWidget);
-    final status = find.widgetWithText(ListTile, 'Status');
-    final refresh = find.descendant(of: status, matching: find.byType(IconButton));
+    final refresh = find.byKey(const ValueKey('ecard-refresh-session'));
+    expect(find.byTooltip('Refresh eCard session'), findsOneWidget);
     await tester.tap(refresh);
     await tester.pump();
-    expect(tester.widget<IconButton>(refresh).onPressed, isNull);
+    expect(tester.widget<TpRefreshButton>(refresh).onRefresh, isNull);
+    expect(tester.widget<TpRefreshButton>(refresh).refreshing, isTrue);
     login.complete(
       const IssuedEcardSession(
         cookie: 'JSESSIONID=fresh', orgId: '2', idSerial: 'STUDENT', cardId: 'CARD',

@@ -6,6 +6,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../models/assignment_overrides.dart';
 import '../services/assignment_service.dart';
@@ -19,7 +20,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/app_shell/app_shell_tab_bar.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class HiddenAssignmentsPage extends StatefulWidget {
@@ -187,7 +187,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
         final selectedAll =
             hiddenKeys.isNotEmpty && _selected.length == hiddenKeys.length;
 
-        return Scaffold(
+        return AdaptiveNavigationScaffold(
           backgroundColor: colors.canvas,
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -250,30 +250,29 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
               centerTitle: false,
               title: Text(_selectionMode ? _selectionTitle : '已忽略的事项'),
               actions: [
-                if (_selectionMode)
-                  IconButton(
+                if (_selectionMode) ...[
+                  TpIconButton(
                     tooltip: selectedAll ? '取消全选' : '全选',
-                    icon: Icon(
-                      selectedAll ? TpIcons.deselect : TpIcons.selectAll,
-                    ),
+                    icon: selectedAll ? TpIcons.deselect : TpIcons.selectAll,
                     onPressed: hiddenKeys.isEmpty
                         ? null
                         : () => _toggleSelectAll(hiddenKeys),
                   ),
-                if (_selectionMode)
-                  IconButton(
+                  const SizedBox(width: TpTokens.space1),
+                  TpIconButton(
                     tooltip: '恢复',
                     onPressed: _selected.isNotEmpty
                         ? () => unawaited(_restoreSelected())
                         : null,
-                    icon: const Icon(TpIcons.refresh),
+                    icon: TpIcons.refresh,
                   ),
+                  if (hiddenKeys.isNotEmpty)
+                    const SizedBox(width: TpTokens.space1),
+                ],
                 if (hiddenKeys.isNotEmpty)
-                  IconButton(
+                  TpIconButton(
                     tooltip: _selectionMode ? '完成' : '选择',
-                    icon: Icon(
-                      _selectionMode ? TpIcons.check : TpIcons.checkCircle,
-                    ),
+                    icon: _selectionMode ? TpIcons.check : TpIcons.checkCircle,
                     onPressed: _selectionMode
                         ? _exitSelectionMode
                         : _enterSelectionMode,
@@ -315,8 +314,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                 )
               : null,
           body: hiddenKeys.isEmpty
-              ? Padding(
-                  padding: EdgeInsets.only(top: topPad),
+              ? TpChromeSafeBody(
                   child: _buildEmptyState(colors),
                 )
               : _buildList(context, service, hiddenKeys, colors, topPad),
@@ -444,7 +442,7 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
           // ignore: deprecated_member_use
           findChildIndexCallback: (key) => childIndexes[key],
           separatorBuilder: (_, __) => iosToolbar
-              ? Divider(height: 1, thickness: 0.5, color: colors.divider)
+              ? const TpDivider(height: 1)
               : const SizedBox(height: TpTokens.space2),
           itemBuilder: (context, i) {
             final key = hiddenKeys[i];
@@ -547,9 +545,9 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
     String subtitle,
     bool selected,
   ) {
-    final tile = Material(
+    final tile = ColoredBox(
       color: colors.surface,
-      child: ListTile(
+      child: TpCell(
         leading: AnimatedSwitcher(
           duration: const Duration(milliseconds: 200),
           child: _selectionMode
@@ -570,13 +568,9 @@ class _HiddenAssignmentsPageState extends State<HiddenAssignmentsPage> {
                   color: colors.textMuted,
                 ),
         ),
-        title: Text(title, style: TpTypography.itemTitle(colors)),
-        subtitle: Text(
-          subtitle,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TpTypography.itemMeta(colors),
-        ),
+        title: title,
+        subtitle: subtitle,
+        subtitleMaxLines: 2,
         onTap: _selectionMode ? () => _toggleSelection(key) : null,
       ),
     );

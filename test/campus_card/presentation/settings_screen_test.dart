@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_switch.dart';
 import 'package:techpie/features/campus_card/core/config/payment_code_preferences.dart';
 import 'package:techpie/features/campus_card/presentation/screens/settings_screen.dart';
 
@@ -30,8 +31,8 @@ void main() {
 
     expect(find.text('离线码优先'), findsOneWidget);
     final row = find.byKey(const Key('offline-code-first'));
-    final switchFinder = find.descendant(of: row, matching: find.byType(Switch));
-    expect(tester.widget<Switch>(switchFinder).value, isTrue);
+    final switchFinder = find.descendant(of: row, matching: find.byType(TpSwitch));
+    expect(tester.widget<TpSwitch>(switchFinder).value, isTrue);
 
     await tester.tap(switchFinder);
     await tester.pump();
@@ -56,8 +57,8 @@ void main() {
     final row = find.byKey(const Key('offline-code-first'));
     expect(
       tester
-          .widget<Switch>(
-            find.descendant(of: row, matching: find.byType(Switch)),
+          .widget<TpSwitch>(
+            find.descendant(of: row, matching: find.byType(TpSwitch)),
           )
           .value,
       isFalse,

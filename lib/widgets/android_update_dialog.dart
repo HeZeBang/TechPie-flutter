@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../services/android_apk_update.dart';
 import '../theme/theme.dart';
 
@@ -174,70 +175,91 @@ class _AndroidUpdateDialogState extends State<AndroidUpdateDialog> {
           unawaited(_cancelNativeInstall());
         }
       },
-      child: AlertDialog(
-        title: Text(
-          _error != null
-              ? '更新未完成'
-              : _installing
-                  ? '安装更新'
-                  : '正在下载更新',
-        ),
-        content: _error != null
-            ? Text(_error!)
+      child: TpDialog(
+        title: _error != null
+            ? '更新未完成'
             : _installing
-                ? const Text('如系统提示，请允许 TechPie 安装应用，然后确认更新。')
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-                        child: LinearProgressIndicator(
-                          value: progress,
-                          minHeight: 6,
-                          backgroundColor: colors.surfaceSubtle,
-                        ),
-                      ),
-                      const SizedBox(height: TpTokens.space3),
-                      Text(
-                        statusText,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.textSecondary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
+                ? '安装更新'
+                : '正在下载更新',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_error != null)
+              Text(
+                _error!,
+                style: TpTypography.itemTitle(colors).copyWith(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w400,
+                  height: 1.45,
+                  color: colors.textSecondary,
+                ),
+              )
+            else if (_installing)
+              Text(
+                '如系统提示，请允许 TechPie 安装应用，然后确认更新。',
+                style: TpTypography.itemTitle(colors).copyWith(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w400,
+                  height: 1.45,
+                  color: colors.textSecondary,
+                ),
+              )
+            else ...[
+              TpProgressBar(
+                progress: progress,
+                height: 6,
+              ),
+              const SizedBox(height: TpTokens.space3),
+              Text(
+                statusText,
+                style: TpTypography.itemMeta(colors).copyWith(
+                  color: colors.textSecondary,
+                  fontFeatures: TpTypography.tabularFigures,
+                ),
+              ),
+            ],
+            const SizedBox(height: TpTokens.space4),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                alignment: WrapAlignment.end,
+                children: [
+                  TpButton(
+                    label: _error == null ? '取消' : '关闭',
+                    variant: TpButtonVariant.text,
+                    size: TpButtonSize.small,
+                    foregroundColor: colors.textSecondary,
+                    onPressed: _dismiss,
                   ),
-        actions: [
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
-            onPressed: _dismiss,
-            child: Text(_error == null ? '取消' : '关闭'),
-          ),
-          if (_error != null && widget.onOpenReleasePage != null)
-            _canRetry
-                ? TextButton(
-                    onPressed: () {
-                      final open = widget.onOpenReleasePage!;
-                      Navigator.of(context).pop();
-                      open();
-                    },
-                    child: const Text('前往 GitHub'),
-                  )
-                : FilledButton(
-                    onPressed: () {
-                      final open = widget.onOpenReleasePage!;
-                      Navigator.of(context).pop();
-                      open();
-                    },
-                    child: const Text('前往 GitHub'),
-                  ),
-          if (_error != null && _canRetry)
-            FilledButton(
-              onPressed: _run,
-              child: const Text('重试'),
+                  if (_error != null && widget.onOpenReleasePage != null)
+                    TpButton(
+                      label: '前往 GitHub',
+                      variant: _canRetry
+                          ? TpButtonVariant.text
+                          : TpButtonVariant.primary,
+                      size: TpButtonSize.small,
+                      onPressed: () {
+                        final open = widget.onOpenReleasePage!;
+                        Navigator.of(context).pop();
+                        open();
+                      },
+                    ),
+                  if (_error != null && _canRetry)
+                    TpButton(
+                      label: '重试',
+                      variant: TpButtonVariant.primary,
+                      size: TpButtonSize.small,
+                      onPressed: _run,
+                    ),
+                ],
+              ),
             ),
-        ],
+          ],
+        ),
+        actions: const <TpDialogAction>[],
       ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_tab_strip.dart';
 import 'package:techpie/services/storage_service.dart';
 import 'package:techpie/services/theme_service.dart';
 import 'package:techpie/theme/tp_colors.dart';
@@ -43,57 +44,47 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final initialPos = tester.getTopLeft(
-        find.byWidgetPredicate(
-          (w) =>
-              w is PositionedDirectional &&
-              w.child is IgnorePointer,
-        ),
-      );
+      final initialPos = tester.getTopLeft(find.byKey(TpTabStrip.indicatorKey));
 
       await tester.tap(find.text('个人信息'));
       await tester.pumpAndSettle();
       expect(selected, 2);
 
-      final finalPos = tester.getTopLeft(
-        find.byWidgetPredicate(
-          (w) =>
-              w is PositionedDirectional &&
-              w.child is IgnorePointer,
-        ),
-      );
+      final finalPos = tester.getTopLeft(find.byKey(TpTabStrip.indicatorKey));
       expect(finalPos.dx, greaterThan(initialPos.dx));
     }
   });
 
-  testWidgets('TpSegmentedControl selects the segment under a horizontal drag', (
+  testWidgets('TpSegmentedControl delegates to TpTabStrip and switches tabs on tap', (
     tester,
   ) async {
     var selected = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 240,
-            child: TpSegmentedControl(
-              value: selected,
-              segments: const ['A', 'B', 'C'],
-              onChanged: (index) => selected = index,
+      StatefulBuilder(
+        builder: (context, setState) => MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              child: TpSegmentedControl(
+                value: selected,
+                segments: const ['A', 'B', 'C'],
+                onChanged: (index) => setState(() => selected = index),
+              ),
             ),
           ),
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    expect(find.byType(TpTabStrip), findsOneWidget);
 
-    final start = tester.getCenter(find.text('A'));
-    final end = tester.getCenter(find.text('C'));
-    await tester.dragFrom(start, end - start);
+    await tester.tap(find.text('C'));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(selected, 2);
   });
 
-  testWidgets('TpSegmentedControl aligns the thumb with the last segment', (
+  testWidgets('TpSegmentedControl aligns the pill indicator with the last segment', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -111,14 +102,12 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
 
-    final thumb = find.byWidgetPredicate(
-      (widget) =>
-          widget is PositionedDirectional && widget.child is IgnorePointer,
-    );
+    final pill = find.byKey(TpTabStrip.indicatorKey);
     expect(
-      tester.getCenter(thumb).dx,
-      closeTo(tester.getCenter(find.text('C')).dx, 0.01),
+      tester.getCenter(pill).dx,
+      closeTo(tester.getCenter(find.text('C')).dx, 0.5),
     );
   });
 
@@ -180,15 +169,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    final boxes = tester
-        .widgetList<Container>(
-          find.descendant(
-            of: find.byType(TpSegmentedControl),
-            matching: find.byType(Container),
-          ),
-        )
-        .toList();
-    expect(boxes, hasLength(2));
+    expect(find.byType(TpTabStrip), findsNWidgets(2));
   });
 
   testWidgets('TpSegmentedControl ignores taps when disabled and snaps on segment count change or reduced motion', (

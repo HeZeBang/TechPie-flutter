@@ -1,18 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../models/campus_identity.dart';
 import '../models/course.dart';
@@ -50,7 +49,6 @@ import '../widgets/app_shell/desktop/desktop_workbench_chrome.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/course_block_label.dart';
 import '../widgets/course_detail_panel.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/desktop_popup.dart';
 import '../widgets/desktop_select_popover.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
@@ -565,12 +563,13 @@ class _SchedulePageState extends State<SchedulePage> {
     final computedWeek = _schedule.currentWeek().clamp(1, _schedule.totalWeeks).toInt();
     final isInTerm = _schedule.isTodayInTerm;
     unawaited(
-      CNBottomSheet.show<void>(
+      AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        showDragHandle: true,
-        builder: (context) {
+        expandable: true,
+        scrollBuilder: (context, scrollController, contentPadding) {
           final sheetTheme = Theme.of(context);
+          final colors = context.tpColors;
 
           return StatefulBuilder(
             builder: (context, setModalState) {
@@ -588,76 +587,85 @@ class _SchedulePageState extends State<SchedulePage> {
                 Navigator.pop(context);
               }
 
-              return SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '选择周数',
-                              style: sheetTheme.textTheme.titleLarge,
-                            ),
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  contentPadding.left,
+                  contentPadding.top,
+                  contentPadding.right,
+                  0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '选择周数',
+                            style: sheetTheme.textTheme.titleLarge,
                           ),
-                          if (!showAdjacentWeeks && !isViewingCurrentWeek) ...[
-                            const SizedBox(width: 8),
-                            FilledButton.tonalIcon(
-                              onPressed: goToCurrentWeek,
-                              icon: const Icon(TpIcons.calendarCheck, size: 18),
-                              label: const Text('回到本周'),
-                            ),
-                          ],
+                        ),
+                        if (!showAdjacentWeeks && !isViewingCurrentWeek) ...[
+                          const SizedBox(width: 8),
+                          TpButton(
+                            variant: TpButtonVariant.secondary,
+                            size: TpButtonSize.small,
+                            onPressed: goToCurrentWeek,
+                            icon: TpIcons.calendarCheck,
+                            label: '回到本周',
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (showAdjacentWeeks)
+                      Wrap(
+                        spacing: TpTokens.space2,
+                        children: [
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                            onPressed:
+                                _currentWeek > 1 ? () => selectWeek(_currentWeek - 1) : null,
+                            label: '上一周',
+                          ),
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                            onPressed: _currentWeek < _schedule.totalWeeks
+                                ? () => selectWeek(_currentWeek + 1)
+                                : null,
+                            label: '下一周',
+                          ),
                         ],
                       ),
-                      if (showAdjacentWeeks)
-                        Wrap(
-                          spacing: TpTokens.space2,
-                          children: [
-                            TextButton(
-                              onPressed:
-                                  _currentWeek > 1 ? () => selectWeek(_currentWeek - 1) : null,
-                              child: const Text('上一周'),
-                            ),
-                            TextButton(
-                              onPressed: _currentWeek < _schedule.totalWeeks
-                                  ? () => selectWeek(_currentWeek + 1)
-                                  : null,
-                              child: const Text('下一周'),
-                            ),
-                          ],
-                        ),
-                      const SizedBox(height: 12),
-                      Flexible(
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: _schedule.totalWeeks,
-                          itemBuilder: (context, index) {
-                            final week = index + 1;
-                            final selected = week == _currentWeek;
-                            final isActualCurrentWeek = isInTerm && week == computedWeek;
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.only(bottom: contentPadding.bottom),
+                        itemCount: _schedule.totalWeeks,
+                        itemBuilder: (context, index) {
+                          final week = index + 1;
+                          final selected = week == _currentWeek;
+                          final isActualCurrentWeek = isInTerm && week == computedWeek;
 
-                            return ListTile(
-                              selected: selected,
-                              leading: selected
-                                  ? Icon(
-                                      TpIcons.check,
-                                      color: sheetTheme.colorScheme.primary,
-                                    )
-                                  : const SizedBox(width: 24),
-                              title: Text('第 $week 周'),
-                              subtitle: isActualCurrentWeek ? const Text('本周') : null,
-                              onTap: () => selectWeek(week),
-                            );
-                          },
-                        ),
+                          return TpCell(
+                            leading: selected
+                                ? Icon(
+                                    TpIcons.check,
+                                    size: TpTokens.iconM,
+                                    color: colors.brandInk,
+                                  )
+                                : const SizedBox(width: TpTokens.iconM),
+                            title: '第 $week 周',
+                            subtitle: isActualCurrentWeek ? '本周' : null,
+                            onTap: () => selectWeek(week),
+                          );
+                        },
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               );
             },
@@ -914,10 +922,10 @@ class _SchedulePageState extends State<SchedulePage> {
         (!isViewingCurrentWeek || _agendaAwayFromToday);
     final todayIsAbove =
         _agendaAwayFromToday ? _agendaTodayIsAbove : actualCurrentWeek < _currentWeek;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
     return AdaptiveNavigationScaffold(
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '第 $_currentWeek 周',
@@ -1011,11 +1019,9 @@ class _SchedulePageState extends State<SchedulePage> {
                         totalWeeks: _schedule.totalWeeks,
                         onWeekChanged: _setWeek,
                       )
-                    : InkWell(
+                    : TpRipple(
                         borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                        hoverColor: colors.textPrimary.withValues(
-                          alpha: colors.isDark ? 0.06 : 0.04,
-                        ),
+                        rippleAlpha: 0.08,
                         onTap: () => _showWeekPicker(showAdjacentWeeks: isAgenda),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -1033,44 +1039,65 @@ class _SchedulePageState extends State<SchedulePage> {
               ),
               if (usesSidebarLayout(context) && !isAgenda && isInTerm && !isViewingCurrentWeek) ...[
                 const SizedBox(width: 8),
-                TextButton.icon(
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: _goToCurrentWeek,
-                  icon: const Icon(TpIcons.calendarCheck, size: TpTokens.iconS),
-                  label: const Text('回到本周'),
+                  icon: TpIcons.calendarCheck,
+                  label: '回到本周',
                 ),
               ],
             ],
           ),
           actions: [
-            if (isDesktop())
+            if (isDesktop()) ...[
               PageRefreshButton(
                 onRefresh: _refresh,
                 enabled: auth.isLoggedIn && tpAuth.hasIdsBinding,
                 refreshing: _schedule.loading || _assignments.loading,
               ),
+              const SizedBox(width: TpTokens.space1),
+            ],
             if (!isAgenda) ...[
-              IconButton(
-                icon: const Icon(TpIcons.chevronLeft),
+              TpIconButton(
+                icon: TpIcons.chevronLeft,
                 tooltip: '上一周',
                 onPressed: _currentWeek > 1 ? _previousWeek : null,
               ),
-              IconButton(
-                icon: const Icon(TpIcons.chevronRight),
+              const SizedBox(width: TpTokens.space1),
+              TpIconButton(
+                icon: TpIcons.chevronRight,
                 tooltip: '下一周',
                 onPressed: _currentWeek < _schedule.totalWeeks ? _nextWeek : null,
               ),
-              IconButton(
-                tooltip: _exportingCalendar ? '正在导出课表' : '导出课表',
-                onPressed: _exportingCalendar ? null : _startExportCalendar,
-                icon: _exportingCalendar
-                    ? const AdaptiveActivityIndicator(size: 20, strokeWidth: 2)
-                    : const Icon(TpIcons.download, size: TpTokens.iconM),
-              ),
+              const SizedBox(width: TpTokens.space1),
+              if (_exportingCalendar)
+                TpTooltip(
+                  message: '正在导出课表',
+                  child: TpGlassSurface(
+                    borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+                    elevated: false,
+                    child: const SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Center(
+                        child: TpCircularProgress(size: 18, strokeWidth: 2),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                TpIconButton(
+                  tooltip: '导出课表',
+                  onPressed: _startExportCalendar,
+                  icon: TpIcons.download,
+                ),
+              const SizedBox(width: TpTokens.space1),
             ],
             if (usesSidebarLayout(context))
-              IconButton(
+              TpIconButton(
                 key: _viewSettingsAnchorKey,
-                icon: const Icon(TpIcons.more),
+                icon: TpIcons.more,
                 tooltip: '视图设置',
                 onPressed: _showViewSettingsMenu,
               )
@@ -1140,9 +1167,7 @@ class _SchedulePageState extends State<SchedulePage> {
       ),
       body: ColoredBox(
         color: colors.canvas,
-        child: Padding(
-          padding: EdgeInsets.only(top: topInset),
-          child: !auth.isLoggedIn || !tpAuth.hasIdsBinding
+        child: !auth.isLoggedIn || !tpAuth.hasIdsBinding
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -1249,9 +1274,11 @@ class _SchedulePageState extends State<SchedulePage> {
                     if (_viewMode == _ScheduleViewMode.agenda) ...[
                       if (_schedule.isGraduate) _buildGraduateControls(theme),
                       if (_schedule.error != null && _schedule.courseTable != null)
-                        TextButton.icon(
-                          icon: const Icon(TpIcons.info, size: TpTokens.iconS),
-                          label: const Text('刷新失败，正在显示上次课表 · 查看原因'),
+                        TpButton(
+                          variant: TpButtonVariant.text,
+                          size: TpButtonSize.small,
+                          icon: TpIcons.info,
+                          label: '刷新失败，正在显示上次课表 · 查看原因',
                           onPressed: _showScheduleError,
                         ),
                     ],
@@ -1309,19 +1336,13 @@ class _SchedulePageState extends State<SchedulePage> {
                             PositionedDirectional(
                               end: TpTokens.pageHorizontalPadding,
                               bottom: AppShellMetrics.bottomContentPaddingOf(context),
-                              child: SizedBox.square(
-                                dimension: _returnToTodaySize,
-                                child: FloatingActionButton(
-                                  heroTag: null,
-                                  tooltip: '回到今天',
-                                  shape: const CircleBorder(),
-                                  onPressed: _goToCurrentWeek,
-                                  child: Icon(
-                                    todayIsAbove
-                                        ? TpIcons.expandLess
-                                        : TpIcons.expandMore,
-                                  ),
-                                ),
+                              child: TpFab(
+                                size: _returnToTodaySize,
+                                tooltip: '回到今天',
+                                icon: todayIsAbove
+                                    ? TpIcons.expandLess
+                                    : TpIcons.expandMore,
+                                onPressed: _goToCurrentWeek,
                               ),
                             ),
                         ],
@@ -1329,7 +1350,6 @@ class _SchedulePageState extends State<SchedulePage> {
                     ),
                   ],
                 ),
-        ),
       ),
     );
   }
@@ -1547,6 +1567,14 @@ class _SchedulePageState extends State<SchedulePage> {
     EmptyWeekState state, {
     bool hasPastClasses = false,
   }) {
+    if (state == EmptyWeekState.loading) {
+      return Semantics(
+        label: '正在获取课表',
+        child: const ExcludeSemantics(
+          child: _ScheduleAgendaSkeleton(),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
       child: TpCard(
@@ -1557,10 +1585,7 @@ class _SchedulePageState extends State<SchedulePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (state == EmptyWeekState.loading)
-              const AdaptiveActivityIndicator(size: 20, strokeWidth: 2)
-            else
-              Icon(TpIcons.schedule, size: TpTokens.iconL + 4, color: colors.textMuted),
+            Icon(TpIcons.schedule, size: TpTokens.iconL + 4, color: colors.textMuted),
             const SizedBox(height: TpTokens.space3),
             Text(
               switch (state) {
@@ -1572,10 +1597,12 @@ class _SchedulePageState extends State<SchedulePage> {
             ),
             if (state == EmptyWeekState.failed) ...[
               const SizedBox(height: TpTokens.space3),
-              TextButton.icon(
+              TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: _schedule.loading ? null : _refresh,
-                icon: const Icon(TpIcons.refresh, size: TpTokens.iconS),
-                label: const Text('重试'),
+                icon: TpIcons.refresh,
+                label: '重试',
               ),
             ],
           ],
@@ -1670,6 +1697,25 @@ class _SchedulePageState extends State<SchedulePage> {
       hasError: _schedule.error != null,
     );
 
+    if (state == EmptyWeekState.loading) {
+      return SingleChildScrollView(
+        key: ValueKey<String>('empty-$week'),
+        physics: const NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.only(
+          bottom: AppShellMetrics.bottomContentPaddingOf(context),
+        ),
+        child: Semantics(
+          label: '正在获取课表',
+          child: ExcludeSemantics(
+            child: _ScheduleWeekGridSkeleton(
+              dayCount: _visibleDayIndices.length,
+              periodCount: math.min(_periods.length, 8),
+            ),
+          ),
+        ),
+      );
+    }
+
     return ListView(
       key: ValueKey<String>('empty-$week'),
       children: [
@@ -1679,12 +1725,6 @@ class _SchedulePageState extends State<SchedulePage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (state == EmptyWeekState.loading) ...[
-                  // The same ring, at the same size, as every other place in the
-                  // app that is waiting on something.
-                  const AdaptiveActivityIndicator(size: 20, strokeWidth: 2),
-                  const SizedBox(height: 16),
-                ],
                 Text(
                   switch (state) {
                     EmptyWeekState.loading => '正在获取课表…',
@@ -1711,15 +1751,19 @@ class _SchedulePageState extends State<SchedulePage> {
                   Wrap(
                     spacing: 12,
                     children: [
-                      TextButton.icon(
+                      TpButton(
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
                         onPressed: _schedule.loading ? null : _refresh,
-                        icon: const Icon(TpIcons.refresh),
-                        label: const Text('重试'),
+                        icon: TpIcons.refresh,
+                        label: '重试',
                       ),
-                      TextButton.icon(
+                      TpButton(
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
                         onPressed: _schedule.loading ? null : _showScheduleSource,
-                        icon: const Icon(TpIcons.graduation),
-                        label: const Text('课表来源'),
+                        icon: TpIcons.graduation,
+                        label: '课表来源',
                       ),
                     ],
                   ),
@@ -1756,21 +1800,31 @@ class _SchedulePageState extends State<SchedulePage> {
             onEditCustomCourse: _editCustomCourse,
           );
 
+    final isInitialLoading = visibleCourses.isEmpty &&
+        emptyWeekStateOf(
+          hasSemester: _schedule.semesterInfo != null,
+          hasError: _schedule.error != null,
+        ) ==
+            EmptyWeekState.loading;
+
     return Column(
       children: [
         if (_schedule.isGraduate) _buildGraduateControls(theme),
         if (_schedule.error != null && visibleCourses.isNotEmpty)
-          TextButton.icon(
-            icon: const Icon(TpIcons.info, size: 18),
-            label: const Text('刷新失败，正在显示上次课表 · 查看原因'),
+          TpButton(
+            variant: TpButtonVariant.text,
+            size: TpButtonSize.small,
+            icon: TpIcons.info,
+            label: '刷新失败，正在显示上次课表 · 查看原因',
             onPressed: _showScheduleError,
           ),
         _DayHeader(
           weekStart: _weekStartForWeek(week),
           today: today,
           visibleDays: visibleDays,
+          loading: isInitialLoading,
         ),
-        const Divider(height: 1),
+        const TpDivider(height: 1),
         Expanded(
           child: animated
               ? AnimatedSwitcher(
@@ -1823,11 +1877,12 @@ class _SchedulePageState extends State<SchedulePage> {
               },
             ),
           if (extraCount > 0)
-            TextButton(
+            TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _showGraduateExtraCourses,
-              child: Text(
-                '未排课 ${_schedule.graduateUnarranged.length} · 停开 ${_schedule.graduateCancelled.length}',
-              ),
+              label:
+                  '未排课 ${_schedule.graduateUnarranged.length} · 停开 ${_schedule.graduateCancelled.length}',
             ),
         ],
       ),
@@ -1884,48 +1939,42 @@ class _SchedulePageState extends State<SchedulePage> {
       );
 
   Future<void> _showGraduateExtraCourses() async {
-    await showDialog<void>(
+    await TpDialog.show<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('研究生课程信息'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final section in [
-                  ('已选但未排课', _schedule.graduateUnarranged),
-                  ('已停开', _schedule.graduateCancelled),
-                ]) ...[
-                  Text(section.$1, style: Theme.of(context).textTheme.titleSmall),
-                  for (final course in section.$2)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${course['KCMC'] ?? ''}'),
-                      subtitle: Text(
-                        [
-                          course['BJMC'],
-                          course['RKJS'] ?? course['JSXM'],
-                          course['PKSJDDMS'] ?? course['PKSJDD'],
-                        ]
-                            .whereType<Object>()
-                            .map((v) => '$v'.replaceAll(RegExp(r'<[^>]*>'), ''))
-                            .where((v) => v.isNotEmpty)
-                            .join(' · '),
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭')),
+      title: '研究生课程信息',
+      maxWidth: 480,
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final section in [
+            ('已选但未排课', _schedule.graduateUnarranged),
+            ('已停开', _schedule.graduateCancelled),
+          ]) ...[
+            Text(section.$1, style: TpTypography.cardTitle(context.tpColors)),
+            const SizedBox(height: TpTokens.space1),
+            for (var i = 0; i < section.$2.length; i++)
+              TpCell(
+                title: '${section.$2[i]['KCMC'] ?? ''}',
+                showDivider: i < section.$2.length - 1,
+                subtitle: [
+                  section.$2[i]['BJMC'],
+                  section.$2[i]['RKJS'] ?? section.$2[i]['JSXM'],
+                  section.$2[i]['PKSJDDMS'] ?? section.$2[i]['PKSJDD'],
+                ]
+                    .whereType<Object>()
+                    .map((v) => '$v'.replaceAll(RegExp(r'<[^>]*>'), ''))
+                    .where((v) => v.isNotEmpty)
+                    .join(' · '),
+              ),
+            const SizedBox(height: TpTokens.space3),
+          ],
         ],
       ),
+      actions: const <TpDialogAction>[
+        TpDialogAction(label: '关闭', isDefault: true),
+      ],
     );
   }
 
@@ -1936,7 +1985,7 @@ class _SchedulePageState extends State<SchedulePage> {
       case 'currentWeek':
         _goToCurrentWeek();
       case 'semester':
-        if (isDesktop()) {
+        if (usesSidebarLayout(context)) {
           _showDesktopSemesterPopover();
         } else {
           _showSemesterPicker();
@@ -2040,7 +2089,7 @@ class _SchedulePageState extends State<SchedulePage> {
                   ),
                 ),
               ),
-              const Divider(height: 1),
+              const TpDivider(height: 1),
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxVisible * 44.0 + 8),
                 child: ListView.builder(
@@ -2111,7 +2160,7 @@ class _SchedulePageState extends State<SchedulePage> {
                     padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                     child: Text('视图设置', style: theme.textTheme.titleSmall),
                   ),
-                  const Divider(height: 1),
+                  const TpDivider(height: 1),
                   _DesktopSemesterSelectButton(
                     hasSemesters: _schedule.semesterInfo?.semesters.isNotEmpty ?? false,
                     onTap: () {
@@ -2127,7 +2176,7 @@ class _SchedulePageState extends State<SchedulePage> {
                       unawaited(_showScheduleSource());
                     },
                   ),
-                  const Divider(height: 1),
+                  const TpDivider(height: 1),
                   DesktopMenuRow(
                     selected: _showSaturday,
                     leading: Icon(
@@ -2155,7 +2204,7 @@ class _SchedulePageState extends State<SchedulePage> {
                     title: Text('显示非本周课程', style: theme.textTheme.bodyMedium),
                     onTap: () => toggle('ghost'),
                   ),
-                  const Divider(height: 1),
+                  const TpDivider(height: 1),
                   DesktopMenuRow(
                     leading: const Icon(TpIcons.add, size: 18),
                     title: Text('添加课程', style: theme.textTheme.bodyMedium),
@@ -2166,7 +2215,7 @@ class _SchedulePageState extends State<SchedulePage> {
                           }
                         : null,
                   ),
-                  const Divider(height: 1),
+                  const TpDivider(height: 1),
                   DesktopMenuRow(
                     leading: _exportingCalendar
                         ? const AdaptiveActivityIndicator(
@@ -2192,7 +2241,7 @@ class _SchedulePageState extends State<SchedulePage> {
   }
 }
 
-class _ScheduleViewBar extends StatefulWidget {
+class _ScheduleViewBar extends StatelessWidget {
   const _ScheduleViewBar({
     required this.viewMode,
     required this.onChanged,
@@ -2201,59 +2250,16 @@ class _ScheduleViewBar extends StatefulWidget {
   final _ScheduleViewMode viewMode;
   final ValueChanged<_ScheduleViewMode> onChanged;
 
-  @override
-  State<_ScheduleViewBar> createState() => _ScheduleViewBarState();
-}
-
-class _ScheduleViewBarState extends State<_ScheduleViewBar> with SingleTickerProviderStateMixin {
-  late final AnimationController _thumbT = AnimationController.unbounded(
-    vsync: this,
-    value: widget.viewMode == _ScheduleViewMode.week ? 0.0 : 1.0,
-  );
-
-  @override
-  void didUpdateWidget(covariant _ScheduleViewBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.viewMode != widget.viewMode) {
-      final target = widget.viewMode == _ScheduleViewMode.week ? 0.0 : 1.0;
-      final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduceMotion) {
-        _thumbT.value = target;
-      } else {
-        unawaited(
-          _thumbT.animateWith(
-            SpringSimulation(
-              TgMotion.snappySpring,
-              _thumbT.value,
-              target,
-              0,
-            ),
-          ),
-        );
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _thumbT.dispose();
-    super.dispose();
-  }
-
   void _select(_ScheduleViewMode mode) {
-    if (mode == widget.viewMode) return;
+    if (mode == viewMode) return;
     unawaited(AppHaptics.play(AppHaptics.selection));
-    widget.onChanged(mode);
+    onChanged(mode);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final trackColor = colors.isDark ? colors.canvas : colors.surfaceSubtle;
-    final selectedBg = colors.isDark ? colors.opaqueBrandContainer : colors.surface;
-    final selectedBorder = colors.brand.withValues(
-      alpha: colors.isDark ? 0.35 : 0.18,
-    );
+    final selectedIndex = viewMode == _ScheduleViewMode.week ? 0 : 1;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: colors.surface,
@@ -2267,115 +2273,44 @@ class _ScheduleViewBarState extends State<_ScheduleViewBar> with SingleTickerPro
           vertical: TpTokens.space2,
         ),
         child: Center(
-          child: Container(
+          child: Stack(
             key: const ValueKey('schedule.view-mode-switch'),
-            constraints: const BoxConstraints(maxWidth: 260),
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: trackColor,
-              borderRadius: BorderRadius.circular(TpTokens.radiusS),
-              border: colors.isDark ? Border.all(color: colors.border) : null,
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final segmentWidth = constraints.maxWidth / 2;
-                return Stack(
-                  children: [
-                    AnimatedBuilder(
-                      animation: _thumbT,
-                      builder: (context, child) {
-                        final clamped = _thumbT.value.clamp(0.0, 1.0);
-                        return Positioned(
-                          left: clamped * segmentWidth,
-                          top: 0,
-                          bottom: 0,
-                          width: segmentWidth,
-                          child: IgnorePointer(child: child),
-                        );
-                      },
-                      child: DecoratedBox(
-                        key: const ValueKey('schedule.view-mode-thumb'),
-                        decoration: BoxDecoration(
-                          color: selectedBg,
-                          borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-                          border: Border.all(color: selectedBorder),
-                          boxShadow: colors.isDark
-                              ? null
-                              : [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.06),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                        ),
+            children: [
+              TpTabStrip(
+                semanticLabel: '课表视图模式',
+                tabs: const [
+                  TpTabItem(label: '周课表'),
+                  TpTabItem(label: '日程'),
+                ],
+                selected: {selectedIndex},
+                onChanged: (next) {
+                  if (next.isEmpty) return;
+                  _select(
+                    next.first == 0
+                        ? _ScheduleViewMode.week
+                        : _ScheduleViewMode.agenda,
+                  );
+                },
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedAlign(
+                    duration: appAnimationDuration(context, TgMotion.short),
+                    curve: TgMotion.easeOutQuint,
+                    alignment: selectedIndex == 0
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    child: const FractionallySizedBox(
+                      widthFactor: 0.5,
+                      heightFactor: 1,
+                      child: SizedBox.expand(
+                        key: ValueKey('schedule.view-mode-thumb'),
                       ),
                     ),
-                    Row(
-                      children: [
-                        _SegmentPill(
-                          label: '周课表',
-                          selected: widget.viewMode == _ScheduleViewMode.week,
-                          onTap: () => _select(_ScheduleViewMode.week),
-                        ),
-                        _SegmentPill(
-                          label: '日程',
-                          selected: widget.viewMode == _ScheduleViewMode.agenda,
-                          onTap: () => _select(_ScheduleViewMode.agenda),
-                        ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SegmentPill extends StatelessWidget {
-  const _SegmentPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Expanded(
-      child: Material(
-        type: MaterialType.transparency,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor: colors.textPrimary.withValues(
-            alpha: colors.isDark ? 0.06 : 0.04,
-          ),
-          highlightColor: colors.textPrimary.withValues(alpha: 0.06),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: AnimatedDefaultTextStyle(
-              duration: appAnimationDuration(context, TgMotion.fast),
-              curve: TgMotion.easeOutQuint,
-              style: TpTypography.badge(
-                selected ? colors.brandInk : colors.textMuted,
-              ).copyWith(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
               ),
-              child: Text(label, textAlign: TextAlign.center),
-            ),
+            ],
           ),
         ),
       ),
@@ -2428,8 +2363,9 @@ class _DesktopWeekTitleMenu extends StatelessWidget {
       itemHeight: 56,
       visibleItemCount: 5,
       anchorBuilder: (context, isOpen, toggle) {
-        return InkWell(
+        return TpRipple(
           borderRadius: BorderRadius.circular(TpTokens.radiusS),
+          rippleAlpha: 0.08,
           onTap: toggle,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -2519,11 +2455,13 @@ class _DayHeader extends StatelessWidget {
   final DateTime? weekStart;
   final DateTime today;
   final List<int> visibleDays;
+  final bool loading;
 
   const _DayHeader({
     required this.weekStart,
     required this.today,
     required this.visibleDays,
+    this.loading = false,
   });
 
   static const _dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
@@ -2533,49 +2471,61 @@ class _DayHeader extends StatelessWidget {
     final colors = context.tpColors;
     final monday = weekStart;
 
+    final row = Row(
+      children: [
+        SizedBox(
+          width: _kPeriodLabelWidth,
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: appAnimationDuration(
+                context,
+                const Duration(milliseconds: 250),
+              ),
+              child: monday != null
+                  ? Text(
+                      '${monday.month}\n月',
+                      key: ValueKey<String>('${monday.year}-${monday.month}'),
+                      textAlign: TextAlign.center,
+                      style: TpTypography.cardMeta(colors).copyWith(
+                        fontSize: 11,
+                        height: 1.3,
+                      ),
+                    )
+                  : loading
+                      ? const ExcludeSemantics(
+                          key: ValueKey<String>('month-loading'),
+                          child: TpSkeleton(
+                            width: 18,
+                            height: 24,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                        )
+                      : null,
+            ),
+          ),
+        ),
+        TpDivider.vertical(
+          width: _kTimetableLeadingDividerWidth,
+          thickness: 0.5,
+          color: colors.divider,
+        ),
+        for (final day in visibleDays)
+          Expanded(
+            child: _DayHeaderCell(
+              dayLabel: _dayLabels[day - 1],
+              date: monday?.add(Duration(days: day - 1)),
+              today: today,
+              loading: loading,
+            ),
+          ),
+      ],
+    );
+
     return ColoredBox(
       color: colors.surface,
       child: SizedBox(
         height: 64,
-        child: Row(
-          children: [
-            SizedBox(
-              width: _kPeriodLabelWidth,
-              child: Center(
-                child: AnimatedSwitcher(
-                  duration: appAnimationDuration(
-                    context,
-                    const Duration(milliseconds: 250),
-                  ),
-                  child: monday == null
-                      ? null
-                      : Text(
-                          '${monday.month}\n月',
-                          key: ValueKey<String>('${monday.year}-${monday.month}'),
-                          textAlign: TextAlign.center,
-                          style: TpTypography.cardMeta(colors).copyWith(
-                            fontSize: 11,
-                            height: 1.3,
-                          ),
-                        ),
-                ),
-              ),
-            ),
-            VerticalDivider(
-              width: _kTimetableLeadingDividerWidth,
-              thickness: 0.5,
-              color: colors.divider,
-            ),
-            for (final day in visibleDays)
-              Expanded(
-                child: _DayHeaderCell(
-                  dayLabel: _dayLabels[day - 1],
-                  date: monday?.add(Duration(days: day - 1)),
-                  today: today,
-                ),
-              ),
-          ],
-        ),
+        child: loading ? TpEnsureSkeletonScope(child: row) : row,
       ),
     );
   }
@@ -2585,11 +2535,13 @@ class _DayHeaderCell extends StatelessWidget {
   final String dayLabel;
   final DateTime? date;
   final DateTime today;
+  final bool loading;
 
   const _DayHeaderCell({
     required this.dayLabel,
     required this.date,
     required this.today,
+    this.loading = false,
   });
 
   @override
@@ -2634,6 +2586,17 @@ class _DayHeaderCell extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                   color: isToday ? colors.onBrand : colors.textPrimary,
                 ),
+              ),
+            ),
+          ),
+        ] else if (loading) ...[
+          const SizedBox(height: 2),
+          const SizedBox(
+            width: 28,
+            height: 28,
+            child: Center(
+              child: ExcludeSemantics(
+                child: TpSkeleton.circle(size: 20),
               ),
             ),
           ),
@@ -3037,47 +3000,52 @@ class _CourseBlock extends StatelessWidget {
     final border = course.color.borderColor(brightness);
     final borderColor = course.isGhost ? blendGhost(border) : border;
 
-    return TpPressScale(
+    final radius = BorderRadius.circular(TpTokens.radiusS);
+    final Widget block = TpRipple(
+      borderRadius: radius,
       pressedScale: 0.965,
-      child: Material(
-        color: containerColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(TpTokens.radiusS),
-          side: BorderSide(color: borderColor, width: 0.75),
+      color: accentColor,
+      rippleAlpha: 0.14,
+      onTap: () {
+        unawaited(AppHaptics.play(AppHaptics.lightImpact));
+        _showDetails(context);
+      },
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: containerColor,
+          borderRadius: radius,
+          border: Border.all(color: borderColor, width: 0.75),
         ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () {
-            unawaited(AppHaptics.play(AppHaptics.lightImpact));
-            _showDetails(context);
-          },
-          onSecondaryTapUp:
-              isDesktop() ? (details) => _showContextMenu(context, details.globalPosition) : null,
-          borderRadius: BorderRadius.circular(TpTokens.radiusS),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              PositionedDirectional(
-                start: 0,
-                top: 0,
-                bottom: 0,
-                width: 2.5,
-                child: ColoredBox(color: accentColor),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PositionedDirectional(
+              start: 0,
+              top: 0,
+              bottom: 0,
+              width: 2.5,
+              child: ColoredBox(color: accentColor),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 2.5),
+              child: CourseBlockLabel(
+                name: ServiceProvider.of(context).scheduleService.gridTitle(course),
+                color: textColor,
+                time: course.usesCustomTime ? '${course.startTime}–${course.endTime}' : null,
+                teachers: course.teachers,
+                location: course.location,
               ),
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 2.5),
-                child: CourseBlockLabel(
-                  name: ServiceProvider.of(context).scheduleService.gridTitle(course),
-                  color: textColor,
-                  time: course.usesCustomTime ? '${course.startTime}–${course.endTime}' : null,
-                  teachers: course.teachers,
-                  location: course.location,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
+    );
+
+    if (!isDesktop()) return block;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: (details) => _showContextMenu(context, details.globalPosition),
+      child: block,
     );
   }
 
@@ -3290,18 +3258,20 @@ Widget _buildCourseDetailContent(
                 material: () => Wrap(
                   spacing: TpTokens.space2,
                   children: [
-                    TextButton.icon(
+                    TpButton(
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
                       onPressed: deleting ? null : edit,
-                      icon: const Icon(TpIcons.edit, size: TpTokens.iconS),
-                      label: const Text('编辑'),
+                      icon: TpIcons.edit,
+                      label: '编辑',
                     ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: context.tpColors.dangerRed,
-                      ),
+                    TpButton(
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
+                      foregroundColor: context.tpColors.dangerRed,
                       onPressed: deleting ? null : delete,
-                      icon: const Icon(TpIcons.delete, size: TpTokens.iconS),
-                      label: const Text('删除'),
+                      icon: TpIcons.delete,
+                      label: '删除',
                     ),
                   ],
                 ),
@@ -3411,4 +3381,281 @@ void _showCourseDetailSheet(
       },
     ),
   );
+}
+
+/// 1:1 skeleton mirroring [_TimetableGrid] during initial timetable loading:
+/// exact [_kPeriodLabelWidth] + [_kTimetableLeadingDividerWidth] time gutter,
+/// [_TimetableGridPainter] hairlines, and [_CourseBlock]-shaped course cards
+/// (left 2.5dp accent strip, 2 title lines + bottom location line) placed on
+/// exact [_kPeriodHeight] coordinates.
+class _ScheduleWeekGridSkeleton extends StatelessWidget {
+  const _ScheduleWeekGridSkeleton({
+    required this.dayCount,
+    this.periodCount = 8,
+  });
+
+  final int dayCount;
+  final int periodCount;
+
+  // (columnIndex, startPeriodIndex, spanPeriods, titleWidthFactor, locationWidthFactor)
+  static const List<(int, int, int, double, double)> _sampleBlocks = [
+    (0, 0, 2, 0.82, 0.60),
+    (1, 2, 2, 0.74, 0.56),
+    (2, 0, 2, 0.78, 0.64),
+    (3, 1, 2, 0.84, 0.52),
+    (4, 2, 2, 0.70, 0.58),
+    (0, 4, 2, 0.76, 0.62),
+    (2, 5, 2, 0.80, 0.54),
+    (4, 4, 2, 0.72, 0.60),
+    (5, 1, 2, 0.76, 0.56),
+    (6, 4, 2, 0.72, 0.58),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final visibleDays = math.max(1, dayCount);
+    final rows = math.max(1, periodCount);
+
+    return TpEnsureSkeletonScope(
+      child: SizedBox(
+        height: rows * _kPeriodHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: _kPeriodLabelWidth + _kTimetableLeadingDividerWidth,
+              child: Column(
+                children: [
+                  for (var i = 0; i < rows; i++)
+                    const SizedBox(
+                      height: _kPeriodHeight,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          TpSkeleton(
+                            width: 14,
+                            height: 14,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                          SizedBox(height: 4),
+                          TpSkeleton(
+                            width: 28,
+                            height: 8,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                          SizedBox(height: 3),
+                          TpSkeleton(
+                            width: 28,
+                            height: 8,
+                            borderRadius: TpTokens.radiusXs,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final columnWidth = constraints.maxWidth / visibleDays;
+                  final inset = math.min(2.0, columnWidth / 2);
+                  final blockWidth = math.max(0.0, columnWidth - 2 * inset);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _TimetableGridPainter(
+                            periodCount: rows,
+                            dayCount: visibleDays,
+                            todayColumn: -1,
+                            divider: colors.divider,
+                            todayTint: Colors.transparent,
+                          ),
+                        ),
+                      ),
+                      for (final (col, start, span, titleFactor, locFactor)
+                          in _sampleBlocks)
+                        if (col < visibleDays && start + span <= rows)
+                          Positioned(
+                            top: start * _kPeriodHeight + 2,
+                            left: col * columnWidth + inset,
+                            width: blockWidth,
+                            height: span * _kPeriodHeight - 4,
+                            child: _ScheduleCourseBlockSkeleton(
+                              titleWidthFactor: titleFactor,
+                              locationWidthFactor: locFactor,
+                            ),
+                          ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScheduleCourseBlockSkeleton extends StatelessWidget {
+  const _ScheduleCourseBlockSkeleton({
+    required this.titleWidthFactor,
+    required this.locationWidthFactor,
+  });
+
+  final double titleWidthFactor;
+  final double locationWidthFactor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final radius = BorderRadius.circular(TpTokens.radiusS);
+    final borderColor = colors.border == Colors.transparent
+        ? colors.divider
+        : colors.border;
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceSubtle,
+          borderRadius: radius,
+          border: Border.all(color: borderColor, width: 0.75),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const PositionedDirectional(
+              start: 0,
+              top: 0,
+              bottom: 0,
+              width: 2.5,
+              child: TpSkeleton(
+                width: 2.5,
+                height: double.infinity,
+                borderRadius: 0,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(6.5, 4, 4, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: TpSkeletonText(
+                      fontSize: 12,
+                      lineHeight: 1.2,
+                      lines: 2,
+                      widthFactor: titleWidthFactor,
+                      lastLineWidthFactor:
+                          (titleWidthFactor - 0.18).clamp(0.42, 0.85),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TpSkeletonText(
+                    fontSize: 10,
+                    lineHeight: 1.2,
+                    widthFactor: locationWidthFactor,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 1:1 skeleton mirroring [_buildAgendaDay] + [_buildAgendaCourseRow]:
+/// grouped [TpCard] day sections with card title + count/today badge header
+/// and [TpAccentRowSkeleton] course rows (3dp accent bar, title, time/location
+/// metadata, trailing period pill, and inset dividers).
+class _ScheduleAgendaSkeleton extends StatelessWidget {
+  const _ScheduleAgendaSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+
+    Widget buildDayCard({
+      required double headerWidth,
+      required bool trailingIsBadge,
+      required List<(double title, double subtitle, double badge)> rows,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
+        child: TpCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: density.cardHeaderPadding,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TpSkeletonText(
+                        style: TpTypography.cardTitle(colors),
+                        width: headerWidth,
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space2),
+                    if (trailingIsBadge)
+                      const TpSkeleton.pill(width: 40, height: 20)
+                    else
+                      TpSkeletonText(
+                        style: TpTypography.cardMeta(colors),
+                        width: 28,
+                        alignment: Alignment.centerRight,
+                      ),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < rows.length; i++)
+                TpAccentRowSkeleton(
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: rows[i].$3,
+                  showDivider: i < rows.length - 1,
+                  titleWidthFactor: rows[i].$1,
+                  subtitleWidthFactor: rows[i].$2,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return TpEnsureSkeletonScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          buildDayCard(
+            headerWidth: 96,
+            trailingIsBadge: true,
+            rows: const [
+              (0.56, 0.78, 52),
+              (0.48, 0.70, 52),
+            ],
+          ),
+          buildDayCard(
+            headerWidth: 104,
+            trailingIsBadge: false,
+            rows: const [
+              (0.64, 0.74, 52),
+              (0.44, 0.66, 44),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

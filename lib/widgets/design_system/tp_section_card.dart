@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../../theme/tp_colors.dart';
+import '../../components/tp_section_header.dart';
 import '../../theme/tp_tokens.dart';
-import '../../theme/tp_typography.dart';
 import 'tp_card.dart';
+import 'tp_skeleton.dart';
 
-/// Inset grouped section wrapper with a muted uppercase-style label above a
+/// Inset grouped section wrapper with a [TpSectionHeader] above a
 /// [TpCard] containing list rows or controls.
 class TpSectionCard extends StatelessWidget {
   const TpSectionCard({
@@ -19,22 +19,16 @@ class TpSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
+        TpSectionHeader(
+          title: title,
           padding: const EdgeInsets.fromLTRB(
             TpTokens.space2,
             0,
             TpTokens.space2,
             TpTokens.space2,
-          ),
-          child: Text(
-            title,
-            style: TpTypography.cardMeta(colors).copyWith(
-              fontWeight: FontWeight.w600,
-            ),
           ),
         ),
         TpCard(
@@ -44,6 +38,45 @@ class TpSectionCard extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpSectionCard]'s header and [TpCard]
+/// container. Pass component-specific row skeletons as [children].
+class TpSectionCardSkeleton extends StatelessWidget {
+  const TpSectionCardSkeleton({
+    super.key,
+    required this.children,
+    this.headerWidth = 84,
+  });
+
+  final List<Widget> children;
+  final double headerWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return TpEnsureSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpSectionHeaderSkeleton(
+            width: headerWidth,
+            padding: const EdgeInsets.fromLTRB(
+              TpTokens.space2,
+              0,
+              TpTokens.space2,
+              TpTokens.space2,
+            ),
+          ),
+          TpCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

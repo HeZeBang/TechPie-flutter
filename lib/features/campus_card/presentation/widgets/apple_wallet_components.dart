@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_segmented_control.dart';
 import 'package:techpie/widgets/blurred_app_bar.dart';
@@ -214,7 +215,7 @@ final class CampusCardHeaderAction {
   final double iconSize;
 }
 
-final class ApplePinnedHeaderLayout extends StatelessWidget {
+final class ApplePinnedHeaderLayout extends StatefulWidget {
   const ApplePinnedHeaderLayout({
     super.key,
     required this.child,
@@ -265,13 +266,40 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
   final Widget? refreshAction;
 
   @override
+  State<ApplePinnedHeaderLayout> createState() => _ApplePinnedHeaderLayoutState();
+}
+
+class _ApplePinnedHeaderLayoutState extends State<ApplePinnedHeaderLayout> {
+  final _scrollProgress = ValueNotifier<double>(0.0);
+
+  @override
+  void dispose() {
+    _scrollProgress.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    final next = (notification.metrics.pixels / 56.0).clamp(0.0, 1.0);
+    if ((next - _scrollProgress.value).abs() >= 0.01 ||
+        (next == 0.0 && _scrollProgress.value != 0.0) ||
+        (next == 1.0 && _scrollProgress.value != 1.0)) {
+      _scrollProgress.value = next;
+    }
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final resolvedTitle = title ?? 'eCard';
-    final body = Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: contentWidth),
-        child: child,
+    final resolvedTitle = widget.title ?? 'eCard';
+    final body = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: ApplePinnedHeaderLayout.contentWidth),
+          child: widget.child,
+        ),
       ),
     );
     final header = isIos()
@@ -281,11 +309,11 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
           )
         : BlurredAppBar(
             automaticallyImplyLeading: false,
-            leading: leading == null ? null : _materialButton(leading!),
+            leading: widget.leading == null ? null : _materialButton(widget.leading!),
             title: Text(resolvedTitle),
             actions: [
-              if (refreshAction != null) refreshAction!,
-              ...actions.map(_materialButton),
+              if (widget.refreshAction != null) widget.refreshAction!,
+              ...widget.actions.map(_materialButton),
             ],
           );
     if (isIos()) {
@@ -299,34 +327,32 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
         ),
       );
     }
-    // The BlurredAppBar's AppBar (primary) draws behind the status bar itself;
-    // wrapping it in SafeArea pushed it down and left the status bar showing the
-    // raw page background (black on OHOS). The body fills the whole screen now and
-    // its contentTop accounts for the status bar, so content scrolls under the
-    // frosted bar to the screen edge instead of clipping at it.
-    return Stack(
-      children: [
-        Positioned.fill(child: body),
-        Positioned(top: 0, left: 0, right: 0, child: header),
-      ],
+    return TpAppBarScrollProgress(
+      progress: _scrollProgress,
+      child: Stack(
+        children: [
+          Positioned.fill(child: body),
+          Positioned(top: 0, left: 0, right: 0, child: header),
+        ],
+      ),
     );
   }
 
   Widget _buildIosHeader(String resolvedTitle) => IosNativeNavigationBar(
         title: resolvedTitle,
         leadingItems: [
-          if (leading != null) _nativeItem(leading!, 'leading-main'),
+          if (widget.leading != null) _nativeItem(widget.leading!, 'leading-main'),
         ],
         // UIKit lays out trailing items from the trailing edge inward.
         trailingItems: [
-          for (final action in actions.reversed) _nativeItem(action, 'trailing-main'),
+          for (final action in widget.actions.reversed) _nativeItem(action, 'trailing-main'),
         ],
         onItemPressed: (id) {
-          if (id == leading?.id) {
-            leading?.onPressed?.call();
+          if (id == widget.leading?.id) {
+            widget.leading?.onPressed?.call();
             return;
           }
-          for (final action in actions) {
+          for (final action in widget.actions) {
             if (action.id == id) {
               action.onPressed?.call();
               return;
@@ -347,9 +373,10 @@ final class ApplePinnedHeaderLayout extends StatelessWidget {
         placementGroup: placementGroup,
       );
 
-  Widget _materialButton(CampusCardHeaderAction action) => IconButton(
+  Widget _materialButton(CampusCardHeaderAction action) => TpIconButton(
         key: action.key,
-        icon: Icon(action.icon, size: action.iconSize),
+        icon: action.icon,
+        iconSize: action.iconSize,
         tooltip: action.label,
         onPressed: action.onPressed,
       );
@@ -450,13 +477,10 @@ final class CampusWalletCard extends StatelessWidget {
           ),
           child: onTap == null
               ? cardView
-              : Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(radius),
-                    onTap: onTap,
-                    child: cardView,
-                  ),
+              : TpRipple(
+                  borderRadius: BorderRadius.circular(radius),
+                  onTap: onTap,
+                  child: cardView,
                 ),
         ),
       ),
@@ -488,27 +512,17 @@ final class AppleSegmentedControl extends StatelessWidget {
         ),
       );
     }
-    final c = context.gpColors;
+    if (labels.isEmpty) return const SizedBox.shrink();
+    final clamped = selectedIndex.clamp(0, labels.length - 1);
     return SizedBox(
       width: double.infinity,
-      child: CupertinoSlidingSegmentedControl<int>(
-        groupValue: selectedIndex,
-        children: {
-          for (var index = 0; index < labels.length; index++)
-            index: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Text(
-                labels[index],
-                style: TextStyle(
-                  color: c.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-        },
-        onValueChanged: (value) {
-          if (value != null) onChanged(value);
+      child: TpTabStrip(
+        tabs: [
+          for (final label in labels) TpTabItem(label: label),
+        ],
+        selected: {clamped},
+        onChanged: (next) {
+          if (next.isNotEmpty) onChanged(next.first);
         },
       ),
     );
@@ -561,7 +575,7 @@ final class AppleSection extends StatelessWidget {
                   if (index != children.length - 1)
                     Padding(
                       padding: const EdgeInsets.only(left: 18, right: 18),
-                      child: Divider(height: 1, color: c.border),
+                      child: TpDivider(height: 1, color: c.border),
                     ),
                 ],
               ],
@@ -618,7 +632,6 @@ final class AppleListRow extends StatelessWidget {
         onTap: onTap,
         child: _ImmediatePressSurface(
           onTap: onTap,
-          pressedColor: c.surfaceDisabled,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 56),
             child: Padding(
@@ -805,7 +818,7 @@ final class _TransactionListState extends State<TransactionList> {
               if (!last)
                 Padding(
                   padding: const EdgeInsets.only(left: 72, right: 18),
-                  child: Divider(height: 1, color: context.gpColors.border),
+                  child: TpDivider(height: 1, color: context.gpColors.border),
                 ),
             ],
           ),
@@ -857,7 +870,6 @@ final class _TransactionRow extends StatelessWidget {
     final icon = transactionIcon(context, record);
     return _ImmediatePressSurface(
       onTap: onTap == null ? null : () => onTap!(record),
-      pressedColor: c.surfaceDisabled,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
         child: Row(
@@ -924,49 +936,22 @@ final class _TransactionRow extends StatelessWidget {
   }
 }
 
-final class _ImmediatePressSurface extends StatefulWidget {
+final class _ImmediatePressSurface extends StatelessWidget {
   const _ImmediatePressSurface({
     required this.onTap,
-    required this.pressedColor,
     required this.child,
   });
 
   final VoidCallback? onTap;
-  final Color pressedColor;
   final Widget child;
 
   @override
-  State<_ImmediatePressSurface> createState() => _ImmediatePressSurfaceState();
-}
-
-final class _ImmediatePressSurfaceState extends State<_ImmediatePressSurface> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (_pressed == value || (value && widget.onTap == null)) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  void didUpdateWidget(covariant _ImmediatePressSurface oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.onTap == null && _pressed) _pressed = false;
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-        onPointerDown: (_) => _setPressed(true),
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onTapCancel: widget.onTap == null ? null : () => _setPressed(false),
-          child: ColoredBox(
-            color: _pressed ? widget.pressedColor : Colors.transparent,
-            child: widget.child,
-          ),
-        ),
+  Widget build(BuildContext context) => TpRipple(
+        onTap: onTap,
+        rippleAlpha: 0.08,
+        pressedScale: 1,
+        enabled: onTap != null,
+        child: child,
       );
 }
 

@@ -97,18 +97,56 @@ final class TpColors extends ThemeExtension<TpColors> {
           ? Colors.white
           : TpTokens.lightTextPrimary;
 
-  /// Ensures foreground brand text/icons stay WCAG-AA legible on light cards.
-  static Color _lightInkFor(Color color) {
-    if (color.computeLuminance() <= 0.17) return color;
-    final hsl = HSLColor.fromColor(color);
-    return hsl.withLightness(hsl.lightness.clamp(0.0, 0.38)).toColor();
+  static double _contrastRatio(Color a, Color b) {
+    final l1 = a.computeLuminance();
+    final l2 = b.computeLuminance();
+    return l1 > l2 ? (l1 + 0.05) / (l2 + 0.05) : (l2 + 0.05) / (l1 + 0.05);
   }
 
-  /// Ensures foreground brand text/icons stay WCAG-AA legible on dark surfaces.
-  static Color _darkInkFor(Color color) {
-    if (color.computeLuminance() >= 0.28) return color;
+  /// Ensures foreground brand text/icons stay WCAG-AA legible on light cards
+  /// and soft tinted containers (`opaqueBrandContainer`).
+  static Color _lightInkFor(Color color) {
+    final tintedSurface = Color.alphaBlend(
+      color.withValues(alpha: 0.11),
+      TpTokens.lightSurface,
+    );
+    if (_contrastRatio(color, TpTokens.lightSurface) >= 4.5 &&
+        _contrastRatio(color, tintedSurface) >= 4.5) {
+      return color;
+    }
     final hsl = HSLColor.fromColor(color);
-    return hsl.withLightness(hsl.lightness.clamp(0.66, 0.78)).toColor();
+    var lightness = hsl.lightness.clamp(0.0, 0.38);
+    var candidate = hsl.withLightness(lightness).toColor();
+    while (lightness > 0.12 &&
+        (_contrastRatio(candidate, TpTokens.lightSurface) < 4.5 ||
+            _contrastRatio(candidate, tintedSurface) < 4.5)) {
+      lightness = (lightness - 0.02).clamp(0.12, 1.0);
+      candidate = hsl.withLightness(lightness).toColor();
+    }
+    return candidate;
+  }
+
+  /// Ensures foreground brand text/icons stay WCAG-AA legible on dark surfaces
+  /// and soft tinted containers (`opaqueBrandContainer`).
+  static Color _darkInkFor(Color color) {
+    final tintedSurface = Color.alphaBlend(
+      color.withValues(alpha: 0.22),
+      TpTokens.darkSurface,
+    );
+    if (_contrastRatio(color, TpTokens.darkSurface) >= 4.5 &&
+        _contrastRatio(color, tintedSurface) >= 4.5) {
+      return color;
+    }
+    final hsl = HSLColor.fromColor(color);
+    var lightness = hsl.lightness.clamp(0.66, 0.88);
+    var candidate = hsl.withLightness(lightness).toColor();
+    while (lightness < 0.88 &&
+        (_contrastRatio(candidate, TpTokens.darkSurface) < 4.5 ||
+            _contrastRatio(candidate, tintedSurface) < 4.5)) {
+      lightness = (lightness + 0.02).clamp(0.0, 0.88);
+      candidate = hsl.withLightness(lightness).toColor();
+    }
+    return candidate;
   }
 
   static TpColors of(BuildContext context) {

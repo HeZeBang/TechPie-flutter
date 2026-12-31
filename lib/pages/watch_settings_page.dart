@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/service_provider.dart';
 import '../services/watch_sync_service.dart';
 import '../theme/theme.dart';
@@ -11,7 +12,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class WatchSettingsPage extends StatefulWidget {
@@ -35,7 +35,7 @@ class _WatchSettingsPageState extends State<WatchSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -213,15 +213,11 @@ class WatchSettingsContent extends StatelessWidget {
                               ),
                             ],
                           ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
+                          const Padding(
+                            padding: EdgeInsets.symmetric(
                               vertical: TpTokens.space3,
                             ),
-                            child: Divider(
-                              height: 1,
-                              thickness: 0.5,
-                              color: colors.divider,
-                            ),
+                            child: TpDivider(height: 1),
                           ),
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -275,93 +271,91 @@ class WatchSettingsContent extends StatelessWidget {
                     ],
                     const SizedBox(height: TpTokens.space4),
                     TpCard(
-                      child: Theme(
-                        data: Theme.of(context)
-                            .copyWith(dividerColor: Colors.transparent),
-                        child: ExpansionTile(
-                          key: const PageStorageKey('watch-sync-details'),
-                          title: Text(
-                            '同步详情',
-                            style: TpTypography.itemTitle(colors),
+                      child: TpExpansionTile(
+                        key: const PageStorageKey('watch-sync-details'),
+                        title: '同步详情',
+                        children: [
+                          TpCell(
+                            title: '连接状态',
+                            value: sync.ready ? '已识别配对手表' : '等待手表连接',
+                            showDivider: true,
                           ),
-                          tilePadding: const EdgeInsets.symmetric(
-                            horizontal: TpTokens.cardPaddingHorizontal,
+                          TpCell(
+                            title: '手机授权有效期',
+                            value: _date(sync.status['phoneExpiresAt']),
+                            showDivider: true,
                           ),
-                          childrenPadding: const EdgeInsets.fromLTRB(
-                            TpTokens.cardPaddingHorizontal,
-                            0,
-                            TpTokens.cardPaddingHorizontal,
-                            TpTokens.space4,
+                          TpCell(
+                            title: '手表授权有效期',
+                            value: _date(sync.status['watchExpiresAt']),
+                            showDivider: true,
                           ),
-                          shape: const Border(),
-                          collapsedShape: const Border(),
-                          children: [
-                            _DetailRow(
-                              label: '连接状态',
-                              value: sync.ready ? '已识别配对手表' : '等待手表连接',
+                          TpCell(
+                            title: '同步版本',
+                            value:
+                                '${sync.status['acknowledged'] ?? 0} / ${sync.status['revision'] ?? 0}',
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              TpTokens.cardPaddingHorizontal,
+                              TpTokens.space3,
+                              TpTokens.cardPaddingHorizontal,
+                              TpTokens.space4,
                             ),
-                            _DetailRow(
-                              label: '手机授权有效期',
-                              value: _date(sync.status['phoneExpiresAt']),
-                            ),
-                            _DetailRow(
-                              label: '手表授权有效期',
-                              value: _date(sync.status['watchExpiresAt']),
-                            ),
-                            _DetailRow(
-                              label: '同步版本',
-                              value:
-                                  '${sync.status['acknowledged'] ?? 0} / ${sync.status['revision'] ?? 0}',
-                            ),
-                            const SizedBox(height: TpTokens.space4),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                '本次操作记录',
-                                style: TpTypography.cardMeta(colors).copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: TpTokens.space2),
-                            if (sync.events.isEmpty)
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  '暂无操作记录',
-                                  style: TpTypography.itemMeta(colors),
-                                ),
-                              ),
-                            for (final event in sync.events.reversed)
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 6),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    SizedBox(
-                                      width: 70,
-                                      child: Text(
-                                        '${event.at.hour.toString().padLeft(2, '0')}:${event.at.minute.toString().padLeft(2, '0')}:${event.at.second.toString().padLeft(2, '0')}',
-                                        style: TpTypography.itemMeta(colors),
-                                      ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    '本次操作记录',
+                                    style: TpTypography.cardMeta(colors).copyWith(
+                                      fontWeight: FontWeight.w600,
                                     ),
-                                    Expanded(
-                                      child: Text(
-                                        event.text,
-                                        style: TpTypography.itemMeta(colors)
-                                            .copyWith(
-                                          color: event.isError
-                                              ? colors.dangerRed
-                                              : colors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: TpTokens.space2),
+                                if (sync.events.isEmpty)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      '暂无操作记录',
+                                      style: TpTypography.itemMeta(colors),
+                                    ),
+                                  ),
+                                for (final event in sync.events.reversed)
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 6),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        SizedBox(
+                                          width: 70,
+                                          child: Text(
+                                            '${event.at.hour.toString().padLeft(2, '0')}:${event.at.minute.toString().padLeft(2, '0')}:${event.at.second.toString().padLeft(2, '0')}',
+                                            style: TpTypography.itemMeta(colors),
+                                          ),
                                         ),
-                                      ),
+                                        Expanded(
+                                          child: Text(
+                                            event.text,
+                                            style: TpTypography.itemMeta(colors)
+                                                .copyWith(
+                                              color: event.isError
+                                                  ? colors.dangerRed
+                                                  : colors.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -371,38 +365,4 @@ class WatchSettingsContent extends StatelessWidget {
           );
         },
       );
-}
-
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
-  final String label;
-  final String value;
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TpTypography.itemMeta(colors).copyWith(
-                color: colors.textSecondary,
-              ),
-            ),
-          ),
-          const SizedBox(width: TpTokens.space3),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: TpTypography.itemMeta(colors),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

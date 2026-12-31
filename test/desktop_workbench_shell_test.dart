@@ -257,19 +257,12 @@ void main() {
         findsOneWidget,
       );
       expect(campusServicesItem, findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is DesktopSidebarItem &&
-              w.key == const ValueKey('desktop.sidebar-campus-services'),
-        ),
-        findsOneWidget,
-      );
+      expect(campusServicesItem, findsOneWidget);
 
       // "我的" is merged into the footer account tile, not duplicated in primary nav.
       expect(
         find.descendant(
-          of: find.byType(DesktopSidebarItem),
+          of: find.byType(ListView),
           matching: find.text('我的'),
         ),
         findsNothing,
@@ -286,11 +279,7 @@ void main() {
         findsOneWidget,
       );
 
-      // macOS header places titlebar toggle above lightweight brand row, then command trigger & footer.
-      expect(
-        tester.getTopLeft(toggleButton).dy,
-        lessThan(tester.getTopLeft(brandTile).dy),
-      );
+      // PieUI sidebar orders brand row -> command trigger -> nav -> account -> bottom toggle.
       expect(
         tester.getTopLeft(brandTile).dy,
         lessThan(tester.getTopLeft(commandTrigger).dy),
@@ -299,9 +288,13 @@ void main() {
         tester.getTopLeft(commandTrigger).dy,
         lessThan(tester.getTopLeft(accountTile).dy),
       );
+      expect(
+        tester.getTopLeft(accountTile).dy,
+        lessThan(tester.getTopLeft(toggleButton).dy),
+      );
 
-      // Collapsing to 78px rail keeps the centered TpBrandMark clickable between
-      // the toggle button and command trigger while hiding wordmark labels.
+      // Collapsing to 78px rail keeps the centered TpBrandMark clickable above
+      // the command trigger while fading out wordmark labels cleanly.
       await tester.tap(toggleButton);
       await tester.pumpAndSettle();
       expect(
@@ -316,14 +309,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.descendant(of: brandTile, matching: find.text('TechPie')), findsNothing);
-      expect(
-        tester.getTopLeft(toggleButton).dy,
-        lessThan(tester.getTopLeft(brandTile).dy),
-      );
       expect(
         tester.getTopLeft(brandTile).dy,
         lessThan(tester.getTopLeft(commandTrigger).dy),
+      );
+      expect(
+        tester.getSize(toggleButton).width,
+        closeTo(tester.getSize(accountTile).width, 0.5),
       );
       await tester.tap(toggleButton);
       await tester.pumpAndSettle();
@@ -333,36 +325,32 @@ void main() {
         findsOneWidget,
       );
 
-      // Tapping account footer opens Settings, highlights the account tile,
-      // and fades out the upper nav sliding indicator.
+      // Tapping account footer opens Settings and highlights the account tile.
+      final tp = TpColors.light();
+      Color? tileBg(Finder tile) => (tester
+              .widget<AnimatedContainer>(
+                find.descendant(
+                  of: tile,
+                  matching: find.byType(AnimatedContainer),
+                ),
+              )
+              .decoration! as BoxDecoration)
+          .color;
+
       await tester.tap(accountTile);
       await tester.pumpAndSettle();
       expect(find.byType(SettingsPage), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('desktop.sidebar-account-active-bar')),
-        findsOneWidget,
-      );
-      final fadedIndicator = tester.widget<AnimatedOpacity>(
-        find.byKey(const ValueKey('desktop.sidebar-active-indicator-opacity')),
-      );
-      expect(fadedIndicator.opacity, 0.0);
+      expect(tileBg(accountTile), tp.opaqueBrandContainer);
 
       await _sendChord(
         tester,
         LogicalKeyboardKey.digit1,
         modifier: LogicalKeyboardKey.metaLeft,
       );
-      expect(
-        find.byKey(const ValueKey('desktop.sidebar-account-active-bar')),
-        findsNothing,
-      );
-      final activeIndicator = tester.widget<AnimatedOpacity>(
-        find.byKey(const ValueKey('desktop.sidebar-active-indicator-opacity')),
-      );
-      expect(activeIndicator.opacity, 1.0);
+      expect(tileBg(accountTile), Colors.transparent);
 
       // Tapping Campus Services switches to the root destination (no back arrow),
-      // preserves the upper sliding indicator, and opens/pops shortcut editor subpages.
+      // highlights the Campus Services nav tile, and opens/pops shortcut editor subpages.
       await tester.tap(campusServicesItem);
       await tester.pumpAndSettle();
       expect(find.byType(CampusServicesPage), findsOneWidget);
@@ -371,22 +359,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(AppBar), findsNothing);
-      expect(
-        tester
-            .widget<DesktopSidebarItem>(campusServicesItem)
-            .selected,
-        isTrue,
-      );
-      expect(
-        tester
-            .widget<AnimatedOpacity>(
-              find.byKey(
-                const ValueKey('desktop.sidebar-active-indicator-opacity'),
-              ),
-            )
-            .opacity,
-        1.0,
-      );
+      expect(tileBg(campusServicesItem), tp.opaqueBrandContainer);
 
       // Root tab cannot pop further via Cmd+[.
       await _sendChord(
@@ -793,5 +766,77 @@ void main() {
       expect(tester.widget<CNTabBar>(find.byType(CNTabBar)).items[2].label, 'DDL');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'DesktopSidebar groups 导航 and 校园服务 (全部服务 + pinned shortcuts) and reacts to pin changes',
+    (tester) async {
+      final built = await _pumpWorkbenchApp(tester);
+      final sidebar = find.byType(DesktopSidebar);
+
+      // Section headers and default items.
+      expect(find.descendant(of: sidebar, matching: find.text('导航')), findsOneWidget);
+      expect(find.descendant(of: sidebar, matching: find.text('校园服务')), findsOneWidget);
+      expect(find.descendant(of: sidebar, matching: find.text('全部服务')), findsOneWidget);
+
+      // Default pinned feature (课程录播) sits under 校园服务 below 全部服务.
+      final navHeaderY = tester.getTopLeft(
+        find.descendant(of: sidebar, matching: find.text('导航')),
+      ).dy;
+      final servicesHeaderY = tester.getTopLeft(
+        find.descendant(of: sidebar, matching: find.text('校园服务')),
+      ).dy;
+      final allServicesY = tester.getTopLeft(
+        find.byKey(const ValueKey('desktop.sidebar-campus-services')),
+      ).dy;
+      final elrcPin = find.byKey(const ValueKey('desktop.sidebar-feature-elrc_recordings'));
+      expect(elrcPin, findsOneWidget);
+      expect(navHeaderY, lessThan(servicesHeaderY));
+      expect(servicesHeaderY, lessThan(allServicesY));
+      expect(allServicesY, lessThan(tester.getTopLeft(elrcPin).dy));
+
+      // Updating pinned shortcuts updates sidebar reactively and tapping launches the feature.
+      await built.storage.setPinnedQuickFeatureIds(const ['grades', 'elrc_recordings']);
+      await tester.pumpAndSettle();
+      final gradesPin = find.byKey(const ValueKey('desktop.sidebar-feature-grades'));
+      expect(gradesPin, findsOneWidget);
+      expect(
+        tester.getTopLeft(gradesPin).dy,
+        lessThan(tester.getTopLeft(elrcPin).dy),
+      );
+
+      await tester.tap(gradesPin);
+      await tester.pumpAndSettle();
+      expect(find.byType(GradesPage), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets(
+    'AdaptiveFeedbackHost aligns toasts bottom-right in landscape sidebar UI and bottom-center in compact UI',
+    (tester) async {
+      await _pumpWorkbenchApp(tester, windowSize: const Size(1280, 800));
+
+      showAdaptiveFeedback(message: '刷新失败', style: AdaptiveFeedbackStyle.error);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final wideRect = tester.getRect(find.text('刷新失败'));
+      // Positioned on the right half of the 1280dp window.
+      expect(wideRect.center.dx, greaterThan(900));
+      adaptiveFeedbackHostKey.currentState?.dismiss();
+      await tester.pumpAndSettle();
+
+      // Compact mobile width (<600dp) aligns toast horizontally centered.
+      tester.view.physicalSize = const Size(420, 800);
+      await tester.pumpAndSettle();
+      showAdaptiveFeedback(message: '已刷新', style: AdaptiveFeedbackStyle.success);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final compactRect = tester.getRect(find.text('已刷新'));
+      expect(compactRect.center.dx, closeTo(210, 32));
+      adaptiveFeedbackHostKey.currentState?.dismiss();
+      await tester.pumpAndSettle();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 }

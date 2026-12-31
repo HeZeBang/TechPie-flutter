@@ -184,6 +184,7 @@ Future<void> _pumpAllCampusWidgets(
       DateTime(2026, 11, 27),
     );
     await storage.saveStudyPlanCache(false, {
+      'version': StudyPlanService.cacheVersion,
       'owner': owner,
       'snapshot': planSnapshot.toJson(),
     });

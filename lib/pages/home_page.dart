@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../components/components.dart';
 import '../features/campus_card/app/app_providers.dart';
 import '../features/campus_card/domain/ports/card_ports.dart';
 import '../models/assignment.dart';
@@ -24,6 +26,7 @@ import '../theme/theme.dart';
 import '../utils/adaptive_layout.dart';
 import '../utils/adaptive_motion.dart';
 import '../utils/haptics.dart';
+import '../utils/motion.dart';
 import '../utils/reactive_projections.dart';
 import '../utils/today_courses.dart';
 import '../utils/user_display_name.dart';
@@ -88,6 +91,22 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   // Debug time override (only active when debugMode is on).
   DateTime? _debugNow;
   bool _debugPanelExpanded = false;
+  double _scrollOffset = 0;
+
+  bool _onHomeScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final double next = notification.metrics.pixels.clamp(0.0, 400.0);
+    final bool wasScrolled = _scrollOffset > 2;
+    final bool isScrolled = next > 2;
+    final bool morphChanged =
+        (next - _scrollOffset).abs() >= 1.5 && (next <= 96 || _scrollOffset <= 96);
+    if (wasScrolled != isScrolled || morphChanged) {
+      setState(() => _scrollOffset = next);
+    }
+    return false;
+  }
 
   // Staggered entrance animation for course items.
   AnimationController? _staggerController;
@@ -797,63 +816,14 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       final week = _resolvedWeek(now);
       final dateSubtitle = '${now.month}月${now.day}日 星期${_dayLabels[now.weekday - 1]}'
           '${week > 0 ? ' · 第 $week 周' : ''}';
-      return TpPageHeader(
-        key: const ValueKey('home.greeting-header'),
-        subtitle: dateSubtitle,
-        subtitleWidget: showHeaderAvatar
-            ? Row(
-                key: const ValueKey('home.brand-bar'),
-                children: [
-                  const TpBrandMark(size: 15),
-                  const SizedBox(width: 5),
-                  Text(
-                    'TechPie',
-                    style: TpTypography.pageSubtitle(colors).copyWith(
-                      fontFamily: TpBrandWordmark.brandFontFamily,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.35,
-                      color: colors.textPrimary,
-                    ),
-                  ),
-                  Flexible(
-                    child: Text(
-                      ' · $dateSubtitle',
-                      style: TpTypography.pageSubtitle(colors),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              )
-            : null,
-        title: _greetingTitle(now, auth, tpAuth, campusCard),
-        trailing: _isEditing
-            ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _HomeHeaderEditButton(
-                    key: const ValueKey('home.edit-toggle'),
-                    onPressed: () => _enterEditMode(isBento),
-                  ),
-                  if (showHeaderAvatar) ...[
-                    const SizedBox(width: TpTokens.space1),
-                    TpAvatarBadge(
-                      key: const ValueKey('home.avatar'),
-                      text: _avatarLabel(auth, tpAuth, campusCard),
-                      tooltip: auth.isLoggedIn ? '我的' : '登录',
-                      onTap: () {
-                        if (auth.isLoggedIn) {
-                          appShellPendingTab.value = 3;
-                        } else {
-                          unawaited(startUniAuthLogin(context));
-                        }
-                      },
-                    ),
-                  ],
-                ],
-              ),
+      final double headerFade = (1.0 - _scrollOffset / 52).clamp(0.0, 1.0);
+      return Opacity(
+        opacity: headerFade,
+        child: TpPageHeader(
+          key: const ValueKey('home.greeting-header'),
+          subtitle: dateSubtitle,
+          title: _greetingTitle(now, auth, tpAuth, campusCard),
+        ),
       );
     }
 
@@ -890,6 +860,31 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final debugPanel = isDebug ? timeSensitive(() => _buildDebugPanel(colors)) : null;
     final maxBodyWidth = isBento ? 1120.0 : TpTokens.singleColumnMaxWidth;
     final isLayoutEmpty = isBento ? _desktopLayout.isEmpty : _mobileLayout.isEmpty;
+    final media = MediaQuery.of(context);
+    final double statusTop = math.max(media.padding.top, media.viewPadding.top);
+    final double barClearance = statusTop + TpAppBar.toolbarHeight;
+    final bool scrolledUnder = _scrollOffset > 2;
+    final double scrollProgress = (_scrollOffset / 56).clamp(0.0, 1.0);
+    final double compactTitleOpacity =
+        ((_scrollOffset - 16) / 38).clamp(0.0, 1.0);
+    final String greetingTitle = _greetingTitle(_now, auth, tpAuth, campusCard);
+    final Widget? mobileTopBrand = showHeaderAvatar
+        ? const Row(
+            key: ValueKey('home.brand-bar'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TpBrandMark(size: 20, semanticLabel: 'TechPie'),
+              SizedBox(width: 7),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TpBrandWordmark(fontSize: 16.5),
+                ),
+              ),
+            ],
+          )
+        : null;
 
     return HomeRefreshScope(
       coordinator: _homeRefresh,
@@ -902,50 +897,93 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         },
         child: Scaffold(
           backgroundColor: colors.canvas,
-          body: SafeArea(
-            bottom: false,
+          extendBodyBehindAppBar: true,
+          appBar: TpAppBar(
+            title: greetingTitle,
+            unscrolledTitle: mobileTopBrand,
+            glass: true,
+            scrolledUnder: scrolledUnder,
+            scrollProgress: scrollProgress,
+            titleOpacity: compactTitleOpacity,
+            actions: _isEditing
+                ? const <Widget>[]
+                : <Widget>[
+                    TpIconButton(
+                      key: const ValueKey('home.edit-toggle'),
+                      icon: TpIcons.dashboard,
+                      tooltip: '定制主页',
+                      size: 38,
+                      iconSize: TpTokens.iconS,
+                      onPressed: () => _enterEditMode(isBento),
+                    ),
+                    if (showHeaderAvatar)
+                      TpTooltip(
+                        message: auth.isLoggedIn ? '我的' : '登录',
+                        child: TpAvatar(
+                          key: const ValueKey('home.avatar'),
+                          name: _avatarLabel(auth, tpAuth, campusCard),
+                          size: 36,
+                          onTap: () {
+                            if (auth.isLoggedIn) {
+                              appShellPendingTab.value = 3;
+                            } else {
+                              unawaited(startUniAuthLogin(context));
+                            }
+                          },
+                        ),
+                      ),
+                  ],
+          ),
+          body: TpChromeInsetsScope(
+            insets: TpChromeInsets(
+              top: barClearance,
+              bottom: media.padding.bottom,
+            ),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onHomeScroll,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final sidePad = math.max(
                   horizontalPadding,
                   (constraints.maxWidth - maxBodyWidth) / 2,
                 );
-                final topPad = isBento ? TpTokens.space5 : TpTokens.space3;
+                final topPad = barClearance + TpTokens.space1;
                 final bottomPad = AppShellMetrics.bottomContentPaddingOf(context);
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_isEditing)
-                      Padding(
-                        key: const ValueKey('home.edit-bar-slot'),
-                        padding: EdgeInsets.fromLTRB(
-                          sidePad,
-                          topPad,
-                          sidePad,
-                          TpTokens.space2,
-                        ),
-                        child: _HomeEditBar(
-                          isBento: isBento,
-                          onOpenGallery: () => _openWidgetGallery(isBento),
-                          onDone: _exitEditMode,
-                        ),
+                    _AnimatedEditBarSlot(
+                      visible: _isEditing,
+                      sidePad: sidePad,
+                      topPad: topPad,
+                      child: _HomeEditBar(
+                        isBento: isBento,
+                        onOpenGallery: () => _openWidgetGallery(isBento),
+                        onDone: _exitEditMode,
                       ),
+                    ),
                     Expanded(
                       key: const ValueKey('home.scroll-body'),
                       child: PageRefreshIndicator(
                         onRefresh: _refreshHome,
+                        edgeOffset: _isEditing ? 0 : barClearance,
                         child: CustomScrollView(
                           physics: const AlwaysScrollableScrollPhysics(),
                           slivers: [
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(
-                                sidePad,
-                                _isEditing ? TpTokens.space1 : topPad,
-                                sidePad,
-                                0,
-                              ),
-                              sliver: SliverToBoxAdapter(
+                            SliverToBoxAdapter(
+                              child: AnimatedPadding(
+                                duration: appAnimationDuration(
+                                  context,
+                                  const Duration(milliseconds: 260),
+                                ),
+                                curve: TgMotion.easeOutQuint,
+                                padding: EdgeInsets.fromLTRB(
+                                  sidePad,
+                                  _isEditing ? TpTokens.space1 : topPad,
+                                  sidePad,
+                                  0,
+                                ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
@@ -1086,6 +1124,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               },
             ),
           ),
+          ),
         ),
       ),
     );
@@ -1105,7 +1144,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TpListRow(
+          TpCell(
             icon: TpIcons.bug,
             iconColor: colors.dangerRed,
             title: 'Debug: Time Override',
@@ -1134,7 +1173,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Divider(height: 1, thickness: 0.5, color: colors.divider),
+                  const TpDivider(),
                   const SizedBox(height: TpTokens.space3),
                   Text('Time of day', style: TpTypography.cardMeta(colors)),
                   Row(
@@ -1215,65 +1254,109 @@ class _DebugChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ActionChip(
-      avatar: Icon(icon, size: TpTokens.iconS),
-      label: Text(label),
-      onPressed: onPressed,
-      visualDensity: VisualDensity.compact,
+    return TpChip(
+      label: label,
+      icon: icon,
+      onTap: onPressed,
     );
   }
 }
 
-class _HomeHeaderEditButton extends StatelessWidget {
-  const _HomeHeaderEditButton({
-    super.key,
-    required this.onPressed,
+class _AnimatedEditBarSlot extends StatefulWidget {
+  const _AnimatedEditBarSlot({
+    required this.visible,
+    required this.sidePad,
+    required this.topPad,
+    required this.child,
   });
 
-  final VoidCallback onPressed;
+  final bool visible;
+  final double sidePad;
+  final double topPad;
+  final Widget child;
+
+  @override
+  State<_AnimatedEditBarSlot> createState() => _AnimatedEditBarSlotState();
+}
+
+class _AnimatedEditBarSlotState extends State<_AnimatedEditBarSlot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      value: widget.visible ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 200),
+    );
+  }
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  @override
+  void didUpdateWidget(covariant _AnimatedEditBarSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      if (_reduceMotion) {
+        _ctrl.value = widget.visible ? 1.0 : 0.0;
+      } else if (widget.visible) {
+        unawaited(_ctrl.forward());
+      } else {
+        unawaited(_ctrl.reverse());
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    const label = '定制主页';
-
-    return Semantics(
-      button: true,
-      label: label,
-      child: Tooltip(
-        message: label,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: TpPressScale(
-              pressedScale: 0.92,
-              child: Material(
-                color: colors.textPrimary.withValues(
-                  alpha: colors.isDark ? 0.08 : 0.055,
-                ),
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: TpTapSurface(
-                  style: TpTapFeedbackStyle.button,
-                  customBorder: const CircleBorder(),
-                  enablePressScale: false,
-                  onTap: onPressed,
-                  child: SizedBox(
-                    width: 36,
-                    height: 36,
-                    child: Icon(
-                      TpIcons.dashboard,
-                      size: TpTokens.iconS,
-                      color: colors.textSecondary,
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, child) {
+        final raw = _ctrl.value;
+        if (!widget.visible && raw <= 0.001) {
+          return const SizedBox.shrink();
+        }
+        final t = _ctrl.status == AnimationStatus.reverse
+            ? Curves.easeOutCubic.transform(raw)
+            : TgMotion.easeOutQuint.transform(raw);
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: t.clamp(0.0, 1.0),
+            child: Opacity(
+              opacity: Curves.easeOut.transform(raw).clamp(0.0, 1.0),
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - t) * -8.0),
+                child: Transform.scale(
+                  scale: lerpDouble(0.96, 1.0, t)!,
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    key: const ValueKey('home.edit-bar-slot'),
+                    padding: EdgeInsets.fromLTRB(
+                      widget.sidePad,
+                      widget.topPad,
+                      widget.sidePad,
+                      TpTokens.space2,
                     ),
+                    child: child,
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
+      child: widget.child,
     );
   }
 }
@@ -1330,84 +1413,31 @@ class _HomeEditBar extends StatelessWidget {
                   ),
           ),
           const SizedBox(width: TpTokens.space2),
-          _HomeEditPillButton(
+          TpButton(
             key: const ValueKey('home.open-gallery'),
-            icon: TpIcons.add,
             label: '组件',
-            onTap: onOpenGallery,
+            icon: TpIcons.add,
+            variant: TpButtonVariant.secondary,
+            size: TpButtonSize.small,
+            pill: true,
+            onPressed: () {
+              unawaited(AppHaptics.play(AppHaptics.lightImpact));
+              onOpenGallery();
+            },
           ),
           const SizedBox(width: TpTokens.space2),
-          _HomeEditPillButton(
+          TpButton(
             key: const ValueKey('home.edit-done'),
             label: '完成',
-            primary: true,
-            onTap: onDone,
+            variant: TpButtonVariant.primary,
+            size: TpButtonSize.small,
+            pill: true,
+            onPressed: () {
+              unawaited(AppHaptics.play(AppHaptics.lightImpact));
+              onDone();
+            },
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _HomeEditPillButton extends StatelessWidget {
-  const _HomeEditPillButton({
-    super.key,
-    this.icon,
-    required this.label,
-    required this.onTap,
-    this.primary = false,
-  });
-
-  final IconData? icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool primary;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final fg = primary ? colors.onBrand : colors.textPrimary;
-    final bg = primary ? colors.brandInk : colors.surfaceSubtle;
-
-    return Semantics(
-      button: true,
-      label: label,
-      child: TpPressScale(
-        pressedScale: 0.94,
-        child: Material(
-          color: bg,
-          borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-          clipBehavior: Clip.antiAlias,
-          child: TpTapSurface(
-            style: TpTapFeedbackStyle.button,
-            borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-            pressedColor: primary ? colors.onBrand : null,
-            enablePressScale: false,
-            onTap: () {
-              unawaited(AppHaptics.play(AppHaptics.lightImpact));
-              onTap();
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 32),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: TpTokens.space3,
-                  vertical: 7,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (icon != null) ...[
-                      Icon(icon, size: 13, color: fg),
-                      const SizedBox(width: TpTokens.space1),
-                    ],
-                    Text(label, style: TpTypography.badge(fg)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../components/components.dart';
 import '../services/feedback_service.dart';
 import '../services/service_provider.dart';
 import '../services/usage_telemetry.dart';
@@ -17,7 +18,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/uni_auth_login.dart';
 import 'debug_log_page.dart';
@@ -221,7 +221,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
       extra: TpTokens.space4,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -366,16 +366,13 @@ class _FeedbackPageState extends State<FeedbackPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            TextField(
+                            TpTextField.area(
                               controller: _message,
                               enabled: !_busy,
                               minLines: 6,
                               maxLines: 12,
                               maxLength: 2000,
-                              decoration: const InputDecoration(
-                                hintText: '描述问题或建议',
-                                border: OutlineInputBorder(),
-                              ),
+                              hintText: '描述问题或建议',
                             ),
                             const SizedBox(height: TpTokens.space3),
                             if (_images.isNotEmpty) ...[
@@ -408,17 +405,21 @@ class _FeedbackPageState extends State<FeedbackPage> {
                                               bottom: 0,
                                               left: 0,
                                               right: 0,
-                                              child: Material(
-                                                color: colors.dangerRed
-                                                    .withValues(alpha: 0.90),
-                                                child: InkWell(
-                                                  onTap: _busy
-                                                      ? null
-                                                      : () => unawaited(
-                                                            _retryImage(
-                                                              _images[i],
-                                                            ),
+                                              child: TpRipple(
+                                                color: Colors.white,
+                                                rippleAlpha: 0.20,
+                                                pressedScale: 1,
+                                                enabled: !_busy,
+                                                onTap: _busy
+                                                    ? null
+                                                    : () => unawaited(
+                                                          _retryImage(
+                                                            _images[i],
                                                           ),
+                                                        ),
+                                                child: ColoredBox(
+                                                  color: colors.dangerRed
+                                                      .withValues(alpha: 0.90),
                                                   child: const Padding(
                                                     padding:
                                                         EdgeInsets.symmetric(
@@ -456,19 +457,12 @@ class _FeedbackPageState extends State<FeedbackPage> {
                                                   .withValues(alpha: 0.58),
                                               shape: const CircleBorder(),
                                               clipBehavior: Clip.antiAlias,
-                                              child: IconButton(
+                                              child: TpIconButton(
                                                 tooltip: '移除第 ${i + 1} 张图片',
-                                                constraints:
-                                                    const BoxConstraints.tightFor(
-                                                  width: 24,
-                                                  height: 24,
-                                                ),
-                                                padding: EdgeInsets.zero,
-                                                icon: const Icon(
-                                                  TpIcons.close,
-                                                  size: TpTokens.iconXs,
-                                                  color: Colors.white,
-                                                ),
+                                                size: 24,
+                                                iconSize: TpTokens.iconXs,
+                                                icon: TpIcons.close,
+                                                color: Colors.white,
                                                 onPressed: _busy || _picking
                                                     ? null
                                                     : () => setState(
@@ -543,15 +537,12 @@ class _FeedbackPageState extends State<FeedbackPage> {
                                         ),
                               ),
                             const SizedBox(height: TpTokens.space2),
-                            TextField(
+                            TpTextField(
                               controller: _contact,
                               enabled: !_busy,
                               maxLength: 200,
                               textInputAction: TextInputAction.done,
-                              decoration: const InputDecoration(
-                                labelText: '补充联系方式（选填）',
-                                border: OutlineInputBorder(),
-                              ),
+                              label: '补充联系方式（选填）',
                             ),
                             Text(
                               '自动附带 App 版本和平台。',

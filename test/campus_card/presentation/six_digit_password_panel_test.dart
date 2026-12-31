@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/domain/ports/platform_ports.dart';
 import 'package:techpie/features/campus_card/presentation/scanner/six_digit_password_panel.dart';
@@ -69,19 +70,18 @@ void main() {
         ),
       ),
     );
-    final surface = find.byKey(const Key('password-key-1-surface'));
-    final normalColor = tester.widget<ColoredBox>(surface).color;
-
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.byKey(const Key('password-key-1'))),
+    final key1 = find.byKey(const Key('password-key-1'));
+    expect(
+      find.descendant(of: key1, matching: find.byType(TpRipple)),
+      findsOneWidget,
     );
+
+    final gesture = await tester.startGesture(tester.getCenter(key1));
     await tester.pump();
 
-    expect(tester.widget<ColoredBox>(surface).color, isNot(normalColor));
     expect(feedback.events, [FeedbackEvent.selection]);
 
     await gesture.up();
     await tester.pump();
-    expect(tester.widget<ColoredBox>(surface).color, normalColor);
   });
 }

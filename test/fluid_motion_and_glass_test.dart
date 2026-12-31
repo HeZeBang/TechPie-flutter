@@ -458,21 +458,22 @@ void main() {
       );
 
       final cardFinder = find.byKey(const ValueKey('interactive-card'));
+      // The card press surface is the shared TpRipple: it owns the bounce.
       expect(
-        find.descendant(of: cardFinder, matching: find.byType(TpPressScale)),
+        find.descendant(of: cardFinder, matching: find.byType(TpRipple)),
         findsOneWidget,
       );
 
       final gesture = await tester.startGesture(tester.getCenter(cardFinder));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 90));
-      final scale = tester.widget<Transform>(
-        find.descendant(
-          of: find.byType(TpPressScale),
-          matching: find.byType(Transform),
-        ),
+      final Iterable<Transform> transforms = tester.widgetList<Transform>(
+        find.descendant(of: cardFinder, matching: find.byType(Transform)),
       );
-      expect(scale.transform.storage[0], lessThan(0.99));
+      expect(
+        transforms.any((Transform t) => t.transform.storage[0] < 0.99),
+        isTrue,
+      );
 
       await gesture.up();
       await tester.pumpAndSettle();

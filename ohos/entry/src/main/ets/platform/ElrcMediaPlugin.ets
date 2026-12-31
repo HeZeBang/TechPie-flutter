@@ -24,9 +24,13 @@ export class ElrcMediaPlugin implements FlutterPlugin, MethodCallHandler {
       result.notImplemented();
       return;
     }
-    const url = call.args;
-    if (typeof url !== 'string' ||
-        !/^https:\/\/elrc\.shanghaitech\.edu\.cn(?::443)?(?:[/?]|$)/.test(url) ||
+    const rawUrl: Object | null = call.args;
+    if (typeof rawUrl !== 'string') {
+      result.error('INVALID_ELRC_URL', 'Expected an ELRC HTTPS URL', null);
+      return;
+    }
+    const url: string = rawUrl as string;
+    if (!/^https:\/\/elrc\.shanghaitech\.edu\.cn(?::443)?(?:[/?]|$)/.test(url) ||
         /[\u0000-\u0020\u007f\\#]/.test(url)) {
       result.error('INVALID_ELRC_URL', 'Expected an ELRC HTTPS URL', null);
       return;

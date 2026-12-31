@@ -173,12 +173,31 @@ class CampusWire {
 void checkStatus(CampusResponse response) {
   final code = response.statusCode ?? 0;
   if (code >= 200 && code < 300) return;
-  if (code == 403) throw const CampusRequestException(CampusErrorKind.forbidden, '没有访问此服务的权限');
-  if (code == 404) throw const CampusRequestException(CampusErrorKind.notFound, '当前系统未提供此资源');
-  if (code == 429) throw const CampusRequestException(CampusErrorKind.rateLimited, '请求过于频繁，请稍后再试');
+  if (code == 403) {
+    throw const CampusRequestException(
+      CampusErrorKind.forbidden,
+      '没有访问此服务的权限',
+      statusCode: 403,
+    );
+  }
+  if (code == 404) {
+    throw const CampusRequestException(
+      CampusErrorKind.notFound,
+      '当前系统未提供此资源',
+      statusCode: 404,
+    );
+  }
+  if (code == 429) {
+    throw const CampusRequestException(
+      CampusErrorKind.rateLimited,
+      '请求过于频繁，请稍后再试',
+      statusCode: 429,
+    );
+  }
   throw CampusRequestException(
     code >= 500 || code == 0 ? CampusErrorKind.network : CampusErrorKind.rejected,
     '校园服务返回 HTTP $code',
+    statusCode: code > 0 ? code : null,
   );
 }
 

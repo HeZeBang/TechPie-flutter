@@ -2,14 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../features/campus_card/core/errors/app_failure.dart';
 import '../features/campus_card/domain/models/auth_models.dart';
 import '../services/campus_card_service.dart';
 import '../services/ecard_bind_hijack.dart';
 import '../services/ecard_bind_service.dart';
 import '../services/service_provider.dart';
-import '../theme/tp_icons.dart';
-import '../theme/tp_tokens.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_ecard_wizard.dart';
@@ -17,7 +17,6 @@ import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_text_field_group.dart';
-import '../widgets/design_system/tp_card.dart';
 import '../widgets/linked_account_input.dart';
 import 'ecard_wizard_copy.dart';
 import 'sync_settings_page.dart';
@@ -441,39 +440,65 @@ class _CampusCardAccountPageState extends State<CampusCardAccountPage> with Widg
       );
     }
 
+    final colors = context.tpColors;
+    Widget detailRow(String label, String value) => Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: TpTokens.cardPaddingHorizontal,
+            vertical: TpTokens.space3,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label, style: TpTypography.itemTitle(colors)),
+              ),
+              const SizedBox(width: TpTokens.space3),
+              Text(value, style: TpTypography.itemMeta(colors)),
+            ],
+          ),
+        );
+
     final details = _card.configured && !_justConnected
         ? TpCard(
             child: Column(
               children: [
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
+                detailRow(_text('Account', '账号'), _card.maskedOpenId ?? '—'),
+                const Padding(
+                  padding: EdgeInsets.symmetric(
                     horizontal: TpTokens.cardPaddingHorizontal,
                   ),
-                  title: Text(_text('Account', '账号')),
-                  trailing: Text(_card.maskedOpenId ?? '—'),
+                  child: TpDivider(height: 1),
                 ),
-                ListTile(
-                  contentPadding: const EdgeInsetsDirectional.only(
-                    start: TpTokens.cardPaddingHorizontal,
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    TpTokens.cardPaddingHorizontal,
+                    TpTokens.space2,
+                    TpTokens.space2,
+                    TpTokens.space2,
                   ),
-                  title: Text(_text('Status', '状态')),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  child: Row(
                     children: [
-                      Text(_text('Connected', '已连接')),
-                      IconButton(
-                        tooltip: _text('Refresh eCard session', '刷新 eCard 会话'),
-                        constraints: const BoxConstraints.tightFor(
-                          width: kMinInteractiveDimension,
-                          height: kMinInteractiveDimension,
+                      Expanded(
+                        child: Text(
+                          _text('Status', '状态'),
+                          style: TpTypography.itemTitle(colors),
                         ),
-                        onPressed: _busy || _card.busy ? null : () => unawaited(_refreshSession()),
-                        icon: _card.busy
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(TpIcons.refresh, size: TpTokens.iconS),
+                      ),
+                      const SizedBox(width: TpTokens.space3),
+                      Text(
+                        _text('Connected', '已连接'),
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                      const SizedBox(width: TpTokens.space1),
+                      TpRefreshButton(
+                        key: const ValueKey('ecard-refresh-session'),
+                        refreshing: _card.busy,
+                        tooltip: _text(
+                          'Refresh eCard session',
+                          '刷新 eCard 会话',
+                        ),
+                        onRefresh: _busy || _card.busy
+                            ? null
+                            : () => unawaited(_refreshSession()),
                       ),
                     ],
                   ),

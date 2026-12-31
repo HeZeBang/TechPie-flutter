@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_avatar.dart';
 import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/course.dart';
 import 'package:techpie/models/custom_course.dart';
@@ -561,10 +562,10 @@ void main() {
         ),
         findsOneWidget,
       );
-      final avatar = tester.widget<TpAvatarBadge>(
+      final avatar = tester.widget<TpAvatar>(
         find.byKey(const ValueKey('home.avatar')),
       );
-      expect(avatar.tone, TpAvatarBadgeTone.brandSoft);
+      expect(avatar.size, 36);
 
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       tester.view.physicalSize = const Size(1280, 800);

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_text_field.dart';
 import 'package:techpie/pages/holiday_travel_page.dart';
 import 'package:techpie/services/campus/emap_client.dart';
 import 'package:techpie/services/holiday_travel_service.dart';
@@ -51,7 +52,7 @@ void main() {
     await tester.tap(find.text('复用上次登记去向'));
     await tester.pumpAndSettle();
     final summaryField = find.byKey(const ValueKey('holiday-summary'));
-    final draft = tester.widget<TextField>(summaryField).controller!.text;
+    final draft = tester.widget<TpTextField>(summaryField).controller!.text;
     expect(draft, contains('selected-phone'));
     expect(draft, contains('新去向'));
     expect(draft, isNot(contains('other-phone')));
@@ -170,7 +171,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(submissions, isEmpty);
     expect(
-      tester.widget<TextField>(find.byKey(const ValueKey('holiday-address'))).controller!.text,
+      tester.widget<TpTextField>(find.byKey(const ValueKey('holiday-address'))).controller!.text,
       '张江路99号',
     );
 

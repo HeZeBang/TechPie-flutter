@@ -32,9 +32,13 @@ final _summarySlashPattern = RegExp(
   r'(?:要求|应修|计划)学分\s*[/／]\s*(?:已?完成|已?获得|已修)学分(?:\s*[/／]\s*(?:实修|在修)学分)?',
 );
 final _totalRowPattern = RegExp(
-  r'^(?:合计|总计|总学分|学分总计|培养方案总计|培养计划总计|毕业总学分|毕业要求总学分|合计学分|总计学分)$',
+  r'^(?:合计|总计|总学分|学分总计|全程总计|方案总计|培养总计|计划总计|培养方案总计|培养计划总计|毕业总学分|毕业要求总学分|合计学分|总计学分)$',
 );
-final _subtotalRowPattern = RegExp(r'^(?:小计|模块小计|分组小计|课程组小计)$');
+final _subtotalRowPattern = RegExp(r'^(?:小计|学分小计|模块小计|分组小计|课程组小计)$');
+final _categorySummaryLabelPattern = RegExp(
+  r'^(?:小计|学分小计|模块小计|分组小计|课程组小计|应修学分|要求学分|计划学分|最低学分|学分要求|合计|总计|全程总计)$',
+);
+final _noteRowPattern = RegExp(r'^(?:备注|说明|注|注释|培养方案备注|方案说明)[:：]?$');
 final _courseNatureOnlyPattern = RegExp(
   r'^(?:必修|选修|必修课|选修课|限选|任选|限选课|任选课|必|选)$',
 );
@@ -53,7 +57,14 @@ double? _parseCredit(String raw) {
   final direct = double.tryParse(cleaned);
   if (direct != null) return direct;
   final stripped = cleaned.replaceFirst(RegExp(r'学分$'), '').trim();
-  return double.tryParse(stripped);
+  final afterUnit = double.tryParse(stripped);
+  if (afterUnit != null) return afterUnit;
+  final annotated = RegExp(r'^(\d+(?:\.\d+)?)\s*(?:学分)?\s*[\(（].*[\)）]$')
+      .firstMatch(cleaned);
+  if (annotated != null) {
+    return double.tryParse(annotated.group(1)!);
+  }
+  return null;
 }
 
 class _LogicalCell {
@@ -227,10 +238,8 @@ class _TableSchema {
           headers,
           const ['实修学分', '实际学分', '在修学分', '实修'],
         ),
-        termCol = _findCol(
-          headers,
-          const ['建议修读学期', '建议学期', '开课学期', '修读学期', '推荐学期', '计划学期', '学年学期', '学期'],
-        ),
+        termCol = _findCol(headers, _termHeaderNames),
+        termMatrixCols = _findTermMatrixCols(headers),
         requiredFlagCol = _findCol(
           headers,
           const ['是否必修', '课程性质', '必修', '课程属性', '属性', '修读要求', '必/选修'],
@@ -246,6 +255,7 @@ class _TableSchema {
             '修读状态',
             '状态',
             '是否通过',
+            '通过否',
             '完成情况',
             '完成状态',
             '审核结果',
@@ -267,11 +277,40 @@ class _TableSchema {
   final int doneCreditCol;
   final int actualCreditCol;
   final int termCol;
+  final List<({int col, String label})> termMatrixCols;
   final int requiredFlagCol;
   final int deptCol;
   final int gradeCol;
   final int statusCol;
   final int remarkCol;
+
+  static const _termHeaderNames = [
+    '建议修读学期',
+    '建议学期',
+    '开课学期',
+    '修读学期',
+    '推荐学期',
+    '计划学期',
+    '学年学期',
+    '学期',
+  ];
+
+  static List<({int col, String label})> _findTermMatrixCols(
+    List<String> headers,
+  ) {
+    final result = <({int col, String label})>[];
+    for (var i = 0; i < headers.length; i++) {
+      final h = headers[i];
+      final slash = h.indexOf('/');
+      if (slash <= 0) continue;
+      final prefix = h.substring(0, slash);
+      final suffix = h.substring(slash + 1);
+      if (_termHeaderNames.contains(prefix) && suffix.isNotEmpty) {
+        result.add((col: i, label: suffix));
+      }
+    }
+    return result;
+  }
 
   static const _categoryHeaderNames = {
     '课程类别',
@@ -608,6 +647,7 @@ void _parseTable(
   final nodesById = <String, _CategoryNode>{};
   final nodesByToggleTarget = <String, _CategoryNode>{};
   var hasExplicitGroupRows = false;
+  var tableHasLeadingToggleCol = false;
   var sawDataRow = false;
   var inPlan = false;
   _TableSchema? schema;
@@ -740,10 +780,14 @@ void _parseTable(
                     !_courseNatureOnlyPattern.hasMatch(categoryPath.first)));
         if (useCategoryPath) {
           final leafReq = _leafCategoryRequiredCredit(logical, activeSchema);
+          final categoryParent =
+              hasExplicitGroupRows && stack.isNotEmpty
+                  ? stack.last.$2
+                  : inheritedParent;
           target = _ensureCategoryPath(
             ctx,
             categoryPath,
-            inheritedParent: inheritedParent,
+            inheritedParent: categoryParent,
             preferExistingDescendant: isDetail,
             leafRequiredCredits: leafReq,
           );
@@ -779,7 +823,8 @@ void _parseTable(
     if (rawName.isEmpty || _placeholderTextPattern.hasMatch(rawName)) continue;
 
     final normalizedLabel = _normalizeHeader(rawName);
-    if (_subtotalRowPattern.hasMatch(normalizedLabel)) {
+    if (_subtotalRowPattern.hasMatch(normalizedLabel) ||
+        _noteRowPattern.hasMatch(normalizedLabel)) {
       sawDataRow = true;
       continue;
     }
@@ -796,8 +841,8 @@ void _parseTable(
       continue;
     }
 
-    // Check if this is an empty elective category row in a rowspan-category table
-    // (e.g. `通识教育 | 人文选修 | 10 | 无指定课程`).
+    // Check if this is a category credit summary row (e.g. `通识教育 | 数学 | 应修学分 | 8`,
+    // `通识教育 | 学分小计 | 38`) or an empty elective category row in a category-column table.
     final explicitRowParent = _resolveExplicitParent(
       row,
       nodesById,
@@ -805,10 +850,16 @@ void _parseTable(
     );
     final hasTreeHint = _rowHasTreeHint(row, cells);
     final hasSpanningName = nameInfo.spanCols > 1;
+    final hasGroupClass = nameInfo.cellElement.classes.contains('group');
+    final hasSummaryCell = cells.any(
+      (c) =>
+          (c.classes.contains('summary') && !c.classes.contains('group')) ||
+          _categorySummaryLabelPattern.hasMatch(_normalizeHeader(c.text)),
+    );
     if (!hasExplicitGroupRows &&
         explicitRowParent == null &&
         !hasTreeHint &&
-        !hasSpanningName &&
+        (!hasSpanningName || hasGroupClass || hasSummaryCell) &&
         activeSchema.categoryCols.isNotEmpty) {
       final catPath = _extractCategoryPath(
         logical,
@@ -823,7 +874,10 @@ void _parseTable(
         nameInfo,
       );
       if (catPath.isNotEmpty &&
-          (catPath.length > 1 || _categoryCellsUseRowspan(logical, activeSchema)) &&
+          (catPath.length > 1 ||
+              _categoryCellsUseRowspan(logical, activeSchema) ||
+              hasSummaryCell ||
+              hasGroupClass) &&
           (credits.req != null || credits.done != null)) {
         sawDataRow = true;
         final leaf = _ensureCategoryPath(
@@ -881,6 +935,9 @@ void _parseTable(
     );
 
     final explicitParent = explicitRowParent;
+    if (_hasLeadingToggleCell(cells, nameInfo.cellElement)) {
+      tableHasLeadingToggleCol = true;
+    }
     final indent = _computeIndent(
       row,
       nameInfo.cellElement,
@@ -888,6 +945,7 @@ void _parseTable(
       nameInfo.logicalIndex,
       cells,
       stack,
+      tableHasLeadingToggleCol: tableHasLeadingToggleCol,
     );
 
     if (explicitParent != null) {
@@ -989,9 +1047,13 @@ bool _isHeaderRow(
 }) {
   if (normalizedRow.every((h) => h.isEmpty)) return false;
 
-  // Multi-row thead / consecutive th header continuation.
+  // Multi-row thead / consecutive th header continuation (ignore th group rows
+  // that already carry numeric credits).
   final allTh = cells.every((c) => c.localName == 'th');
-  if (inPlan && !sawDataRow && (row.parent?.localName == 'thead' || allTh)) {
+  if (inPlan &&
+      !sawDataRow &&
+      (row.parent?.localName == 'thead' ||
+          (allTh && !cells.any((c) => _parseCredit(c.text) != null)))) {
     return true;
   }
 
@@ -1013,10 +1075,17 @@ bool _isHeaderRow(
       '实修学分',
       '已修学分',
       '是否通过',
+      '通过否',
       '完成情况',
       '审核结果',
     }.contains(h),
   );
+  final hasShortCodeAndName =
+      normalizedRow.contains('代码') &&
+      normalizedRow.contains('名称') &&
+      normalizedRow.any(
+        (h) => const {'学分', '要求学分', '完成学分', '通过否', '是否通过'}.contains(h),
+      );
   final hasCategoryAndCredits =
       normalizedRow.any(_TableSchema._categoryHeaderNames.contains) &&
       normalizedRow.any(
@@ -1025,6 +1094,7 @@ bool _isHeaderRow(
 
   if (hasCourseName ||
       hasCourseCode ||
+      hasShortCodeAndName ||
       (hasReqCredits && hasDoneOrStatus) ||
       hasCategoryAndCredits) {
     // Reject data rows that happen to contain a word like "课程名称" inside prose
@@ -1055,6 +1125,10 @@ String _combineSubHeader(String parent, String child) {
   if (parent.isEmpty || child.contains(parent)) return child;
   if (parent == '学分' && const {'要求', '完成', '实修', '已修', '应修', '获得'}.contains(child)) {
     return '$child学分';
+  }
+  if (_TableSchema._termHeaderNames.contains(parent) &&
+      RegExp(r'^(?:第?\d+学期?|\d+)$').hasMatch(child)) {
+    return '$parent/$child';
   }
   return child;
 }
@@ -1095,6 +1169,22 @@ int _findCourseCodeColumn(List<_LogicalCell> logical, _TableSchema schema) {
   return -1;
 }
 
+String _cleanCourseName(String raw) {
+  final withoutIndex = raw.replaceFirst(
+    RegExp(r'^[ \t\r\n]*\u00A0+\d+\u00A0+'),
+    '',
+  );
+  return _collapseWhitespace(withoutIndex);
+}
+
+bool _isTermCheckedCell(_LogicalCell cell) {
+  final text = cell.text.trim();
+  if (const {'√', '✓', '✔', '●', '★', '是', 'Y', 'y'}.contains(text)) {
+    return true;
+  }
+  return _parseMetFromElement(cell.element) == true;
+}
+
 PlanCourseItem _buildCourseItem(
   List<_LogicalCell> logical,
   _TableSchema schema,
@@ -1102,15 +1192,32 @@ PlanCourseItem _buildCourseItem(
   bool full,
 ) {
   final code = logical[codeCol].text;
-  final nameFromHeader = schema.textAt(logical, schema.nameCol);
+  final nameCell = schema.cellAt(logical, schema.nameCol);
+  final nameFromHeader =
+      nameCell != null ? _cleanCourseName(nameCell.rawText) : '';
   final name = nameFromHeader.isNotEmpty
       ? nameFromHeader
-      : (codeCol + 1 < logical.length ? logical[codeCol + 1].text : '');
+      : (codeCol + 1 < logical.length
+          ? _cleanCourseName(logical[codeCol + 1].rawText)
+          : '');
   final courseCredit = _parseCredit(schema.textAt(logical, schema.courseCreditCol)) ??
       _parseCredit(schema.textAt(logical, schema.reqCreditCol));
   final doneCredit = _parseCredit(schema.textAt(logical, schema.doneCreditCol));
   final reqCredit = _parseCredit(schema.textAt(logical, schema.reqCreditCol));
-  final term = schema.textAt(logical, schema.termCol);
+  var term = schema.textAt(logical, schema.termCol);
+  if (term.isEmpty && schema.termMatrixCols.isNotEmpty) {
+    final checked = <String>[];
+    for (final entry in schema.termMatrixCols) {
+      final cell = schema.cellAt(logical, entry.col);
+      if (cell == null || cell.isSpanContinuation) continue;
+      if (_isTermCheckedCell(cell)) {
+        checked.add(entry.label);
+      }
+    }
+    if (checked.isNotEmpty) {
+      term = '第 ${checked.join('、')} 学期';
+    }
+  }
   final requiredFlag = schema.textAt(logical, schema.requiredFlagCol);
   final department = schema.textAt(logical, schema.deptCol);
   final grade = schema.textAt(logical, schema.gradeCol);
@@ -1178,11 +1285,20 @@ List<String> _extractCategoryPath(
     if (col < 0 || col >= logical.length) continue;
     final cell = logical[col];
     if (cell.isSpanContinuation) continue;
+    final el = cell.element;
+    if (el != null &&
+        el.classes.contains('summary') &&
+        !el.classes.contains('group')) {
+      continue;
+    }
     final cleaned = _cleanGroupName(cell.text);
+    final normalized = _normalizeHeader(cleaned);
     if (cleaned.isEmpty ||
         cleaned == courseCode ||
         cleaned == courseName ||
-        _placeholderTextPattern.hasMatch(cleaned)) {
+        _placeholderTextPattern.hasMatch(cleaned) ||
+        _categorySummaryLabelPattern.hasMatch(normalized) ||
+        _noteRowPattern.hasMatch(normalized)) {
       continue;
     }
     if (path.isEmpty || path.last != cleaned) {
@@ -1620,14 +1736,26 @@ List<String> _extractToggleTargets(Element row, List<Element> cells) {
         targets.add(v.replaceFirst(RegExp(r'^[#.]'), ''));
       }
     }
-    final onclick = el.attributes['onclick'];
-    if (onclick != null && onclick.isNotEmpty) {
+    final jsSources = [
+      el.attributes['onclick'],
+      if ((el.attributes['href'] ?? '').trim().toLowerCase().startsWith('javascript:'))
+        el.attributes['href'],
+    ];
+    for (final script in jsSources) {
+      if (script == null || script.isEmpty) continue;
       for (final match in RegExp(
-        r'''(?:toggle|display|show|hide|fold|expand|collapse|open|close)[A-Za-z0-9_]*\s*\(\s*['"]([^'"]+)['"]''',
+        r'''(?:toggle|display|show|hide|fold|expand|collapse|open|close)[A-Za-z0-9_]*\s*\((?:[^)'"]*,\s*)?['"]?([A-Za-z0-9_.\-#]+)['"]?''',
         caseSensitive: false,
-      ).allMatches(onclick)) {
+      ).allMatches(script)) {
         final target = match.group(1)!.trim().replaceFirst(RegExp(r'^[#.]'), '');
-        if (target.isNotEmpty) targets.add(target);
+        if (target.isNotEmpty &&
+            target != 'this' &&
+            target != 'event' &&
+            target != 'true' &&
+            target != 'false' &&
+            target != 'null') {
+          targets.add(target);
+        }
       }
     }
   }
@@ -1635,7 +1763,7 @@ List<String> _extractToggleTargets(Element row, List<Element> cells) {
   inspect(row);
   for (final cell in cells.take(2)) {
     inspect(cell);
-    for (final child in cell.querySelectorAll('[onclick], [data-target], [aria-controls]')) {
+    for (final child in cell.querySelectorAll('[onclick], [href^="javascript:"], [data-target], [aria-controls]')) {
       inspect(child);
     }
   }
@@ -1759,8 +1887,9 @@ _IndentMetric _computeIndent(
   String rawCellText,
   int logicalColIndex,
   List<Element> cells,
-  List<(_IndentMetric, _CategoryNode)> stack,
-) {
+  List<(_IndentMetric, _CategoryNode)> stack, {
+  bool tableHasLeadingToggleCol = false,
+}) {
   // 1. Explicit depth/level attributes or classes.
   for (final attr in const ['data-depth', 'data-level', 'depth', 'level', 'aria-level']) {
     final v = int.tryParse(row.attributes[attr] ?? '');
@@ -1791,8 +1920,10 @@ _IndentMetric _computeIndent(
   }
 
   // 5. Leading blank column offset (only when cells before the name cell are empty spacers,
-  //    not toggle icon cells).
-  if (logicalColIndex > 0 && !_hasLeadingToggleCell(cells, cell)) {
+  //    not when the table uses column 0 as a toggle-icon column).
+  if (logicalColIndex > 0 &&
+      !tableHasLeadingToggleCol &&
+      !_hasLeadingToggleCell(cells, cell)) {
     return (kind: _IndentKind.visual, value: logicalColIndex * 100);
   }
 
@@ -1924,6 +2055,9 @@ bool _shouldPopStack(_IndentMetric top, _IndentMetric incoming) {
     return true;
   }
   if (top.kind == _IndentKind.visual && top.value == 0) {
+    if (incoming.kind == _IndentKind.section && incoming.value < 0) {
+      return true;
+    }
     return false;
   }
   return top.value >= incoming.value;

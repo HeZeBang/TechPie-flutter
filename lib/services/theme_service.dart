@@ -24,11 +24,67 @@ enum AppThemeMode {
 
 enum AppColorScheme {
   techRed('科技红 · TechRed', TpIcons.palette),
-  system('跟随系统', TpIcons.sparkles);
+  system('跟随系统', TpIcons.sparkles),
+  sistBlue(
+    '信息蓝 · SIST',
+    TpIcons.palette,
+    lightColor: TpTokens.sistBlueLight,
+    darkColor: TpTokens.sistBlueDark,
+  ),
+  spstGreen(
+    '物质绿 · SPST',
+    TpIcons.palette,
+    lightColor: TpTokens.spstGreenLight,
+    darkColor: TpTokens.spstGreenDark,
+  ),
+  slstOrange(
+    '生命橙 · SLST',
+    TpIcons.palette,
+    lightColor: TpTokens.slstOrangeLight,
+    darkColor: TpTokens.slstOrangeDark,
+  ),
+  semPurple(
+    '创管紫 · SEM',
+    TpIcons.palette,
+    lightColor: TpTokens.semPurpleLight,
+    darkColor: TpTokens.semPurpleDark,
+  ),
+  scaMono(
+    '创艺素 · SCA',
+    TpIcons.palette,
+    lightColor: TpTokens.scaMonoLight,
+    darkColor: TpTokens.scaMonoDark,
+  ),
+  bmeIndigo(
+    '医工靛 · BME',
+    TpIcons.palette,
+    lightColor: TpTokens.bmeIndigoLight,
+    darkColor: TpTokens.bmeIndigoDark,
+  ),
+  ihMagenta(
+    '人文梅 · IH',
+    TpIcons.palette,
+    lightColor: TpTokens.ihMagentaLight,
+    darkColor: TpTokens.ihMagentaDark,
+  ),
+  imsViolet(
+    '数所紫 · IMS',
+    TpIcons.palette,
+    lightColor: TpTokens.imsVioletLight,
+    darkColor: TpTokens.imsVioletDark,
+  );
 
-  const AppColorScheme(this.label, this.icon);
+  const AppColorScheme(
+    this.label,
+    this.icon, {
+    this.lightColor,
+    this.darkColor,
+  });
+
   final String label;
   final IconData icon;
+  final Color? lightColor;
+  final Color? darkColor;
 }
 
 typedef _AccentColors = ({Color primary, Color onPrimary});
@@ -154,6 +210,9 @@ class ThemeService extends ChangeNotifier {
   /// Swatch color representing [scheme] under [brightness] for picker previews.
   Color previewColorForScheme(AppColorScheme scheme, Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    if (scheme.lightColor != null && scheme.darkColor != null) {
+      return isDark ? scheme.darkColor! : scheme.lightColor!;
+    }
     if (scheme == AppColorScheme.system) {
       if (_usesIosTheme) {
         return isDark ? TpTokens.iosBlueDark : TpTokens.iosBlueLight;
@@ -191,16 +250,19 @@ class ThemeService extends ChangeNotifier {
 
   /// Snackbars float as rounded cards above the glass bottom nav (which is a
   /// 56dp capsule with 8dp margins) instead of a full-width strip glued to it.
-  static const _snackBarShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(TpTokens.radiusM)),
-  );
   static const _snackBarInsets = EdgeInsets.fromLTRB(12, 0, 12, 12);
 
   ({Color? accent, Color? onAccent}) _resolveAccent(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    if (_colorScheme.lightColor != null && _colorScheme.darkColor != null) {
+      return (
+        accent: isDark ? _colorScheme.darkColor : _colorScheme.lightColor,
+        onAccent: null,
+      );
+    }
     if (_colorScheme != AppColorScheme.system) {
       return (accent: null, onAccent: null);
     }
-    final isDark = brightness == Brightness.dark;
     if (_usesIosTheme) {
       return (
         accent: isDark ? TpTokens.iosBlueDark : TpTokens.iosBlueLight,
@@ -385,13 +447,15 @@ class ThemeService extends ChangeNotifier {
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: isDark ? tp.surfacePressed : scheme.inverseSurface,
-        contentTextStyle: TextStyle(
-          color: isDark ? tp.textPrimary : scheme.onInverseSurface,
-        ),
-        actionTextColor: isDark ? tp.brandInk : scheme.inversePrimary,
+        backgroundColor: tp.surface,
+        contentTextStyle: TextStyle(color: tp.textPrimary),
+        actionTextColor: tp.brandInk,
+        elevation: isDark ? 0 : 3,
         behavior: SnackBarBehavior.floating,
-        shape: _snackBarShape,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(TpTokens.radiusM)),
+          side: BorderSide(color: isDark ? tp.border : tp.divider, width: 0.75),
+        ),
         insetPadding: _snackBarInsets,
       ),
       chipTheme: ChipThemeData(

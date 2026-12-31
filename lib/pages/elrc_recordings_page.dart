@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_media_relay.dart';
@@ -21,7 +22,6 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
@@ -704,13 +704,114 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     return parts.join(' · ');
   }
 
+  Widget _coursesLoadingSkeleton(TpColors colors) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final horizontalPadding = math.max(
+          TpTokens.pageHorizontalPadding,
+          (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
+        );
+        return ListView(
+          padding: EdgeInsets.fromLTRB(
+            horizontalPadding,
+            TpTokens.space3,
+            horizontalPadding,
+            AppShellMetrics.bottomContentPaddingOf(context),
+          ),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space3),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '正在连接课程录播…',
+                    style: TpTypography.cardTitle(colors),
+                  ),
+                  const SizedBox(height: TpTokens.space1),
+                  Text(
+                    _linuxLoginOpen
+                        ? '请在登录窗口完成校园认证'
+                        : '正在自动同步校园认证会话',
+                    style: TpTypography.itemMeta(colors),
+                  ),
+                ],
+              ),
+            ),
+            const ExcludeSemantics(
+              child: _ElrcCoursesGroupSkeleton(),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _lessonsLoadingSkeleton(TpColors colors, ElrcCourse course) {
+    final meta = _courseSubtitle(course);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final horizontalPadding = math.max(
+          TpTokens.pageHorizontalPadding,
+          (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
+        );
+        return TpSkeletonScope(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPadding,
+              TpTokens.space3,
+              horizontalPadding,
+              AppShellMetrics.bottomContentPaddingOf(context),
+            ),
+            children: [
+              TpCard(
+                padding: const EdgeInsets.all(TpTokens.space4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            course.name,
+                            style: TpTypography.cardTitle(colors)
+                                .copyWith(fontSize: 17),
+                          ),
+                        ),
+                        const SizedBox(width: TpTokens.space2),
+                        const ExcludeSemantics(
+                          child: TpSkeleton.pill(width: 68, height: 22),
+                        ),
+                      ],
+                    ),
+                    if (meta.isNotEmpty) ...[
+                      const SizedBox(height: TpTokens.space2),
+                      Text(meta, style: TpTypography.itemMeta(colors)),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: TpTokens.sectionGap),
+              Semantics(
+                label: '正在加载录播课次',
+                child: const ExcludeSemantics(
+                  child: _ElrcLessonsGroupSkeleton(),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _stateCard(
     TpColors colors, {
     required IconData icon,
     required String title,
     String? subtitle,
     Widget? action,
-    bool loading = false,
   }) {
     return Center(
       child: Padding(
@@ -726,27 +827,20 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (loading)
-                  const SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
-                  )
-                else
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: colors.brandSoft,
-                      borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      icon,
-                      size: TpTokens.iconL + 4,
-                      color: colors.brandInk,
-                    ),
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: colors.brandSoft,
+                    borderRadius: BorderRadius.circular(TpTokens.radiusM),
                   ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    icon,
+                    size: TpTokens.iconL + 4,
+                    color: colors.brandInk,
+                  ),
+                ),
                 const SizedBox(height: TpTokens.space4),
                 Text(
                   title,
@@ -796,9 +890,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                 ),
               ),
             ),
-            TextButton(
+            TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _busy ? null : retry,
-              child: const Text('重试'),
+              label: '重试',
             ),
           ],
         ),
@@ -846,39 +942,28 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               height: 44,
               width: 200,
             ),
-            if (windowsFallback)
-              TextButton.icon(
+            if (windowsFallback) ...[
+              const SizedBox(height: TpTokens.space2),
+              TpButton(
+                variant: TpButtonVariant.text,
                 onPressed: _openInBrowser,
-                icon: const Icon(TpIcons.externalLink),
-                label: const Text('前往课程录播网站'),
+                icon: TpIcons.externalLink,
+                label: '前往课程录播网站',
               ),
+            ],
           ],
         ),
       );
     }
     if ((_starting || _busy) && _courses == null) {
-      return _stateCard(
-        colors,
-        icon: TpIcons.recordings,
-        title: '正在连接课程录播…',
-        subtitle: _linuxLoginOpen
-            ? '请在登录窗口完成校园认证'
-            : '正在自动同步校园认证会话',
-        loading: true,
-      );
+      return _coursesLoadingSkeleton(colors);
     }
 
     final selectedCourse = _selectedCourse;
     if (selectedCourse != null) {
       final lessons = _lessons;
       if (_busy && lessons == null) {
-        return _stateCard(
-          colors,
-          icon: TpIcons.recordings,
-          title: '正在加载录播课次…',
-          subtitle: selectedCourse.name,
-          loading: true,
-        );
+        return _lessonsLoadingSkeleton(colors, selectedCourse);
       }
       if (lessons == null) {
         return _stateCard(
@@ -1047,30 +1132,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TpCard(
-                padding: const EdgeInsets.symmetric(horizontal: TpTokens.space3, vertical: 2),
-                child: TextField(
-                  controller: _searchCtrl,
-                  textAlignVertical: TextAlignVertical.center,
-                  onChanged: (value) => setState(() => _searchQuery = value),
-                  decoration: InputDecoration(
-                    hintText: '搜索课程名称或编号',
-                    filled: false,
-                    isDense: true,
-                    border: InputBorder.none,
-                    prefixIcon: Icon(TpIcons.search, size: TpTokens.iconS, color: colors.textMuted),
-                    suffixIcon: _searchQuery.isEmpty
-                        ? null
-                        : IconButton(
-                            icon: const Icon(TpIcons.close, size: TpTokens.iconS),
-                            tooltip: '清除搜索',
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          ),
-                  ),
-                ),
+              TpTextField.search(
+                controller: _searchCtrl,
+                hintText: '搜索课程名称或编号',
+                onChanged: (value) => setState(() => _searchQuery = value),
+                onClear: () => setState(() => _searchQuery = ''),
               ),
               if (_error != null) ...[
                 const SizedBox(height: TpTokens.sectionGap),
@@ -1100,7 +1166,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             ),
             buildRow: (course, isLast) {
               final subtitle = _courseSubtitle(course);
-              return TpListRow(
+              return TpCell(
                 icon: TpIcons.recordings,
                 iconColor: colors.brandInk,
                 title: course.name,
@@ -1253,8 +1319,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _showCourses();
       },
-      child: Scaffold(
+      child: AdaptiveNavigationScaffold(
         backgroundColor: colors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: title,
@@ -1295,9 +1364,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             automaticallyImplyLeading: _selectedCourse == null,
             leading: _selectedCourse == null
                 ? null
-                : IconButton(
+                : TpIconButton(
                     onPressed: _busy ? null : _showCourses,
-                    icon: const Icon(TpIcons.chevronLeft),
+                    icon: TpIcons.chevronLeft,
                     tooltip: '返回课程列表',
                   ),
             title: Text(
@@ -1307,14 +1376,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             ),
             actions: [
               if (_supportsEmbeddedPlayback && !_webVisible && !_starting)
-                IconButton(
+                TpIconButton(
                   tooltip: '刷新',
                   onPressed: _busy
                       ? null
                       : _selectedCourse == null
                           ? _retryCourses
                           : () => _retryLessons(_selectedCourse!),
-                  icon: const Icon(TpIcons.refresh, size: TpTokens.iconM),
+                  icon: TpIcons.refresh,
+                  iconSize: TpTokens.iconM,
                 ),
             ],
           ),
@@ -1348,10 +1418,117 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               if (_busy && (_courses != null || _lessons != null) && !_webVisible)
                 const Align(
                   alignment: Alignment.topCenter,
-                  child: LinearProgressIndicator(),
+                  child: TpProgressBar(),
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ElrcCoursesGroupSkeleton extends StatelessWidget {
+  const _ElrcCoursesGroupSkeleton();
+
+  static const _titleFactors = <double>[0.58, 0.46, 0.68, 0.52, 0.62];
+  static const _subtitleFactors = <double>[0.74, 0.62, 0.80, 0.68, 0.72];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: density.cardHeaderPadding,
+              child: Row(
+                children: [
+                  const TpSkeleton(
+                    width: TpTokens.iconS,
+                    height: TpTokens.iconS,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  TpSkeletonText(
+                    style: TpTypography.cardTitle(colors),
+                    width: 68,
+                  ),
+                  const Spacer(),
+                  TpSkeletonText(
+                    style: TpTypography.cardMeta(colors),
+                    width: 34,
+                    alignment: Alignment.centerRight,
+                  ),
+                ],
+              ),
+            ),
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: true,
+                hasSubtitle: true,
+                showChevron: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _subtitleFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ElrcLessonsGroupSkeleton extends StatelessWidget {
+  const _ElrcLessonsGroupSkeleton();
+
+  static const _titleFactors = <double>[0.56, 0.64, 0.50, 0.60, 0.54];
+  static const _dateFactors = <double>[0.32, 0.28, 0.36, 0.30, 0.34];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+    return TpEnsureSkeletonScope(
+      child: TpCard(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: density.cardHeaderPadding,
+              child: Row(
+                children: [
+                  Icon(
+                    TpIcons.recordings,
+                    size: TpTokens.iconS,
+                    color: colors.brandInk,
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  Text('录播课次', style: TpTypography.cardTitle(colors)),
+                  const Spacer(),
+                  TpSkeletonText(
+                    style: TpTypography.cardMeta(colors),
+                    width: 44,
+                    alignment: Alignment.centerRight,
+                  ),
+                ],
+              ),
+            ),
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpAccentRowSkeleton(
+                hasSubtitle: true,
+                hasTrailing: true,
+                trailingWidth: 56,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _dateFactors[i],
+              ),
+          ],
         ),
       ),
     );

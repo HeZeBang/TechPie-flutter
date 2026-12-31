@@ -1,6 +1,6 @@
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:techpie/components/tp_select.dart';
 import 'package:techpie/theme/theme.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/ios/ios_native_select.dart';
@@ -235,91 +235,24 @@ class AdaptiveSelect extends StatelessWidget {
   }
 
   Widget _buildMaterialSelect(BuildContext context) {
-    final colors = context.tpColors;
-    final radius = BorderRadius.circular(TpTokens.radiusS);
-    final selectedValue = options.any((option) => option.value == value) ? value : null;
+    final selectedValue =
+        options.any((option) => option.value == value) ? value : null;
     final fieldLabel = label;
-    final hasLabel = fieldLabel != null && fieldLabel.isNotEmpty;
 
-    Widget sizeControl(Widget child) => SizedBox(
-          width: shrinkWrap ? null : width,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: height),
-            child: child,
-          ),
-        );
-
-    final dropdown = DropdownButtonHideUnderline(
-      child: DropdownButton<String>(
-        isExpanded: true,
-        dropdownColor: colors.surface,
-        focusColor: colors.brandSoft,
-        borderRadius: radius,
-        value: selectedValue,
-        hint: hasLabel ? null : Text(placeholder),
-        items: [
-          for (final option in options)
-            DropdownMenuItem<String>(
-              value: option.value,
-              child: Text(option.label, overflow: TextOverflow.ellipsis),
-            ),
-        ],
-        onChanged: enabled
-            ? (selection) {
-                if (selection != null) onChanged(selection);
-              }
-            : null,
-      ),
-    );
-
-    final borderColor = colors.isDark
-        ? colors.border
-        : Theme.of(context).colorScheme.outline.withValues(alpha: 0.45);
-
-    if (hasLabel) {
-      return sizeControl(
-        Opacity(
-          opacity: enabled ? 1.0 : 0.6,
-          child: InputDecorator(
-            isEmpty: selectedValue == null,
-            decoration: InputDecoration(
-              labelText: fieldLabel,
-              filled: true,
-              fillColor: colors.surfaceSubtle,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 4,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: radius,
-                borderSide: BorderSide(color: borderColor),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: radius,
-                borderSide: BorderSide(color: borderColor),
-              ),
-            ),
-            child: dropdown,
-          ),
-        ),
-      );
-    }
-
-    return sizeControl(
-      Opacity(
-        opacity: enabled ? 1.0 : 0.6,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.surfaceSubtle,
-            borderRadius: radius,
-            border: Border.all(color: borderColor),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: dropdown,
-          ),
-        ),
-      ),
+    return TpSelect<String>(
+      value: selectedValue,
+      placeholder: placeholder,
+      label: fieldLabel != null && fieldLabel.isNotEmpty ? fieldLabel : null,
+      enabled: enabled,
+      width: shrinkWrap || !width.isFinite ? null : width,
+      height: height,
+      shrinkWrap: shrinkWrap,
+      semanticLabel: accessibilityLabel ?? label ?? placeholder,
+      options: <TpSelectOption<String>>[
+        for (final option in options)
+          TpSelectOption<String>(value: option.value, label: option.label),
+      ],
+      onChanged: onChanged,
     );
   }
 }

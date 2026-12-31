@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/widgets/adaptive_select.dart';
 
 import '../../app/app_providers.dart';
@@ -183,19 +183,15 @@ class _BindCardScreenState extends ConsumerState<BindCardScreen> {
                 ),
               ],
               const SizedBox(height: 20),
-              FilledButton(
+              TpButton(
                 key: const Key('bind-submit'),
+                label: '确认绑定',
+                variant: TpButtonVariant.primary,
+                size: TpButtonSize.large,
+                expand: true,
+                pill: true,
+                loading: _loading,
                 onPressed: _loading ? null : _submit,
-                style: FilledButton.styleFrom(
-                  backgroundColor: context.gpColors.action,
-                  minimumSize: const Size.fromHeight(54),
-                  shape: const StadiumBorder(),
-                ),
-                child: _loading
-                    ? CupertinoActivityIndicator(
-                        color: context.gpColors.action,
-                      )
-                    : const Text('确认绑定'),
               ),
             ],
           ),
@@ -224,24 +220,29 @@ final class _Field extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final decoration = InputDecoration(
-      labelText: label,
-      counterText: '',
-      filled: false,
-      border: InputBorder.none,
-    );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
       child: isPin
-          ? CampusCardPinField(controller: controller, decoration: decoration)
-          : TextField(
+          ? CampusCardPinField(
               controller: controller,
+              decoration: InputDecoration(
+                labelText: label,
+                counterText: '',
+                filled: false,
+                border: InputBorder.none,
+              ),
+            )
+          : TpTextField(
+              controller: controller,
+              label: label,
               keyboardType: keyboardType,
-              inputFormatters: inputFormatters,
-              maxLength: maxLength,
+              inputFormatters: [
+                ...?inputFormatters,
+                if (maxLength != null)
+                  LengthLimitingTextInputFormatter(maxLength),
+              ],
               autocorrect: false,
               enableSuggestions: false,
-              decoration: decoration,
             ),
     );
   }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage_ohos/flutter_secure_storage_ohos.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_dialog.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/egate_app_page.dart';
 import 'package:techpie/pages/egate_discovery.dart';
@@ -177,7 +178,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('读书会'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(TpDialog), findsOneWidget);
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('报名'));
@@ -187,7 +188,7 @@ void main() {
     expect(fixture.registrations, 0);
     await tester.tap(find.text('报名'));
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('报名')));
+    await tester.tap(find.descendant(of: find.byType(TpDialog), matching: find.text('报名')));
     await tester.pumpAndSettle();
     expect(fixture.registrations, 1);
 

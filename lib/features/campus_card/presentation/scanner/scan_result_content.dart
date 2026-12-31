@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:techpie/components/components.dart';
 import '../../domain/models/scan_models.dart';
 import '../../domain/ports/platform_ports.dart';
 import '../icons/platform_icons.dart';
@@ -60,14 +61,13 @@ class _ScanFailureContentState extends State<ScanFailureContent> {
           ),
         ),
         const SizedBox(height: 28),
-        FilledButton(
+        TpButton(
+          label: '重新扫码',
+          variant: TpButtonVariant.primary,
+          size: TpButtonSize.large,
+          expand: true,
+          pill: true,
           onPressed: widget.onRescan,
-          style: FilledButton.styleFrom(
-            backgroundColor: context.gpColors.action,
-            minimumSize: const Size.fromHeight(54),
-            shape: const StadiumBorder(),
-          ),
-          child: const Text('重新扫码'),
         ),
       ],
     );
@@ -171,14 +171,13 @@ final class ScanResultContent extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 30),
-        FilledButton(
+        TpButton(
+          label: '完成',
+          variant: TpButtonVariant.primary,
+          size: TpButtonSize.large,
+          expand: true,
+          pill: true,
           onPressed: onDone,
-          style: FilledButton.styleFrom(
-            backgroundColor: context.gpColors.action,
-            minimumSize: const Size.fromHeight(54),
-            shape: const StadiumBorder(),
-          ),
-          child: const Text('完成'),
         ),
       ],
     );

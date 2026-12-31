@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:fvp/fvp.dart' show FvpCreateCancellation;
 import 'package:video_player/video_player.dart';
 
+import '../components/components.dart';
 import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
@@ -432,7 +434,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(),
+            TpCircularProgress(size: 32, strokeWidth: 3),
             SizedBox(height: 16),
             Text('正在加载视频'),
           ],
@@ -448,15 +450,16 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.error_outline, size: 40),
+                const Icon(TpIcons.alertCircle, size: 40),
                 const SizedBox(height: 12),
                 Text('视频加载失败', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
                 Text(error, textAlign: TextAlign.center),
                 const SizedBox(height: 16),
-                FilledButton(
+                TpButton(
+                  variant: TpButtonVariant.primary,
                   onPressed: () => unawaited(_load(_selected)),
-                  child: const Text('重新加载'),
+                  label: '重新加载',
                 ),
                 const SizedBox(height: 16),
                 Text(ElrcPlayerPage.diagnosticHint, style: Theme.of(context).textTheme.bodySmall),

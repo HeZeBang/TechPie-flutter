@@ -3,13 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:html/parser.dart' as html;
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../services/egate_app_service.dart';
 import '../theme/theme.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_segmented_control.dart';
-import '../widgets/design_system/tp_card.dart';
 import 'emap_action_dialog.dart';
 import 'generic_webview_page.dart';
 
@@ -175,23 +176,25 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
   Future<void> detail(EgateActivity activity) async {
     final service = widget.service;
     final rev = service.revision;
-    final apply = await showDialog<bool>(
+    final apply = await showTgMorphDialog<bool>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (dialog) {
         final colors = dialog.tpColors;
         return ListenableBuilder(
           listenable: service,
           builder: (_, __) {
             if (service.revision != rev) {
-              return AlertDialog(
-                backgroundColor: colors.surface,
-                content: const Text('账号已变更'),
+              return const TpDialog(
+                message: '账号已变更',
+                actions: <TpDialogAction>[
+                  TpDialogAction(label: '关闭'),
+                ],
               );
             }
             final description = html.parseFragment(activity['HDJS']).text ?? '';
-            return AlertDialog(
-              backgroundColor: colors.surface,
-              title: Text(activity.name),
+            return TpDialog(
+              title: activity.name,
               scrollable: true,
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -204,26 +207,39 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
                     activity['HDJB_DISPLAY'],
                     activity.status,
                   ])
-                    if (v.isNotEmpty) Text(v),
+                    if (v.isNotEmpty)
+                      Text(
+                        v,
+                        style: TpTypography.itemTitle(colors).copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                        ),
+                      ),
                   if (activity['HDRS'].isNotEmpty)
-                    Text('报名人数 ${activity["CJRS"]} / ${activity["HDRS"]}'),
+                    Text(
+                      '报名人数 ${activity["CJRS"]} / ${activity["HDRS"]}',
+                      style: TpTypography.itemMeta(colors),
+                    ),
                   if (description.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: TpTokens.space3),
-                      child: Text(description),
+                      child: Text(
+                        description,
+                        style: TpTypography.itemMeta(colors).copyWith(
+                          color: colors.textSecondary,
+                          height: 1.45,
+                        ),
+                      ),
                     ),
                 ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialog),
-                  child: const Text('关闭'),
-                ),
-                FilledButton(
-                  onPressed: activity.registered
-                      ? null
-                      : () => Navigator.pop(dialog, true),
-                  child: Text(actionLabel(activity)),
+              actions: <TpDialogAction>[
+                const TpDialogAction(label: '关闭'),
+                TpDialogAction(
+                  label: actionLabel(activity),
+                  isDefault: true,
+                  enabled: !activity.registered,
+                  result: true,
                 ),
               ],
             );
@@ -265,16 +281,17 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: TpTokens.space3),
-          child: TextField(
+          child: TpTextField(
             controller: query,
+            hintText: '搜索活动名称',
             textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              labelText: '搜索活动名称',
-              suffixIcon: IconButton(
-                tooltip: '搜索',
-                icon: const Icon(TpIcons.search),
-                onPressed: () => _search(query.text),
-              ),
+            showClearButton: false,
+            suffix: TpIconButton(
+              tooltip: '搜索',
+              size: 28,
+              iconSize: TpTokens.iconS,
+              icon: TpIcons.search,
+              onPressed: () => _search(query.text),
             ),
             onChanged: (v) {
               if (recent) {
@@ -289,40 +306,49 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
             onSubmitted: _search,
           ),
         ),
-        if (busy) const LinearProgressIndicator(),
+        if (busy) const TpProgressBar(),
         if (error != null)
-          ListTile(
-            title: Text(error!),
-            trailing: TextButton(onPressed: _load, child: const Text('重试')),
+          TpCell(
+            title: error!,
+            trailing: TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
+              onPressed: _load,
+              label: '重试',
+            ),
           ),
         if (!busy && error == null && visible.isEmpty)
-          ListTile(
-            title: Text(searchCapped ? '已连续翻页搜索，暂未找到匹配活动' : '暂无活动'),
+          TpCell(
+            title: searchCapped ? '已连续翻页搜索，暂未找到匹配活动' : '暂无活动',
           ),
         for (final activity in visible) ...[
           TpCard(
-            child: ListTile(
+            child: TpCell(
               onTap: () => detail(activity),
-              title: Text(activity.name),
-              subtitle: Text(
-                [activity['HDSJ'], activity['HDDD'], activity.status]
-                    .where((s) => s.isNotEmpty)
-                    .join(' · '),
-              ),
-              trailing: TextButton(
+              title: activity.name,
+              subtitle: [activity['HDSJ'], activity['HDDD'], activity.status]
+                  .where((s) => s.isNotEmpty)
+                  .join(' · '),
+              trailing: TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: registering || activity.registered
                     ? null
                     : () => register(activity),
-                child: Text(actionLabel(activity)),
+                label: actionLabel(activity),
               ),
             ),
           ),
           const SizedBox(height: TpTokens.space2),
         ],
         if (!recent && hasNext)
-          TextButton(
-            onPressed: busy ? null : () => _load(next: true),
-            child: const Text('加载更多'),
+          Center(
+            child: TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
+              onPressed: busy ? null : () => _load(next: true),
+              label: '加载更多',
+            ),
           ),
       ],
     );

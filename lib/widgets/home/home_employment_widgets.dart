@@ -167,7 +167,7 @@ class _JobsHomeWidgetState extends State<_JobsHomeWidget> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (compact)
-                      TpListRow(
+                      TpCell(
                         title: '查看岗位',
                         subtitle: [
                           for (final program in _programs)
@@ -184,7 +184,7 @@ class _JobsHomeWidgetState extends State<_JobsHomeWidget> {
                       )
                     else ...[
                       for (final program in _programs)
-                        TpListRow(
+                        TpCell(
                           title: program.label,
                           subtitle: _programStatus(program, results),
                           showChevron: true,
@@ -192,7 +192,7 @@ class _JobsHomeWidgetState extends State<_JobsHomeWidget> {
                           onTap: () => _openProgram(context, program),
                         ),
                       for (final (index, (program, job)) in preview.indexed)
-                        TpListRow(
+                        TpCell(
                           title: job.title,
                           subtitle: job.unit.isEmpty ? program.label : job.unit,
                           showChevron: true,
@@ -314,14 +314,14 @@ class _StudentAllowanceHomeWidgetState extends State<_StudentAllowanceHomeWidget
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (report != null && (months.isNotEmpty || report.total != null)) ...[
-                      TpListRow(
+                      TpCell(
                         title: '近三个月实发合计',
                         subtitle: size == HomeWidgetSize.small ? null : '${months.length} 个月有发放记录',
                         value: _formatFen(_totalNet(report)),
                         showDivider: preview.isNotEmpty,
                       ),
                       for (final (index, month) in preview.indexed)
-                        TpListRow(
+                        TpCell(
                           title: '${month.month!.year}年${month.month!.month}月',
                           subtitle: size == HomeWidgetSize.large
                               ? '${month.categories.length} 个津贴项目'

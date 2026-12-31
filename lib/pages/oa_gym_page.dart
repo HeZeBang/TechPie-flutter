@@ -73,12 +73,12 @@ class _OaGymPageState extends State<OaGymPage>
     final sp = ServiceProvider.of(context);
     final auth = sp.authService;
     final tpAuth = sp.thirdPartyAuthService;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '场馆预约',
@@ -107,7 +107,7 @@ class _OaGymPageState extends State<OaGymPage>
             return ListView(
               padding: EdgeInsets.fromLTRB(
                 TpTokens.pageHorizontalPadding,
-                topInset + TpTokens.space4,
+                TpTokens.space4,
                 TpTokens.pageHorizontalPadding,
                 AppShellMetrics.bottomContentPaddingOf(context),
               ),
@@ -177,7 +177,6 @@ class _OaGymPageState extends State<OaGymPage>
 
           return Column(
             children: [
-              SizedBox(height: topInset),
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,

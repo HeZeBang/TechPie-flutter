@@ -222,7 +222,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(CampusCardPage), findsNothing);
-    expect(find.text('我的'), findsWidgets);
+    expect(find.byKey(const ValueKey('settings.profile-header')), findsOneWidget);
   });
 
   testWidgets(

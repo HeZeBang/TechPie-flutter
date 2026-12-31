@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../models/course_table.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
@@ -86,12 +87,12 @@ Future<T?> showSchedulePickerSheet<T>({
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                       child: Row(
                         children: [
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: colors.textSecondary,
-                            ),
+                          TpButton(
+                            label: '取消',
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                            foregroundColor: colors.textSecondary,
                             onPressed: () => Navigator.pop(context),
-                            child: const Text('取消'),
                           ),
                           Expanded(
                             child: Text(
@@ -100,10 +101,12 @@ Future<T?> showSchedulePickerSheet<T>({
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                           ),
-                          TextButton(
+                          TpButton(
+                            label: '确定',
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
                             onPressed: () =>
                                 Navigator.pop(context, selection()),
-                            child: const Text('确定'),
                           ),
                         ],
                       ),
@@ -442,7 +445,7 @@ class SchedulePickerWheel extends StatelessWidget {
           : Container(
               decoration: BoxDecoration(
                 color: theme.colorScheme.primary.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(TpTokens.radiusS),
               ),
             ),
       children: [

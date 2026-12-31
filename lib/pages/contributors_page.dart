@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../services/github_contributors_service.dart';
 import '../theme/theme.dart';
 import '../widgets/adaptive_feedback.dart';
@@ -12,7 +13,6 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class ContributorsPage extends StatefulWidget {
@@ -102,38 +102,24 @@ class _ContributorsPageState extends State<ContributorsPage> {
   }
 
   Widget _buildSearchField(BuildContext context) {
-    final colors = context.tpColors;
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(TpTokens.radiusM),
-      borderSide: BorderSide(color: colors.border),
-    );
-    return TextField(
+    return TpTextField(
       controller: _search,
       onChanged: (_) => setState(() {}),
       textInputAction: TextInputAction.search,
       autocorrect: false,
       enableSuggestions: false,
-      style: TpTypography.itemTitle(colors),
-      decoration: InputDecoration(
-        labelText: '搜索 GitHub 用户名',
-        labelStyle: TpTypography.itemMeta(colors),
-        filled: true,
-        fillColor: colors.surface,
-        enabledBorder: border,
-        focusedBorder: border.copyWith(
-          borderSide: BorderSide(color: colors.brandInk, width: 2),
-        ),
-        prefixIcon: ExcludeSemantics(
-          child: Icon(TpIcons.search, color: colors.textMuted),
-        ),
-        suffixIcon: _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除搜索',
-                icon: const Icon(TpIcons.close),
-                onPressed: () => setState(_search.clear),
-              ),
-      ),
+      label: '搜索 GitHub 用户名',
+      prefixIcon: TpIcons.search,
+      showClearButton: false,
+      suffix: _search.text.isEmpty
+          ? null
+          : TpIconButton(
+              tooltip: '清除搜索',
+              size: 28,
+              iconSize: TpTokens.iconS - 2,
+              icon: TpIcons.close,
+              onPressed: () => setState(_search.clear),
+            ),
     );
   }
 
@@ -225,7 +211,7 @@ class _ContributorsPageState extends State<ContributorsPage> {
                 left: density.cardPaddingHorizontal + _ContributorRow.avatarSize + TpTokens.space3,
                 right: density.cardPaddingHorizontal,
               ),
-              child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+              child: const TpDivider(height: 1),
             ),
             itemBuilder: (context, index) {
               final contributor = matches[index];
@@ -297,7 +283,7 @@ class _ContributorsPageState extends State<ContributorsPage> {
                         slivers: [
                           SliverToBoxAdapter(
                             child: TpCard(
-                              child: TpListRow(
+                              child: TpCell(
                                 title: '在 GitHub 查看',
                                 subtitle: '查看提交记录和贡献统计',
                                 subtitleMaxLines: null,
@@ -356,51 +342,49 @@ class _ContributorRow extends StatelessWidget {
       ),
     );
     final avatarUrl = contributor.avatarUrl;
-    return Material(
-      type: MaterialType.transparency,
+    return TpRipple(
+      onTap: onTap,
+      pressedScale: 1,
+      rippleAlpha: 0.08,
       borderRadius: BorderRadius.vertical(
         top: isFirst ? radius : Radius.zero,
         bottom: isLast ? radius : Radius.zero,
       ),
-      clipBehavior: Clip.antiAlias,
-      child: TpTapSurface(
-        onTap: onTap,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: density.cardPaddingHorizontal,
-            vertical: TpTokens.space2,
-          ),
-          child: Row(
-            children: [
-              ExcludeSemantics(
-                child: SizedBox.square(
-                  dimension: avatarSize,
-                  child: ClipOval(
-                    child: avatarUrl == null
-                        ? placeholder
-                        : Image.network(
-                            avatarUrl.toString(),
-                            fit: BoxFit.cover,
-                            cacheWidth: decodePx,
-                            cacheHeight: decodePx,
-                            frameBuilder: (_, child, frame, synchronous) =>
-                                synchronous || frame != null ? child : placeholder,
-                            errorBuilder: (_, error, stackTrace) => placeholder,
-                          ),
-                  ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: density.cardPaddingHorizontal,
+          vertical: TpTokens.space2,
+        ),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: SizedBox.square(
+                dimension: avatarSize,
+                child: ClipOval(
+                  child: avatarUrl == null
+                      ? placeholder
+                      : Image.network(
+                          avatarUrl.toString(),
+                          fit: BoxFit.cover,
+                          cacheWidth: decodePx,
+                          cacheHeight: decodePx,
+                          frameBuilder: (_, child, frame, synchronous) =>
+                              synchronous || frame != null ? child : placeholder,
+                          errorBuilder: (_, error, stackTrace) => placeholder,
+                        ),
                 ),
               ),
-              const SizedBox(width: TpTokens.space3),
-              Expanded(
-                child: Text(
-                  contributor.login,
-                  style: TpTypography.itemTitle(colors),
-                ),
+            ),
+            const SizedBox(width: TpTokens.space3),
+            Expanded(
+              child: Text(
+                contributor.login,
+                style: TpTypography.itemTitle(colors),
               ),
-              const SizedBox(width: TpTokens.space2),
-              const _ExternalLinkIcon(),
-            ],
-          ),
+            ),
+            const SizedBox(width: TpTokens.space2),
+            const _ExternalLinkIcon(),
+          ],
         ),
       ),
     );

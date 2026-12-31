@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/service_provider.dart';
 import '../services/sync_service.dart';
 import '../theme/theme.dart';
@@ -13,7 +14,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_text_input_dialog.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 /// Cloud-sync settings: turn sync on/off, set / restore / change the master
@@ -50,7 +50,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       extra: TpTokens.space3,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -160,8 +160,14 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                     ],
                     if (sync.needsRestore) ...[
                       const SizedBox(height: TpTokens.sectionGap),
-                      _RestoreBanner(
-                        onTap: _busy ? null : () => unawaited(_restore(sync)),
+                      TpBanner(
+                        tone: TpBannerTone.brand,
+                        icon: TpIcons.download,
+                        title: '云端有可恢复的备份',
+                        message: '检测到其它设备设置了云同步，输入主密码即可恢复绑定。',
+                        actionLabel: '恢复备份',
+                        onAction: () => unawaited(_restore(sync)),
+                        semanticLabel: '恢复云端备份',
                       ),
                     ],
                   ],
@@ -184,7 +190,7 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       label =
           '已开启 · 上次同步 ${at.year}-${two(at.month)}-${two(at.day)} ${two(at.hour)}:${two(at.minute)}';
     }
-    return TpListRow(
+    return TpCell(
       icon: TpIcons.sync,
       iconColor: colors.infoBlue,
       title: '同步状态',
@@ -221,15 +227,16 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
       }
     }
 
-    return TpListRow(
+    return TpCell(
       icon: TpIcons.refresh,
       iconColor: colors.textSecondary,
       title: '版本对比',
       subtitle: '本地: $localLabel\n云端: $cloudLabel'
           '${compareLabel != null ? ' · $compareLabel' : ''}',
       subtitleMaxLines: 4,
-      trailing: IconButton(
-        icon: const Icon(TpIcons.refresh, size: TpTokens.iconS),
+      trailing: TpIconButton(
+        icon: TpIcons.refresh,
+        iconSize: TpTokens.iconS,
         tooltip: '刷新云端版本',
         onPressed: _loadingCloudVersion ? null : () => unawaited(_loadCloudVersion(sync)),
       ),
@@ -517,59 +524,6 @@ class _ExplanationCard extends StatelessWidget {
         '将 IDS、校园卡、Gradescope 和 Hydro 账号绑定加密备份到 Casdoor，'
         '并在登录同一个 GeekPie 账号的设备间同步。换设备后输入主密码即可恢复绑定。',
         style: TpTypography.itemMeta(colors).copyWith(height: 1.45),
-      ),
-    );
-  }
-}
-
-class _RestoreBanner extends StatelessWidget {
-  final VoidCallback? onTap;
-  const _RestoreBanner({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return TpCard(
-      color: colors.opaqueBrandContainer,
-      borderColor: colors.brand.withValues(alpha: 0.25),
-      padding: const EdgeInsets.all(TpTokens.space4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                TpIcons.download,
-                size: TpTokens.iconM,
-                color: colors.brandInk,
-              ),
-              const SizedBox(width: TpTokens.space2),
-              Expanded(
-                child: Text(
-                  '云端有可恢复的备份',
-                  style: TpTypography.itemTitle(colors).copyWith(
-                    color: colors.brandInk,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '检测到其它设备设置了云同步，输入主密码即可恢复绑定。',
-            style: TpTypography.itemMeta(colors),
-          ),
-          const SizedBox(height: TpTokens.space3),
-          AdaptiveButton(
-            label: '恢复备份',
-            icon: TpIcons.download,
-            sfSymbol: 'icloud.and.arrow.down',
-            role: AdaptiveButtonRole.prominent,
-            height: 44,
-            onPressed: onTap,
-            accessibilityLabel: '恢复云端备份',
-          ),
-        ],
       ),
     );
   }

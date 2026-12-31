@@ -199,7 +199,7 @@ packages:
     description:
       path: "."
       ref: "feature/techpie-bridge"
-      resolved-ref: ec5f4c34021cefeb0fb032a18e9511002109a751
+      resolved-ref: "4dcbf06da390cd387e690cf20bab41facd51b468"
       url: "https://github.com/HeZeBang/desktop_webview_window_fork.git"
     source: git
     version: "0.2.3"
@@ -1272,10 +1272,9 @@ packages:
   webview_core:
     dependency: "direct main"
     description:
-      name: webview_core
-      sha256: fd08e38644efef31932d73bf0b2e2ec0e5f76d37cedd26adc2de3df24f03f84e
-      url: "https://pub.flutter-io.cn"
-    source: hosted
+      path: "packages/webview_core"
+      relative: true
+    source: path
     version: "1.1.0"
   webview_flutter:
     dependency: "direct main"

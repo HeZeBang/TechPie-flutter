@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_ripple.dart';
+import 'package:techpie/components/tp_tab_strip.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/domain/models/bill_models.dart';
 import 'package:techpie/features/campus_card/domain/money_fen.dart';
@@ -161,7 +163,7 @@ void main() {
       ),
     );
 
-    expect(find.byType(CupertinoSlidingSegmentedControl<int>), findsOneWidget);
+    expect(find.byType(TpTabStrip), findsOneWidget);
     await tester.tap(find.text('使用明细'));
     await tester.pumpAndSettle();
     expect(selected, 1);
@@ -262,26 +264,24 @@ void main() {
   testWidgets('applies and clears pressed color without an animation delay', (
     tester,
   ) async {
+    var tapped = false;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: AppleSection(
-            children: [AppleListRow(label: '可点击条目', onTap: () {})],
+            children: [AppleListRow(label: '可点击条目', onTap: () => tapped = true)],
           ),
         ),
       ),
     );
     final row = find.byType(AppleListRow);
-    final colored = find.descendant(of: row, matching: find.byType(ColoredBox));
-    expect((tester.widget<ColoredBox>(colored).color), Colors.transparent);
+    expect(find.descendant(of: row, matching: find.byType(TpRipple)), findsOneWidget);
 
     final gesture = await tester.startGesture(tester.getCenter(row));
     await tester.pump();
-    expect(tester.widget<ColoredBox>(colored).color, isNot(Colors.transparent));
-
     await gesture.up();
-    await tester.pump();
-    expect((tester.widget<ColoredBox>(colored).color), Colors.transparent);
+    await tester.pumpAndSettle();
+    expect(tapped, isTrue);
   });
 
   testWidgets('Android runs the complete success animation and haptic event', (

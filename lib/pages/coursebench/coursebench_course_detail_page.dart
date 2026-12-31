@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
@@ -11,7 +12,6 @@ import '../../widgets/adaptive_button.dart';
 import '../../widgets/adaptive_feedback.dart';
 import '../../widgets/adaptive_navigation_scaffold.dart';
 import '../../widgets/adaptive_page_navigation.dart';
-import '../../widgets/adaptive_progress_indicator.dart';
 import '../../widgets/adaptive_segmented_control.dart';
 import '../../widgets/blurred_app_bar.dart';
 import '../../widgets/coursebench/coursebench_comment_card.dart';
@@ -20,7 +20,6 @@ import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
 import '../../widgets/coursebench/coursebench_reply_sheet.dart';
 import '../../widgets/coursebench/coursebench_score_bars.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import 'coursebench_editor_page.dart';
@@ -45,7 +44,7 @@ class CourseBenchCourseDetailPage extends StatelessWidget {
     final colors = context.tpColors;
     final title = initialCourse != null ? '${initialCourse!.code} ${initialCourse!.name}' : '课程评教详情';
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -80,9 +79,9 @@ class CourseBenchCourseDetailPage extends StatelessWidget {
         material: () => BlurredAppBar(
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(openCourseBenchWebPage(context, '/course/$courseId')),
             ),
           ],
@@ -327,10 +326,12 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
     final colors = context.tpColors;
     final service = _service;
     if (service == null) {
-      return const Center(
-        child: TpStateCard.error(
-          title: 'CourseBench 服务不可用',
-          message: '请稍后重试',
+      return const TpChromeSafeBody(
+        child: Center(
+          child: TpStateCard.error(
+            title: 'CourseBench 服务不可用',
+            message: '请稍后重试',
+          ),
         ),
       );
     }
@@ -343,20 +344,34 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
           );
 
     if (_loading && _detail == null) {
-      return Padding(
-        padding: EdgeInsets.only(top: topInset),
-        child: const Center(child: AdaptiveActivityIndicator()),
+      return TpPageBody(
+        maxWidth: 820,
+        child: TpSkeletonScope(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              topInset,
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space6,
+            ),
+            children: const [
+              _CourseDetailSkeleton(),
+            ],
+          ),
+        ),
       );
     }
 
     if (_error != null && _detail == null) {
-      return Padding(
-        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
-        child: Center(
-          child: TpStateCard.error(
-            title: '加载课程详情失败',
-            message: _error,
-            onPrimaryAction: () => unawaited(_loadAll()),
+      return TpChromeSafeBody(
+        child: Padding(
+          padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+          child: Center(
+            child: TpStateCard.error(
+              title: '加载课程详情失败',
+              message: _error,
+              onPrimaryAction: () => unawaited(_loadAll()),
+            ),
           ),
         ),
       );
@@ -364,7 +379,9 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
 
     final course = _detail?.course ?? widget.initialCourse;
     if (course == null) {
-      return const Center(child: TpStateCard.empty(title: '未找到课程'));
+      return const TpChromeSafeBody(
+        child: Center(child: TpStateCard.empty(title: '未找到课程')),
+      );
     }
 
     final detail = _detail;
@@ -470,14 +487,16 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
                       spacing: TpTokens.space2,
                       runSpacing: TpTokens.space2,
                       children: [
-                        _GroupChip(
+                        TpChip(
                           label: '全部授课组 (${detail.course.commentNum})',
+                          variant: TpChipVariant.choice,
                           selected: _selectedGroupId == null,
                           onTap: () => unawaited(_selectGroup(null)),
                         ),
                         for (final g in detail.groups)
-                          _GroupChip(
+                          TpChip(
                             label: '${g.teacherDisplay} (${g.commentNum})',
+                            variant: TpChipVariant.choice,
                             selected: _selectedGroupId == g.id,
                             onTap: () => unawaited(_selectGroup(g.id)),
                           ),
@@ -490,10 +509,11 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
                         runSpacing: TpTokens.space1,
                         children: [
                           for (final t in _uniqueRealTeachers(detail))
-                            ActionChip(
-                              avatar: Icon(TpIcons.profile, size: 14, color: colors.brandInk),
-                              label: Text('教师主页：${t.name}'),
-                              onPressed: () => unawaited(
+                            TpChip(
+                              label: '教师主页：${t.name}',
+                              variant: TpChipVariant.action,
+                              icon: TpIcons.profile,
+                              onTap: () => unawaited(
                                 pushAdaptivePage<void>(
                                   context,
                                   builder: (_) => CourseBenchTeacherPage(
@@ -529,9 +549,16 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
             ),
             const SizedBox(height: TpTokens.space3),
             if (_loadingComments)
-              const Padding(
-                padding: EdgeInsets.all(TpTokens.space5),
-                child: Center(child: AdaptiveActivityIndicator()),
+              const TpSkeletonScope(
+                child: Column(
+                  children: [
+                    _CourseCommentCardSkeleton(index: 0),
+                    SizedBox(height: TpTokens.space3),
+                    _CourseCommentCardSkeleton(index: 1),
+                    SizedBox(height: TpTokens.space3),
+                    _CourseCommentCardSkeleton(index: 2),
+                  ],
+                ),
               )
             else if (comments.isEmpty)
               TpStateCard.empty(
@@ -601,43 +628,225 @@ class _CourseBenchCourseDetailViewState extends State<CourseBenchCourseDetailVie
   }
 }
 
-class _GroupChip extends StatelessWidget {
-  const _GroupChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+class _CourseDetailSkeleton extends StatelessWidget {
+  const _CourseDetailSkeleton();
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return InkWell(
-      borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: TpTokens.space3,
-          vertical: TpTokens.space1 + 3,
-        ),
-        decoration: BoxDecoration(
-          color: selected ? colors.brandSoft : colors.surfaceSubtle,
-          borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-          border: Border.all(
-            color: selected ? colors.brand : colors.divider,
-            width: selected ? 1.0 : 0.75,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TpCard(
+          padding: const EdgeInsets.all(TpTokens.space4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  TpSkeleton.pill(width: 50, height: 20),
+                  SizedBox(width: TpTokens.space2),
+                  TpSkeleton.pill(width: 60, height: 20),
+                  SizedBox(width: TpTokens.space2),
+                  TpSkeleton.pill(width: 48, height: 20),
+                  Spacer(),
+                  TpSkeleton.pill(width: 84, height: 22),
+                ],
+              ),
+              const SizedBox(height: TpTokens.space3),
+              TpSkeletonText(
+                style: TpTypography.cardTitle(colors).copyWith(fontSize: 19),
+                widthFactor: 0.66,
+              ),
+              const SizedBox(height: TpTokens.space1),
+              TpSkeletonText(
+                style: TpTypography.itemMeta(colors),
+                widthFactor: 0.52,
+              ),
+              const SizedBox(height: TpTokens.space4),
+              for (var i = 0; i < 4; i++) ...[
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 64,
+                      child: TpSkeletonText(
+                        style: TpTypography.itemMeta(colors),
+                        width: 48,
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space2),
+                    const Expanded(
+                      child: TpSkeleton(
+                        height: 6,
+                        borderRadius: TpTokens.radiusPill,
+                      ),
+                    ),
+                    const SizedBox(width: TpTokens.space3),
+                    SizedBox(
+                      width: 72,
+                      child: TpSkeletonText(
+                        style: TpTypography.cardMeta(colors),
+                        width: 52,
+                        alignment: Alignment.centerRight,
+                      ),
+                    ),
+                  ],
+                ),
+                if (i < 3) const SizedBox(height: TpTokens.space2),
+              ],
+              const SizedBox(height: TpTokens.space4),
+              const Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space2,
+                children: [
+                  TpSkeleton(
+                    width: 124,
+                    height: 40,
+                    borderRadius: TpTokens.radiusS,
+                  ),
+                  TpSkeleton(
+                    width: 124,
+                    height: 40,
+                    borderRadius: TpTokens.radiusS,
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-        child: Text(
-          label,
-          style: TpTypography.itemMeta(colors).copyWith(
-            color: selected ? colors.brandInk : colors.textSecondary,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+        const SizedBox(height: TpTokens.space3),
+        TpCard(
+          padding: const EdgeInsets.all(TpTokens.space4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const TpSkeleton(
+                    width: TpTokens.iconS,
+                    height: TpTokens.iconS,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  TpSkeletonText(
+                    style: TpTypography.cardTitle(colors),
+                    width: 96,
+                  ),
+                ],
+              ),
+              const SizedBox(height: TpTokens.space3),
+              const Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space2,
+                children: [
+                  TpSkeleton.pill(width: 112, height: 32),
+                  TpSkeleton.pill(width: 86, height: 32),
+                  TpSkeleton.pill(width: 94, height: 32),
+                ],
+              ),
+            ],
           ),
         ),
+        const SizedBox(height: TpTokens.space4),
+        Row(
+          children: [
+            TpSkeletonText(
+              style: TpTypography.cardTitle(colors),
+              width: 96,
+            ),
+            const Spacer(),
+            const TpSkeleton(
+              width: 108,
+              height: 32,
+              borderRadius: TpTokens.radiusS,
+            ),
+          ],
+        ),
+        const SizedBox(height: TpTokens.space3),
+        const _CourseCommentCardSkeleton(index: 0),
+        const SizedBox(height: TpTokens.space3),
+        const _CourseCommentCardSkeleton(index: 1),
+      ],
+    );
+  }
+}
+
+class _CourseCommentCardSkeleton extends StatelessWidget {
+  const _CourseCommentCardSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _titleFactors = [0.58, 0.46, 0.64];
+  static const List<int> _bodyLines = [3, 2, 3];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final titleFactor = _titleFactors[index % _titleFactors.length];
+    final bodyLines = _bodyLines[index % _bodyLines.length];
+
+    return TpCard(
+      padding: const EdgeInsets.all(TpTokens.space4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const TpAvatarSkeleton(size: 28),
+              const SizedBox(width: TpTokens.space2),
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+                width: 72,
+              ),
+              const SizedBox(width: TpTokens.space2),
+              const TpSkeleton.pill(width: 56, height: 20),
+              const Spacer(),
+              TpSkeletonText(
+                style: TpTypography.itemMeta(colors),
+                width: 52,
+                alignment: Alignment.centerRight,
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          TpSkeletonText(
+            style: TpTypography.itemMeta(colors).copyWith(fontSize: 11.5),
+            width: 108,
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(
+            style: TpTypography.cardTitle(colors),
+            widthFactor: titleFactor,
+          ),
+          const SizedBox(height: TpTokens.space2),
+          const Wrap(
+            spacing: TpTokens.space2,
+            runSpacing: TpTokens.space1,
+            children: [
+              TpSkeleton.pill(width: 74, height: 20),
+              TpSkeleton.pill(width: 78, height: 20),
+              TpSkeleton.pill(width: 70, height: 20),
+              TpSkeleton.pill(width: 76, height: 20),
+            ],
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(
+            style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+            lines: bodyLines,
+            lastLineWidthFactor: 0.64,
+          ),
+          const SizedBox(height: TpTokens.space3),
+          const Row(
+            children: [
+              TpSkeleton.pill(width: 52, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 52, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 58, height: 26),
+            ],
+          ),
+        ],
       ),
     );
   }
