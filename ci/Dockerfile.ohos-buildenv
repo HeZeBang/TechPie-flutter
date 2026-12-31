@@ -25,12 +25,8 @@
 #   command-line-tools/   <- DevEco Command Line Tools ($CLD_DIR)
 #   flutter_flutter/      <- the OHOS Flutter fork      ($FLUTTER_DIR)
 #
-# Trimmed below, because the image has to fit a hosted runner's disk: 10.5 GB of
-# local payload (DevEco command-line tools 7.1 GB + Flutter 3.4 GB) becomes
-# 3.68 GB to download and 6.02 GB extracted — most of what is left is the Flutter
-# fork, including the 2.0 GB of git history that has to stay (see the trim step).
-# What is dropped is listed with the reason, and every drop is validated by a real
-# `flutter build hap` run, not by inspection.
+# Trimmed below to fit a hosted runner's disk. The Flutter fork's git history
+# stays (see the trim step), as does the native SDK required to build fvp.
 
 # ============================================================================
 # Stage 1: the toolchain, trimmed.
@@ -46,30 +42,15 @@ COPY command-line-tools/ /opt/ohos/command-line-tools/
 COPY flutter_flutter/ /opt/ohos/flutter_flutter/
 
 # --- OHOS SDK: the native (C/C++) half of it -------------------------------
-# The module does have native code — `ohos/entry/src/main/cpp` is the bind
-# tunnel's packet I/O — but hvigor never compiles it. That code ships as the
-# prebuilt `ohos/entry/libs/arm64-v8a/libecardbind_reader.so`, built on a
-# developer machine by `ohos/scripts/build-ecardbind-reader.sh` and kept in the
-# repository, with a digest of its own source embedded in it and asserted by
-# `test/campus_card/architecture/ecard_bind_reader_artifact_test.dart` — so an
-# edit that was never compiled cannot pass unnoticed. `libs/` is packaged as it
-# is, which means a hap still needs no compiler here.
-#
-# That is worth 4.7 GB: `openharmony/native/llvm` (2.3 GB of clang), its two
-# sysroots, the bundled cmake/ninja, `hms/native/BiSheng` (1.9 GB, a compiler this
-# build never selects — it resolves native/llvm/bin/clang through
-# hms/native/build/cmake/hmos.toolchain.cmake) and the second sysroot.
-#
-# Native code that has to be compiled *at build time* is the one thing that
-# would take this back: delete this block then, and the image grows by 4.7 GB.
+# The entry module packages a prebuilt eCard reader. The fvp plugin builds its
+# arm64-v8a library through hvigor's externalNativeOptions. Keep the standard
+# Clang toolchain, its SDK sysroots, and the bundled CMake/Ninja. The HarmonyOS
+# toolchain file selects OpenHarmony LLVM, so the alternate BiSheng compiler,
+# the Lite sysroot, and debugger/docs can still be trimmed.
 RUN rm -rf \
-        /opt/ohos/command-line-tools/sdk/default/openharmony/native/llvm \
-        /opt/ohos/command-line-tools/sdk/default/openharmony/native/sysroot \
         /opt/ohos/command-line-tools/sdk/default/openharmony/native/sysroot_lite \
-        /opt/ohos/command-line-tools/sdk/default/openharmony/native/build-tools \
         /opt/ohos/command-line-tools/sdk/default/openharmony/native/docs \
         /opt/ohos/command-line-tools/sdk/default/hms/native/BiSheng \
-        /opt/ohos/command-line-tools/sdk/default/hms/native/sysroot \
         /opt/ohos/command-line-tools/sdk/default/hms/native/lldb \
         /opt/ohos/command-line-tools/sdk/default/hms/native/docs
 
@@ -117,7 +98,7 @@ RUN rm -rf \
 # version comes from a tag, so shrinking the history means either fetching it
 # again on the runner or inventing a revision — a fragility not worth 1.3 GB when
 # the finished image measures 3.68 GB to download (6.02 GB extracted)
-# against a runner's 14 GB.
+# before retaining the native SDK.
 RUN rm -rf /opt/ohos/flutter_flutter/bin/cache/flutter_web_sdk
 
 # ============================================================================
@@ -133,8 +114,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # the developer machine. git/curl/unzip/zip/xz-utils are what flutter's own
 # bootstrapper expects to find. gh is here for the release job's last step
 # (`gh release upload`): a container job gets none of the runner's own tools, so
-# anything the workflow shells out to has to be in the image. No build-essential:
-# nothing is compiled here.
+# anything the workflow shells out to has to be in the image. The SDK supplies
+# the cross-compiler and build tools for native plugins.
 #
 # libgl1 is a build dependency, not a graphical one: the SDK's
 # libskia_canvaskit.so — pulled in by the resource compiler through
@@ -282,6 +263,11 @@ RUN set -eux; \
     command -v flutter hvigorw ohpm node npm java gh; \
     test -f "$HOS_SDK_HOME/default/openharmony/toolchains/hdc"; \
     test -d "$HOS_SDK_HOME/default/openharmony/ets"; \
+    native="$HOS_SDK_HOME/default/openharmony/native"; \
+    test -d "$native/sysroot"; \
+    "$native/llvm/bin/clang++" --version; \
+    "$native/build-tools/cmake/bin/cmake" --version; \
+    "$native/build-tools/cmake/bin/ninja" --version; \
     test -f /opt/ohos/flutter_flutter/bin/cache/flutter.version.json; \
     transcoder="$HOS_SDK_HOME/default/hms/toolchains/lib/libimage_transcoder_shared.so"; \
     test -f "$transcoder"; \

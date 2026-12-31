@@ -20,6 +20,8 @@ import android.provider.CalendarContract.Events
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import club.geekpie.techpie.ecardbind.EcardBindVpnService
 import club.geekpie.techpie.wear.WearEngineBridge
 import club.geekpie.techpie.island.FocusSequenceStore
@@ -38,6 +40,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val apkUpdate by lazy { ApkUpdateBridge(this) }
+    private var elrcPlayerActive = false
+    private var previousSystemBarsBehavior: Int? = null
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -56,11 +60,36 @@ class MainActivity : FlutterActivity() {
         applyResponsiveOrientation(newConfig)
     }
 
-    private fun applyResponsiveOrientation(config: Configuration) {
-        val target = if (config.smallestScreenWidthDp < 600) {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && previousSystemBarsBehavior != null) setElrcFullscreen(true)
+    }
+
+    private fun setElrcFullscreen(enabled: Boolean) {
+        // Keep edge-to-edge layout on API 36 and control bar visibility separately.
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+            if (previousSystemBarsBehavior == null) {
+                previousSystemBarsBehavior = controller.systemBarsBehavior
+            }
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            val previous = previousSystemBarsBehavior ?: return
+            previousSystemBarsBehavior = null
+            controller.systemBarsBehavior = previous
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun applyResponsiveOrientation(config: Configuration) {
+        // Keep the player's rotation policy when the rotation itself triggers
+        // onConfigurationChanged. Other phone pages stay portrait-only.
+        val target = when {
+            config.smallestScreenWidthDp >= 600 -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            elrcPlayerActive -> ActivityInfo.SCREEN_ORIENTATION_USER
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         if (requestedOrientation != target) {
             requestedOrientation = target
@@ -114,6 +143,15 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "shareFile" -> handleShareCampusFile(call, result)
+                "setElrcPlayerActive" -> {
+                    elrcPlayerActive = call.arguments == true
+                    applyResponsiveOrientation(resources.configuration)
+                    result.success(null)
+                }
+                "setElrcFullscreen" -> {
+                    setElrcFullscreen(call.arguments == true)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

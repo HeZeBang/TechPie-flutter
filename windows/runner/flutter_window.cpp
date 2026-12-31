@@ -1,6 +1,8 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -8,6 +10,30 @@ FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
+
+void FlutterWindow::SetPlayerFullscreen(bool enabled) {
+  if (enabled == (saved_style_ != 0)) return;
+  HWND hwnd = GetHandle();
+  if (enabled) {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    placement_.length = sizeof(placement_);
+    if (!GetWindowPlacement(hwnd, &placement_) ||
+        !GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                        &monitor)) return;
+    saved_style_ = GetWindowLongPtr(hwnd, GWL_STYLE);
+    SetWindowLongPtr(hwnd, GWL_STYLE, saved_style_ & ~WS_OVERLAPPEDWINDOW);
+    const RECT& r = monitor.rcMonitor;
+    SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left,
+                 r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+  } else {
+    SetWindowLongPtr(hwnd, GWL_STYLE, saved_style_);
+    saved_style_ = 0;
+    SetWindowPlacement(hwnd, &placement_);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE |
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -25,6 +51,17 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<> player_channel(
+      flutter_controller_->engine()->messenger(), "techpie/player_fullscreen",
+      &flutter::StandardMethodCodec::GetInstance());
+  player_channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "enter" || call.method_name() == "exit") {
+      SetPlayerFullscreen(call.method_name() == "enter");
+      result->Success();
+    } else {
+      result->NotImplemented();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {

@@ -559,11 +559,7 @@ Uri _mediaUri(String address) {
   } on FormatException {
     throw const ElrcException('视频地址格式不正确');
   }
-  if (uri.scheme != 'https' ||
-      uri.host != 'elrc.shanghaitech.edu.cn' ||
-      uri.port != 443 ||
-      uri.userInfo.isNotEmpty ||
-      uri.hasFragment) {
+  if (!isElrcMediaUri(uri)) {
     throw const ElrcException('视频地址不属于 ELRC');
   }
   if (!uri.path.contains('/bucket-z/') || uri.queryParameters.containsKey('isSysAuth')) {
@@ -573,3 +569,10 @@ Uri _mediaUri(String address) {
     '${uri.toString()}${uri.query.isEmpty ? '?' : '&'}isSysAuth=true',
   );
 }
+
+bool isElrcMediaUri(Uri uri) =>
+    uri.scheme == 'https' &&
+    uri.host == 'elrc.shanghaitech.edu.cn' &&
+    uri.port == 443 &&
+    uri.userInfo.isEmpty &&
+    !uri.hasFragment;

@@ -16,12 +16,12 @@ publishes it. Versions and tags continue to come from the existing release plan.
 ## AppImage
 
 The image contains Flutter, its plugins, application data and optional widgets.
-It uses the host GTK 3, WebKitGTK 4.1, libsecret, json-glib and OpenGL libraries.
+It uses the host GTK 3, WebKitGTK 4.1, libsecret, json-glib, OpenGL and ALSA libraries.
 It targets the Ubuntu 24.04 library baseline and newer systems providing those
 libraries; it is not a self-contained browser runtime. On Ubuntu:
 
 ```sh
-sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 libsecret-1-0 libjson-glib-1.0-0 libegl1 libgl1
+sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 libsecret-1-0 libjson-glib-1.0-0 libegl1 libgl1 libasound2t64
 chmod +x TechPie-<version>-linux-x86-64.AppImage
 ./TechPie-<version>-linux-x86-64.AppImage
 ```

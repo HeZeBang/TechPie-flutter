@@ -1,3 +1,6 @@
 # CMake embeds a digest of these exact source bytes into the prebuilt reader.
 # Keep checkouts identical on Windows and Linux so the artifact check is stable.
 ohos/entry/src/main/cpp/** text eol=lf
+
+# The Windows build applies this patch to the LF sources from Pub.
+windows/cmake/fvp_paused_texture.patch text eol=lf

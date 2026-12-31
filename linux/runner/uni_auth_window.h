@@ -11,7 +11,7 @@ class UniAuthWindow {
   ~UniAuthWindow();
 
  private:
-  void Authenticate(FlMethodCall* call);
+  void Authenticate(FlMethodCall* call, bool elrc);
   void Complete(const gchar* callback);
   GtkWindow* parent_;
   GtkWidget* window_ = nullptr;
@@ -19,6 +19,7 @@ class UniAuthWindow {
   WebKitWebView* webview_ = nullptr;
   FlMethodChannel* channel_;
   FlMethodCall* pending_ = nullptr;
+  bool elrc_ = false;
 };
 
 #endif  // RUNNER_UNI_AUTH_WINDOW_H_
