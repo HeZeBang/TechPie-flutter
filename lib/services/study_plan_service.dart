@@ -136,9 +136,17 @@ Map<String, String> _exportFields(String source) => _formFields(source, 'myPlan!
 Map<String, String> _detailFields(String source) =>
     _formFields(source, 'myPlanCompl!compulsoryInfo.action');
 Map<String, String> _formFields(String source, String action) {
-  final form = html.parse(source).querySelector('form[action\$="$action"]');
-  return {
-    for (final input in form?.querySelectorAll('input[type="hidden"][name]') ?? <Element>[])
-      input.attributes['name']!: input.attributes['value'] ?? '',
-  };
+  final form = html.parse(source).querySelector('form[action*="$action"]');
+  final fields = <String, String>{};
+  final actionAttr = form?.attributes['action'];
+  if (actionAttr != null && actionAttr.isNotEmpty) {
+    final uri = Uri.tryParse(actionAttr);
+    if (uri != null) {
+      fields.addAll(uri.queryParameters);
+    }
+  }
+  for (final input in form?.querySelectorAll('input[type="hidden"][name]') ?? <Element>[]) {
+    fields[input.attributes['name']!] = input.attributes['value'] ?? '';
+  }
+  return fields;
 }
