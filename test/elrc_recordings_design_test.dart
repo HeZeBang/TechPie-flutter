@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as windows;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_dismissible.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/elrc_player_page.dart';
@@ -165,14 +166,14 @@ void main() {
         case '关闭':
           await tester.tap(find.byTooltip('关闭续播提醒'));
         case '滑动':
-          await tester.drag(find.byType(Dismissible), const Offset(-680, 0));
+          await tester.drag(find.byType(TpDismissible), const Offset(-680, 0));
         case '停用':
           history.settings.reminders = false;
         case '切换账号':
           auth.idsNode.setAccount(null);
       }
       await tester.pumpAndSettle();
-      expect(find.byType(Dismissible), findsNothing);
+      expect(find.byType(TpDismissible), findsNothing);
       expect(tester.getSize(find.byType(ElrcContinueBanner)).height, 0);
       expect(history.items.single.position, 725000);
       if (action != '切换账号') expect(history.interrupted, isNull);

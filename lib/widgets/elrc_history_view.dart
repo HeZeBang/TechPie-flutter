@@ -2,14 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../pages/elrc_recordings_page.dart';
 import '../services/elrc_history.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import 'adaptive_navigation_scaffold.dart';
 import 'adaptive_page_navigation.dart';
-import 'blurred_app_bar.dart';
-import 'design_system/design_system.dart';
+import 'design_system/tp_list_row.dart';
+import 'design_system/tp_tap_surface.dart';
 import 'ios/ios_native_navigation_bar.dart';
 
 class ElrcContinueBanner extends StatelessWidget {
@@ -38,19 +39,25 @@ class ElrcContinueBanner extends StatelessWidget {
                 if (w == null) return const SizedBox.shrink();
                 return Padding(
                   padding: const EdgeInsets.only(bottom: TpTokens.space3),
-                  child: Dismissible(
+                  child: TpDismissible(
+                    itemKey: w.id,
+                    label: '关闭续播提醒',
+                    startAction: const TpSwipeAction(icon: TpIcons.close, label: '关闭续播提醒'),
+                    endAction: const TpSwipeAction(icon: TpIcons.close, label: '关闭续播提醒'),
+                    onStartSwipe: history.dismiss,
                     key: ValueKey(w.id),
-                    onDismissed: (_) => history.dismiss(),
+                    onDismissed: history.dismiss,
                     child: TpCard(
                       padding: EdgeInsets.zero,
                       child: TpListRow(
                         title: '继续观看 · ${w.name}',
                         subtitle: '${w.title}  ·  停在 ${elrcTime(w.position)}',
                         icon: TpIcons.play,
-                        trailing: IconButton(
+                        trailing: TpIconButton(
                           tooltip: '关闭续播提醒',
                           onPressed: history.dismiss,
-                          icon: const Icon(TpIcons.close, size: 18),
+                          icon: TpIcons.close,
+                          iconSize: TpTokens.iconS,
                         ),
                         onTap: () async {
                           await pushAdaptivePage<void>(
@@ -76,19 +83,15 @@ class ElrcHistoryView extends StatelessWidget {
   final ElrcHistory history;
   final Set<String> allowed;
   Future<void> _delete(BuildContext context, [ElrcWatch? watch]) async {
-    final ok = await showDialog<bool>(
+    final ok = await TpDialog.show<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(watch == null ? '清空全部观看历史？' : '删除该观看记录？'),
-        content: const Text('本机的进度和已看区间将一并清除，收藏、书签和学习资料会保留。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: watch == null ? '清空全部观看历史？' : '删除该观看记录？',
+      message: '本机的进度和已看区间将一并清除，收藏、书签和学习资料会保留。',
+      scrollable: true,
+      actions: const [
+        TpDialogAction(label: '取消'),
+        TpDialogAction(label: '删除', destructive: true, result: true),
+      ],
     );
     if (ok == true) history.remove(watch?.id);
   }
@@ -108,7 +111,8 @@ class ElrcHistoryView extends StatelessWidget {
           if (w.completed) completed++;
         }
         final byCourse = groups.values.toList();
-        return Scaffold(
+        return AdaptiveNavigationScaffold(
+          extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
           backgroundColor: colors.canvas,
           appBar: _libraryBar(
             context,
@@ -116,51 +120,69 @@ class ElrcHistoryView extends StatelessWidget {
             clear: groups.isEmpty ? null : () => unawaited(_delete(context)),
           ),
           body: SafeArea(
+            top: false,
             child: TpPageBody(
-              child: ListView.separated(
-                padding: const EdgeInsets.all(TpTokens.space4),
-                itemCount: groups.isEmpty ? 2 : byCourse.length + 1,
-                separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
-                itemBuilder: (context, index) {
-                  if (index == 0) {
+              child: Builder(
+                builder: (context) => ListView.separated(
+                  padding: const EdgeInsets.all(TpTokens.space4).copyWith(
+                    top: AdaptiveNavigationScaffold.contentTopInsetOf(
+                      context,
+                      extra: TpTokens.space4,
+                    ),
+                  ),
+                  itemCount: groups.isEmpty ? 2 : byCourse.length + 1,
+                  separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return TpCard(
+                        padding: context.tpDensity.cardPadding,
+                        child: Row(
+                          children: [
+                            _stat(colors, elrcTime(total), '实际学习', colors.brandInk),
+                            const SizedBox(
+                              height: 36,
+                              child: TpDivider.vertical(width: TpTokens.space4),
+                            ),
+                            _stat(colors, '${items.length} 节', '已看课次', colors.textPrimary),
+                            const SizedBox(
+                              height: 36,
+                              child: TpDivider.vertical(width: TpTokens.space4),
+                            ),
+                            _stat(colors, '$completed 节', '已播完', colors.successGreen),
+                          ],
+                        ),
+                      );
+                    }
+                    if (groups.isEmpty) {
+                      return const TpStateCard.empty(title: '还没有观看记录', icon: TpIcons.clock);
+                    }
+                    final rows = byCourse[index - 1];
+                    final available = allowed.contains(rows.first.course);
+                    final time = rows.fold<int>(0, (t, w) => t + w.elapsed);
                     return TpCard(
-                      padding: context.tpDensity.cardPadding,
-                      child: Row(
+                      title: rows.first.name,
+                      trailing: ConstrainedBox(
+                        constraints:
+                            BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .42),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '累计 ${elrcTime(time)}',
+                            style: TpTypography.cardMeta(colors),
+                          ),
+                        ),
+                      ),
+                      child: Column(
                         children: [
-                          _stat(colors, elrcTime(total), '实际学习', colors.brandInk),
-                          SizedBox(height: 36, child: VerticalDivider(color: colors.divider)),
-                          _stat(colors, '${items.length} 节', '已看课次', colors.textPrimary),
-                          SizedBox(height: 36, child: VerticalDivider(color: colors.divider)),
-                          _stat(colors, '$completed 节', '已播完', colors.successGreen),
+                          for (final w in rows) ...[
+                            const TpDivider(height: 1),
+                            _watchRow(context, w, available),
+                          ],
                         ],
                       ),
                     );
-                  }
-                  if (groups.isEmpty) {
-                    return const TpStateCard.empty(title: '还没有观看记录', icon: TpIcons.clock);
-                  }
-                  final rows = byCourse[index - 1];
-                  final available = allowed.contains(rows.first.course);
-                  final time = rows.fold<int>(0, (t, w) => t + w.elapsed);
-                  return TpCard(
-                    title: rows.first.name,
-                    trailing: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .42),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text('累计 ${elrcTime(time)}', style: TpTypography.cardMeta(colors)),
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        for (final w in rows) ...[
-                          Divider(height: 1, color: colors.divider),
-                          _watchRow(context, w, available),
-                        ],
-                      ],
-                    ),
-                  );
-                },
+                  },
+                ),
               ),
             ),
           ),
@@ -228,21 +250,24 @@ class ElrcHistoryView extends StatelessWidget {
                     ],
                   ),
                 ),
-                IconButton(
+                TpIconButton(
                   tooltip: '删除记录',
                   onPressed: () => _delete(context, w),
-                  icon: Icon(TpIcons.close, color: colors.textMuted, size: TpTokens.iconS),
+                  icon: TpIcons.close,
+                  color: colors.textMuted,
+                  iconSize: TpTokens.iconS,
                 ),
               ],
             ),
             const SizedBox(height: TpTokens.space2),
-            LinearProgressIndicator(
-              value: w.progress,
-              semanticsLabel: '已看区间',
-              color: w.completed ? colors.successGreen : colors.brand,
-              backgroundColor: colors.surfaceSubtle,
-              minHeight: TpTokens.progressBarHeight,
-              borderRadius: BorderRadius.circular(TpTokens.radiusBar),
+            Semantics(
+              label: '已看区间',
+              value: '${(w.progress * 100).round()}%',
+              child: TpProgressBar(
+                progress: w.progress,
+                color: w.completed ? colors.successGreen : colors.brand,
+                height: TpTokens.progressBarHeight,
+              ),
             ),
             const SizedBox(height: TpTokens.space2),
             Wrap(
@@ -278,17 +303,27 @@ class ElrcFavoritesView extends StatefulWidget {
 }
 
 class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
+  final _search = TextEditingController();
   String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   final _summaries = <String, Future<String?>>{};
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final history = widget.history;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
+      extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       backgroundColor: colors.canvas,
       appBar: _libraryBar(context, '收藏课次'),
       body: SafeArea(
+        top: false,
         child: TpPageBody(
           child: ListenableBuilder(
             listenable: history,
@@ -297,18 +332,21 @@ class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
                   .where((entry) => '${entry.name} ${entry.code}'.toLowerCase().contains(_query))
                   .toList();
               return ListView.separated(
-                padding: const EdgeInsets.all(TpTokens.space4),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.all(TpTokens.space4).copyWith(
+                  top: AdaptiveNavigationScaffold.contentTopInsetOf(
+                    context,
+                    extra: TpTokens.space4,
+                  ),
+                ),
                 itemCount: items.isEmpty ? 2 : items.length + 1,
                 separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
                 itemBuilder: (context, i) {
                   if (i == 0) {
-                    return TextField(
+                    return TpTextField.search(
+                      controller: _search,
+                      hintText: '搜索课程名称或编号',
                       onChanged: (s) => setState(() => _query = s.trim().toLowerCase()),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: '搜索课程名称或编号',
-                        prefixIcon: Icon(TpIcons.search, size: TpTokens.iconS),
-                      ),
                     );
                   }
                   if (items.isEmpty) {
@@ -346,9 +384,11 @@ class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
                                 ],
                               ),
                             ),
-                            TextButton(
+                            TpButton(
+                              variant: TpButtonVariant.text,
+                              size: TpButtonSize.small,
                               onPressed: () => history.removeFavorite(item.id),
-                              child: Text('取消收藏', style: TpTypography.cardMeta(colors)),
+                              label: '取消收藏',
                             ),
                           ],
                         ),
@@ -427,11 +467,12 @@ PreferredSizeWidget _libraryBar(BuildContext context, String title, {VoidCallbac
           if (id == 'clear') clear?.call();
         },
       ),
-      material: () => BlurredAppBar(
-        title: Text(title),
+      material: () => TpAppBar(
+        title: title,
+        showBack: Navigator.canPop(context),
         actions: [
           if (clear != null)
-            IconButton(tooltip: '清空观看历史', onPressed: clear, icon: const Icon(TpIcons.delete)),
+            TpIconButton(tooltip: '清空观看历史', onPressed: clear, icon: TpIcons.delete),
         ],
       ),
     );

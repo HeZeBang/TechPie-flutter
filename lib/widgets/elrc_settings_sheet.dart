@@ -2,43 +2,40 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
+import '../utils/motion.dart';
 import '../utils/platform.dart';
 import 'adaptive_feedback.dart';
+import 'adaptive_navigation_scaffold.dart';
 import 'adaptive_select.dart';
-import 'design_system/design_system.dart';
 import 'elrc_speed_sheet.dart';
 
 Future<void> showElrcSettings(BuildContext context, ElrcSettings settings) =>
-    showModalBottomSheet<void>(
+    AdaptiveNavigationScaffold.showSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      sheetAnimationStyle:
-          MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
-      constraints: const BoxConstraints(maxWidth: 560),
-      builder: (context) => FractionallySizedBox(heightFactor: .87, child: _SettingsView(settings)),
+      title: '课程录播设置',
+      showCloseButton: true,
+      scrollBuilder: (context, controller, padding) => _SettingsView(settings, controller, padding),
     );
 
 class _SettingsView extends StatelessWidget {
-  const _SettingsView(this.s);
+  const _SettingsView(this.s, this.controller, this.padding);
   final ElrcSettings s;
+  final ScrollController controller;
+  final EdgeInsets padding;
+
   Future<void> _action(BuildContext context, bool reset) async {
-    final ok = await showDialog<bool>(
+    final ok = await TpDialog.show<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(reset ? '恢复默认设置？' : '清除学习资料缓存？'),
-        content: Text(reset ? '将重置本机录播偏好，保留学习资料、书签和观看记录。' : '再次查看时会重新加载资料。观看历史和书签会保留。'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(reset ? '恢复' : '清除'),
-          ),
-        ],
-      ),
+      title: reset ? '恢复默认设置？' : '清除学习资料缓存？',
+      message: reset ? '将重置本机录播偏好，保留学习资料、书签和观看记录。' : '再次查看时会重新加载资料。观看历史和书签会保留。',
+      scrollable: true,
+      actions: [
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(label: reset ? '恢复' : '清除', destructive: true, result: true),
+      ],
     );
     if (ok != true || !context.mounted) return;
     var message = reset ? '已恢复默认设置' : '已清除缓存';
@@ -58,7 +55,6 @@ class _SettingsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
     const inset = EdgeInsets.symmetric(horizontal: 16);
     const cameras = {'': '自动', '屏幕画面': '屏幕画面', '全景画面': '全景画面', '教师画面': '教师画面'};
     Widget group(String title, List<Widget> children) => Padding(
@@ -80,29 +76,18 @@ class _SettingsView extends StatelessWidget {
           builder: (context, bounds) {
             final stacked = bounds.maxWidth < 80 + MediaQuery.textScalerOf(context).scale(16) * 14;
             final control = buildControl(stacked);
-            return ListTile(
+            final cell = TpCell(
               enabled: enabled,
-              contentPadding: inset,
-              title: Text(label),
-              subtitle: stacked
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (help != null)
-                          Text(
-                            help,
-                            style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
-                          ),
-                        control,
-                      ],
-                    )
-                  : help == null
-                      ? null
-                      : Text(
-                          help,
-                          style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
-                        ),
+              title: label,
+              subtitle: help,
+              titleMaxLines: null,
+              subtitleMaxLines: null,
               trailing: stacked ? null : control,
+            );
+            if (!stacked) return cell;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [cell, Padding(padding: inset, child: control)],
             );
           },
         );
@@ -138,12 +123,14 @@ class _SettingsView extends StatelessWidget {
       String? help,
       bool enabled = true,
     }) =>
-        SwitchListTile.adaptive(
-          contentPadding: inset,
-          title: Text(title),
-          subtitle: help == null ? null : Text(help),
+        TpCell.toggle(
+          title: title,
+          subtitle: help,
+          titleMaxLines: null,
+          subtitleMaxLines: null,
           value: value,
-          onChanged: enabled ? onChanged : null,
+          enabled: enabled,
+          onChanged: onChanged,
         );
     Widget step() => option(
           isDesktop() ? '快进和快退' : '双击快进 / 后退步长',
@@ -167,34 +154,34 @@ class _SettingsView extends StatelessWidget {
       listenable: s,
       builder: (context, _) => Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Row(
-              children: [
-                Expanded(child: Text('课程录播设置', style: Theme.of(context).textTheme.titleLarge)),
-                IconButton(
-                  tooltip: '关闭',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(TpIcons.close),
-                ),
-              ],
+          if (isIos())
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  Expanded(child: Text('课程录播设置', style: Theme.of(context).textTheme.titleLarge)),
+                  TpIconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.pop(context),
+                    icon: TpIcons.close,
+                  ),
+                ],
+              ),
             ),
-          ),
           Expanded(
-            child: ColoredBox(
-              color: colors.canvas,
+            child: TpPageBody(
+              maxWidth: 560,
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                controller: controller,
+                padding: padding,
                 children: [
                   group('播放', [
                     setting(
                       '播放速度',
-                      (_) => TextButton(
+                      (_) => TpButton(
+                        variant: TpButtonVariant.text,
                         onPressed: () => showElrcSpeed(context, s),
-                        child: Text(
-                          '${s.speed.toStringAsFixed(2)}×',
-                          style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
-                        ),
+                        label: '${s.speed.toStringAsFixed(2)}×',
                       ),
                     ),
                     if (isDesktop()) ...[hold(), step()],
@@ -232,12 +219,13 @@ class _SettingsView extends StatelessWidget {
                         help: '转动手机可自然切换横竖屏',
                       ),
                     ],
-                    TextButton(
+                    TpButton(
+                      variant: TpButtonVariant.text,
                       onPressed: () {
                         s.mainRatio = 2 / 3;
                         s.topRatio = .5;
                       },
-                      child: const Text('重置画面比例'),
+                      label: '重置画面比例',
                     ),
                   ]),
                   if (!isDesktop())
@@ -285,21 +273,23 @@ class _SettingsView extends StatelessWidget {
                     setting(
                       '字幕偏移',
                       (_) => Wrap(
+                        spacing: TpTokens.space1,
+                        runSpacing: TpTokens.space1,
                         children: [
-                          IconButton(
+                          TpIconButton(
                             tooltip: '提前 0.5 秒',
                             onPressed: () => s.subtitleOffset = s.subtitleOffset - .5,
-                            icon: const Icon(TpIcons.minus),
+                            icon: TpIcons.minus,
                           ),
-                          IconButton(
+                          TpIconButton(
                             tooltip: '重置偏移',
                             onPressed: () => s.subtitleOffset = 0,
-                            icon: const Icon(TpIcons.reset),
+                            icon: TpIcons.reset,
                           ),
-                          IconButton(
+                          TpIconButton(
                             tooltip: '延后 0.5 秒',
                             onPressed: () => s.subtitleOffset = s.subtitleOffset + .5,
-                            icon: const Icon(TpIcons.add),
+                            icon: TpIcons.add,
                           ),
                         ],
                       ),
@@ -316,21 +306,23 @@ class _SettingsView extends StatelessWidget {
                       (v) => s.reminders = v,
                       help: '仅在录播意外中断后提示',
                     ),
-                    ListTile(
-                      contentPadding: inset,
-                      title: Text(isDesktop() ? '快捷键说明' : '重新查看手势教学'),
+                    TpCell(
+                      titleMaxLines: null,
+                      title: isDesktop() ? '快捷键说明' : '重新查看手势教学',
                       trailing: const Icon(TpIcons.help),
                       onTap: () => showElrcHelp(context, s, mobile: !isDesktop()),
                     ),
                   ]),
                   if (s.clearCache != null)
-                    ListTile(
-                      title: const Text('清除学习资料缓存'),
+                    TpCell(
+                      titleMaxLines: null,
+                      title: '清除学习资料缓存',
                       leading: const Icon(TpIcons.delete),
                       onTap: () => _action(context, false),
                     ),
-                  ListTile(
-                    title: const Text('恢复默认设置'),
+                  TpCell(
+                    titleMaxLines: null,
+                    title: '恢复默认设置',
                     leading: const Icon(TpIcons.reset),
                     onTap: () => _action(context, true),
                   ),
@@ -349,46 +341,43 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
   final rate = settings.holdSpeed.toStringAsFixed(settings.holdSpeed % 1 == 0 ? 0 : 1);
   final reduced = MediaQuery.disableAnimationsOf(context);
   if (!mobile) {
-    return showDialog<void>(
+    return TpDialog.show<void>(
       context: context,
-      animationStyle: reduced ? AnimationStyle.noAnimation : null,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('快捷键说明'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final item in [
-              ('空格', '播放 / 暂停'),
-              ('← / →', '前后 $step 秒'),
-              ('↑ / ↓', '调节音量'),
-              ('F / Enter', '切换全屏'),
-              ('M', '静音'),
-              ('S', '开关字幕'),
-              ('长按 →', '临时 $rate×，松开恢复原速'),
-            ])
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(item.$1, style: TextStyle(color: context.tpColors.brandInk)),
+      scrollable: true,
+      title: '快捷键说明',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final item in [
+            ('空格', '播放 / 暂停'),
+            ('← / →', '前后 $step 秒'),
+            ('↑ / ↓', '调节音量'),
+            ('F / Enter', '切换全屏'),
+            ('M', '静音'),
+            ('S', '开关字幕'),
+            ('长按 →', '临时 $rate×，松开恢复原速'),
+          ])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(item.$1, style: TextStyle(color: context.tpColors.brandInk)),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      item.$2,
+                      style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
                     ),
-                    Expanded(
-                      flex: 2,
-                      child: Text(
-                        item.$2,
-                        style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            Text('可在录播设置中再次查看', style: TpTypography.itemMeta(context.tpColors)),
-          ],
-        ),
-        actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('知道了'))],
+            ),
+          Text('可在录播设置中再次查看', style: TpTypography.itemMeta(context.tpColors)),
+        ],
       ),
+      actions: const [TpDialogAction(label: '知道了', isDefault: true)],
     );
   }
 
@@ -396,7 +385,7 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
   return showGeneralDialog<void>(
     context: context,
     barrierColor: Colors.transparent,
-    transitionDuration: reduced ? Duration.zero : const Duration(milliseconds: 180),
+    transitionDuration: reduced ? Duration.zero : TgMotion.short,
     pageBuilder: (context, _, __) => BackdropFilter(
       filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
       child: Material(
@@ -471,16 +460,12 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
                       ),
                     ),
                     const SizedBox(height: 16),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: dark.textPrimary,
-                        foregroundColor: dark.canvas,
-                      ),
+                    TpButton(
+                      label: '知道了',
                       onPressed: () {
                         settings.phoneHelpSeen = true;
                         Navigator.pop(context);
                       },
-                      child: const Text('知道了'),
                     ),
                   ],
                 ),

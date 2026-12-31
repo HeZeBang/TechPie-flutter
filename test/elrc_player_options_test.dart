@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_cell.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_settings.dart';
 import 'package:techpie/widgets/adaptive_select.dart';
@@ -171,8 +172,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(settings.gestures, isFalse);
       for (final label in ['横滑分区虚线', '播放器触觉反馈']) {
-        final tile = find.ancestor(of: find.text(label), matching: find.byType(SwitchListTile));
-        expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+        final tile = find.ancestor(of: find.text(label), matching: find.byType(TpCell));
+        expect(tester.widget<TpCell>(tile).enabled, isFalse);
       }
       final step = find.byWidgetPredicate(
         (widget) => widget is AdaptiveSelect && widget.accessibilityLabel == '双击快进 / 后退步长',

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_history.dart';
 import 'package:techpie/widgets/elrc_directory.dart';
@@ -265,7 +266,7 @@ void main() {
     expect(find.text('已看课次'), findsOneWidget);
     expect(find.text('00:05'), findsOneWidget);
     expect(find.text('停在 00:05'), findsOneWidget);
-    expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, .05);
+    expect(tester.widget<TpProgressBar>(find.byType(TpProgressBar)).progress, .05);
     await tester.pumpWidget(
       MaterialApp(
         home: ElrcFavoritesView(
@@ -278,6 +279,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('第 1 讲'), findsOneWidget);
     expect(find.text('已收藏课次的完整简介'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), '无匹配课程');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的收藏课次'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), '');
+    await tester.pumpAndSettle();
     await tester.tap(find.text('取消收藏'));
     await tester.pumpAndSettle();
     expect(find.text('暂未收藏单节课'), findsOneWidget);

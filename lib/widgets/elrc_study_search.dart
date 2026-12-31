@@ -2,13 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_study.dart';
 import '../theme/theme.dart';
 import 'adaptive_navigation_scaffold.dart';
 import 'adaptive_select.dart';
-import 'blurred_app_bar.dart';
-import 'design_system/tp_card.dart';
 import 'elrc_study_captions.dart';
 import 'ios/ios_native_navigation_bar.dart';
 
@@ -33,7 +32,8 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
   final _search = TextEditingController();
   final _matches = <ElrcStudyHit>[];
   final _hits = <ElrcStudyHit>[];
-  String _type = '全部';
+  static const _types = ['全部', '要点', 'PPT', '语音', '书签'];
+  String _type = _types.first;
 
   bool _accept(ElrcStudyHit hit) => switch (_type) {
         '全部' => true,
@@ -240,63 +240,27 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
             onChanged: (v) => unawaited(_select(v == 'all' ? null : widget.courses[int.parse(v)])),
           ),
           const SizedBox(height: TpTokens.space2),
-          TextField(
+          TpTextField.search(
             controller: _search,
             onChanged: (_) => _queueSearch(),
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              filled: true,
-              fillColor: colors.surfaceSubtle,
-              prefixIcon: const Icon(TpIcons.search),
-              hintText: '搜索概要、要点、语音、PPT 和书签',
-              hintMaxLines: 1,
-              border: OutlineInputBorder(
-                borderSide: BorderSide.none,
-                borderRadius: BorderRadius.circular(TpTokens.radiusS),
-              ),
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(TpIcons.close),
-                      tooltip: '清空搜索',
-                      onPressed: () {
-                        _search.clear();
-                        _queueSearch();
-                      },
-                    ),
-            ),
+            hintText: '搜索概要、要点、语音、PPT 和书签',
           ),
           const SizedBox(height: TpTokens.space2),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final type in const ['全部', '要点', 'PPT', '语音', '书签'])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Semantics(
-                      selected: _type == type,
-                      child: TextButton(
-                        onPressed: () => _filter(type),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          foregroundColor: _type == type ? colors.onBrand : colors.textSecondary,
-                          backgroundColor: _type == type ? colors.brand : colors.surfaceSubtle,
-                          shape: const StadiumBorder(),
-                          textStyle: TpTypography.badge(colors.textSecondary),
-                        ),
-                        child: Text(type),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          TpTabStrip(
+            tabs: [for (final type in _types) TpTabItem(label: type)],
+            selected: {_types.indexOf(_type)},
+            onChanged: (indices) => _filter(_types[indices.single]),
+            height: MediaQuery.textScalerOf(context).scale(20) + TpTokens.space4,
+            semanticLabel: '资料类型',
           ),
           if (index == null && !_retry || _searching || _opening)
-            LinearProgressIndicator(
-              minHeight: 2,
-              value: MediaQuery.disableAnimationsOf(context) ? 0 : null,
+            Semantics(
+              label: _opening
+                  ? '正在打开课次'
+                  : _searching
+                      ? '正在检索'
+                      : '正在读取资料',
+              child: const TpProgressBar(height: 2),
             ),
           if (index != null)
             Text(
@@ -308,28 +272,30 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
           if (_running)
             Padding(
               padding: const EdgeInsets.only(top: 10),
-              child: LinearProgressIndicator(value: _progress!.done / _progress!.total),
+              child: Semantics(
+                label: '缓存进度',
+                value: '${_progress!.done} / ${_progress!.total}',
+                child: TpProgressBar(progress: _progress!.done / _progress!.total),
+              ),
             ),
           if (_running || ready || _retry)
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: Icon(_running ? TpIcons.close : TpIcons.download, size: 18),
+              child: TpButton(
+                variant: TpButtonVariant.text,
+                icon: _running ? TpIcons.close : TpIcons.download,
                 onPressed: _running
                     ? (_cancelled ? null : () => setState(() => _cancelled = true))
                     : _retry
                         ? () => unawaited(_select(_selected))
                         : () => unawaited(_cache()),
-                label: Text(
-                  _running
-                      ? '${_progress!.done} / ${_progress!.total} · ${_cancelled ? '正在取消' : '取消缓存'}'
-                      : _retry
-                          ? '重试'
-                          : (_progress?.errors ?? 0) > 0
-                              ? '重试未完成的课次'
-                              : '缓存本课程全部 AI 资料',
-                  style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
-                ),
+                label: _running
+                    ? '${_progress!.done} / ${_progress!.total} · ${_cancelled ? '正在取消' : '取消缓存'}'
+                    : _retry
+                        ? '重试'
+                        : (_progress?.errors ?? 0) > 0
+                            ? '重试未完成的课次'
+                            : '缓存本课程全部 AI 资料',
               ),
             ),
           if (_info != null) Text(_info!, style: TpTypography.itemMeta(colors)),
@@ -366,17 +332,10 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
                   '${item.course.name} · ${item.lessonTitle}',
                   style: TpTypography.cardMeta(colors),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: colors.brandSoft,
-                    borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-                  ),
-                  child: Text(
-                    '$clock · ${item.kind}',
-                    semanticsLabel: '跳转到 $clock，${item.kind}',
-                    style: TpTypography.badge(colors.brandInk),
-                  ),
+                Semantics(
+                  label: '跳转到 $clock，${item.kind}',
+                  excludeSemantics: true,
+                  child: TpBadge(label: '$clock · ${item.kind}'),
                 ),
               ],
             ),
@@ -397,7 +356,8 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
+      extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       backgroundColor: colors.canvas,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
@@ -411,18 +371,21 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
           ],
           onItemPressed: (_) => unawaited(Navigator.of(context).maybePop()),
         ),
-        material: () => const BlurredAppBar(title: Text('检索学习资料')),
+        material: () => TpAppBar(title: '检索学习资料', showBack: Navigator.canPop(context)),
       ),
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 850),
-            child: CustomScrollView(
+        top: false,
+        child: TpPageBody(
+          maxWidth: 850,
+          child: Builder(
+            builder: (context) => CustomScrollView(
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(14).copyWith(
+                      top: AdaptiveNavigationScaffold.contentTopInsetOf(context, extra: 14),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
