@@ -116,6 +116,7 @@ class ElrcDirectory extends StatefulWidget {
     required this.lessons,
     required this.open,
     this.compact = false,
+    this.connected = true,
     this.initial,
     this.active,
     this.onSelected,
@@ -133,6 +134,10 @@ class ElrcDirectory extends StatefulWidget {
   final ElrcCourse? initial;
   final String? active;
   final bool compact;
+
+  /// Allow local search/selection while the cached directory is revalidated.
+  /// No lesson, media or study requests can use a cached course object.
+  final bool connected;
   final ValueChanged<ElrcCourse?>? onSelected;
   final String? Function(ElrcCourse, ElrcLesson)? summary;
   final Future<void> Function(ElrcCourse, ElrcLesson)? preload;
@@ -153,7 +158,33 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   final _fetching = <String>{};
   final _pending = <String, ElrcCourse>{};
   int _background = 0;
-  late final _courses = {for (final c in widget.courses) courseKey(c): c};
+  late Map<String, ElrcCourse> _courses = _index();
+  Map<String, ElrcCourse> _index() => {for (final c in widget.courses) courseKey(c): c};
+
+  @override
+  void didUpdateWidget(ElrcDirectory oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.courses, widget.courses) && oldWidget.connected == widget.connected) {
+      return;
+    }
+    final selected = _selected;
+    _courses = _index();
+    _selected = selected == null ? null : _courses[courseKey(selected)];
+    _expanded.removeWhere((key) => !_courses.containsKey(key));
+    _pending.removeWhere((key, _) => !_courses.containsKey(key));
+    _pending.updateAll((key, _) => _courses[key]!);
+    _data.clear();
+    _fetching.clear();
+    _errors.clear();
+    // Retain search, scroll and expansion. Resolve selections only against
+    // the new list, so a removed course cannot trigger a stale request.
+    if (widget.connected) {
+      for (final id in _expanded) {
+        unawaited(_expand(_courses[id]!));
+      }
+      _drain();
+    }
+  }
 
   @override
   void initState() {
@@ -174,7 +205,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   // The overview API has no lesson counts. Limit background work to cards
   // that remain on screen, never fetch synopses until their rows are built.
   void _drain() {
-    while (mounted && _pending.isNotEmpty && _background < 2) {
+    while (mounted && widget.connected && _pending.isNotEmpty && _background < 2) {
       final id = _pending.keys.first;
       final c = _pending.remove(id)!;
       if (_errors.containsKey(id) || _fetching.contains(id) || _data.containsKey(id)) continue;
@@ -190,23 +221,28 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
 
   Future<void> _expand(ElrcCourse course) async {
     final key = courseKey(course);
-    if (_data.containsKey(key) || !_fetching.add(key)) return;
+    if (!widget.connected || _data.containsKey(key) || !_fetching.add(key)) return;
+    final directory = _courses;
+    bool current() => mounted && identical(directory, _courses);
     _errors.remove(key);
     try {
       final list = await widget.lessons(course);
-      if (!mounted) return;
+      if (!current()) return;
       _data[key] = widget.history.catalogue(course, list);
     } on ElrcException catch (e) {
+      if (!current()) return;
       if (e.message == '这门课程暂无录播课次') {
-        if (mounted) _data[key] = widget.history.catalogue(course, const []);
+        _data[key] = widget.history.catalogue(course, const []);
       } else {
         _errors[key] = e;
       }
     } catch (_) {
-      _errors[key] = const ElrcException('课次加载失败');
+      if (current()) _errors[key] = const ElrcException('课次加载失败');
     } finally {
-      _fetching.remove(key);
-      if (mounted) setState(() {});
+      if (current()) {
+        _fetching.remove(key);
+        setState(() {});
+      }
     }
   }
 
@@ -301,6 +337,12 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   }
 
   Widget _status(ElrcCourse c) {
+    if (!widget.connected) {
+      return Padding(
+        padding: context.tpDensity.cardPadding,
+        child: Text('课程同步后显示课次', style: TpTypography.itemMeta(context.tpColors)),
+      );
+    }
     final id = courseKey(c);
     final error = _errors[id];
     if (error != null) {
@@ -395,7 +437,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
                 hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
                 onChanged: (_) => setState(() {}),
               ),
-              if (!widget.compact && query.isEmpty && resume != null) ...[
+              if (widget.connected && !widget.compact && query.isEmpty && resume != null) ...[
                 const SizedBox(height: TpTokens.space3),
                 _ContinueCard(
                   watch: resume,
@@ -416,7 +458,10 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
                             style: TpTypography.itemMeta(colors),
                           ),
                           if (!widget.compact)
-                            Text('右滑课次收藏 →', style: TpTypography.cardMeta(colors)),
+                            Text(
+                              widget.connected ? '右滑课次收藏 →' : '上次同步的课程',
+                              style: TpTypography.cardMeta(colors),
+                            ),
                         ],
                       ),
               ),

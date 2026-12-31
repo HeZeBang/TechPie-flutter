@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
+import '../services/elrc_directory_cache.dart';
 import '../services/elrc_history.dart';
 import '../services/elrc_material_source.dart';
 import '../services/elrc_media_relay.dart';
@@ -53,6 +54,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     {'redirect_url': _reviewUri.toString()},
   );
 
+  ElrcDirectoryCache? _directoryCache;
+  bool _showingSnapshot = false;
   ElrcHistory? _history;
   ElrcStudyStore? _study;
   final _studyGeneration = ValueNotifier<int>(0);
@@ -181,10 +184,47 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
     _bindingOwner = _currentBinding;
     _tpAuth!.addListener(_bindingChanged);
-    if (_supportsEmbeddedPlayback) unawaited(_prepare());
+    if (_supportsEmbeddedPlayback) _startSession();
   }
 
   bool get _authorized => _auth!.isLoggedIn && _auth!.session?.userId == _primaryUserId;
+
+  void _startSession() {
+    final binding = _tpAuth!.idsAccount;
+    // A manually logged-in browser without a bound campus identity can
+    // belong to a different student on the next visit. Never persist it.
+    if (_tpAuth!.usesIdsPasskey && binding != null && binding.account.trim().isNotEmpty) {
+      final cache = _directoryCache = ElrcDirectoryCache(
+        ServiceProvider.of(context).storageService,
+        elrcAccount(_primaryUserId!, _currentBinding),
+      );
+      unawaited(_restoreDirectory(cache, elrcAccount(_primaryUserId!, binding.account)));
+    }
+    unawaited(_prepare());
+  }
+
+  Future<void> _restoreDirectory(ElrcDirectoryCache cache, String account) async {
+    final courses = cache.read();
+    if (courses == null) return;
+    try {
+      final history = await ElrcHistory.open(account);
+      if (!mounted ||
+          !_authorized ||
+          !identical(cache, _directoryCache) ||
+          _courses != null ||
+          _loginPresented ||
+          _webVisible) {
+        return;
+      }
+      setState(() {
+        _showingSnapshot = true;
+        _history = history;
+        _courses = courses;
+      });
+    } catch (_) {
+      // Keep the normal login and live directory load independent of storage.
+    }
+  }
 
   void _primaryAccountChanged() {
     if (_authorized || !mounted) return;
@@ -203,6 +243,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   void _bindingChanged() {
     final generation = _currentBinding;
     if (generation == _bindingOwner || !mounted) return;
+    if (!_authorized) return;
     _bindingOwner = generation;
     _request++;
     _campusAttempted = false;
@@ -212,11 +253,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     setState(() {
       _courses = null;
       _selectedCourse = null;
+      _error = null;
       _busy = false;
       _starting = true;
       _webVisible = false;
     });
-    if (_supportsEmbeddedPlayback) unawaited(_prepare());
+    if (_supportsEmbeddedPlayback) _startSession();
   }
 
   void _releaseWebView() {
@@ -246,6 +288,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     closePage(_playerRoute);
     closePage(_auxiliary);
     _auxiliary = null;
+    _directoryCache = null;
+    _showingSnapshot = false;
+    _activeUri = null;
+    _reviewFinished = false;
+    _expectedMainFrameCancellations = 0;
+    _sessionReloadRequired = false;
     _lessonCache.clear();
     _disconnectStudy();
     _history = null;
@@ -664,6 +712,18 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         _linuxSso = _LinuxElrcSso.unavailable;
         _loginPresented = true;
       }
+      if (courses.isEmpty) {
+        // An empty result can be a signed-out response. Never leave the
+        // previous directory visible behind a sign-in challenge.
+        unawaited(_directoryCache?.replace(const []));
+        if (_showingSnapshot) {
+          setState(() {
+            _courses = null;
+            _showingSnapshot = false;
+            _selectedCourse = null;
+          });
+        }
+      }
       if (courses.isEmpty && !_loginPresented) {
         _trace('empty initial course list; opening login');
         await _openLogin();
@@ -673,12 +733,17 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           await ElrcHistory.open(elrcAccount(_primaryUserId!, _tpAuth!.idsAccount?.account));
       if (!mounted || request != _request) return;
       _connectStudy(history, client);
+      if (courses.isNotEmpty) unawaited(_directoryCache?.replace(courses));
+      final selected = _selectedCourse;
       setState(() {
+        _showingSnapshot = false;
         _lessonCache.clear();
         _history = history;
         _courses = courses;
         if (courses.isNotEmpty) _visit?.recordingReady();
-        _selectedCourse = null;
+        _selectedCourse = selected == null
+            ? null
+            : courses.where((c) => courseKey(c) == courseKey(selected)).firstOrNull;
       });
       if (!_resumed && widget.resumeAccount == history.account && widget.resume != null) {
         _resumed = true;
@@ -708,7 +773,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final client = _client;
     final history = _history;
     final courses = _courses;
-    if (client == null || history == null || courses == null) {
+    if (_showingSnapshot || client == null || history == null || courses == null) {
       return Future.error(const ElrcException('请重新登录课程录播', needsLogin: true));
     }
     return _lessonCache.putIfAbsent(key, () async {
@@ -728,7 +793,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   Future<void> _resume(ElrcRecordingRef w) async {
-    if (!mounted || _busy || !_authorized) return;
+    if (!mounted || _showingSnapshot || _busy || !_authorized) return;
     final request = ++_request;
     setState(() {
       _busy = true;
@@ -806,7 +871,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final client = _client;
     final history = _history;
     final courses = _courses;
-    if (history == null || client == null || courses == null || _busy || _playerRoute != null) {
+    if (_showingSnapshot ||
+        history == null ||
+        client == null ||
+        courses == null ||
+        _busy ||
+        _playerRoute != null) {
       return;
     }
     final request = ++_request;
@@ -951,11 +1021,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
   }
 
-  Future<void> _refreshCourses() => _sessionReloadRequired
-      ? _openLogin()
-      : _courses == null
-          ? _reloadReview()
-          : _loadCourses();
+  Future<void> _refreshCourses() async {
+    if (_busy || _starting || !_authorized) return;
+    if (_sessionReloadRequired) return _openLogin();
+    if (_courses == null) return _reloadReview();
+    if (_reviewFinished) await _loadCourses();
+  }
 
   void _retryCourses() => unawaited(_refreshCourses());
 
@@ -1015,6 +1086,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
     final loading = (_starting || _busy) && _courses == null;
     return TpSkeletonTransition(
+      // Never cross-fade the previous account's courses into a new session.
+      key: ValueKey(_bindingOwner),
       loading: loading,
       semanticLabel: _linuxLoginOpen ? '请在登录窗口完成校园认证' : '正在连接课程录播…',
       skeleton: ElrcDirectorySkeleton(loginOpen: _linuxLoginOpen),
@@ -1060,7 +1133,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                   summary: _study?.summary,
                   preload: _study?.preload,
                   generation: _studyGeneration,
-                  key: ObjectKey(courses),
+                  key: ValueKey(_bindingOwner),
+                  connected: !_showingSnapshot,
                   courses: courses,
                   history: _history!,
                   lessons: _lessonsFor,
@@ -1086,7 +1160,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (first) _visit = widget.visit;
     if (visible) {
       _visit ??= _telemetry?.beginRecording();
-      if (_courses?.isNotEmpty == true) _visit?.recordingReady();
+      if (!_showingSnapshot && _courses?.isNotEmpty == true) _visit?.recordingReady();
       if (_error != null) _visit?.recordingError();
     } else {
       _visit?.recordingExit();
@@ -1117,13 +1191,13 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final title = _webVisible ? '登录课程录播' : '课程录播';
-    final ready = _history != null && !_webVisible && !_starting;
+    final ready = _history != null && !_webVisible && !_starting && !_showingSnapshot;
     final history = _history;
     PreferredSizeWidget toolbar() => elrcRecordingsToolbar(
           context,
           title: title,
           ready: ready && _courses != null,
-          busy: _busy,
+          busy: _busy || (_showingSnapshot && _error == null),
           onStudy: _studySearch,
           onFavorites: _showFavorites,
           favoriteCount: history?.favoriteCount ?? 0,
@@ -1169,7 +1243,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               Positioned.fill(
                 child: ColoredBox(color: colors.canvas, child: _content()),
               ),
-            if (_busy && _courses != null && !_webVisible)
+            if ((_busy || (_showingSnapshot && _error == null)) && _courses != null && !_webVisible)
               const Align(
                 alignment: Alignment.topCenter,
                 child: TpProgressBar(),

@@ -45,6 +45,109 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
+  testWidgets(
+    'a warm directory is searchable before login and revalidates before fetching lessons',
+    (tester) async {
+      final oldBrowser = WebViewPlatform.instance;
+      addTearDown(() {
+        if (oldBrowser != null) WebViewPlatform.instance = oldBrowser;
+      });
+      var revision = 1;
+      final browser = _Browser(
+        responseData: (uri) => switch (uri.path) {
+          '/learn/v1/course/video/review/1' => {
+              'page': 1,
+              'size': 50,
+              'total': revision == 1 ? 2 : 1,
+              'results': [
+                {'courseId': 'live', 'courseName': revision == 1 ? 'Warm A' : 'Warm B'},
+                if (revision == 1) {'courseId': 'removed', 'courseName': 'Retired'},
+              ],
+            },
+          '/learn/v1/course/recording/video/info' => {
+              'courseId': 'live',
+              'recordingVideoInfoShows': <Object>[],
+            },
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      WebViewPlatform.instance = browser;
+      final auth = await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'ids-1',
+          token: '',
+          raw: const {'authMethod': 'passkey', 'tgc': 'test-ticket'},
+          boundAt: DateTime(2026),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const ElrcRecordingsPage()),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      Future<void> open() async {
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+      }
+
+      Future<void> authorize() async {
+        browser.delegate.pageStarted!(_portal);
+        browser.delegate.pageFinished!(_portal);
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.text('Warm A'), findsNothing);
+      await authorize();
+      expect(find.text('Warm A'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      revision++;
+      await open();
+      expect(find.text('上次同步的课程'), findsOneWidget);
+      expect(find.text('Warm A'), findsOneWidget);
+      await tester.tap(find.text('Retired'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Warm');
+      await tester.pump();
+      await tester.tap(find.text('Warm A'));
+      await tester.pump(const Duration(seconds: 2));
+      expect(browser.controller.scripts, isEmpty);
+      expect(find.text('课程同步后显示课次'), findsOneWidget);
+      await authorize();
+      expect(find.text('Warm B'), findsOneWidget);
+      expect(find.text('Warm A'), findsNothing);
+      expect(find.text('上次同步的课程'), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Warm');
+      expect(
+        browser.controller.scripts.where((s) => s.contains('recording/video/info')),
+        hasLength(1),
+      );
+      expect(browser.controller.scripts.any((s) => s.contains('courseId=removed')), isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await open();
+      expect(find.text('Warm B'), findsOneWidget);
+      auth.idsNode.setAccount(null);
+      await tester.pump();
+      expect(find.text('Warm B'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(browser.controller.scripts, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('a stalled WebView dispatch times out and page failure releases pending callers',
       (tester) async {
     final previous = WebViewPlatform.instance;
