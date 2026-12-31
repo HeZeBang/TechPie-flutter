@@ -50,6 +50,7 @@ import 'contributors_page.dart';
 import 'debug_log_page.dart';
 import 'developer_options_page.dart';
 import 'feedback_page.dart';
+import 'glance_settings_page.dart';
 import 'huawei_watch_page.dart';
 import 'sync_settings_page.dart';
 import 'third_party_accounts_page.dart';
@@ -165,9 +166,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
         );
       }
       setState(() {
-        _appVersion = info.buildNumber.isNotEmpty
-            ? '${info.version}+${info.buildNumber}'
-            : info.version;
+        _appVersion =
+            info.buildNumber.isNotEmpty ? '${info.version}+${info.buildNumber}' : info.version;
       });
     } catch (error) {
       debugPrint('PackageInfo.fromPlatform failed: ${error.runtimeType}');
@@ -232,8 +232,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
     );
 
     return AdaptiveNavigationScaffold(
-      extendBodyBehindAppBar:
-          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       clipBodyBelowAppBar: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => const IosNativeNavigationBar(
@@ -250,6 +249,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
             themeService,
             tpAuth,
             campusCard,
+            if (sp.screenFormFactorService != null) sp.screenFormFactorService!,
             sp.syncService,
             if (sp.telemetry != null) sp.telemetry!,
             if (sp.spendingAlertService != null) sp.spendingAlertService!,
@@ -258,8 +258,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
           ]),
           builder: (context, _) {
             final session = auth.session;
-            final boundCount =
-                tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
+            final boundCount = tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
             final island = sp.islandService;
             final spending = sp.spendingAlertService;
             final classReminders = sp.classReminderService;
@@ -269,10 +268,24 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 sp.deadlineWidgetService != null;
             final hasIsland = island != null && island.supported;
             final hasSpending = spending != null && spending.supported;
-            final hasClassReminders =
-                classReminders != null && classReminders.supported;
+            final hasClassReminders = classReminders != null && classReminders.supported;
 
             final deviceEntries = <Widget Function(bool showDivider)>[
+              if (sp.glanceSettings != null && (sp.screenFormFactorService?.supported ?? false))
+                (showDivider) => TpListRow(
+                      icon: TpIcons.smartphone,
+                      iconColor: colors.textSecondary,
+                      title: '外屏与背屏',
+                      subtitle: '课程、截止日期和付款码',
+                      showChevron: true,
+                      showDivider: showDivider,
+                      onTap: () => unawaited(
+                        pushAdaptivePage<void>(
+                          context,
+                          builder: (_) => const GlanceSettingsPage(),
+                        ),
+                      ),
+                    ),
               if (_showsHuaweiWatch)
                 (showDivider) => TpListRow(
                       icon: TpIcons.watch,
@@ -337,8 +350,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(
                         value: storage.islandEnabled,
-                        onChanged: (value) =>
-                            unawaited(_setIslandEnabled(island, value)),
+                        onChanged: (value) => unawaited(_setIslandEnabled(island, value)),
                       ),
                       onTap: () => unawaited(
                         _setIslandEnabled(island, !storage.islandEnabled),
@@ -354,11 +366,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(
                         value: spending.enabled,
-                        onChanged: (value) =>
-                            unawaited(spending.setEnabled(value)),
+                        onChanged: (value) => unawaited(spending.setEnabled(value)),
                       ),
-                      onTap: () =>
-                          unawaited(spending.setEnabled(!spending.enabled)),
+                      onTap: () => unawaited(spending.setEnabled(!spending.enabled)),
                     ),
               if (hasClassReminders)
                 (showDivider) => TpListRow(
@@ -370,8 +380,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(
                         value: classReminders.enabled,
-                        onChanged: (value) =>
-                            unawaited(classReminders.setEnabled(value)),
+                        onChanged: (value) => unawaited(classReminders.setEnabled(value)),
                       ),
                       onTap: () => unawaited(
                         classReminders.setEnabled(!classReminders.enabled),
@@ -392,8 +401,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           useIosNativeMenu: true,
                           width: 124,
                           options: [
-                            for (final m
-                                in ClassReminderService.supportedLeadMinutes)
+                            for (final m in ClassReminderService.supportedLeadMinutes)
                               AdaptiveSelectOption(
                                 value: '$m',
                                 label: '提前 $m 分钟',
@@ -453,8 +461,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (tpAuth.needsIdsRebind ||
-                          storage.debugForceIdsRebindBanner) ...[
+                      if (tpAuth.needsIdsRebind || storage.debugForceIdsRebindBanner) ...[
                         IdsRebindBanner(
                           onRebind: () => unawaited(
                             pushAdaptivePage<void>(
@@ -634,9 +641,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                             title: '检查更新',
                             subtitle: _checkingUpdate
                                 ? '正在检查最新版本…'
-                                : (_appVersion.isEmpty
-                                    ? '当前版本未知'
-                                    : '点击检查 $updateSourceLabel 最新版本'),
+                                : (_appVersion.isEmpty ? '当前版本未知' : '点击检查 $updateSourceLabel 最新版本'),
                             value: _appVersion.isEmpty ? null : 'v$_appVersion',
                             trailing: _checkingUpdate
                                 ? const AdaptiveActivityIndicator(
@@ -677,8 +682,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               onTap: () => unawaited(
                                 pushAdaptivePage<void>(
                                   context,
-                                  builder: (_) =>
-                                      AccountDeletionPage(auth: auth),
+                                  builder: (_) => AccountDeletionPage(auth: auth),
                                 ),
                               ),
                             ),
@@ -746,11 +750,8 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           children: [
                             Flexible(
                               child: Text(
-                                displayName.isNotEmpty
-                                    ? displayName
-                                    : session.userId,
-                                style: TpTypography.cardTitle(colors)
-                                    .copyWith(fontSize: 17),
+                                displayName.isNotEmpty ? displayName : session.userId,
+                                style: TpTypography.cardTitle(colors).copyWith(fontSize: 17),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -799,8 +800,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           children: [
                             Text(
                               '登录 TechPie',
-                              style: TpTypography.cardTitle(colors)
-                                  .copyWith(fontSize: 17),
+                              style: TpTypography.cardTitle(colors).copyWith(fontSize: 17),
                             ),
                             const SizedBox(height: 2),
                             Text(
@@ -944,8 +944,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                 value: scheme.name,
                 label: themeService.colorSchemeLabel(scheme),
                 sfSymbol: 'circle.fill',
-                sfSymbolColor:
-                    themeService.previewColorForScheme(scheme, brightness),
+                sfSymbolColor: themeService.previewColorForScheme(scheme, brightness),
               ),
           ],
           onChanged: (value) => unawaited(
@@ -1291,9 +1290,7 @@ class _ThemeModeOptions extends StatelessWidget {
                     child: Text(
                       mode.label,
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: themeService.mode == mode
-                            ? FontWeight.w600
-                            : FontWeight.w400,
+                        fontWeight: themeService.mode == mode ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
                   ),
@@ -1310,9 +1307,7 @@ class _ThemeModeOptions extends StatelessWidget {
           else
             TpListRow(
               icon: _iconForMode(mode),
-              iconColor: themeService.mode == mode
-                  ? colors.brandInk
-                  : colors.textMuted,
+              iconColor: themeService.mode == mode ? colors.brandInk : colors.textMuted,
               title: mode.label,
               trailing: themeService.mode == mode
                   ? Icon(
