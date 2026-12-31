@@ -191,7 +191,7 @@ packages:
     description:
       path: "."
       ref: "feature/techpie-bridge"
-      resolved-ref: ec5f4c34021cefeb0fb032a18e9511002109a751
+      resolved-ref: "4dcbf06da390cd387e690cf20bab41facd51b468"
       url: "https://github.com/HeZeBang/desktop_webview_window_fork.git"
     source: git
     version: "0.2.3"
