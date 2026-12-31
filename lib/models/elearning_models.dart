@@ -129,9 +129,17 @@ int compareBlackboardTermNames(String a, String b) {
 }
 
 class BlackboardContent {
-  const BlackboardContent(this.id, this.title, this.body, this.folder, this.assignment);
+  const BlackboardContent(
+    this.id,
+    this.title,
+    this.body,
+    this.folder,
+    this.assignment, {
+    this.parentId,
+  });
   final String id, title, body;
   final bool folder, assignment;
+  final String? parentId;
 }
 
 class BlackboardAttachment {

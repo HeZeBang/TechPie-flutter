@@ -28,7 +28,28 @@ Future<void> _web(BuildContext context, String title, Uri uri) =>
         title: title,
         url: uri.toString(),
         cookieType: CookieType.elearning,
+        allowExternalBrowser: true,
       ),
+    );
+
+bool _isBlackboardHttp400(Object? error) =>
+    error is CampusRequestException &&
+    (error.statusCode == 400 ||
+        (error.kind == CampusErrorKind.rejected &&
+            error.message.contains('HTTP 400')));
+
+Widget _buildUnsupportedFileCard(
+  BuildContext context, {
+  required String title,
+  required Uri url,
+}) =>
+    TpStateCard.error(
+      title: '不支持显示该文件（校园服务返回 400）',
+      primaryActionLabel: '在浏览器中打开',
+      primaryActionIcon: TpIcons.externalLink,
+      primaryActionSfSymbol: 'safari',
+      compact: true,
+      onPrimaryAction: () => unawaited(_web(context, title, url)),
     );
 
 class ElearningCourseDetailPage extends StatelessWidget {
@@ -90,10 +111,7 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
       _web(
         context,
         widget.course.name,
-        widget.service.web(
-          '/webapps/blackboard/execute/launcher',
-          {'type': 'Course', 'id': widget.course.id, 'url': ''},
-        ),
+        widget.service.courseUrl(widget.course.id),
       ),
     );
   }
@@ -169,7 +187,12 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
             child: TabBarView(
               controller: _tabs,
               children: [
-                _Contents(service: s, course: course.id),
+                _Contents(
+                  service: s,
+                  course: course.id,
+                  browserFallbackTitle: course.name,
+                  browserFallbackUrl: s.courseUrl(course.id),
+                ),
                 _Grades(service: s, course: course.id),
                 _News(service: s, course: course.id),
               ],
@@ -415,12 +438,16 @@ class _Contents extends StatefulWidget {
     required this.course,
     this.parent,
     this.header = const [],
+    this.browserFallbackTitle,
+    this.browserFallbackUrl,
   });
 
   final ElearningService service;
   final String course;
   final String? parent;
   final List<Widget> header;
+  final String? browserFallbackTitle;
+  final Uri? browserFallbackUrl;
 
   @override
   State<_Contents> createState() => _ContentsState();
@@ -438,6 +465,15 @@ class _ContentsState extends State<_Contents> {
         },
         empty: '此目录暂无内容',
         skeleton: const _ContentTreeSkeleton(),
+        errorBuilder: widget.browserFallbackUrl == null
+            ? null
+            : (context, error, _) => _isBlackboardHttp400(error)
+                ? _buildUnsupportedFileCard(
+                    context,
+                    title: widget.browserFallbackTitle ?? 'Blackboard',
+                    url: widget.browserFallbackUrl!,
+                  )
+                : null,
         header: [
           for (final w in widget.header)
             w is _ContentAttachmentsSection
@@ -446,6 +482,8 @@ class _ContentsState extends State<_Contents> {
                     service: w.service,
                     course: w.course,
                     content: w.content,
+                    browserFallbackTitle: w.browserFallbackTitle,
+                    browserFallbackUrl: w.browserFallbackUrl,
                   )
                 : w,
         ],
@@ -548,12 +586,16 @@ class _ContentNodePage extends StatelessWidget {
               service: service,
               course: course,
               parent: node.id,
+              browserFallbackTitle: node.title,
+              browserFallbackUrl: service.contentWebUrl(course, node),
               header: [
                 ..._headerWidgets(context),
                 _ContentAttachmentsSection(
                   service: service,
                   course: course,
                   content: node.id,
+                  browserFallbackTitle: node.title,
+                  browserFallbackUrl: service.contentWebUrl(course, node),
                 ),
               ],
             )
@@ -561,6 +603,13 @@ class _ContentNodePage extends StatelessWidget {
               load: () => service.attachments(course, node.id),
               empty: '暂无附件',
               skeleton: const _AttachmentListSkeleton(),
+              errorBuilder: (context, error, _) => _isBlackboardHttp400(error)
+                  ? _buildUnsupportedFileCard(
+                      context,
+                      title: node.title,
+                      url: service.contentWebUrl(course, node),
+                    )
+                  : null,
               header: _headerWidgets(context),
               buildRows: (context, files) => [
                 TpCard(
@@ -612,17 +661,28 @@ class _BlackboardAssignmentContentState extends State<BlackboardAssignmentConten
               final Widget resolved;
               if (snapshot.hasError) {
                 final error = snapshot.error;
-                resolved = TpStateCard.error(
-                  title: error is CampusRequestException
-                      ? error.message
-                      : '作业正文读取失败',
-                  compact: true,
-                  onPrimaryAction: () {
-                    setState(
-                      () => _body = widget.service.content(widget.reference),
-                    );
-                  },
-                );
+                if (_isBlackboardHttp400(error)) {
+                  resolved = _buildUnsupportedFileCard(
+                    context,
+                    title: '作业详情',
+                    url: widget.service.assignmentUrl(
+                      widget.reference.courseId,
+                      widget.reference.contentId,
+                    ),
+                  );
+                } else {
+                  resolved = TpStateCard.error(
+                    title: error is CampusRequestException
+                        ? error.message
+                        : '作业正文读取失败',
+                    compact: true,
+                    onPrimaryAction: () {
+                      setState(
+                        () => _body = widget.service.content(widget.reference),
+                      );
+                    },
+                  );
+                }
               } else {
                 final body = snapshot.data?.body;
                 if (body == null || body.isEmpty) {
@@ -647,6 +707,11 @@ class _BlackboardAssignmentContentState extends State<BlackboardAssignmentConten
             service: widget.service,
             course: widget.reference.courseId,
             content: widget.reference.contentId,
+            browserFallbackTitle: '作业详情',
+            browserFallbackUrl: widget.service.assignmentUrl(
+              widget.reference.courseId,
+              widget.reference.contentId,
+            ),
           ),
         ],
       );
@@ -658,11 +723,15 @@ class _ContentAttachmentsSection extends StatefulWidget {
     required this.service,
     required this.course,
     required this.content,
+    this.browserFallbackTitle,
+    this.browserFallbackUrl,
   });
 
   final ElearningService service;
   final String course;
   final String content;
+  final String? browserFallbackTitle;
+  final Uri? browserFallbackUrl;
 
   @override
   State<_ContentAttachmentsSection> createState() =>
@@ -684,6 +753,17 @@ class _ContentAttachmentsSectionState extends State<_ContentAttachmentsSection> 
         future: _files,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
+            if (_isBlackboardHttp400(snapshot.error) &&
+                widget.browserFallbackUrl != null) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: TpTokens.space3),
+                child: _buildUnsupportedFileCard(
+                  context,
+                  title: widget.browserFallbackTitle ?? 'Blackboard',
+                  url: widget.browserFallbackUrl!,
+                ),
+              );
+            }
             final msg = snapshot.error is CampusRequestException
                 ? (snapshot.error! as CampusRequestException).message
                 : '附件列表加载失败';

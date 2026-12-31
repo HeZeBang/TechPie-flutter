@@ -223,12 +223,14 @@ class ElearningService {
       element.nodes.add(dom.Text('\n'));
     }
     final handler = (row['contentHandler'] as Map?)?['id'];
+    final parentId = row['parentId'] as String?;
     return BlackboardContent(
       row['id'] as String,
       row['title'] as String? ?? '',
       fragment.text?.trim() ?? '',
       row['hasChildren'] == true || handler == 'resource/x-bb-folder',
       handler == 'resource/x-bb-assignment',
+      parentId: parentId != null && parentId.isNotEmpty ? parentId : null,
     );
   }
 
@@ -252,10 +254,26 @@ class ElearningService {
 
   Uri web(String path, Map<String, String> query) =>
       client.session.origin.resolve(path).replace(queryParameters: query);
+  Uri courseUrl(String course) => web(
+        '/webapps/blackboard/execute/launcher',
+        {'type': 'Course', 'id': course, 'url': ''},
+      );
+  Uri contentListUrl(String course, String contentId) => web(
+        '/webapps/blackboard/content/listContent.jsp',
+        {'course_id': course, 'content_id': contentId},
+      );
   Uri assignmentUrl(String course, String content) => web(
         _assignmentPath,
         {'content_id': content, 'course_id': course, 'mode': 'view'},
       );
+  Uri contentWebUrl(String course, BlackboardContent node) {
+    if (node.assignment) return assignmentUrl(course, node.id);
+    if (node.folder) return contentListUrl(course, node.id);
+    if (node.parentId case final parent? when parent.isNotEmpty) {
+      return contentListUrl(course, parent);
+    }
+    return courseUrl(course);
+  }
 
   BlackboardContentReference? assignmentContent(Assignment assignment) {
     if (assignment.platform.toLowerCase() != 'blackboard') return null;

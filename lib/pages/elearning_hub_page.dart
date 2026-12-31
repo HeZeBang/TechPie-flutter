@@ -401,6 +401,7 @@ class BlackboardList<T> extends StatefulWidget {
     this.cached = const [],
     this.header = const [],
     this.skeleton,
+    this.errorBuilder,
   });
 
   final Future<List<T>> Function() load;
@@ -410,6 +411,11 @@ class BlackboardList<T> extends StatefulWidget {
   final List<Widget> Function(BuildContext, List<T>) buildRows;
   final List<Widget> header;
   final Widget? skeleton;
+  final Widget? Function(
+    BuildContext context,
+    Object? error,
+    VoidCallback retry,
+  )? errorBuilder;
 
   @override
   State<BlackboardList<T>> createState() => BlackboardListState<T>();
@@ -470,13 +476,18 @@ class BlackboardListState<T> extends State<BlackboardList<T>> {
                         const SizedBox(height: TpTokens.space2),
                       ],
                       if (snapshot.hasError) ...[
-                        TpStateCard.error(
-                          title: items.isEmpty
-                              ? _errorMessage(snapshot.error)
-                              : '${_errorMessage(snapshot.error)}（显示上次保存的内容）',
-                          compact: true,
-                          onPrimaryAction: triggerRefresh,
-                        ),
+                        widget.errorBuilder?.call(
+                              context,
+                              snapshot.error,
+                              triggerRefresh,
+                            ) ??
+                            TpStateCard.error(
+                              title: items.isEmpty
+                                  ? _errorMessage(snapshot.error)
+                                  : '${_errorMessage(snapshot.error)}（显示上次保存的内容）',
+                              compact: true,
+                              onPrimaryAction: triggerRefresh,
+                            ),
                         const SizedBox(height: TpTokens.space3),
                       ],
                       ...widget.header,
