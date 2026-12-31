@@ -516,6 +516,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                     group.children.isNotEmpty)))) {
       return null;
     }
+    final colors = context.tpColors;
     final subtitleText = _groupSubtitle(group);
     final Widget? metBadge = group.met == null
         ? null
@@ -526,52 +527,64 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     if (children.isEmpty && courses.isEmpty) {
       return TpCell(
         title: group.name,
+        titleMaxLines: null,
         subtitle: subtitleText,
         trailing: metBadge,
       );
     }
+    final nestedBorder = BoxDecoration(
+      border: Border(left: BorderSide(color: colors.divider, width: 1.5)),
+    );
     return TpExpansionTile(
       key: PageStorageKey((_full, path, _query)),
       initiallyExpanded: _query.isNotEmpty,
       title: group.name,
+      titleMaxLines: null,
       subtitle: subtitleText,
       trailing: metBadge,
-      childrenPadding: const EdgeInsets.only(left: TpTokens.space3),
+      childrenPadding: EdgeInsets.only(
+        left: group.depth < 3 ? TpTokens.space3 : TpTokens.space2,
+      ),
       children: [
-        ...children,
+        for (final child in children)
+          DecoratedBox(decoration: nestedBorder, child: child),
         for (var i = 0; i < courses.length; i++)
-          TpCell(
-            title: courses[i].name,
-            subtitle: [
-              courses[i].code,
-              if (courses[i].credits != null) '${_n(courses[i].credits)} 学分',
-              if (courses[i].term.isNotEmpty) courses[i].term,
-              if (courses[i].requiredCourse != null)
-                courses[i].requiredCourse! ? '必修' : '选修',
-              if (courses[i].department.isNotEmpty) courses[i].department,
-            ].join(' · '),
-            showDivider: i < courses.length - 1,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CourseBenchInlineBadge(
-                  courseCode: courses[i].code,
-                  courseName: courses[i].name,
-                ),
-                if (status(courses[i]) != PlanCourseStatus.unknown) ...[
-                  const SizedBox(width: TpTokens.space1),
-                  TpBadge(
-                    label: status(courses[i]).label,
-                    tone: switch (status(courses[i])) {
-                      PlanCourseStatus.passed => TpBadgeTone.success,
-                      PlanCourseStatus.studying => TpBadgeTone.info,
-                      PlanCourseStatus.failed => TpBadgeTone.danger,
-                      PlanCourseStatus.pending => TpBadgeTone.warning,
-                      PlanCourseStatus.unknown => TpBadgeTone.muted,
-                    },
+          DecoratedBox(
+            decoration: nestedBorder,
+            child: TpCell(
+              title: courses[i].name,
+              titleMaxLines: 2,
+              subtitle: [
+                courses[i].code,
+                if (courses[i].credits != null) '${_n(courses[i].credits)} 学分',
+                if (courses[i].term.isNotEmpty) courses[i].term,
+                if (courses[i].requiredCourse != null)
+                  courses[i].requiredCourse! ? '必修' : '选修',
+                if (courses[i].department.isNotEmpty) courses[i].department,
+              ].join(' · '),
+              showDivider: i < courses.length - 1,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CourseBenchInlineBadge(
+                    courseCode: courses[i].code,
+                    courseName: courses[i].name,
                   ),
+                  if (status(courses[i]) != PlanCourseStatus.unknown) ...[
+                    const SizedBox(width: TpTokens.space1),
+                    TpBadge(
+                      label: status(courses[i]).label,
+                      tone: switch (status(courses[i])) {
+                        PlanCourseStatus.passed => TpBadgeTone.success,
+                        PlanCourseStatus.studying => TpBadgeTone.info,
+                        PlanCourseStatus.failed => TpBadgeTone.danger,
+                        PlanCourseStatus.pending => TpBadgeTone.warning,
+                        PlanCourseStatus.unknown => TpBadgeTone.muted,
+                      },
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
       ],

@@ -754,11 +754,19 @@ void main() {
     );
     await storage.saveStudyPlanCache(
       false,
-      {'owner': owner, 'snapshot': summaryPlan.toJson()},
+      {
+        'version': StudyPlanService.cacheVersion,
+        'owner': owner,
+        'snapshot': summaryPlan.toJson(),
+      },
     );
     await storage.saveStudyPlanCache(
       true,
-      {'owner': owner, 'snapshot': fullPlan.toJson()},
+      {
+        'version': StudyPlanService.cacheVersion,
+        'owner': owner,
+        'snapshot': fullPlan.toJson(),
+      },
     );
 
     final f = CampusFixture('https://eams.shanghaitech.edu.cn', (r) => respond(''));

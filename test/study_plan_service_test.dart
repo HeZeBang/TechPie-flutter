@@ -115,13 +115,20 @@ void main() {
       reopened.dispose();
     },
   );
-  test('corrupt persisted cache is ignored and cleared on startup', () async {
+  test('corrupt or unversioned persisted cache is ignored and cleared on startup', () async {
+    final legacyPlan = parseStudyPlan((page: progress, detail: '', full: false));
     SharedPreferences.setMockInitialValues({
-      'campus_cache_study_plan_progress': '{not valid json',
+      'campus_cache_study_plan_progress':
+          '{"owner":"[\\"user\\",\\"bound\\"]","snapshot":${legacyPlan.toJson().isNotEmpty ? '{}' : '{}'}}',
       'campus_cache_study_plan_catalog': '{"owner":"[\\"user\\",\\"bound\\"]","snapshot":{"bad":1}}',
     });
     final prefs = await SharedPreferences.getInstance();
     final storage = StorageService(prefs);
+    // Store a structurally valid snapshot WITHOUT `version` (pre-PR-#365 cache).
+    await storage.saveStudyPlanCache(false, {
+      'owner': '["user","bound"]',
+      'snapshot': legacyPlan.toJson(),
+    });
     final f = CampusFixture('https://eams.shanghaitech.edu.cn', (r) => respond(progress));
     final service = StudyPlanService(
       EamsClient(f.session, minInterval: Duration.zero),
@@ -147,7 +154,11 @@ void main() {
       final owner = '["user","bound"]';
       for (final full in [false, true]) {
         final plan = parseStudyPlan((page: full ? catalog : progress, detail: '', full: full));
-        await storage.saveStudyPlanCache(full, {'owner': owner, 'snapshot': plan.toJson()});
+        await storage.saveStudyPlanCache(full, {
+          'version': StudyPlanService.cacheVersion,
+          'owner': owner,
+          'snapshot': plan.toJson(),
+        });
       }
       final service = StudyPlanService(
         EamsClient(f.session),
@@ -522,6 +533,7 @@ void main() {
         DateTime(2026, 12, 31),
       );
       await storage.saveStudyPlanCache(false, {
+        'version': StudyPlanService.cacheVersion,
         'owner': '["user","bound"]',
         'snapshot': snapshot.toJson(),
       });
@@ -550,9 +562,217 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('通识必修A'), findsOneWidget);
       expect(find.text('专业必修B'), findsNothing);
-      // Leaf elective module `人文任选` is rendered as a non-expandable ListTile.
+      // Leaf elective module `人文任选` is rendered as a non-expandable TpCell.
       expect(find.text('人文任选'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      service.dispose();
+    },
+  );
+
+  test(
+    'parses real ShanghaiTech EAMS planTable (summary rows, term matrix, nbsp course index, 全程总计, 备注)',
+    () async {
+      const liveStylePlanTable = '''
+      <table><tr><td>
+      <table class="planTable">
+        <tr>
+          <td colspan="5" rowspan="2">分类</td>
+          <td rowspan="2">课程代码</td>
+          <td rowspan="2">课程名称</td>
+          <td rowspan="2">学分</td>
+          <td colspan="4">建议修读学期</td>
+          <td rowspan="2">是否必修</td>
+          <td rowspan="2">开课院系</td>
+          <td rowspan="2">备注</td>
+        </tr>
+        <tr><td>1</td><td>2</td><td>3</td><td>4</td></tr>
+        <tr>
+          <td colspan="1" class="group">人文社科通识课程</td>
+          <td colspan="1" class="group">思政理论课</td>
+          <td colspan="3" class="group"></td>
+          <td>GESS1028</td>
+          <td class="course">&nbsp;1&nbsp;思想道德与法治</td>
+          <td class="credit_hour">2</td>
+          <td class="credit_hour">√</td>
+          <td class="credit_hour">√</td>
+          <td class="credit_hour"></td>
+          <td class="credit_hour"></td>
+          <td class="credit_hour">是</td>
+          <td class="credit_hour">思政部</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td colspan="1" class="group">人文社科通识课程</td>
+          <td colspan="1" class="group">思政理论课</td>
+          <td colspan="3" class="group">思政选修课</td>
+          <td>GEHA1143</td>
+          <td class="course">&nbsp;152&nbsp;1800年以后的东亚文明史</td>
+          <td class="credit_hour">2</td>
+          <td class="credit_hour"></td>
+          <td class="credit_hour"></td>
+          <td class="credit_hour"></td>
+          <td class="credit_hour">√</td>
+          <td class="credit_hour">否</td>
+          <td class="credit_hour">人文学院</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td colspan="1" class="group">人文社科通识课程</td>
+          <td colspan="1" class="group">思政理论课</td>
+          <td colspan="3" class="group">思政选修课</td>
+          <td colspan="2" class="credit_hour summary">应修学分</td>
+          <td class="credit_hour summary">2</td>
+          <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+        <tr>
+          <td colspan="1" class="group">人文社科通识课程</td>
+          <td colspan="1" class="group">思政理论课</td>
+          <td colspan="5" class="credit_hour summary">学分小计</td>
+          <td class="credit_hour summary">16</td>
+          <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+        <tr>
+          <td colspan="1" class="group">人文社科通识课程</td>
+          <td colspan="6" class="credit_hour summary">学分小计</td>
+          <td class="credit_hour summary">38</td>
+          <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+        <tr>
+          <td colspan="7" class="group">任意选修课</td>
+          <td class="credit_hour">9</td>
+          <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+        <tr>
+          <td colspan="7" class="summary">全程总计</td>
+          <td class="credit_hour summary">47</td>
+          <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+        </tr>
+        <tr>
+          <td colspan="6">备注</td>
+          <td colspan="9">培养方案中的非必修课皆以每学期选课前公布为准。</td>
+        </tr>
+      </table>
+      </td></tr></table>
+      ''';
+
+      final plan = await compute(
+        parseStudyPlan,
+        (page: liveStylePlanTable, detail: '', full: true),
+      );
+      expect(plan.requiredCredits, 47);
+      expect(plan.categories.map((c) => c.name), ['人文社科通识课程', '任意选修课']);
+      final humanities = plan.categories[0];
+      expect(humanities.requiredCredits, 38);
+      expect(humanities.children.map((c) => c.name), ['思政理论课']);
+      final politics = humanities.children.single;
+      expect(politics.requiredCredits, 16);
+      expect(politics.courses.single.name, '思想道德与法治');
+      expect(politics.courses.single.term, '第 1、2 学期');
+      expect(politics.children.map((c) => c.name), ['思政选修课']);
+      final elective = politics.children.single;
+      expect(elective.requiredCredits, 2);
+      expect(elective.courses.single.name, '1800年以后的东亚文明史');
+      expect(elective.courses.single.term, '第 4 学期');
+      expect(plan.categories[1].requiredCredits, 9);
+    },
+  );
+
+  test(
+    'parses real ShanghaiTech EAMS myPlanCompl annotated credits, compulsoryInfo table and edge-case rows',
+    () async {
+      const complHtml = '''
+      <table class="infoTable">
+        <tr><td class="title">要求学分/完成学分/实修学分:</td><td class="content">140&nbsp;/&nbsp;140&nbsp;/&nbsp;142</td></tr>
+      </table>
+      <table class="formTable">
+        <tr><td>序号</td><td>课程序号</td><td>课程名称</td><td>要求学分</td><td>完成学分</td><td>实修学分</td><td>成绩</td><td>是否通过</td><td>备注</td></tr>
+        <tr class="darkColumn"><td colspan="3">一&nbsp;专业课程</td><td>58</td><td>58</td><td>62</td><td></td><td>是</td><td></td></tr>
+        <tr class="darkColumn"><td colspan="3">(一)&nbsp;专业选修</td><td>34</td><td>34</td><td>42</td><td></td><td>是</td><td></td></tr>
+        <tr class="darkColumn"><td colspan="3">1&nbsp;本学科选修</td><td>29</td><td>29</td><td>33</td><td></td><td>是</td><td></td></tr>
+        <tr class="darkColumn"><td colspan="3">1.1&nbsp;方向必修</td><td>11</td><td>11</td><td>16</td><td></td><td>是</td><td></td></tr>
+        <tr class="darkColumn"><td colspan="3">1.1.1&nbsp;软件与系统方向</td><td>11</td><td>4</td><td>4</td><td></td><td>缺7分 缺 2 门</td><td></td></tr>
+        <tr><td>1</td><td>CS120</td><td>计算机网络</td><td>4</td><td>4</td><td>4</td><td>--</td><td>是</td><td>在读 学期：1</td></tr>
+        <tr class="darkColumn"><td colspan="3">二&nbsp;任意选修课</td><td>9</td><td>9</td><td>0(另转换11学分)</td><td></td><td>是</td><td></td></tr>
+      </table>
+      ''';
+      const compulsoryHtml = '''
+      <table class="formTable">
+        <tr><td>课程</td><td>代码</td><td>名称</td><td>学分</td><td>完成学分</td><td>成绩</td><td>通过否</td><td>备注</td></tr>
+        <tr><td>必修</td><td>CS130</td><td>操作系统I</td><td>4</td><td>0</td><td>--</td><td>否</td><td></td></tr>
+      </table>
+      ''';
+      final plan = await compute(
+        parseStudyPlan,
+        (page: complHtml, detail: compulsoryHtml, full: false),
+      );
+      expect((plan.requiredCredits, plan.completed), (140.0, 140.0));
+      expect(plan.categories.map((c) => c.name), ['一 专业课程', '二 任意选修课', '必修课程']);
+      final leaf = plan.categories[0].children.single.children.single.children.single.children.single;
+      expect(leaf.depth, 4);
+      expect(leaf.met, isFalse);
+      expect(leaf.courses.single.status, PlanCourseStatus.studying);
+      expect(plan.categories[1].actual, 0);
+      expect(plan.categories[2].courses.single.code, 'CS130');
+      expect(plan.categories[2].courses.single.status, PlanCourseStatus.pending);
+
+      // Edge cases: icon-less sibling root in a toggle-icon table + multi-arg onclick.
+      const toggleEdgeHtml = '''
+      <table>
+        <tr><th></th><th>课程代码</th><th>课程名称</th><th>要求学分</th><th>完成学分</th></tr>
+        <tr onclick="toggleGroup(this, 'sub_a')"><td><img src="minus.gif"/></td><td colspan="2">模块A</td><td>10</td><td>6</td></tr>
+        <tr class="sub_a"><td></td><td>CS101</td><td>课程A</td><td>4</td><td>4</td></tr>
+        <tr><td></td><td colspan="2">模块B</td><td>6</td><td>6</td></tr>
+      </table>
+      ''';
+      final edgePlan = await compute(
+        parseStudyPlan,
+        (page: toggleEdgeHtml, detail: '', full: false),
+      );
+      expect(edgePlan.categories.map((c) => c.name), ['模块A', '模块B']);
+      expect(edgePlan.categories[0].courses.single.code, 'CS101');
+      expect(edgePlan.categories[1].depth, 0);
+    },
+  );
+
+  testWidgets(
+    'TpExpansionTile preserves expanded state via PageStorageKey across tab switches',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = StorageService(await SharedPreferences.getInstance());
+      final f = CampusFixture(
+        'https://eams.shanghaitech.edu.cn',
+        (request) => throw StateError('offline'),
+      );
+      final owner = '["user","bound"]';
+      for (final full in [false, true]) {
+        final plan = parseStudyPlan((page: full ? catalog : progress, detail: '', full: full));
+        await storage.saveStudyPlanCache(full, {
+          'version': StudyPlanService.cacheVersion,
+          'owner': owner,
+          'snapshot': plan.toJson(),
+        });
+      }
+      final service = StudyPlanService(
+        EamsClient(f.session),
+        storage,
+        () => f.identity,
+        ChangeNotifier(),
+      );
+      await tester.pumpWidget(MaterialApp(home: StudyPlanPage(service: service)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('通识'));
+      await tester.pumpAndSettle();
+      expect(find.text('数学'), findsOneWidget);
+
+      // Switch to 完整方案 and back to 完成进度; 通识 must stay expanded.
+      await tester.tap(find.text('完整方案'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('完成进度'));
+      await tester.pumpAndSettle();
+      expect(find.text('数学'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       service.dispose();

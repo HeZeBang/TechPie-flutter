@@ -24,6 +24,7 @@ class TpExpansionTile extends StatefulWidget {
     this.childrenPadding,
     this.initiallyExpanded = false,
     this.onExpansionChanged,
+    this.titleMaxLines = 1,
   });
 
   final String title;
@@ -34,6 +35,7 @@ class TpExpansionTile extends StatefulWidget {
   final EdgeInsetsGeometry? childrenPadding;
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpansionChanged;
+  final int? titleMaxLines;
 
   @override
   State<TpExpansionTile> createState() => _TpExpansionTileState();
@@ -41,15 +43,25 @@ class TpExpansionTile extends StatefulWidget {
 
 class _TpExpansionTileState extends State<TpExpansionTile>
     with SingleTickerProviderStateMixin {
-  late bool _expanded = widget.initiallyExpanded;
-  late final AnimationController _chevron = AnimationController(
-    vsync: this,
-    duration: TgMotion.short,
-    value: widget.initiallyExpanded ? 1 : 0,
-  );
+  late bool _expanded;
+  late final AnimationController _chevron;
 
   bool get _reduceMotion =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    final Object? stored = widget.key is PageStorageKey<dynamic>
+        ? PageStorage.maybeOf(context)?.readState(context)
+        : null;
+    _expanded = stored is bool ? stored : widget.initiallyExpanded;
+    _chevron = AnimationController(
+      vsync: this,
+      duration: TgMotion.short,
+      value: _expanded ? 1 : 0,
+    );
+  }
 
   @override
   void dispose() {
@@ -59,6 +71,9 @@ class _TpExpansionTileState extends State<TpExpansionTile>
 
   void _toggle() {
     setState(() => _expanded = !_expanded);
+    if (widget.key is PageStorageKey<dynamic>) {
+      PageStorage.maybeOf(context)?.writeState(context, _expanded);
+    }
     if (_reduceMotion) {
       _chevron.value = _expanded ? 1 : 0;
     } else {
@@ -109,8 +124,10 @@ class _TpExpansionTileState extends State<TpExpansionTile>
                     children: <Widget>[
                       Text(
                         widget.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: widget.titleMaxLines,
+                        overflow: widget.titleMaxLines == null
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
                         style: TpTypography.itemTitle(colors),
                       ),
                       if (widget.subtitle != null)

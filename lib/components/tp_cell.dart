@@ -37,6 +37,7 @@ class TpCell extends StatelessWidget {
     this.showDivider = false,
     this.destructive = false,
     this.enabled = true,
+    this.titleMaxLines = 1,
     this.subtitleMaxLines = 2,
   }) : _toggleValue = null,
        _onToggleChanged = null,
@@ -60,6 +61,7 @@ class TpCell extends StatelessWidget {
     this.leading,
     this.showDivider = false,
     this.enabled = true,
+    this.titleMaxLines = 1,
     this.subtitleMaxLines = 2,
   }) : value = null,
        trailing = null,
@@ -89,6 +91,7 @@ class TpCell extends StatelessWidget {
     this.leading,
     this.showDivider = false,
     this.enabled = true,
+    this.titleMaxLines = 1,
     this.subtitleMaxLines = 2,
   }) : value = null,
        trailing = null,
@@ -121,6 +124,7 @@ class TpCell extends StatelessWidget {
     this.leading,
     this.showDivider = false,
     this.enabled = true,
+    this.titleMaxLines = 1,
     this.subtitleMaxLines = 2,
   }) : trailing = null,
        onTap = null,
@@ -149,6 +153,7 @@ class TpCell extends StatelessWidget {
   final bool showDivider;
   final bool destructive;
   final bool enabled;
+  final int? titleMaxLines;
   final int? subtitleMaxLines;
 
   final bool? _toggleValue;
@@ -224,6 +229,7 @@ class TpCell extends StatelessWidget {
       showChevron: showChevron,
       showDivider: showDivider,
       destructive: destructive,
+      titleMaxLines: titleMaxLines,
       subtitleMaxLines: subtitleMaxLines,
     );
 

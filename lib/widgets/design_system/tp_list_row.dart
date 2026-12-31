@@ -24,6 +24,7 @@ class TpListRow extends StatelessWidget {
     this.showChevron = false,
     this.showDivider = false,
     this.destructive = false,
+    this.titleMaxLines = 1,
     this.subtitleMaxLines = 2,
   });
 
@@ -38,6 +39,7 @@ class TpListRow extends StatelessWidget {
   final bool showChevron;
   final bool showDivider;
   final bool destructive;
+  final int? titleMaxLines;
   final int? subtitleMaxLines;
 
   @override
@@ -90,8 +92,10 @@ class TpListRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                         color: effectiveTitleColor,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: titleMaxLines,
+                      overflow: titleMaxLines == null
+                          ? TextOverflow.visible
+                          : TextOverflow.ellipsis,
                     ),
                     if (subtitle != null && subtitle!.isNotEmpty) ...[
                       const SizedBox(height: 2),
