@@ -53,6 +53,7 @@ class SpendingRefreshWorker(appContext: Context, params: WorkerParameters) : Wor
                 loader.startInitialization(applicationContext)
                 loader.ensureInitializationComplete(applicationContext, null)
                 val running = FlutterEngine(applicationContext, null, false).apply {
+                    plugins.add(club.geekpie.techpie_native_plugin.TechPieNativePlugin())
                     plugins.add(io.flutter.plugins.sharedpreferences.SharedPreferencesPlugin())
                     plugins.add(com.it_nomads.fluttersecurestorage.FlutterSecureStoragePlugin())
                     plugins.add(dev.fluttercommunity.plus.connectivity.ConnectivityPlugin())

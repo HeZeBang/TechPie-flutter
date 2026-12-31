@@ -21,6 +21,7 @@ class TpExpansionTile extends StatefulWidget {
     this.leading,
     this.trailing,
     this.children = const <Widget>[],
+    this.childrenPadding,
     this.initiallyExpanded = false,
     this.onExpansionChanged,
   });
@@ -30,6 +31,7 @@ class TpExpansionTile extends StatefulWidget {
   final Widget? leading;
   final Widget? trailing;
   final List<Widget> children;
+  final EdgeInsetsGeometry? childrenPadding;
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpansionChanged;
 
@@ -71,6 +73,16 @@ class _TpExpansionTileState extends State<TpExpansionTile>
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
     final Duration sizeDuration = appAnimationDuration(context, TgMotion.short);
+
+    Widget buildChildrenColumn() {
+      final Widget column = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: widget.children,
+      );
+      if (widget.childrenPadding == null) return column;
+      return Padding(padding: widget.childrenPadding!, child: column);
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -129,11 +141,7 @@ class _TpExpansionTileState extends State<TpExpansionTile>
         ),
         if (sizeDuration == Duration.zero)
           if (_expanded)
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: widget.children,
-            )
+            buildChildrenColumn()
           else
             const SizedBox.shrink()
         else
@@ -142,11 +150,7 @@ class _TpExpansionTileState extends State<TpExpansionTile>
             curve: TgMotion.easeOutQuint,
             alignment: Alignment.topCenter,
             child: _expanded
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: widget.children,
-                  )
+                ? buildChildrenColumn()
                 : const SizedBox.shrink(),
           ),
       ],

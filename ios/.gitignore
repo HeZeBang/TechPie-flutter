@@ -34,3 +34,7 @@ Runner/GeneratedPluginRegistrant.*
 !default.perspectivev3
 
 buildServer.json
+
+# Runner.xcworkspace owns the app lockfile.
+Runner.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+WatchSupport/Package.resolved

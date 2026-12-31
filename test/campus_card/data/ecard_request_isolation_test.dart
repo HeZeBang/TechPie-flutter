@@ -8,7 +8,7 @@ import 'package:techpie/features/campus_card/core/errors/app_failure.dart';
 import 'package:techpie/features/campus_card/data/api/ecard_api_client.dart';
 import 'package:techpie/features/campus_card/data/api/ecard_cipher.dart';
 import 'package:techpie/features/campus_card/data/auth/ecard_openid_auth_port.dart';
-import 'package:techpie/features/campus_card/data/auth/geekpie_ecard_session_issuer.dart';
+import 'package:techpie/features/campus_card/data/auth/ecard_session_issuer.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/data/repositories/ecard_payment_code_repository.dart';
 import 'package:techpie/features/campus_card/data/repositories/ecard_scan_payment_repository.dart';
@@ -16,6 +16,7 @@ import 'package:techpie/features/campus_card/data/storage/flutter_secure_credent
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
 import 'package:techpie/features/campus_card/domain/models/scan_models.dart';
 
+const _nativeLogin = 'native login';
 const _subjectOpenId = 'SYNTHETIC_OPENID_ACCOUNT_A';
 const _quota = '/virtualcard/openQrcodeQuotaModify';
 const _generate = '/offlineCode/openVirtualcard';
@@ -23,8 +24,7 @@ const _poll = '/virtualcard/queryOrderStatus';
 const _scan = '/scan/scanningResult';
 
 void main() {
-  for (final operation in ['signIn', 'verify', 'restoreMissingCookie', 'restoreImported', 'recover401']) {
-    test('authenticated event can immediately request the newly committed account', () async {
+  test('authenticated event can immediately request the newly committed account', () async {
     final rig = await _Rig.create();
     addTearDown(rig.close);
     Future<Object?>? request;
@@ -40,7 +40,8 @@ void main() {
     expect(rig.adapter.paths.where((path) => path == '/myaccount/openMyAccountApp'), hasLength(1));
   });
 
-  test('session acquisition uses only the TechPie issuer: $operation', () async {
+  for (final operation in ['signIn', 'verify', 'restoreMissingCookie', 'restoreImported', 'recover401']) {
+    test('session acquisition uses only the native issuer: $operation', () async {
       final rig = await _Rig.create();
       addTearDown(rig.close);
       switch (operation) {
@@ -54,20 +55,19 @@ void main() {
           await rig.auth.restore();
         case 'recover401': await rig.auth.handleAuthenticationFailure(401);
       }
-      expect(rig.adapter.paths, ['/api/auth/third-party/ecard', _quota]);
-      expect(rig.adapter.requests.first.uri.host, 'geekpie.invalid');
-      expect(rig.adapter.requests.first.method, 'POST');
-      expect(rig.adapter.requests.first.data, {'method': 'wechat_openid', 'openid': _subjectOpenId});
-      expect(rig.adapter.requests.first.followRedirects, isFalse);
+      expect(rig.adapter.paths, [_quota]);
+      expect(rig.adapter.requests.single.headers['cookie'], 'JSESSIONID=new-0');
+      expect(rig.adapter.logins, [(_subjectOpenId, EcardOpenIdChannel.wechat)]);
     });
   }
 
-  test('issuer failure cannot fall back to acquiring a campus session', () async {
+  test('failed native login makes no follow-up HTTP request', () async {
     final rig = await _Rig.create();
     addTearDown(rig.close);
-    rig.adapter.issuerStatus = 503;
+    rig.adapter.failLogin = true;
     await expectLater(rig.auth.signIn(const OpenIdAuthCredential(openId: _subjectOpenId)), throwsA(isA<AppFailure>()));
-    expect(rig.adapter.paths, ['/api/auth/third-party/ecard']);
+    expect(rig.adapter.paths, isEmpty);
+    expect(rig.adapter.logins, hasLength(1));
     expect(await rig.store.readSessionCookie(), 'JSESSIONID=initial');
   });
 
@@ -83,6 +83,7 @@ void main() {
     }
     // Nothing is fetched before a request any more: the identity comes from the
     // session the request was prepared with.
+    expect(rig.adapter.logins, isEmpty);
     expect(rig.adapter.paths.toSet(), {_generate, _poll});
     expect(rig.adapter.paths.where((path) => path == _generate), hasLength(2));
     expect(rig.adapter.paths.where((path) => path == _poll), hasLength(20));
@@ -133,7 +134,8 @@ void main() {
     rig.adapter.otherIdentity = true;
     await expectLater(
         rig.codes.generateOnlineCode(), throwsA(isA<AppFailure>()),);
-    expect(rig.adapter.paths, [_generate, '/api/auth/third-party/ecard']);
+    expect(rig.adapter.paths, [_generate]);
+    expect(rig.adapter.logins, hasLength(1));
     expect(await rig.store.readVerifiedIdSerial(), 'STUDENT-A');
     expect(await rig.store.readVerifiedCardId(), 'CARD-A');
     expect(await rig.store.readSessionCookie(), isNull);
@@ -147,6 +149,7 @@ void main() {
     await rig.auth.restore();
     await rig.auth.verifyCurrentIdentity();
     expect(rig.adapter.paths, [_quota, _quota]);
+    expect(rig.adapter.logins, isEmpty);
   });
 
   test('polling requires an issued context, and older generations are retired',
@@ -192,6 +195,7 @@ void main() {
       throwsA(isA<AppFailure>()),
     );
     expect(rig.adapter.paths.length, before);
+    expect(rig.adapter.logins, hasLength(1));
   });
 
   test(
@@ -340,7 +344,7 @@ void main() {
     final started = Completer<void>();
     final release = Completer<void>();
     rig.adapter.block = (path) async {
-      if (path == '/api/auth/third-party/ecard') {
+      if (path == _nativeLogin) {
         started.complete();
         await release.future;
       }
@@ -380,7 +384,7 @@ class _Rig {
       ..httpClientAdapter = adapter;
     final auth = EcardOpenIdAuthPort(
         dio: dio(),
-        sessionIssuer: GeekPieEcardSessionIssuer(dio: dio(), endpoint: () => Uri.parse('https://geekpie.invalid/api/auth/third-party/ecard')),
+        sessionIssuer: adapter.issue,
         sessionStore: store,
         purgeAccountBoundCredentials: () async {},);
     final client = EcardApiClient(
@@ -404,20 +408,32 @@ class _Rig {
 }
 
 class _Adapter implements HttpClientAdapter {
-  final paths = <String>[];
   final requests = <RequestOptions>[];
+  Iterable<String> get paths => requests.map((request) => request.uri.path);
   bool otherIdentity = false;
   bool missingQuota = false;
   int nextCode = 0;
   int pollStatus = 200;
-  int nextSession = 0;
-  int issuerStatus = 200;
+  final logins = <(String, EcardOpenIdChannel)>[];
+  bool failLogin = false;
   Future<void> Function(String)? block;
+
+  Future<IssuedEcardSession> issue(String openId, EcardOpenIdChannel channel) async {
+    final session = logins.length;
+    logins.add((openId, channel));
+    await block?.call(_nativeLogin);
+    if (failLogin) throw const AppFailure(FailureKind.network, 'Synthetic login failure');
+    return IssuedEcardSession(
+      cookie: 'JSESSIONID=new-$session', orgId: '2',
+      idSerial: otherIdentity ? 'STUDENT-B' : 'STUDENT-A',
+      cardId: otherIdentity ? 'CARD-B' : 'CARD-A',
+    );
+  }
+
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture,) async {
     requests.add(options);
-    paths.add(options.uri.path);
     await block?.call(options.uri.path);
     final identity = {
       'idserial': otherIdentity ? 'STUDENT-B' : 'STUDENT-A',
@@ -425,10 +441,6 @@ class _Adapter implements HttpClientAdapter {
     };
     Object body;
     switch (options.uri.path) {
-      case '/api/auth/third-party/ecard':
-        final cookie = 'JSESSIONID=new-${nextSession++}';
-        body = {'success': true, 'data': {'sid': identity['idserial'], 'token': cookie,
-          'raw': {...identity, 'orgid': '2', 'cookies': cookie},},};
       case _quota:
         body = {'success': true, 'data': missingQuota ? <String, Object?>{} : identity};
       case _generate:
@@ -461,7 +473,7 @@ class _Adapter implements HttpClientAdapter {
         throw StateError('Unexpected endpoint in session isolation test');
     }
     return ResponseBody.fromString(
-        jsonEncode(body), options.uri.path == _poll ? pollStatus : options.uri.path == '/api/auth/third-party/ecard' ? issuerStatus : 200,
+        jsonEncode(body), options.uri.path == _poll ? pollStatus : 200,
         headers: {
           Headers.contentTypeHeader: ['application/json'],
         },);

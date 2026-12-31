@@ -204,9 +204,11 @@ class WatchSettingsContent extends StatelessWidget {
                                 child: AdaptiveSwitch(
                                   value: sync.enabled,
                                   enabled: !sync.busy,
-                                  onChanged: (enabled) => unawaited(
-                                    enabled ? sync.enable() : sync.disable(),
-                                  ),
+                                  onChanged: (enabled) {
+                                    // The native switch echoes values written back during enrollment.
+                                    if (enabled == sync.enabled) return;
+                                    unawaited(enabled ? sync.enable() : sync.disable());
+                                  },
                                 ),
                               ),
                             ],

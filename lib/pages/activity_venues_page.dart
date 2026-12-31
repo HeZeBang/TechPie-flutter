@@ -385,10 +385,27 @@ class _VenueSlotsState extends State<_VenueSlots> {
                 compact: true,
               );
             }
-            return TpButton(
-              variant: TpButtonVariant.primary,
-              onPressed: () => unawaited(_book(date, available)),
-              label: '填写预约申请',
+            final colors = context.tpColors;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('可预约时段', style: TpTypography.itemTitle(colors)),
+                const SizedBox(height: TpTokens.space2),
+                Wrap(
+                  spacing: TpTokens.space2,
+                  runSpacing: TpTokens.space1,
+                  children: [
+                    for (final slot in available)
+                      TpBadge(label: slot.time, tone: TpBadgeTone.muted),
+                  ],
+                ),
+                const SizedBox(height: TpTokens.space3),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  onPressed: () => unawaited(_book(date, available)),
+                  label: '填写预约申请',
+                ),
+              ],
             );
           },
         ),

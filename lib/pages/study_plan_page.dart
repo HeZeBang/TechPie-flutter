@@ -193,18 +193,23 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       for (final root in summary.categories) {
         for (final group in root.descendants) {
           for (final course in group.courses) {
-            final current = statuses[course.code];
+            final key = _courseKey(course.code);
+            final current = statuses[key];
             if (current == null ||
                 _statusRank(course.status) > _statusRank(current)) {
-              statuses[course.code] = course.status;
+              statuses[key] = course.status;
             }
           }
         }
       }
     }
-    final tiles =
-        plan?.categories.map((c) => _tile(context, c, statuses)).whereType<Widget>().toList() ??
-            [];
+    final tiles = [
+      for (final (index, category)
+          in (plan?.categories ?? const <PlanCategoryProgress>[]).indexed)
+        if (_tile(context, category, statuses, path: '$index:${category.name}')
+            case final tile?)
+          tile,
+    ];
     final showInitialSkeleton = _busy && plan == null && _error == null;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
@@ -326,16 +331,25 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (summary != null && summary.categories.isNotEmpty) ...[
+                        if (summary != null &&
+                            (summary.categories.isNotEmpty ||
+                                summary.requiredCredits != null)) ...[
                           TpCard(
                             padding: const EdgeInsets.all(TpTokens.space4),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '已完成 ${_n(summary.completed)} / ${_n(summary.requiredCredits)} 学分',
-                                  style: TpTypography.cardTitle(colors),
-                                ),
+                                if (summary.requiredCredits != null ||
+                                    summary.completed != null)
+                                  Text(
+                                    '已完成 ${_n(summary.completed)} / ${_n(summary.requiredCredits)} 学分',
+                                    style: TpTypography.cardTitle(colors),
+                                  )
+                                else if (modules.isNotEmpty)
+                                  Text(
+                                    '达标模块 ${modules.where((m) => m.met == true).length} / ${modules.length}',
+                                    style: TpTypography.cardTitle(colors),
+                                  ),
                                 if (summary.completionPercent case final percent?) ...[
                                   const SizedBox(height: TpTokens.space2),
                                   Semantics(
@@ -346,7 +360,9 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                                     ),
                                   ),
                                 ],
-                                if (modules.isNotEmpty) ...[
+                                if (modules.isNotEmpty &&
+                                    (summary.requiredCredits != null ||
+                                        summary.completed != null)) ...[
                                   const SizedBox(height: TpTokens.space2),
                                   Text(
                                     '达标模块 ${modules.where((m) => m.met == true).length} / ${modules.length}',
@@ -445,19 +461,43 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     );
   }
 
+  String _courseKey(String code) => code.trim().toUpperCase();
+
+  String? _groupSubtitle(PlanCategoryProgress group) {
+    if (group.requiredCredits != null && group.completed != null) {
+      return '完成 ${_n(group.completed)} / ${_n(group.requiredCredits)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}';
+    }
+    if (group.requiredCredits != null) {
+      return '要求 ${_n(group.requiredCredits)} 学分';
+    }
+    if (group.completed != null) {
+      return '已完成 ${_n(group.completed)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}';
+    }
+    return null;
+  }
+
   Widget? _tile(
     BuildContext context,
     PlanCategoryProgress group,
     Map<String, PlanCourseStatus> statuses, {
+    required String path,
     bool parentMatches = false,
   }) {
     PlanCourseStatus status(PlanCourseItem course) =>
-        statuses[course.code] ?? course.status;
+        statuses[_courseKey(course.code)] ?? course.status;
     final matches = parentMatches || group.name.toLowerCase().contains(_query);
-    final children = group.children
-        .map((c) => _tile(context, c, statuses, parentMatches: matches))
-        .whereType<Widget>()
-        .toList();
+    final children = [
+      for (final (index, child) in group.children.indexed)
+        if (_tile(
+              context,
+              child,
+              statuses,
+              path: '$path/$index:${child.name}',
+              parentMatches: matches,
+            )
+            case final tile?)
+          tile,
+    ];
     final courses = group.courses
         .where(
           (c) =>
@@ -470,18 +510,33 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
         courses.isEmpty &&
         (!matches ||
             (_unfinished &&
+                group.met != false &&
                 (group.met == true ||
                     group.courses.isNotEmpty ||
                     group.children.isNotEmpty)))) {
       return null;
     }
+    final subtitleText = _groupSubtitle(group);
+    final Widget? metBadge = group.met == null
+        ? null
+        : TpBadge(
+            label: group.met! ? '已达标' : '未达标',
+            tone: group.met! ? TpBadgeTone.success : TpBadgeTone.warning,
+          );
+    if (children.isEmpty && courses.isEmpty) {
+      return TpCell(
+        title: group.name,
+        subtitle: subtitleText,
+        trailing: metBadge,
+      );
+    }
     return TpExpansionTile(
-      key: PageStorageKey((_full, group.depth, group.name, _query)),
+      key: PageStorageKey((_full, path, _query)),
       initiallyExpanded: _query.isNotEmpty,
       title: group.name,
-      subtitle: group.requiredCredits == null
-          ? null
-          : '完成 ${_n(group.completed)} / ${_n(group.requiredCredits)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}',
+      subtitle: subtitleText,
+      trailing: metBadge,
+      childrenPadding: const EdgeInsets.only(left: TpTokens.space3),
       children: [
         ...children,
         for (var i = 0; i < courses.length; i++)

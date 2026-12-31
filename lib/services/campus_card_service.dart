@@ -10,7 +10,6 @@ import '../features/campus_card/core/async_mutex.dart';
 import '../features/campus_card/core/config/app_environment.dart';
 import '../features/campus_card/core/errors/core_error_catalog.dart';
 import '../features/campus_card/data/auth/ecard_openid_auth_port.dart';
-import '../features/campus_card/data/auth/geekpie_ecard_session_issuer.dart';
 import '../features/campus_card/data/storage/flutter_secure_credential_store.dart';
 import '../features/campus_card/domain/models/auth_models.dart';
 import '../features/campus_card/domain/models/card_models.dart';
@@ -61,9 +60,6 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
 
   AppRuntime _startRuntime() {
     final watch = Stopwatch()..start();
-    Uri sessionEndpoint() => Uri.parse(
-      '${_storage == null ? prodApiBaseUrl : apiBaseUrl(_storage)}/auth/third-party/ecard',
-    );
     Uri merchantAliasesEndpoint() => Uri.parse(
       '${_storage == null ? prodApiBaseUrl : apiBaseUrl(_storage)}/campus-card/merchant-aliases.json',
     );
@@ -71,14 +67,13 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
         buildRealRuntime(
           AppEnvironment.production,
           secureCredentialStore: _secureStore,
-          sessionIssuer: GeekPieEcardSessionIssuer(endpoint: sessionEndpoint),
           merchantAliasesEndpoint: merchantAliasesEndpoint,
           httpTrace: _debugLogger == null
               ? null
               : campusCardHttpTrace(_debugLogger),
         );
     unawaited(CoreErrorCatalog.initialize());
-    _watchSync = WatchSyncService(runtime, _sessionStore, sessionEndpoint: sessionEndpoint)
+    _watchSync = WatchSyncService(runtime, _sessionStore)
       ..initialize();
     _authSubscription = runtime.auth.changes.listen((_) {
       unawaited(refreshAccount());
@@ -204,9 +199,10 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
   EcardOpenIdChannel _channel = EcardOpenIdChannel.wechat;
   EcardOpenIdChannel get openIdChannel => _channel;
   bool _busy = false;
+  Future<void>? _sessionRenewal;
   Object? _lastError;
 
-  bool get busy => _busy;
+  bool get busy => _busy || _sessionRenewal != null;
   bool get configured => _maskedOpenId != null;
   int get bindingRevision => _bindingRevision;
   String? get maskedOpenId => _maskedOpenId;
@@ -272,6 +268,22 @@ final class CampusCardService extends ChangeNotifier implements EcardSyncStore {
 
   Future<String?> readOpenId() => _sessionStore.readOpenId();
   Future<EcardOpenIdChannel> readOpenIdChannel() => _sessionStore.readOpenIdChannel();
+
+  Future<void> refreshSession() {
+    final active = _sessionRenewal;
+    if (active != null) return active;
+    final auth = _runtime.auth;
+    if (auth is! EcardOpenIdAuthPort) {
+      throw StateError('The active eCard runtime cannot refresh its session');
+    }
+    final renewal = auth.refreshSession().whenComplete(() {
+      _sessionRenewal = null;
+      if (!_disposed) notifyListeners();
+    });
+    _sessionRenewal = renewal;
+    notifyListeners();
+    return renewal;
+  }
 
   Future<void> verifyOpenId(String openId, {EcardOpenIdChannel channel = EcardOpenIdChannel.wechat}) async {
     final credential = OpenIdAuthCredential(openId: openId.trim(), channel: channel);
