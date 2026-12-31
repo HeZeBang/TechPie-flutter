@@ -544,7 +544,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         context,
         builder: (_) => const GenericWebViewPage(
           title: 'E 云课堂',
-          url: 'https://ecourse.shanghaitech.edu.cn/',
+          url: 'https://ecourse.shanghaitech.edu.cn:8080/',
           cookieType: CookieType.ecourse,
         ),
       ),

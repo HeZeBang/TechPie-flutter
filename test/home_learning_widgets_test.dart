@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/models/assignment.dart';
 import 'package:techpie/models/catalog_course.dart';
+import 'package:techpie/models/feature.dart';
 import 'package:techpie/models/home_layout.dart';
 import 'package:techpie/pages/generic_webview_page.dart';
 import 'package:techpie/services/assignment_service.dart';
@@ -164,6 +165,14 @@ Future<StorageService> _pump(
   return storage;
 }
 
+Future<void> _expectMobileEcourse(WidgetTester tester, Finder button) async {
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+  final page = tester.widget<GenericWebViewPage>(find.byType(GenericWebViewPage));
+  expect(page.url, 'https://ecourse.shanghaitech.edu.cn:8080/');
+  expect(page.cookieType, CookieType.ecourse);
+}
+
 void main() {
   testWidgets('Ecourse opens in the app even if sync is unavailable', (tester) async {
     await _pump(tester, HomeWidgetId.campusEcourse, ecourseSupported: false);
@@ -178,6 +187,7 @@ void main() {
     expect(find.text('暂无法同步 E 云课堂作业'), findsOneWidget);
     expect(find.text('打开 E 云课堂网页'), findsOneWidget);
     expect(find.byType(GenericWebViewPage), findsNothing);
+    await _expectMobileEcourse(tester, find.text('打开 E 云课堂网页'));
   });
 
   testWidgets('history keyword opens and runs the existing catalog search', (tester) async {
@@ -266,5 +276,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('截止时间'), findsOneWidget);
     expect(launches, [sourceUrl]);
+    Navigator.of(tester.element(find.text('截止时间'))).pop();
+    await tester.pumpAndSettle();
+    await _expectMobileEcourse(tester, find.byTooltip('打开 E 云课堂网页'));
   });
 }
