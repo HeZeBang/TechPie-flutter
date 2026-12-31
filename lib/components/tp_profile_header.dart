@@ -1,8 +1,10 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui show DisplayFeatureType, ImageFilter, TileMode, lerpDouble;
+import 'dart:ui' as ui
+    show DisplayFeatureType, Gradient, ImageFilter, TileMode, lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../theme/tp_colors.dart';
 import '../theme/tp_tokens.dart';
@@ -38,13 +40,57 @@ class TpCutoutTarget {
 
   final TpCutoutKind kind;
 
-  /// Center point in local scaffold coordinates where the shrinking, blurring
+  /// Center point in local scaffold coordinates where the shrinking, liquid
   /// avatar is magnetically drawn into.
   final Offset anchor;
   final double width;
   final double height;
 
   bool get hasCameraCutout => kind != TpCutoutKind.topEdge;
+
+  /// Final circular avatar diameter when tucked completely inside the cutout
+  /// (or past the top edge on flat screens), modeled on Telegram Android's
+  /// `ProfileGooeyView.getHiddenAvatarSizeDp`.
+  double hiddenAvatarDiameter({double avatarSize = 88}) {
+    switch (kind) {
+      case TpCutoutKind.punchHole:
+        final double holeDiameter = math.min(width, height);
+        return (holeDiameter * 0.58).clamp(10.0, 22.0);
+      case TpCutoutKind.dynamicIsland:
+        return (height * 0.72).clamp(16.0, 26.0);
+      case TpCutoutKind.topEdge:
+        return (avatarSize * 0.30).clamp(22.0, 30.0);
+    }
+  }
+
+  /// Final center point the avatar converges into at full absorption (`t = 1`).
+  Offset hiddenAvatarCenter({double avatarSize = 88}) {
+    if (hasCameraCutout) return anchor;
+    return Offset(
+      anchor.dx,
+      -hiddenAvatarDiameter(avatarSize: avatarSize) * 0.72,
+    );
+  }
+
+  /// Physical bounding rectangle of the hardware cutout, or the offscreen
+  /// top-bezel anchor bar (`y in [-34, -2]`) for flat top-edge viewports.
+  Rect cutoutBounds() {
+    if (hasCameraCutout) {
+      return Rect.fromCenter(
+        center: anchor,
+        width: math.max(width, 8.0),
+        height: math.max(height, 8.0),
+      );
+    }
+    return Rect.fromCenter(
+      center: Offset(anchor.dx, -18.0),
+      width: math.max(width * 3.0, 160.0),
+      height: 32.0,
+    );
+  }
+
+  /// Outer-frame silhouette rectangle of the absorption destination.
+  Rect absorptionBounds({double avatarSize = 88}) => cutoutBounds();
 
   /// Detects whether the current screen has a top camera punch-hole / Dynamic
   /// Island or is a flat top edge.
@@ -134,11 +180,13 @@ class TpProfileSnapScrollPhysics extends ScrollPhysics {
   final double snapThreshold;
   final double velocityThreshold;
 
+  // Critically-damped Telegram-like spring so snapping into 0 or snapExtent
+  // lands cleanly without oscillating back across the liquid meniscus.
   static final SpringDescription _snapSpring =
       SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 380.0,
-        ratio: 0.92,
+        stiffness: 420.0,
+        ratio: 0.96,
       );
 
   @override
@@ -470,19 +518,28 @@ class TpProfileHeader extends StatelessWidget {
   }
 }
 
-/// Floating Telegram-style absorption & two-line gliding-title overlay.
+/// Floating Telegram-style liquid metaball absorption & two-line gliding-title
+/// overlay.
 ///
-/// Mount inside a [Stack] above the scrollable page and [BlurredAppBar] so:
-/// 1. As the user scrolls up, the centered avatar rises, progressively gains
-///    Gaussian blur ([ui.ImageFilter.blur] with `TileMode.decal`), gently
-///    stretches along the pull vector, and melts cleanly into the detected top
-///    camera punch-hole / Dynamic Island — or into the top viewport edge on
-///    flat screens (with zero opaque black connector).
-/// 2. Simultaneously, [title] AND optional [subtitle] / [badge] (e.g.
-///    `GeekPie Uni-Auth` + `在线`) glide smoothly together from centered below
-///    the avatar into the top-left two-line AppBar title slot, remaining crisp
-///    above the delayed frosted AppBar surface and clearing any trailing action
-///    button via [dockedTitleRight].
+/// Modeled directly on Telegram Android's `ProfileGooeyView` + Telegram iOS's
+/// `DynamicIslandBlurNode` / `PeerInfoHeaderNode`:
+/// 1. As the user scrolls up, the centered circular avatar moves linearly 1:1
+///    with scroll and shrinks uniformly toward the detected top camera
+///    punch-hole / Dynamic Island (or flat top edge), staying a clean crisp
+///    circle until it enters physical surface-tension proximity of the cutout.
+/// 2. Within proximity, a real-time Gaussian blur + alpha-threshold metaball
+///    pass (`ColorFilter.matrix` sharpening around `alpha ≈ 0.49`) fuses the
+///    avatar and cutout with an organic concave liquid meniscus — never a
+///    premature tether across empty air, and always keeping a razor-sharp
+///    outer liquid boundary.
+/// 3. Inside that crisp liquid silhouette (`BlendMode.srcATop`), the avatar's
+///    interior progressively blurs out of focus while a soft top-neck vignette
+///    darkens seamlessly into the cutout before vanishing completely inside it.
+/// 4. Simultaneously, [title] AND optional [subtitle] / [badge] (e.g.
+///    `GeekPie Uni-Auth` + `在线`) rise 1:1 beneath the shrinking avatar (zero
+///    overlap or collision) and glide smoothly from centered hero into the
+///    top-left two-line AppBar title slot, clearing any trailing action via
+///    [dockedTitleRight].
 class TpProfileAbsorptionOverlay extends StatelessWidget {
   const TpProfileAbsorptionOverlay({
     super.key,
@@ -562,23 +619,56 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
     'tp-profile-absorption-aura',
   );
 
-  /// Gaussian blur radius (`sigma`) applied to the avatar at normalized
-  /// collapse progress [t] in `[0.0, 1.0]`. Exposed for deterministic testing.
+  /// Progressive interior Gaussian blur radius (`sigma`) applied inside the
+  /// crisp liquid avatar silhouette at normalized collapse progress [t] in
+  /// `[0.0, 1.0]`. Mirrors Telegram Android's `ProfileGooeyView.setHideProgress`
+  /// (`blurIntensity` ramping over `0.20 → 0.75`) and Telegram iOS's
+  /// `DynamicIslandBlurNode`. Exposed for deterministic testing.
   static double blurSigmaForProgress(double t, {bool reduceMotion = false}) {
     if (reduceMotion) return 0.0;
     final double clamped = t.clamp(0.0, 1.0);
-    if (clamped <= 0.24) return 0.0;
-    final double ramp = Curves.easeInQuad.transform((clamped - 0.24) / 0.76);
-    return ramp * 12.0;
+    if (clamped <= 0.18) return 0.0;
+    final double ramp = Curves.easeInOut.transform(
+      ((clamped - 0.18) / 0.60).clamp(0.0, 1.0),
+    );
+    return ramp * 7.5;
   }
 
-  /// Bell-shaped soft magnetic pull strength peaking around `t = 0.64`.
-  static double absorptionBell(double t) {
-    if (t <= 0.28 || t >= 0.96) return 0.0;
-    if (t < 0.64) {
-      return Curves.easeOut.transform((t - 0.28) / 0.36);
+  /// Surface-to-surface air gap (in logical pixels) between the avatar circle
+  /// and the nearest point on [target]'s physical cutout (or `y = 0` on flat
+  /// screens). Negative values mean the avatar has already entered the cutout.
+  static double surfaceGapFor({
+    required TpCutoutTarget target,
+    required Offset avatarCenter,
+    required double avatarRadius,
+  }) {
+    switch (target.kind) {
+      case TpCutoutKind.punchHole:
+        final double cutoutR = math.max(
+          math.min(target.width, target.height) / 2.0,
+          8.0,
+        );
+        return (avatarCenter - target.anchor).distance - avatarRadius - cutoutR;
+      case TpCutoutKind.dynamicIsland:
+        final double pillR = math.max(target.height / 2.0, 8.0);
+        final double halfSpan = math.max(0.0, target.width / 2.0 - pillR);
+        final double spineX = avatarCenter.dx.clamp(
+          target.anchor.dx - halfSpan,
+          target.anchor.dx + halfSpan,
+        );
+        final Offset spinePt = Offset(spineX, target.anchor.dy);
+        return (avatarCenter - spinePt).distance - avatarRadius - pillR;
+      case TpCutoutKind.topEdge:
+        return (avatarCenter.dy - avatarRadius) - 0.0;
     }
-    return 1.0 - Curves.easeIn.transform((t - 0.64) / 0.32);
+  }
+
+  /// Smooth Hermite step mapping [x] from [edge0] to [edge1] onto `[0.0, 1.0]`.
+  static double _smoothstep(double edge0, double edge1, double x) {
+    final double denom = edge1 - edge0;
+    if (denom.abs() < 1e-6) return x >= edge1 ? 1.0 : 0.0;
+    final double u = ((x - edge0) / denom).clamp(0.0, 1.0);
+    return u * u * (3.0 - 2.0 * u);
   }
 
   @override
@@ -618,6 +708,12 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
             heroTitleHeight +
             TpProfileHeader.subRowTopGap +
             heroSubHeight / 2;
+        final Offset hiddenCenter = target.hiddenAvatarCenter(
+          avatarSize: avatarSize,
+        );
+        final double hiddenDiameter = target.hiddenAvatarDiameter(
+          avatarSize: avatarSize,
+        );
 
         return ValueListenableBuilder<double>(
           valueListenable: scrollOffset,
@@ -625,181 +721,238 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
             final double t = (rawOffset / collapseDistance).clamp(0.0, 1.0);
             final bool showAvatar = t < 0.995;
 
+            // Compute avatar center & uniform diameter (always a 1:1 circle,
+            // tracking scroll 1:1 vertically just like Telegram Android & iOS).
+            final double overscroll = rawOffset < 0 && !reduceMotion
+                ? TgMotion.rubberBand((-rawOffset) / 220.0, limit: 0.12)
+                : 0.0;
+            final double currentX;
+            final double currentY;
+            final double currentSize;
+            if (rawOffset <= 0) {
+              currentX = width / 2;
+              currentY = restCenterY - rawOffset;
+              currentSize = avatarSize * (1.0 + overscroll);
+            } else {
+              final double xT = Curves.easeInOutCubic.transform(t);
+              final double sizeT = ui.lerpDouble(
+                t,
+                Curves.easeInOut.transform(t),
+                0.30,
+              )!;
+              currentX = ui.lerpDouble(width / 2, hiddenCenter.dx, xT)!;
+              currentY = ui.lerpDouble(restCenterY, hiddenCenter.dy, t)!;
+              currentSize = ui.lerpDouble(avatarSize, hiddenDiameter, sizeT)!;
+            }
+            final double currentRadius = currentSize / 2;
+            final Offset currentCenter = Offset(currentX, currentY);
+            final double avatarBottom = currentY + currentRadius;
+
             Widget? avatarLayer;
             if (showAvatar) {
-              // Gentle elastic bloom on pull-down overscroll (disabled in Reduce Motion).
-              final double overscroll = rawOffset < 0 && !reduceMotion
-                  ? TgMotion.rubberBand((-rawOffset) / 220.0, limit: 0.14)
-                  : 0.0;
-
-              final double easedScaleT = Curves.easeInOutCubic.transform(t);
-              final double endSize = switch (target.kind) {
-                TpCutoutKind.dynamicIsland => 26.0,
-                TpCutoutKind.punchHole => 20.0,
-                TpCutoutKind.topEdge => 30.0,
-              };
-              final double currentSize =
-                  ui.lerpDouble(avatarSize, endSize, easedScaleT)! *
-                  (1.0 + overscroll);
-
-              // Follow natural scroll initially, then curve magnetically into
-              // the camera cutout / top edge as the avatar approaches it.
-              final double naturalY = restCenterY - rawOffset;
-              final double magnetT = Curves.easeInOutCubic.transform(
-                ((t - 0.22) / 0.78).clamp(0.0, 1.0),
-              );
-              final double currentY = ui.lerpDouble(
-                naturalY,
-                target.anchor.dy,
-                magnetT,
-              )!;
-              final double currentX = ui.lerpDouble(
-                width / 2,
-                target.anchor.dx,
-                magnetT,
-              )!;
-
-              final double blurSigma = blurSigmaForProgress(
+              final double innerBlurSigma = blurSigmaForProgress(
                 t,
                 reduceMotion: reduceMotion,
               );
-              final double suctionBell =
-                  reduceMotion ? 0.0 : absorptionBell(t);
+              final double gap = surfaceGapFor(
+                target: target,
+                avatarCenter: currentCenter,
+                avatarRadius: currentRadius,
+              );
+              // Engage the real-time metaball field smoothly BEFORE the pinch
+              // cones sprout so the Gaussian blur rounds the teardrop crown
+              // with zero shoulder crease.
+              final double gooEngage = reduceMotion || rawOffset <= 0
+                  ? 0.0
+                  : _smoothstep(36.0, 20.0, gap);
+              final double pinchProgress = reduceMotion || rawOffset <= 0
+                  ? 0.0
+                  : _smoothstep(22.0, 2.0, gap);
 
-              // Dissolve smoothly alongside increasing Gaussian blur.
-              final double avatarOpacity = t <= 0.58
-                  ? 1.0
-                  : (1.0 - Curves.easeIn.transform((t - 0.58) / 0.42))
-                      .clamp(0.0, 1.0);
-
-              // Scroll-driven smooth scale + fade exit for the bottom-right
-              // online dot so it dissolves 1:1 with user drag instead of popping.
+              // Scroll-driven smooth scale + fade exit for the online dot
+              // before the metaball field engages so the silhouette stays pure.
               final double onlineDotProgress = online
                   ? (1.0 -
-                          Curves.easeInOutCubic.transform(
-                            (t / 0.30).clamp(0.0, 1.0),
+                          Curves.easeOut.transform(
+                            (t / 0.20).clamp(0.0, 1.0),
                           ))
                       .clamp(0.0, 1.0)
                   : 0.0;
-              Widget avatarVisual = KeyedSubtree(
+
+              final (Color, Color) avatarColors =
+                  (avatarImage == null && customAvatar == null)
+                      ? TpAvatar.gradientColorsFor(avatarName)
+                      : (colors.brand, colors.brand);
+
+              // Shadow fades out gently as the avatar lifts toward the cutout.
+              final double shadowStrength =
+                  (1.0 - Curves.easeOut.transform((t / 0.35).clamp(0.0, 1.0)))
+                      .clamp(0.0, 1.0);
+
+              final Widget rawAvatar = customAvatar != null
+                  ? SizedBox(
+                      width: avatarSize,
+                      height: avatarSize,
+                      child: Center(child: customAvatar),
+                    )
+                  : TpAvatar(
+                      name: avatarName,
+                      size: avatarSize,
+                      image: avatarImage,
+                      // Online dot is rendered as a crisp sibling above the
+                      // metaball layer; onlineDotProgress: 0.0 bypasses
+                      // AnimatedSwitcher/FadeTransition so child.needsCompositing
+                      // stays false for the multi-pass Canvas metaball pipeline.
+                      online: false,
+                      onlineDotProgress: 0.0,
+                      onTap: t < 0.08 ? onAvatarTap : null,
+                    );
+
+              final double dotSize = (currentSize * 0.28).clamp(8.0, 18.0);
+              final Widget? floatingOnlineDot =
+                  (customAvatar == null &&
+                          online &&
+                          onlineDotProgress > 0.005)
+                      ? Positioned(
+                          left: currentX + currentRadius - dotSize,
+                          top: currentY + currentRadius - dotSize,
+                          child: IgnorePointer(
+                            child: Opacity(
+                              opacity: onlineDotProgress,
+                              child: Transform.scale(
+                                scale: 0.25 + 0.75 * onlineDotProgress,
+                                child: Container(
+                                  key: TpAvatar.onlineDotKey,
+                                  width: dotSize,
+                                  height: dotSize,
+                                  decoration: BoxDecoration(
+                                    color: colors.successGreen,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: colors.surface,
+                                      width: 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null;
+
+              final Widget sizedAvatar = SizedBox(
                 key: floatingAvatarKey,
-                child: TpProfileHeader.buildAvatarCircle(
-                  context: context,
-                  size: currentSize,
-                  avatarName: avatarName,
-                  avatarImage: avatarImage,
-                  customAvatar: customAvatar,
-                  online: online,
-                  onlineDotProgress: onlineDotProgress,
-                  onTap: t < 0.1 ? onAvatarTap : null,
+                width: currentSize,
+                height: currentSize,
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: SizedBox(
+                    width: avatarSize,
+                    height: avatarSize,
+                    child: rawAvatar,
+                  ),
                 ),
               );
 
-              // Subtle directional stretch along the pull axis toward the
-              // cutout/top edge while keeping the avatar upright.
-              if (suctionBell > 0.01) {
-                final double dx = target.anchor.dx - currentX;
-                final double dy = target.anchor.dy - currentY;
-                final double angle = (dx * dx + dy * dy) > 1.0
-                    ? math.atan2(dy, dx) + math.pi / 2
-                    : 0.0;
-                final double sx = 1.0 - 0.09 * suctionBell;
-                final double sy = 1.0 + 0.15 * suctionBell;
-                final Matrix4 stretchMatrix = Matrix4.identity()
-                  ..rotateZ(angle)
-                  ..scaleByDouble(sx, sy, 1.0, 1.0)
-                  ..rotateZ(-angle);
-                avatarVisual = Transform(
-                  alignment: Alignment.center,
-                  transform: stretchMatrix,
-                  child: avatarVisual,
-                );
-              }
-
-              // Progressive Gaussian blur with generous decal padding so the
-              // avatar feathers cleanly without boxy clip edges.
-              const double blurPad = 28.0;
-              final bool applyBlur = blurSigma > 0.05;
-              if (applyBlur) {
-                avatarVisual = ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: blurSigma,
-                    sigmaY: blurSigma,
-                    tileMode: ui.TileMode.decal,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(blurPad),
-                    child: avatarVisual,
-                  ),
-                );
-              }
-              final double padOffset = applyBlur ? blurPad : 0.0;
-
-              final Widget avatarStack = Stack(
-                clipBehavior: Clip.none,
-                children: <Widget>[
-                  if (suctionBell > 0.01)
-                    Positioned.fill(
+              // Under Reduce Motion: simple clean shrink + fade with zero
+              // metaball distortion or blur.
+              if (reduceMotion) {
+                final double reduceOpacity = (1.0 -
+                        Curves.easeIn.transform(
+                          ((t - 0.65) / 0.35).clamp(0.0, 1.0),
+                        ))
+                    .clamp(0.0, 1.0);
+                final Widget simple = Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    Positioned(
+                      left: currentX - currentRadius,
+                      top: currentY - currentRadius,
                       child: IgnorePointer(
-                        child: CustomPaint(
-                          key: absorptionAuraKey,
-                          painter: _SoftAbsorptionAuraPainter(
-                            target: target,
-                            avatarCenter: Offset(currentX, currentY),
-                            avatarRadius: currentSize / 2,
-                            strength: suctionBell,
-                            avatarTint: colors.brand,
-                            edgeShadowTint: colors.textPrimary,
-                            isDark: colors.isDark,
-                          ),
+                        ignoring: t >= 0.08 || onAvatarTap == null,
+                        child: Opacity(
+                          opacity: reduceOpacity,
+                          child: sizedAvatar,
                         ),
                       ),
                     ),
-                  Positioned(
-                    left: currentX - currentSize / 2 - padOffset,
-                    top: currentY - currentSize / 2 - padOffset,
-                    child: IgnorePointer(
-                      ignoring: t >= 0.1 || onAvatarTap == null,
-                      child: Opacity(
-                        opacity: avatarOpacity,
-                        child: avatarVisual,
+                    if (floatingOnlineDot != null) floatingOnlineDot,
+                  ],
+                );
+                avatarLayer = target.hasCameraCutout
+                    ? simple
+                    : ClipRect(child: simple);
+              } else {
+                avatarLayer = Positioned.fill(
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      Positioned.fill(
+                        child: _ProfileGooeyLayer(
+                          key: gooEngage > 0.01 ? absorptionAuraKey : null,
+                          target: target,
+                          progress: t,
+                          avatarCenter: currentCenter,
+                          avatarRadius: currentRadius,
+                          gooEngage: gooEngage,
+                          pinchProgress: pinchProgress,
+                          innerBlurSigma: innerBlurSigma,
+                          shadowStrength: shadowStrength,
+                          avatarTopColor: avatarColors.$1,
+                          avatarBottomColor: avatarColors.$2,
+                          hasSolidBackdrop:
+                              avatarImage == null && customAvatar == null,
+                          isCustomShape: customAvatar != null,
+                          isDark: colors.isDark,
+                          allowHitTest: t < 0.08 && onAvatarTap != null,
+                          child: sizedAvatar,
+                        ),
                       ),
-                    ),
+                      if (floatingOnlineDot != null) floatingOnlineDot,
+                    ],
                   ),
-                ],
-              );
-
-              avatarLayer = target.hasCameraCutout
-                  ? avatarStack
-                  : ClipRect(child: avatarStack);
+                );
+              }
             }
 
-            final double titleT = Curves.easeInOutCubic.transform(t);
+            final double titleSlideT = Curves.easeInOutCubic.transform(t);
             final double dockedTitleY = hasSubRow
                 ? resolvedDockedCenterY - 8.5
                 : resolvedDockedCenterY;
             final double dockedSubY = resolvedDockedCenterY + 10.5;
 
+            // Title moves 1:1 linearly with scroll from restTitleCenterY to
+            // dockedTitleY (never double-counting scrollOffset) and is floored
+            // below avatarBottom so title and avatar can NEVER collide.
+            final double rawTitleY = rawOffset <= 0
+                ? restTitleCenterY - rawOffset
+                : ui.lerpDouble(restTitleCenterY, dockedTitleY, t)!;
+            final double minTitleY = showAvatar
+                ? avatarBottom +
+                    ui.lerpDouble(TpProfileHeader.titleTopGap, 6.0, t)! +
+                    heroTitleHeight / 2
+                : dockedTitleY;
+            final double titleCenterY = rawOffset <= 0
+                ? rawTitleY
+                : math.max(rawTitleY, math.min(minTitleY, restTitleCenterY));
+            final double titleDelta = titleCenterY - rawTitleY;
+
             Widget? titleLayer;
             if (title != null && title!.isNotEmpty) {
-              final double naturalTitleY = restTitleCenterY - rawOffset;
-              final double titleCenterY = rawOffset <= 0
-                  ? naturalTitleY
-                  : ui.lerpDouble(naturalTitleY, dockedTitleY, titleT)!;
               final double fontSize = ui.lerpDouble(
                 22.0,
                 hasSubRow ? 17.0 : 18.0,
-                titleT,
+                titleSlideT,
               )!;
               final FontWeight fontWeight =
-                  FontWeight.lerp(FontWeight.w700, FontWeight.w600, titleT)!;
-              final double letterSpacing = ui.lerpDouble(-0.4, -0.2, titleT)!;
+                  FontWeight.lerp(FontWeight.w700, FontWeight.w600, titleSlideT)!;
+              final double letterSpacing = ui.lerpDouble(-0.4, -0.2, titleSlideT)!;
 
               titleLayer = Positioned.fill(
                 child: IgnorePointer(
                   child: CustomSingleChildLayout(
                     delegate: _GlidingTitleLayoutDelegate(
-                      progress: titleT,
+                      progress: titleSlideT,
                       centerY: titleCenterY,
                       dockedLeft: resolvedDockedLeft,
                       dockedRight: resolvedDockedRight,
@@ -825,23 +978,23 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
 
             Widget? subLayer;
             if (hasSubRow && title != null && title!.isNotEmpty) {
-              final double naturalSubY = restSubCenterY - rawOffset;
-              final double subCenterY = rawOffset <= 0
-                  ? naturalSubY
-                  : ui.lerpDouble(naturalSubY, dockedSubY, titleT)!;
-              final double subFontSize = ui.lerpDouble(13.5, 11.5, titleT)!;
-              final double badgeScale = ui.lerpDouble(1.0, 0.84, titleT)!;
+              final double rawSubY = rawOffset <= 0
+                  ? restSubCenterY - rawOffset
+                  : ui.lerpDouble(restSubCenterY, dockedSubY, t)!;
+              final double subCenterY = rawSubY + titleDelta;
+              final double subFontSize = ui.lerpDouble(13.5, 11.5, titleSlideT)!;
+              final double badgeScale = ui.lerpDouble(1.0, 0.84, titleSlideT)!;
               final double badgeGap = ui.lerpDouble(
                 TpTokens.space2,
                 TpTokens.space1 + 2,
-                titleT,
+                titleSlideT,
               )!;
 
               subLayer = Positioned.fill(
                 child: IgnorePointer(
                   child: CustomSingleChildLayout(
                     delegate: _GlidingTitleLayoutDelegate(
-                      progress: titleT,
+                      progress: titleSlideT,
                       centerY: subCenterY,
                       dockedLeft: resolvedDockedLeft,
                       dockedRight: resolvedDockedRight,
@@ -954,107 +1107,712 @@ class _GlidingTitleLayoutDelegate extends SingleChildLayoutDelegate {
       oldDelegate.restHorizontalPadding != restHorizontalPadding;
 }
 
-/// Paints a softly Gaussian-blurred translucent absorption aura between the
-/// rising avatar and the top camera cutout / top edge — avoiding any harsh
-/// opaque black connector.
-class _SoftAbsorptionAuraPainter extends CustomPainter {
-  const _SoftAbsorptionAuraPainter({
+/// Real-time GPU metaball / gooey compositor modeled directly on Telegram
+/// Android's `ProfileGooeyView` (`RenderEffect.createBlurEffect` + alpha
+/// threshold `ColorMatrixColorFilter`) and Telegram iOS's
+/// `DynamicIslandBlurNode` (crisp masked silhouette + progressive interior blur
+/// + smooth neck vignette into the black cutout).
+class _ProfileGooeyLayer extends SingleChildRenderObjectWidget {
+  const _ProfileGooeyLayer({
+    super.key,
     required this.target,
+    required this.progress,
     required this.avatarCenter,
     required this.avatarRadius,
-    required this.strength,
-    required this.avatarTint,
-    required this.edgeShadowTint,
+    required this.gooEngage,
+    required this.pinchProgress,
+    required this.innerBlurSigma,
+    required this.shadowStrength,
+    required this.avatarTopColor,
+    required this.avatarBottomColor,
+    required this.hasSolidBackdrop,
+    required this.isCustomShape,
     required this.isDark,
+    required this.allowHitTest,
+    required super.child,
   });
 
   final TpCutoutTarget target;
+  final double progress;
   final Offset avatarCenter;
   final double avatarRadius;
-  final double strength;
-  final Color avatarTint;
-  final Color edgeShadowTint;
+  final double gooEngage;
+  final double pinchProgress;
+  final double innerBlurSigma;
+  final double shadowStrength;
+  final Color avatarTopColor;
+  final Color avatarBottomColor;
+  final bool hasSolidBackdrop;
+  final bool isCustomShape;
   final bool isDark;
+  final bool allowHitTest;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final double dy = avatarCenter.dy - target.anchor.dy;
-    if (dy <= 2 || dy > avatarRadius * 3.8 + 56) return;
-
-    final double anchorHalfW = switch (target.kind) {
-      TpCutoutKind.dynamicIsland =>
-        math.min(target.width * 0.24, avatarRadius * 1.1),
-      TpCutoutKind.punchHole =>
-        math.min(target.width * 0.45, avatarRadius * 0.9),
-      TpCutoutKind.topEdge => avatarRadius * 1.05,
-    };
-    final double anchorY = target.hasCameraCutout
-        ? target.anchor.dy + target.height * 0.18
-        : 0.0;
-    final double avatarHalfW = avatarRadius * (0.78 + 0.12 * strength);
-    final double midY = ui.lerpDouble(anchorY, avatarCenter.dy, 0.50)!;
-    final double midX = ui.lerpDouble(target.anchor.dx, avatarCenter.dx, 0.5)!;
-    final double waistHalfW =
-        math.min(anchorHalfW, avatarHalfW) * (0.42 + 0.26 * strength);
-
-    final Path path = Path()
-      ..moveTo(target.anchor.dx - anchorHalfW, anchorY)
-      ..cubicTo(
-        target.anchor.dx - anchorHalfW * 0.78,
-        ui.lerpDouble(anchorY, midY, 0.55)!,
-        midX - waistHalfW,
-        ui.lerpDouble(anchorY, midY, 0.86)!,
-        avatarCenter.dx - avatarHalfW,
-        avatarCenter.dy,
-      )
-      ..lineTo(avatarCenter.dx + avatarHalfW, avatarCenter.dy)
-      ..cubicTo(
-        midX + waistHalfW,
-        ui.lerpDouble(anchorY, midY, 0.86)!,
-        target.anchor.dx + anchorHalfW * 0.78,
-        ui.lerpDouble(anchorY, midY, 0.55)!,
-        target.anchor.dx + anchorHalfW,
-        anchorY,
-      )
-      ..close();
-
-    final Rect gradientBounds = Rect.fromPoints(
-      Offset(target.anchor.dx, anchorY),
-      avatarCenter,
-    ).inflate(avatarRadius);
-
-    final Color topColor = target.hasCameraCutout
-        ? edgeShadowTint.withValues(alpha: (isDark ? 0.22 : 0.14) * strength)
-        : avatarTint.withValues(alpha: 0.0);
-    final Color bottomColor = avatarTint.withValues(
-      alpha: (isDark ? 0.34 : 0.24) * strength,
+  _RenderProfileGooey createRenderObject(BuildContext context) {
+    return _RenderProfileGooey(
+      target: target,
+      progress: progress,
+      avatarCenter: avatarCenter,
+      avatarRadius: avatarRadius,
+      gooEngage: gooEngage,
+      pinchProgress: pinchProgress,
+      innerBlurSigma: innerBlurSigma,
+      shadowStrength: shadowStrength,
+      avatarTopColor: avatarTopColor,
+      avatarBottomColor: avatarBottomColor,
+      hasSolidBackdrop: hasSolidBackdrop,
+      isCustomShape: isCustomShape,
+      isDark: isDark,
+      allowHitTest: allowHitTest,
     );
-
-    final Paint paint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[topColor, bottomColor],
-      ).createShader(gradientBounds)
-      ..maskFilter = MaskFilter.blur(
-        BlurStyle.normal,
-        10.0 + 7.0 * strength,
-      )
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-
-    canvas.drawPath(path, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _SoftAbsorptionAuraPainter oldDelegate) =>
-      oldDelegate.avatarCenter != avatarCenter ||
-      oldDelegate.avatarRadius != avatarRadius ||
-      oldDelegate.strength != strength ||
-      oldDelegate.avatarTint != avatarTint ||
-      oldDelegate.edgeShadowTint != edgeShadowTint ||
-      oldDelegate.isDark != isDark ||
-      oldDelegate.target.anchor != target.anchor;
+  void updateRenderObject(
+    BuildContext context,
+    _RenderProfileGooey renderObject,
+  ) {
+    renderObject
+      ..target = target
+      ..progress = progress
+      ..avatarCenter = avatarCenter
+      ..avatarRadius = avatarRadius
+      ..gooEngage = gooEngage
+      ..pinchProgress = pinchProgress
+      ..innerBlurSigma = innerBlurSigma
+      ..shadowStrength = shadowStrength
+      ..avatarTopColor = avatarTopColor
+      ..avatarBottomColor = avatarBottomColor
+      ..hasSolidBackdrop = hasSolidBackdrop
+      ..isCustomShape = isCustomShape
+      ..isDark = isDark
+      ..allowHitTest = allowHitTest;
+  }
+}
+
+class _RenderProfileGooey extends RenderShiftedBox {
+  _RenderProfileGooey({
+    required TpCutoutTarget target,
+    required double progress,
+    required Offset avatarCenter,
+    required double avatarRadius,
+    required double gooEngage,
+    required double pinchProgress,
+    required double innerBlurSigma,
+    required double shadowStrength,
+    required Color avatarTopColor,
+    required Color avatarBottomColor,
+    required bool hasSolidBackdrop,
+    required bool isCustomShape,
+    required bool isDark,
+    required bool allowHitTest,
+  })  : _target = target,
+        _progress = progress,
+        _avatarCenter = avatarCenter,
+        _avatarRadius = avatarRadius,
+        _gooEngage = gooEngage,
+        _pinchProgress = pinchProgress,
+        _innerBlurSigma = innerBlurSigma,
+        _shadowStrength = shadowStrength,
+        _avatarTopColor = avatarTopColor,
+        _avatarBottomColor = avatarBottomColor,
+        _hasSolidBackdrop = hasSolidBackdrop,
+        _isCustomShape = isCustomShape,
+        _isDark = isDark,
+        _allowHitTest = allowHitTest,
+        super(null);
+
+  // Telegram Android ProfileGooeyView's alpha-threshold ColorMatrix tuned at
+  // a ≈ 0.506 (129/255) so a flat top-edge half-plane alone stays strictly
+  // invisible below y = 0 and the Dynamic Island never bloats while retracting.
+  static const ColorFilter _alphaThresholdFilter = ColorFilter.matrix(<double>[
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    0, 0, 0, 44, -44 * 129.0,
+  ]);
+
+  TpCutoutTarget _target;
+  double _progress;
+  Offset _avatarCenter;
+  double _avatarRadius;
+  double _gooEngage;
+  double _pinchProgress;
+  double _innerBlurSigma;
+  double _shadowStrength;
+  Color _avatarTopColor;
+  Color _avatarBottomColor;
+  bool _hasSolidBackdrop;
+  bool _isCustomShape;
+  bool _isDark;
+  bool _allowHitTest;
+
+  set target(TpCutoutTarget value) {
+    if (_target == value) return;
+    _target = value;
+    markNeedsPaint();
+  }
+
+  set progress(double value) {
+    if (_progress == value) return;
+    _progress = value;
+    markNeedsPaint();
+  }
+
+  set avatarCenter(Offset value) {
+    if (_avatarCenter == value) return;
+    _avatarCenter = value;
+    markNeedsLayout();
+  }
+
+  set avatarRadius(double value) {
+    if (_avatarRadius == value) return;
+    _avatarRadius = value;
+    markNeedsLayout();
+  }
+
+  set gooEngage(double value) {
+    if (_gooEngage == value) return;
+    _gooEngage = value;
+    markNeedsPaint();
+  }
+
+  set pinchProgress(double value) {
+    if (_pinchProgress == value) return;
+    _pinchProgress = value;
+    markNeedsPaint();
+  }
+
+  set innerBlurSigma(double value) {
+    if (_innerBlurSigma == value) return;
+    _innerBlurSigma = value;
+    markNeedsPaint();
+  }
+
+  set shadowStrength(double value) {
+    if (_shadowStrength == value) return;
+    _shadowStrength = value;
+    markNeedsPaint();
+  }
+
+  set avatarTopColor(Color value) {
+    if (_avatarTopColor == value) return;
+    _avatarTopColor = value;
+    markNeedsPaint();
+  }
+
+  set avatarBottomColor(Color value) {
+    if (_avatarBottomColor == value) return;
+    _avatarBottomColor = value;
+    markNeedsPaint();
+  }
+
+  set hasSolidBackdrop(bool value) {
+    if (_hasSolidBackdrop == value) return;
+    _hasSolidBackdrop = value;
+    markNeedsPaint();
+  }
+
+  set isCustomShape(bool value) {
+    if (_isCustomShape == value) return;
+    _isCustomShape = value;
+    markNeedsPaint();
+  }
+
+  set isDark(bool value) {
+    if (_isDark == value) return;
+    _isDark = value;
+    markNeedsPaint();
+  }
+
+  set allowHitTest(bool value) {
+    if (_allowHitTest == value) return;
+    _allowHitTest = value;
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    if (child != null) {
+      final double d = _avatarRadius * 2.0;
+      child!.layout(
+        BoxConstraints.tightFor(width: d, height: d),
+        parentUsesSize: false,
+      );
+      final BoxParentData parentData = child!.parentData! as BoxParentData;
+      parentData.offset = Offset(
+        _avatarCenter.dx - _avatarRadius,
+        _avatarCenter.dy - _avatarRadius,
+      );
+    }
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!_allowHitTest || child == null) return false;
+    return hitTestChildren(result, position: position);
+  }
+
+  double get _maxGooSigma {
+    switch (_target.kind) {
+      case TpCutoutKind.punchHole:
+        final double r = math.max(
+          math.min(_target.width, _target.height) / 2.0,
+          8.0,
+        );
+        return (r * 0.86).clamp(8.5, 11.5);
+      case TpCutoutKind.dynamicIsland:
+        final double r = math.max(_target.height / 2.0, 8.0);
+        return (r * 0.80).clamp(10.0, 13.0);
+      case TpCutoutKind.topEdge:
+        return 11.5;
+    }
+  }
+
+  /// Closest anchor point on the cutout boundary spine for directional pinch
+  /// alignment (handles centered, left-corner, right-corner, and pill cutouts).
+  Offset _anchorSpinePoint() {
+    switch (_target.kind) {
+      case TpCutoutKind.punchHole:
+        return _target.anchor;
+      case TpCutoutKind.dynamicIsland:
+        final double pillR = math.max(_target.height / 2.0, 8.0);
+        final double halfSpan = math.max(0.0, _target.width / 2.0 - pillR);
+        final double spineX = _avatarCenter.dx.clamp(
+          _target.anchor.dx - halfSpan,
+          _target.anchor.dx + halfSpan,
+        );
+        return Offset(spineX, _target.anchor.dy);
+      case TpCutoutKind.topEdge:
+        return Offset(_avatarCenter.dx, 0.0);
+    }
+  }
+
+  void _paintRestingShadow(Canvas canvas, Offset origin) {
+    if (_shadowStrength <= 0.01 || !_hasSolidBackdrop) return;
+    final Offset center = origin + _avatarCenter;
+    final double blur = _avatarRadius * 0.52;
+    final Paint shadowPaint = Paint()
+      ..color = _avatarBottomColor.withValues(
+        alpha: (_isDark ? 0.22 : 0.14) * _shadowStrength,
+      )
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur);
+    canvas.drawCircle(
+      center + Offset(0, _avatarRadius * 0.16),
+      _avatarRadius * 0.94,
+      shadowPaint,
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    final BoxParentData parentData = child!.parentData! as BoxParentData;
+    final Offset childOrigin = offset + parentData.offset;
+    final Offset center = offset + _avatarCenter;
+
+    // Fast path when far from cutout and no blur has started: zero offscreen
+    // layers, 100% native crisp rendering at 60/120 Hz.
+    if (_gooEngage <= 0.005 && _innerBlurSigma <= 0.05) {
+      _paintRestingShadow(context.canvas, offset);
+      context.paintChild(child!, childOrigin);
+      return;
+    }
+
+    // Clip vertically so the liquid metaball NEVER bulges above the hardware
+    // cutout (Telegram ProfileGooeyView.java:461) or above y = 0 on flat screens.
+    final Rect cutoutRect = _target.cutoutBounds().shift(offset);
+    final double clipTop =
+        _target.hasCameraCutout ? cutoutRect.top : offset.dy;
+    final Rect clipBounds = Rect.fromLTRB(
+      offset.dx,
+      clipTop,
+      offset.dx + size.width,
+      offset.dy + size.height,
+    );
+    final Rect avatarRect = Rect.fromCircle(
+      center: center,
+      radius: _avatarRadius,
+    );
+    final double gooSigma = _gooEngage * _maxGooSigma;
+    final Rect layerRect = avatarRect
+        .expandToInclude(cutoutRect)
+        .inflate(math.max(gooSigma * 3.0, _innerBlurSigma * 3.0) + 12.0);
+
+    // Smoothly dissolve any final swallowed sliver inside the cutout so even
+    // if estimated cutout bounds are 1-2dp wider than physical hardware glass,
+    // zero stray rim lingers at full collapse.
+    final double exitAlpha = _progress <= 0.92
+        ? 1.0
+        : (1.0 -
+                Curves.easeIn.transform(
+                  ((_progress - 0.92) / 0.08).clamp(0.0, 1.0),
+                ))
+            .clamp(0.0, 1.0);
+    if (exitAlpha <= 0.005) return;
+
+    // Retract surface-tension pinch cones smoothly back to 0 once the avatar
+    // has been swallowed inside the cutout/top bezel so the bottom contour of
+    // the Dynamic Island / top edge snaps completely flush and smooth.
+    final double pinchRetract =
+        1.0 - TpProfileAbsorptionOverlay._smoothstep(0.62, 0.86, _progress);
+    final double activePinch = _pinchProgress * pinchRetract;
+
+    // If a custom avatar subtree requires its own compositing layer (e.g. a
+    // nested Opacity or RepaintBoundary), never wrap context.paintChild inside
+    // raw Canvas.saveLayer; use safe PaintingContext layers instead.
+    if (child!.needsCompositing) {
+      _paintCompositedFallback(
+        context,
+        offset: offset,
+        childOrigin: childOrigin,
+        clipBounds: clipBounds,
+        exitAlpha: exitAlpha,
+      );
+      return;
+    }
+
+    // Avatar image fades into the cutout color over [0.36, 0.86] — exact
+    // Telegram Android (blurImageAlpha) & iOS (DynamicIslandBlurNode fadeAlpha).
+    final double imageAlpha = (1.0 -
+            Curves.easeInOut.transform(
+              ((_progress - 0.36) / 0.50).clamp(0.0, 1.0),
+            ))
+        .clamp(0.0, 1.0);
+
+    // Hardware camera holes & Dynamic Island are physically pitch black; flat
+    // top bezels also absorb into dark bezel liquid (matching ProfileGooeyView).
+    final Color anchorColor = Colors.black;
+
+    final Canvas canvas = context.canvas;
+    _paintRestingShadow(canvas, offset);
+
+    canvas.save();
+    canvas.clipRect(clipBounds);
+
+    // Outer isolated layer so BlendMode.srcATop composites strictly against
+    // the crisp liquid metaball silhouette (not the page canvas underneath).
+    canvas.saveLayer(
+      layerRect,
+      Paint()..color = Color.fromRGBO(255, 255, 255, exitAlpha),
+    );
+
+    // --- PASS 1: Crisp Liquid Metaball Silhouette ---
+    if (gooSigma > 0.35) {
+      // Alpha-threshold sharpening restores razor-sharp anti-aliased liquid
+      // edges after Gaussian field summation.
+      canvas.saveLayer(
+        layerRect,
+        Paint()..colorFilter = _alphaThresholdFilter,
+      );
+      canvas.saveLayer(
+        layerRect,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: gooSigma,
+            sigmaY: gooSigma,
+            tileMode: ui.TileMode.decal,
+          ),
+      );
+
+      final Offset spinePt = offset + _anchorSpinePoint();
+      final Offset toAnchor = spinePt - center;
+      final double dist = toAnchor.distance;
+      final Offset dir = dist > 1e-3
+          ? Offset(toAnchor.dx / dist, toAnchor.dy / dist)
+          : const Offset(0, -1);
+      final Offset perp = Offset(-dir.dy, dir.dx);
+
+      // 1a. Cutout / top-edge anchor + subtle downward surface-tension pinch.
+      // Anchor opacity ramps in as avatar nears, and retracts on topEdge once
+      // swallowed so zero dark bar leaks onto the top edge before or after.
+      final double anchorOpacity =
+          ((_gooEngage - 0.08) / 0.42).clamp(0.0, 1.0);
+      if (anchorOpacity > 0.01) {
+        final Paint anchorPaint = Paint()
+          ..color = anchorColor.withValues(alpha: anchorOpacity)
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true;
+        _drawCutoutAnchorAndPinch(
+          canvas,
+          cutoutRect: cutoutRect,
+          spinePt: spinePt,
+          dirTowardAvatar: Offset(-dir.dx, -dir.dy),
+          perp: perp,
+          pinchLen: gooSigma * 0.76 * activePinch,
+          paint: anchorPaint,
+        );
+      }
+
+      // 1b. Avatar liquid mass + subtle upward teardrop pinch cone.
+      final double swallowT = ((_progress - 0.55) / 0.45).clamp(0.0, 1.0);
+      final double maskRadius =
+          _avatarRadius + 0.16 * gooSigma * (1.0 - swallowT);
+      final Color blobColor = Color.lerp(
+        _hasSolidBackdrop ? _avatarTopColor : anchorColor,
+        anchorColor,
+        Curves.easeInOut.transform(((_progress - 0.15) / 0.65).clamp(0.0, 1.0)),
+      )!;
+      final Paint blobPaint = Paint()
+        ..color = blobColor
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+
+      if (_isCustomShape) {
+        // Custom badge shapes (e.g. squircle TpBrandMark when signed out):
+        // paint the widget's real silhouette directly into the metaball field
+        // (matching Telegram's ForumAvatarMask) so no round black halo appears.
+        final double darkMix = Curves.easeInOut.transform(
+          ((_progress - 0.25) / 0.55).clamp(0.0, 1.0),
+        );
+        canvas.saveLayer(
+          avatarRect.inflate(8.0),
+          Paint()
+            ..colorFilter = ColorFilter.mode(
+              anchorColor.withValues(alpha: darkMix),
+              BlendMode.srcATop,
+            ),
+        );
+        context.paintChild(child!, childOrigin);
+        canvas.restore();
+      } else {
+        canvas.drawCircle(center, maskRadius, blobPaint);
+      }
+
+      if (activePinch > 0.01) {
+        final double effectiveR =
+            _isCustomShape ? (_avatarRadius * 0.78) : maskRadius;
+        final double tipLen =
+            (effectiveR * 0.24).clamp(2.5, 7.5) * activePinch;
+        // Smooth tangent-aligned quadratic teardrop cap so the upper shoulders
+        // remain perfectly circular before liquid neck coalescence.
+        const double sinA = 0.6691; // sin(42°)
+        const double cosA = 0.7431; // cos(42°)
+        final Offset leftPt =
+            center + dir * (effectiveR * cosA) + perp * (effectiveR * sinA);
+        final Offset rightPt =
+            center + dir * (effectiveR * cosA) - perp * (effectiveR * sinA);
+        final Offset tipPt = center + dir * (effectiveR + tipLen);
+        final Offset ctrlL =
+            center +
+            dir * (effectiveR * (0.94 + 0.04 * activePinch)) +
+            perp * (effectiveR * 0.30);
+        final Offset ctrlR =
+            center +
+            dir * (effectiveR * (0.94 + 0.04 * activePinch)) -
+            perp * (effectiveR * 0.30);
+        final Path pinchPath = Path()
+          ..moveTo(leftPt.dx, leftPt.dy)
+          ..quadraticBezierTo(ctrlL.dx, ctrlL.dy, tipPt.dx, tipPt.dy)
+          ..quadraticBezierTo(ctrlR.dx, ctrlR.dy, rightPt.dx, rightPt.dy)
+          ..close();
+        canvas.drawPath(pinchPath, blobPaint);
+      }
+
+      canvas.restore(); // end gooBlur
+      canvas.restore(); // end alphaThreshold
+    } else if (_isCustomShape) {
+      context.paintChild(child!, childOrigin);
+    } else {
+      // Early blur-only phase before metaball proximity: crisp circular mask.
+      canvas.drawCircle(
+        center,
+        _avatarRadius,
+        Paint()
+          ..color = _hasSolidBackdrop ? _avatarTopColor : anchorColor
+          ..isAntiAlias = true,
+      );
+    }
+
+    // --- PASS 2: Crisp-Masked, Progressively Blurred Real Avatar Content ---
+    if (imageAlpha > 0.005) {
+      canvas.saveLayer(
+        layerRect,
+        Paint()
+          ..blendMode = BlendMode.srcATop
+          ..color = Color.fromRGBO(255, 255, 255, imageAlpha),
+      );
+
+      if (_innerBlurSigma > 0.1) {
+        canvas.saveLayer(
+          avatarRect.inflate(_innerBlurSigma * 3.0 + 6.0),
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: _innerBlurSigma,
+              sigmaY: _innerBlurSigma,
+              tileMode: ui.TileMode.decal,
+            ),
+        );
+        if (_hasSolidBackdrop) {
+          // Oversized gradient disc prevents blur from pulling transparent
+          // exterior pixels inward and darkening the lower avatar rim.
+          canvas.drawCircle(
+            center,
+            _avatarRadius + _innerBlurSigma * 1.15,
+            Paint()
+              ..shader = ui.Gradient.linear(
+                center - Offset(_avatarRadius, _avatarRadius),
+                center + Offset(_avatarRadius, _avatarRadius),
+                <Color>[_avatarTopColor, _avatarBottomColor],
+              ),
+          );
+          context.paintChild(child!, childOrigin);
+        } else if (!_isCustomShape) {
+          // Photo avatars: slightly overscale the image inside the inner blur
+          // (matching Telegram iOS PHOTO_SIZE = 2 * (R + MAX_BLUR)) so edges
+          // stay bright and saturated right up to the crisp liquid contour.
+          final double bleedScale =
+              1.0 + (_innerBlurSigma / math.max(_avatarRadius, 8.0)) * 0.7;
+          canvas.save();
+          canvas.translate(center.dx, center.dy);
+          canvas.scale(bleedScale, bleedScale);
+          canvas.translate(-center.dx, -center.dy);
+          context.paintChild(child!, childOrigin);
+          canvas.restore();
+        } else {
+          context.paintChild(child!, childOrigin);
+        }
+        canvas.restore(); // end innerBlur
+      } else {
+        context.paintChild(child!, childOrigin);
+      }
+
+      canvas.restore(); // end srcATop image layer
+    }
+
+    // --- PASS 3: Telegram iOS-style Soft Top-Neck Darkening Vignette ---
+    // Smoothly feathers the upper rim of the avatar into the dark liquid neck
+    // right where it joins the cutout so there is zero hard circular edge.
+    if (_pinchProgress > 0.01) {
+      final double cutoutBottom =
+          _target.hasCameraCutout ? cutoutRect.bottom : offset.dy;
+      final double vignetteTop = cutoutBottom - 4.0;
+      final double vignetteBottom = center.dy + _avatarRadius * 0.45;
+      if (vignetteBottom > vignetteTop + 2.0) {
+        final double vStrength =
+            (_pinchProgress * (0.45 + 0.55 * _progress)).clamp(0.0, 1.0);
+        canvas.drawRect(
+          layerRect,
+          Paint()
+            ..blendMode = BlendMode.srcATop
+            ..shader = ui.Gradient.linear(
+              Offset(center.dx, vignetteTop),
+              Offset(center.dx, vignetteBottom),
+              <Color>[
+                anchorColor.withValues(alpha: 0.96 * vStrength),
+                anchorColor.withValues(alpha: 0.48 * vStrength),
+                anchorColor.withValues(alpha: 0.0),
+              ],
+              const <double>[0.0, 0.42, 1.0],
+            ),
+        );
+      }
+    }
+
+    canvas.restore(); // end outer isolated layer
+    canvas.restore(); // end clipTop
+  }
+
+  void _paintCompositedFallback(
+    PaintingContext context, {
+    required Offset offset,
+    required Offset childOrigin,
+    required Rect clipBounds,
+    required double exitAlpha,
+  }) {
+    final int alphaByte = (exitAlpha * 255).round().clamp(0, 255);
+    context.pushClipRect(
+      needsCompositing,
+      offset,
+      clipBounds.shift(-offset),
+      (PaintingContext clippedContext, Offset innerOffset) {
+        clippedContext.pushOpacity(
+          innerOffset,
+          alphaByte,
+          (PaintingContext opacityContext, Offset opOffset) {
+            if (_innerBlurSigma > 0.1) {
+              opacityContext.pushLayer(
+                ImageFilterLayer(
+                  imageFilter: ui.ImageFilter.blur(
+                    sigmaX: _innerBlurSigma,
+                    sigmaY: _innerBlurSigma,
+                    tileMode: ui.TileMode.decal,
+                  ),
+                ),
+                (PaintingContext blurCtx, Offset bOff) {
+                  blurCtx.paintChild(child!, childOrigin + (bOff - offset));
+                },
+                opOffset,
+              );
+            } else {
+              opacityContext.paintChild(
+                child!,
+                childOrigin + (opOffset - offset),
+              );
+            }
+          },
+        );
+      },
+    );
+  }
+
+  void _drawCutoutAnchorAndPinch(
+    Canvas canvas, {
+    required Rect cutoutRect,
+    required Offset spinePt,
+    required Offset dirTowardAvatar,
+    required Offset perp,
+    required double pinchLen,
+    required Paint paint,
+  }) {
+    switch (_target.kind) {
+      case TpCutoutKind.punchHole:
+        final double r = math.max(
+          math.min(cutoutRect.width, cutoutRect.height) / 2.0,
+          8.0,
+        );
+        canvas.drawCircle(cutoutRect.center, r, paint);
+        if (pinchLen > 0.5) {
+          final double halfBase = math.min(r * 0.85, pinchLen * 0.95);
+          final Offset baseL = cutoutRect.center + perp * halfBase;
+          final Offset baseR = cutoutRect.center - perp * halfBase;
+          final Offset tip = cutoutRect.center + dirTowardAvatar * (r + pinchLen);
+          final Path p = Path()
+            ..moveTo(baseL.dx, baseL.dy)
+            ..lineTo(tip.dx, tip.dy)
+            ..lineTo(baseR.dx, baseR.dy)
+            ..close();
+          canvas.drawPath(p, paint);
+        }
+      case TpCutoutKind.dynamicIsland:
+        final double r = math.max(cutoutRect.height / 2.0, 8.0);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(cutoutRect, Radius.circular(r)),
+          paint,
+        );
+        if (pinchLen > 0.5) {
+          final double halfBase = math.min(cutoutRect.width * 0.16, 13.0);
+          final Offset mouth = Offset(spinePt.dx, cutoutRect.bottom);
+          final Path p = Path()
+            ..moveTo(mouth.dx - halfBase, mouth.dy - 2.0)
+            ..lineTo(mouth.dx, mouth.dy + pinchLen)
+            ..lineTo(mouth.dx + halfBase, mouth.dy - 2.0)
+            ..close();
+          canvas.drawPath(p, paint);
+        }
+      case TpCutoutKind.topEdge:
+        canvas.drawRect(cutoutRect, paint);
+        if (pinchLen > 0.5) {
+          final double halfBase = math.max(10.0, pinchLen * 1.15);
+          final Path p = Path()
+            ..moveTo(spinePt.dx - halfBase, cutoutRect.bottom - 1.0)
+            ..lineTo(spinePt.dx, cutoutRect.bottom + pinchLen)
+            ..lineTo(spinePt.dx + halfBase, cutoutRect.bottom - 1.0)
+            ..close();
+          canvas.drawPath(p, paint);
+        }
+    }
+  }
 }
 
 /// 1:1 skeleton placeholder matching [TpProfileHeader]'s exact centered avatar,

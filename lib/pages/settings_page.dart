@@ -120,7 +120,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
       return false;
     }
     final double next = notification.metrics.pixels.clamp(-80.0, 260.0);
-    if ((next - _profileScrollOffset.value).abs() >= 0.5 ||
+    if ((next - _profileScrollOffset.value).abs() >= 0.05 ||
         (next == 0.0 && _profileScrollOffset.value != 0.0)) {
       _profileScrollOffset.value = next;
     }
@@ -372,8 +372,11 @@ class _SettingsBodyState extends State<_SettingsBody> {
           TpProfileHeader.defaultCollapseDistance,
           240.0,
         );
+        final double collapseDistance = session == null
+            ? math.min(snapExtent, 152.0)
+            : snapExtent;
         final double frostStartOffset = math.max(
-          TpProfileHeader.defaultCollapseDistance * 0.85,
+          collapseDistance * 0.85,
           snapExtent - 32.0,
         );
         final boundCount =
@@ -617,6 +620,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                                   hideAvatarForOverlay: useFloatingAbsorption,
                                   hideTitleForOverlay: useFloatingAbsorption,
                                   scrollOffsetListenable: _profileScrollOffset,
+                                  collapseDistance: collapseDistance,
                                   padding: const EdgeInsets.only(
                                     bottom: TpTokens.space4,
                                   ),
@@ -879,6 +883,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
           child: TpProfileAbsorptionOverlay(
             scrollOffset: _profileScrollOffset,
             restAvatarTop: restAvatarTop,
+            collapseDistance: collapseDistance,
             avatarName: avatarLabel,
             title: resolvedTitle,
             subtitle: resolvedSubtitle,

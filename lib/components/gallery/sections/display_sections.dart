@@ -105,7 +105,7 @@ List<GallerySection> displaySections(BuildContext context) => <GallerySection>[
   ),
   const GallerySection(
     title: '个人资料顶栏 TpProfileHeader',
-    description: 'Telegram Profile 居中大头像 + 按挖孔/灵动岛/平屏自动识别顶部磁吸液态吸附动效，含 1:1 骨架。',
+    description: 'Telegram Profile 居中大头像 + 按挖孔/灵动岛/平屏自动识别的实时液态融合（Metaball）磁吸动效，含 1:1 骨架。',
     examples: <GalleryExample>[
       GalleryExample(
         title: '挖孔 / 灵动岛 / 顶边磁吸与骨架对照',
@@ -493,7 +493,7 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
   TpCutoutTarget _targetFor(double width) => switch (_cutoutMode) {
         0 => TpCutoutTarget(
             kind: TpCutoutKind.punchHole,
-            anchor: Offset(width / 2, 18),
+            anchor: Offset(width / 2, 16),
             width: 22,
             height: 22,
           ),
@@ -501,7 +501,7 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
             kind: TpCutoutKind.dynamicIsland,
             anchor: Offset(width / 2, 20),
             width: 96,
-            height: 28,
+            height: 26,
           ),
         _ => TpCutoutTarget(
             kind: TpCutoutKind.topEdge,
@@ -509,6 +509,18 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
             width: 44,
             height: 0,
           ),
+      };
+
+  double get _statusTop => switch (_cutoutMode) {
+        0 => 32.0,
+        1 => 42.0,
+        _ => 0.0,
+      };
+
+  double get _restAvatarTop => switch (_cutoutMode) {
+        0 => 56.0,
+        1 => 66.0,
+        _ => 42.0,
       };
 
   @override
@@ -547,12 +559,15 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
         ClipRRect(
           borderRadius: BorderRadius.circular(TpTokens.radiusM),
           child: Container(
-            height: 268,
+            height: 296,
             color: colors.canvas,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final target = _targetFor(constraints.maxWidth);
-                const double restTop = 52.0;
+                final double statusTop = _statusTop;
+                final double restTop = _restAvatarTop;
+                final double appBarHeight = statusTop + 52.0;
+                final double dockedCenterY = statusTop + 26.0;
                 return ValueListenableBuilder<double>(
                   valueListenable: _scroll,
                   builder: (context, scrollVal, _) {
@@ -566,7 +581,7 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
                             child: Transform.translate(
                               offset: Offset(0, -scrollVal),
                               child: Padding(
-                                padding: const EdgeInsets.only(top: restTop),
+                                padding: EdgeInsets.only(top: restTop),
                                 child: Column(
                                   children: <Widget>[
                                     TpSkeletonTransition(
@@ -611,16 +626,17 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
                           left: 0,
                           right: 0,
                           top: 0,
-                          height: 56,
+                          height: appBarHeight,
                           child: TpFrostedBarSurface(
                             progress: frostProgress,
                             tintColor: colors.surface,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: Padding(
-                                padding: const EdgeInsets.only(
-                                  right: TpTokens.space2,
-                                ),
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                top: statusTop,
+                                right: TpTokens.space2,
+                              ),
+                              child: Align(
+                                alignment: Alignment.centerRight,
                                 child: TpIconButton(
                                   icon: TpIcons.more,
                                   variant: TpIconButtonVariant.standard,
@@ -643,7 +659,7 @@ class _ProfileHeaderGalleryDemoState extends State<_ProfileHeaderGalleryDemo> {
                                 label: '在线',
                                 tone: TpBadgeTone.success,
                               ),
-                              dockedTitleCenterY: 28,
+                              dockedTitleCenterY: dockedCenterY,
                               dockedTitleLeft: TpTokens.pageHorizontalPadding,
                               dockedTitleRight: 56,
                               online: true,

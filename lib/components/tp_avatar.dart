@@ -47,11 +47,20 @@ class TpAvatar extends StatelessWidget {
     (Color(0xFF06B6D4), Color(0xFF0E7490)),
   ];
 
+  /// Gradient pair used for the name-hashed letter avatar.
+  static (Color, Color) gradientColorsFor(String name) {
+    var hash = 0;
+    for (final int unit in name.trim().runes) {
+      hash = (hash * 31 + unit) & 0x7FFFFFFF;
+    }
+    return _gradients[hash % _gradients.length];
+  }
+
   @override
   Widget build(BuildContext context) {
     final TpColors colors = context.tpColors;
     final Duration dotDuration = appAnimationDuration(context, TgMotion.short);
-    final (Color start, Color end) = _gradientFor(name);
+    final (Color start, Color end) = gradientColorsFor(name);
     final String initials = _initials(name);
     final double dotSize = (size * 0.28).clamp(8.0, 18.0);
 
@@ -149,14 +158,6 @@ class TpAvatar extends StatelessWidget {
       label: semanticLabel ?? name,
       child: avatar,
     );
-  }
-
-  (Color, Color) _gradientFor(String seed) {
-    var hash = 0;
-    for (final int unit in seed.trim().runes) {
-      hash = (hash * 31 + unit) & 0x7FFFFFFF;
-    }
-    return _gradients[hash % _gradients.length];
   }
 
   String _initials(String value) {

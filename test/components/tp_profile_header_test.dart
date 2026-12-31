@@ -173,7 +173,7 @@ void main() {
 
       // Early scroll: green online dot smoothly fades & scales out rather than
       // popping abruptly.
-      scroll.value = 19;
+      scroll.value = 14;
       await tester.pump();
       final earlyDotOpacity = tester
           .widget<Opacity>(
@@ -186,10 +186,11 @@ void main() {
       expect(earlyDotOpacity, greaterThan(0.1));
       expect(earlyDotOpacity, lessThan(0.95));
 
-      // Mid-collapse: avatar shrinks, rises toward cutout, gains Gaussian blur
-      // and soft absorption aura, while title + subtitle glide toward top-left
-      // and the online dot has finished dissolving out.
-      scroll.value = 80;
+      // Mid-collapse: avatar shrinks uniformly as a 1:1 circle, rises toward
+      // the cutout with metaball absorption engaged, while title + subtitle
+      // glide toward top-left without colliding with the avatar and the online
+      // dot has finished dissolving out.
+      scroll.value = 76;
       await tester.pump();
       expect(find.byKey(TpAvatar.onlineDotKey), findsNothing);
       final midAvatarRect = tester.getRect(
@@ -202,19 +203,20 @@ void main() {
         find.byKey(TpProfileAbsorptionOverlay.floatingSubtitleKey),
       );
       expect(midAvatarRect.width, lessThan(restAvatarRect.width));
+      expect(midAvatarRect.width, closeTo(midAvatarRect.height, 0.5));
       expect(midAvatarRect.center.dy, lessThan(restAvatarRect.center.dy));
       expect(midTitleRect.left, lessThan(restTitleRect.left));
       expect(midTitleRect.center.dy, lessThan(restTitleRect.center.dy));
+      expect(midTitleRect.top, greaterThanOrEqualTo(midAvatarRect.bottom));
       expect(midSubRect.left, lessThan(restSubRect.left));
       expect(midSubRect.center.dy, lessThan(restSubRect.center.dy));
       expect(
         find.byKey(TpProfileAbsorptionOverlay.absorptionAuraKey),
         findsOneWidget,
       );
-      expect(find.byType(ImageFiltered), findsOneWidget);
       expect(
         TpProfileAbsorptionOverlay.blurSigmaForProgress(0.65),
-        greaterThan(2.0),
+        greaterThan(3.0),
       );
 
       // Fully collapsed: avatar finishes absorbing into cutout while both
@@ -238,7 +240,7 @@ void main() {
       expect(dockedTitleRect.center.dy, closeTo(23.5, 2.0));
       expect(dockedSubRect.center.dy, closeTo(42.5, 2.0));
 
-      // Under Reduce Motion: blur sigma and soft aura stay off mid-collapse.
+      // Under Reduce Motion: blur sigma and metaball absorption stay off.
       expect(
         TpProfileAbsorptionOverlay.blurSigmaForProgress(
           0.65,
@@ -280,6 +282,139 @@ void main() {
         findsNothing,
       );
       expect(find.byType(ImageFiltered), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'TpProfileAbsorptionOverlay shrinks uniformly into punch-hole, Dynamic Island, and past flat top edges without title collision',
+    (tester) async {
+      Future<(Rect avatar, Rect title)> pumpAt(
+        TpCutoutTarget target,
+        double progress, {
+        double restAvatarTop = 64,
+        double dockedTitleCenterY = 64,
+        Widget? customAvatar,
+      }) async {
+        final scroll = ValueNotifier<double>(
+          TpProfileHeader.defaultCollapseDistance * progress,
+        );
+        addTearDown(scroll.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 390,
+                height: 600,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: TpProfileAbsorptionOverlay(
+                        scrollOffset: scroll,
+                        restAvatarTop: restAvatarTop,
+                        avatarName: '张同学',
+                        customAvatar: customAvatar,
+                        title: '张同学',
+                        subtitle: 'GeekPie Uni-Auth',
+                        dockedTitleCenterY: dockedTitleCenterY,
+                        dockedTitleLeft: 16,
+                        dockedTitleRight: 56,
+                        cutoutOverride: target,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        final avatarFinder = find.byKey(
+          TpProfileAbsorptionOverlay.floatingAvatarKey,
+        );
+        final titleFinder = find.byKey(
+          TpProfileAbsorptionOverlay.floatingTitleKey,
+        );
+        expect(avatarFinder, findsOneWidget);
+        return (tester.getRect(avatarFinder), tester.getRect(titleFinder));
+      }
+
+      // Dynamic Island: stays a 1:1 circle shrinking cleanly inside the pill
+      // (never stretched into a wide rectangle) and never collides with title.
+      const island = TpCutoutTarget(
+        kind: TpCutoutKind.dynamicIsland,
+        anchor: Offset(195, 29),
+        width: 120,
+        height: 36,
+      );
+      for (final double p in <double>[0.0, 0.25, 0.50, 0.75, 0.96]) {
+        final (Rect av, Rect ti) = await pumpAt(
+          island,
+          p,
+          restAvatarTop: 82,
+          dockedTitleCenterY: 86,
+        );
+        expect(av.width, closeTo(av.height, 0.5));
+        expect(ti.top, greaterThanOrEqualTo(av.bottom - 0.5));
+      }
+      final (Rect islandEnd, _) = await pumpAt(
+        island,
+        0.97,
+        restAvatarTop: 82,
+        dockedTitleCenterY: 86,
+      );
+      expect(islandEnd.width, lessThan(island.height));
+      expect(islandEnd.center.dx, closeTo(195, 2));
+      expect(islandEnd.center.dy, closeTo(29, 4));
+
+      // Punch-hole: stays a 1:1 circle and tucks inside the circular cutout.
+      const hole = TpCutoutTarget(
+        kind: TpCutoutKind.punchHole,
+        anchor: Offset(195, 18),
+        width: 26,
+        height: 26,
+      );
+      final (Rect holeEnd, _) = await pumpAt(
+        hole,
+        0.97,
+        restAvatarTop: 60,
+        dockedTitleCenterY: 64,
+      );
+      expect(holeEnd.width, closeTo(holeEnd.height, 0.5));
+      expect(holeEnd.width, lessThan(hole.width));
+      expect(holeEnd.center.dx, closeTo(195, 2));
+      expect(holeEnd.center.dy, closeTo(18, 4));
+
+      // Flat top edge: stays circular and rises cleanly past y = 0 (never
+      // squashed into a wide top bar).
+      const edge = TpCutoutTarget(
+        kind: TpCutoutKind.topEdge,
+        anchor: Offset(195, 0),
+        width: 44,
+        height: 0,
+      );
+      final (Rect edgeEnd, _) = await pumpAt(
+        edge,
+        0.97,
+        restAvatarTop: 48,
+        dockedTitleCenterY: 44,
+      );
+      expect(edgeEnd.width, closeTo(edgeEnd.height, 0.5));
+      expect(edgeEnd.center.dx, closeTo(195, 2));
+      expect(edgeEnd.center.dy, lessThan(0));
+
+      // Custom squircle avatar (signed-out TpBrandMark) absorbs cleanly
+      // through mid-collapse without compositing or layout errors.
+      final (Rect brandMid, Rect brandTitle) = await pumpAt(
+        hole,
+        0.55,
+        restAvatarTop: 60,
+        dockedTitleCenterY: 64,
+        customAvatar: const TpBrandMark(
+          size: 72,
+          variant: TpBrandMarkVariant.badge,
+        ),
+      );
+      expect(brandMid.width, closeTo(brandMid.height, 0.5));
+      expect(brandTitle.top, greaterThanOrEqualTo(brandMid.bottom - 0.5));
     },
   );
 
