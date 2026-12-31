@@ -386,9 +386,25 @@ class _VenueSlotsState extends State<_VenueSlots> {
                 compact: true,
               );
             }
-            return FilledButton(
-              onPressed: () => unawaited(_book(date, available)),
-              child: const Text('填写预约申请'),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('可预约时段', style: Theme.of(context).textTheme.labelLarge),
+                const SizedBox(height: TpTokens.space2),
+                Wrap(
+                  spacing: TpTokens.space2,
+                  runSpacing: TpTokens.space1,
+                  children: [
+                    for (final slot in available)
+                      TpBadge(label: slot.time, tone: TpBadgeTone.muted),
+                  ],
+                ),
+                const SizedBox(height: TpTokens.space2),
+                FilledButton(
+                  onPressed: () => unawaited(_book(date, available)),
+                  child: const Text('填写预约申请'),
+                ),
+              ],
             );
           },
         ),
