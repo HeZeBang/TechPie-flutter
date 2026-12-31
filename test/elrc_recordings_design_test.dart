@@ -188,6 +188,97 @@ void main() {
     }
   });
 
+  test('study and playback share camera metadata, never signed addresses or failed requests',
+      () async {
+    final previous = WebViewPlatform.instance;
+    var cameraRequests = 0, fileRequests = 0;
+    var brokenFile = false, brokenCamera = false;
+    var elapsed = Duration.zero;
+    final browser = _Browser(
+      responseData: (uri) {
+        switch (uri.path) {
+          case '/rman/v1/search/new/relation/videos':
+            cameraRequests++;
+            return {
+              'data': [
+                if (!brokenCamera)
+                  {'contentId_': 'screen-id', 'seat': 'screen', 'downloadAddress': '/unused'},
+              ],
+            };
+          case '/rman/v1/entity/download/fileinfo':
+            fileRequests++;
+            return [
+              {
+                'contentId': brokenFile ? 'wrong' : 'screen-id',
+                'fileGroups': [
+                  {
+                    'files': [
+                      {'fileAddress': '/clip-$fileRequests.mp4'},
+                    ],
+                  },
+                ],
+              },
+            ];
+          default:
+            throw StateError('Unexpected lookup');
+        }
+      },
+    );
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController(), elapsed: () => elapsed);
+    addTearDown(client.dispose);
+    await client.initialize();
+    const course = ElrcCourse('示例', 'c');
+    ElrcLesson lesson([String id = 'a']) => ElrcLesson(
+          courseId: 'c',
+          courseNo: '01',
+          week: '1',
+          weekDay: '1',
+          weekDate: '',
+          section: '1',
+          scheduleIds: [id],
+        );
+    final preview = client.studyCameras(course, lesson());
+    final first = client.sources(course, lesson());
+    expect(await preview, {'screen-id': '屏幕画面'});
+    expect((await first).single.uri.path, '/clip-1.mp4');
+    expect((await client.sources(course, lesson())).single.uri.path, '/clip-2.mp4');
+    expect((cameraRequests, fileRequests), (1, 2));
+    await client.studyCameras(course, lesson('b'));
+    expect(cameraRequests, 2);
+    elapsed = const Duration(minutes: 2);
+    await client.studyCameras(course, lesson());
+    expect(cameraRequests, 3);
+    brokenFile = true;
+    await expectLater(client.sources(course, lesson()), throwsA(isA<ElrcException>()));
+    brokenFile = false;
+    await client.sources(course, lesson());
+    expect((cameraRequests, fileRequests), (4, 4));
+    client.pageFailed(ElrcConnectionIssue.page);
+    await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+    client.pageReady();
+    brokenCamera = true;
+    await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+    brokenCamera = false;
+    await client.studyCameras(course, lesson());
+    expect(cameraRequests, 6);
+    await expectLater(
+      client.sources(const ElrcCourse('other', 'other'), lesson()),
+      throwsA(isA<ElrcException>()),
+    );
+    expect(fileRequests, 4);
+    for (var i = 0; i < 32; i++) {
+      await client.studyCameras(course, lesson('additional-$i'));
+    }
+    await client.studyCameras(course, lesson());
+    expect(cameraRequests, 39);
+    client.dispose();
+    await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+  });
+
   test('the web bridge separates text from images and blocks off-site requests', () async {
     final previous = WebViewPlatform.instance;
     final browser = _Browser(responseData: (uri) => {'description': '示例资料'});

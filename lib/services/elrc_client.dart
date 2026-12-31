@@ -106,11 +106,28 @@ class ElrcException implements Exception {
 
 enum _EnvelopeKind { status, success, material }
 
+typedef _Camera = ({String seat, String name});
+
+class _CameraLookup {
+  _CameraLookup(this.result, this.created);
+  final Future<Map<String, _Camera>> result;
+  final Duration created;
+}
+
 class ElrcClient {
-  ElrcClient(this.webView);
+  ElrcClient(this.webView, {Duration Function()? elapsed})
+      : _elapsed = elapsed ?? _monotonicClock();
+
+  static Duration Function() _monotonicClock() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
+  final Duration Function() _elapsed;
 
   final WebViewController webView;
   final _pending = <int, Completer<_Response>>{};
+  final _cameraLookups = <String, _CameraLookup>{};
   var _requestId = 0;
   var _disposed = false;
   ElrcConnectionIssue? _pageIssue;
@@ -120,12 +137,16 @@ class ElrcClient {
   // Release its callers now, even when WKWebView never finishes evaluating JS.
   void pageFailed(ElrcConnectionIssue issue) {
     _pageIssue = issue;
+    _cameraLookups.clear();
     for (final pending in _pending.values) {
       if (!pending.isCompleted) pending.complete(_Response(0, '', issue));
     }
   }
 
-  void pageReady() => _pageIssue = null;
+  void pageReady() {
+    _cameraLookups.clear();
+    _pageIssue = null;
+  }
 
   Future<void> initialize() => webView.addJavaScriptChannel(
         'TechPieElrc',
@@ -154,6 +175,7 @@ class ElrcClient {
       );
 
   Future<List<ElrcCourse>> courses() async {
+    _cameraLookups.clear();
     final result = <String, ElrcCourse>{};
     for (var page = 1; page <= 400; page++) {
       final data = _object(
@@ -288,7 +310,29 @@ class ElrcClient {
 
   // Only stable, course-authorized identifiers are reused. File locations
   // and signed URLs are resolved afresh when opening a recording.
-  Future<Map<String, Map<String, dynamic>>> _videos(
+  String _cameraKey(ElrcCourse course, ElrcLesson lesson) =>
+      jsonEncode([course.referer.toString(), lesson.query]);
+
+  /// The visible-row synopsis and the player need the same catalogue. Share
+  /// the in-flight lookup too. Only IDs and display labels outlive the request.
+  Future<Map<String, _Camera>> _videos(ElrcCourse course, ElrcLesson lesson) async {
+    final key = _cameraKey(course, lesson);
+    final previous = _cameraLookups.remove(key);
+    final now = _elapsed();
+    final lookup = previous != null && now - previous.created < const Duration(minutes: 2)
+        ? previous
+        : _CameraLookup(_loadCameras(course, lesson), now);
+    _cameraLookups[key] = lookup;
+    if (_cameraLookups.length > 32) _cameraLookups.remove(_cameraLookups.keys.first);
+    try {
+      return await lookup.result;
+    } catch (_) {
+      if (identical(_cameraLookups[key], lookup)) _cameraLookups.remove(key);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, _Camera>> _loadCameras(
     ElrcCourse course,
     ElrcLesson lesson,
   ) async {
@@ -304,14 +348,17 @@ class ElrcClient {
         referer: course.referer,
       ),
     );
-    final videos = <String, Map<String, dynamic>>{};
+    final videos = <String, _Camera>{};
     for (final value in _items(videoPage['data'])) {
       final video = _object(value);
       final contentId = _requiredText(video['contentId_']);
       if (videos.containsKey(contentId)) {
         throw const ElrcException('视频标识重复');
       }
-      videos[contentId] = video;
+      videos[contentId] = (
+        seat: _text(video['seat']),
+        name: _first([video['name'], video['name_']]),
+      );
     }
     if (videos.isEmpty) throw const ElrcException('这个课次暂无视频');
     return videos;
@@ -322,7 +369,7 @@ class ElrcClient {
     final result = <String, String>{};
     for (final entry in videos.entries) {
       final v = entry.value;
-      result[entry.key] = _sourceLabel(_first([v['seat'], v['name'], v['name_']]), result.length);
+      result[entry.key] = _sourceLabel(_first([v.seat, v.name]), result.length);
     }
     return result;
   }
@@ -358,6 +405,22 @@ class ElrcClient {
     ElrcLesson lesson,
   ) async {
     final videos = await _videos(course, lesson);
+    final key = _cameraKey(course, lesson);
+    final lookup = _cameraLookups[key];
+    try {
+      // Always resolve and validate file addresses for this playback.
+      return await _resolveFiles(course, videos);
+    } catch (_) {
+      // A retried launch must rediscover cameras that are still being processed.
+      if (identical(_cameraLookups[key], lookup)) _cameraLookups.remove(key);
+      rethrow;
+    }
+  }
+
+  Future<List<ElrcSource>> _resolveFiles(
+    ElrcCourse course,
+    Map<String, _Camera> videos,
+  ) async {
     final files = <String, Map<String, dynamic>>{};
     for (final value in _items(
       await _request(
@@ -385,10 +448,9 @@ class ElrcClient {
         continue;
       }
       final name = _first([
-        video['seat'],
+        video.seat,
         file['seat'],
-        video['name'],
-        video['name_'],
+        video.name,
         file['entityName'],
       ]);
       for (final address in _addresses(file)) {
@@ -584,6 +646,7 @@ void (async () => {
 
   void dispose() {
     _disposed = true;
+    _cameraLookups.clear();
     for (final pending in _pending.values) {
       if (!pending.isCompleted) pending.complete(const _Response(0, ''));
     }
