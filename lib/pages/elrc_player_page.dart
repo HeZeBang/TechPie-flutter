@@ -14,6 +14,7 @@ import '../services/elrc_history.dart';
 import '../services/elrc_pip.dart';
 import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
+import '../services/elrc_timing.dart';
 import '../theme/theme.dart';
 import '../utils/haptics.dart';
 import '../utils/platform.dart';
@@ -41,6 +42,7 @@ class ElrcPlayerPage extends StatefulWidget {
     required this.lessonTitle,
     required this.sources,
     required this.logger,
+    this.opening,
     this.session,
     this.settings,
     this.course,
@@ -56,6 +58,7 @@ class ElrcPlayerPage extends StatefulWidget {
   final String lessonTitle;
   final List<ElrcSource> sources;
   final DebugLogger logger;
+  final ElrcTiming? opening;
   final ElrcSession? session;
   final ElrcSettings? settings;
   final ElrcCourse? course;
@@ -592,8 +595,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     }
     if (!_isCurrent(controller)) return;
 
+    final timing = widget.opening?.running == true ? ElrcStage.initialize.start(_logger) : null;
     try {
       await creation.run(controller.initialize).timeout(const Duration(seconds: 30));
+      timing?.finish();
     } on TimeoutException {
       if (_isCurrent(controller)) _showError('连接录播服务超时，请检查网络后重试。');
       return;
@@ -601,6 +606,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (_isCurrent(controller)) _showError();
       return;
     } finally {
+      if (_isCurrent(controller)) timing?.finish(failed: true);
       if (identical(_creation, creation)) _creation = null;
     }
     if (!_isCurrent(controller)) return;
@@ -619,6 +625,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       await _runControl(controller, '播放', controller.play);
     }
     if (!_isCurrent(controller)) return;
+    // This measures controller readiness, not presentation of the first
+    // decoded video frame on the platform's rendering surface.
+    widget.opening?.finish();
     setState(() => _loadStage = null);
     _configurePreviews();
     _firstVisit();
@@ -677,6 +686,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       unawaited(_load(fallback));
       return;
     }
+    widget.opening?.finish(failed: true);
     _setFullscreen(false, rotate: false);
     setState(() {
       _controller = null;

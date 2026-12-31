@@ -1474,8 +1474,10 @@ void main() {
         },
       );
       WebViewPlatform.instance = browser;
+      final logger = DebugLogger()..enabled = true;
       final auth = await _pumpRecordingsPage(
         tester,
+        diagnostics: logger,
         nestedNavigation: true,
         idsAccount: ThirdPartyAccount(
           platform: ThirdPartyPlatform.ids,
@@ -1539,6 +1541,25 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.byType(ElrcPlayerPage), findsOneWidget);
         expect(find.byType(VideoPlayer), findsOneWidget);
+        final stages = logger.entries
+            .where((entry) => entry.tag == 'ELRC' && entry.durationMicros != null)
+            .map((entry) => entry.url);
+        expect(
+          stages,
+          containsAllInOrder([
+            '会话准备至录播页就绪',
+            '课程列表请求',
+            '课次列表请求',
+            '机位信息请求',
+            '播放地址请求',
+            '播放器初始化',
+            '打开课次至播放器就绪',
+          ]),
+        );
+        expect(stages.where((s) => s == '打开课次至播放器就绪'), hasLength(1));
+        for (final sensitive in ['video-1', 'Course 1', 'test-ids', 'test-ticket', 'video.mp4']) {
+          expect(logger.formatForExport(), isNot(contains(sensitive)));
+        }
 
         auth.idsNode.setAccount(null);
         await tester.pump(const Duration(seconds: 1));
@@ -1691,12 +1712,13 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
   bool nestedNavigation = false,
   Widget? home,
   void Function(SharedPreferences)? seed,
+  DebugLogger? diagnostics,
 }) async {
   SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
   final prefs = await SharedPreferences.getInstance();
   seed?.call(prefs);
   final storage = StorageService(prefs);
-  final logger = DebugLogger();
+  final logger = diagnostics ?? DebugLogger();
   final http = LoggingHttpClient(logger);
   final uniAuth = UniAuthService();
   final auth = _SignedInAuth(storage, http, uniAuth);

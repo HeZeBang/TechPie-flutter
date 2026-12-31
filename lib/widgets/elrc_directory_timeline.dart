@@ -213,7 +213,9 @@ class _LessonsSkeleton extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             TpSkeletonText(
-                                style: TpTypography.itemTitle(colors), widthFactor: width),
+                              style: TpTypography.itemTitle(colors),
+                              widthFactor: width,
+                            ),
                             const SizedBox(height: TpTokens.space1),
                             TpSkeletonText(
                               style: TpTypography.itemMeta(colors).copyWith(height: 1.55),

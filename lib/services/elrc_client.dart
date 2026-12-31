@@ -4,6 +4,9 @@ import 'dart:typed_data';
 
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'debug_logger.dart';
+import 'elrc_timing.dart';
+
 const _origin = 'https://elrc.shanghaitech.edu.cn';
 const _courseList = '/learn/v1/course/video/review/1';
 const _courseInfo = '/learn/v1/course/recording/video/info';
@@ -115,8 +118,11 @@ class _CameraLookup {
 }
 
 class ElrcClient {
-  ElrcClient(this.webView, {Duration Function()? elapsed})
-      : _elapsed = elapsed ?? _monotonicClock();
+  ElrcClient(this.webView, {Duration Function()? elapsed, DebugLogger? logger})
+      : _logger = logger,
+        _elapsed = elapsed ?? _monotonicClock();
+
+  final DebugLogger? _logger;
 
   static Duration Function() _monotonicClock() {
     final watch = Stopwatch()..start();
@@ -493,11 +499,26 @@ class ElrcClient {
     Object? body,
     Uri? referer,
   }) async {
-    final response = await _send(
-      Uri.https('elrc.shanghaitech.edu.cn', path, query),
-      body,
-      referer ?? Uri.parse('$_origin/learn/videoreview?type=1'),
-    );
+    final stage = switch (path) {
+      _courseList => ElrcStage.courses,
+      _courseInfo => ElrcStage.lessons,
+      _videoInfo => ElrcStage.cameras,
+      _fileInfo => ElrcStage.files,
+      _ => null,
+    };
+    final timer = stage?.start(_logger);
+    final _Response response;
+    try {
+      response = await _send(
+        Uri.https('elrc.shanghaitech.edu.cn', path, query),
+        body,
+        referer ?? Uri.parse('$_origin/learn/videoreview?type=1'),
+      );
+      timer?.finish(status: response.status);
+    } catch (_) {
+      timer?.finish(failed: true);
+      rethrow;
+    }
     final responseBody = response.body.replaceFirst('\uFEFF', '');
     if (response.status == 408 || response.status == 504) {
       throw ElrcException.connection(ElrcConnectionIssue.timeout);

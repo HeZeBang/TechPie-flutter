@@ -7,12 +7,14 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../components/components.dart';
 import '../services/auth_service.dart';
+import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_directory_cache.dart';
 import '../services/elrc_history.dart';
 import '../services/elrc_material_source.dart';
 import '../services/elrc_media_relay.dart';
 import '../services/elrc_study.dart';
+import '../services/elrc_timing.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/usage_telemetry.dart';
@@ -124,6 +126,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   ElrcCourse? _selectedCourse;
   WebViewController? _controller;
   ElrcClient? _client;
+  late DebugLogger _logger;
+  ElrcTiming? _sessionTiming;
   PageRoute<void>? _playerRoute;
   List<ElrcCourse>? _courses;
   UsageVisit? _visit;
@@ -167,6 +171,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   void didChangeDependencies() {
     super.didChangeDependencies();
     final services = ServiceProvider.of(context);
+    _logger = services.debugLogger;
     _telemetry = services.telemetry;
     _routeVisible =
         (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
@@ -348,7 +353,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Future<void> _prepare() async {
     final generation = _bindingOwner;
     final controller = createElrcWebViewController();
-    final client = ElrcClient(controller);
+    _sessionTiming = ElrcStage.session.start(_logger);
+    final client = ElrcClient(controller, logger: _logger);
     try {
       await _writeCampusSession(controller);
       await checkElrcWebViewRuntime(controller);
@@ -533,6 +539,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _reviewFinished = true;
       _pageDeadline?.cancel();
       _expectedMainFrameCancellations = 0;
+      _sessionTiming?.finish();
       _client?.pageReady();
       _study?.pageIssue = null;
       // A background navigation must not replace the store or invalidate
@@ -592,6 +599,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _reviewFinished = false;
     final notify = _study?.pageIssue == null &&
         (_playerRoute?.isCurrent == true || _auxiliary?.isCurrent == true);
+    _sessionTiming?.finish(failed: true);
     _client?.pageFailed(issue);
     _study?.pageIssue = issue;
     setState(() {
@@ -868,6 +876,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       throw const ElrcException('录播会话已结束');
     }
     return ElrcMediaRelay.start(
+      logger: _logger,
       sources: sources,
       referer: course.referer,
       cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
@@ -895,7 +904,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     });
     ElrcMediaRelay? relay;
     PageRoute<void>? playerRoute;
-    final logger = ServiceProvider.of(context).debugLogger;
+    final logger = _logger;
     final current = ValueNotifier<Widget?>(null);
     final switching = ValueNotifier<bool>(false);
     var closed = false, relogin = false;
@@ -912,7 +921,13 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
 
     late final ElrcOpenLesson switchLesson;
-    Widget player(ElrcCourse c, ElrcLesson l, Duration? offset, ElrcMediaRelay media) {
+    Widget player(
+      ElrcCourse c,
+      ElrcLesson l,
+      Duration? offset,
+      ElrcMediaRelay media,
+      ElrcTiming? opening,
+    ) {
       final id = lessonKey(c, l);
       return ElrcPlayerPage(
         key: ValueKey(id),
@@ -937,6 +952,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           open: switchLesson,
         ),
         logger: logger,
+        opening: opening,
         takeFailureStatus: media.takeFailureStatus,
         onPlaybackError: () => _visit?.recordingError(),
         courseName: c.name,
@@ -950,6 +966,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       final id = lessonKey(nextCourse, nextLesson);
       if (!valid() || switching.value || playing == id || playerRoute?.isCurrent != true) return;
       switching.value = true;
+      final opening = ElrcStage.ready.start(logger);
       ElrcMediaRelay? next;
       try {
         // Keep the previous recording running until a new source is available.
@@ -960,7 +977,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         // Native window and input channels are owned by a single player.
         await WidgetsBinding.instance.endOfFrame;
         if (!valid() || playerRoute?.isActive != true) return;
-        current.value = player(nextCourse, nextLesson, position, next);
+        current.value = player(nextCourse, nextLesson, position, next, opening);
         playing = id;
         _selectedCourse = nextCourse;
         relay = next;
@@ -984,11 +1001,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     // The route owns loading as well as playback. Popping it must finish the
     // interaction immediately, even if a WebView request is still pending.
     Future<void> loadInitial(PageRoute<void> route) async {
+      final opening = ElrcStage.ready.start(logger);
       ElrcMediaRelay? initial;
       try {
         initial = await _relay(client, course, lesson, isActive: valid);
         if (!valid()) return;
-        current.value = player(course, lesson, target, initial);
+        current.value = player(course, lesson, target, initial, opening);
         relay = initial;
         initial = null;
         setState(() => _busy = false);
