@@ -54,6 +54,8 @@ final _rawSwitchPattern = RegExp(r'\b(Switch|SwitchListTile)\s*\(|\bSwitch\.adap
 final _rawSegmentedButtonPattern = RegExp(r'\bSegmentedButton\s*(?:<|\()');
 final _rawDropdownPattern = RegExp(r'\bDropdownButton(?:FormField)?\s*(?:<|\()');
 final _rawDatePickerPattern = RegExp(r'\bshowDate(?:Range)?Picker\s*\(');
+final _bareScaffoldPattern = RegExp(r'(?<![A-Za-z0-9_])Scaffold\s*\(');
+final _blurredAppBarPattern = RegExp(r'\bBlurredAppBar\s*\(');
 
 Set<DesignSystemRule> findMatchedLegacyRules(String source) {
   final matched = <DesignSystemRule>{};
@@ -151,6 +153,14 @@ List<String> findDesignSystemViolations(
       );
     }
   }
+  // Prevent bare Scaffold + BlurredAppBar drift (which omits TpChromeInsetsScope
+  // and causes content or pull-to-refresh indicators to sink under mobile bars).
+  if (_blurredAppBarPattern.hasMatch(source) &&
+      _bareScaffoldPattern.hasMatch(source)) {
+    violations.add(
+      'bare Scaffold with BlurredAppBar — use AdaptiveNavigationScaffold or TpNavScaffold so TpChromeInsetsScope is injected automatically',
+    );
+  }
   return violations;
 }
 
@@ -210,7 +220,7 @@ void main() {
     }
   });
 
-  test('guard detects all twelve forbidden style and control drift patterns', () {
+  test('guard detects all thirteen forbidden style, chrome, and control drift patterns', () {
     const badSnippet = '''
 Widget build(BuildContext context) {
   final c = const Color(0xFF123456);
@@ -220,6 +230,7 @@ Widget build(BuildContext context) {
     appBar: AppBar(leading: Icon(Icons.home)),
     body: Column(
       children: [
+        const BlurredAppBar(title: Text('drift')),
         Card.outlined(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(13),
@@ -236,7 +247,7 @@ Widget build(BuildContext context) {
 }
 ''';
     final violations = findDesignSystemViolations(badSnippet);
-    expect(violations, hasLength(12));
+    expect(violations, hasLength(13));
 
     const cleanSnippet = '''
 Widget build(BuildContext context) {

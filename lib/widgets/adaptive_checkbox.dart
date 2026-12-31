@@ -1,9 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../components/tp_cell.dart';
+import '../components/tp_checkbox.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
-import 'design_system/tp_list_row.dart';
 import 'macos/macos_native_controls.dart';
 
 /// Platform-adaptive checkbox:
@@ -80,9 +81,11 @@ class AdaptiveCheckbox extends StatelessWidget {
       );
     }
 
-    return Checkbox(
+    return TpCheckbox(
       value: value,
-      onChanged: interactive ? onChanged : null,
+      enabled: interactive,
+      semanticLabel: semanticLabel,
+      onChanged: interactive ? (next) => onChanged?.call(next) : null,
     );
   }
 }
@@ -113,10 +116,11 @@ class AdaptiveCheckboxRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final interactive = enabled && onChanged != null;
-    return TpListRow(
+    return TpCell(
       title: title,
       subtitle: subtitle,
       subtitleMaxLines: subtitleMaxLines,
+      enabled: interactive,
       leading: AdaptiveCheckbox(
         value: value,
         enabled: interactive,

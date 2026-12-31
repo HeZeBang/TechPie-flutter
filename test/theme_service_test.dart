@@ -274,4 +274,83 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  test(
+      'ShanghaiTech institute presets preserve neutral surfaces, persist cleanly, and meet WCAG AA contrast',
+      () async {
+    double contrastRatio(Color a, Color b) {
+      final l1 = a.computeLuminance();
+      final l2 = b.computeLuminance();
+      return l1 > l2 ? (l1 + 0.05) / (l2 + 0.05) : (l2 + 0.05) / (l1 + 0.05);
+    }
+
+    SharedPreferences.setMockInitialValues({});
+    final storage = StorageService(await SharedPreferences.getInstance());
+    final themeService = ThemeService(storage);
+
+    final expectedPresets = <(AppColorScheme, String, Color, Color)>[
+      (AppColorScheme.sistBlue, '信息蓝 · SIST', TpTokens.sistBlueLight, TpTokens.sistBlueDark),
+      (AppColorScheme.spstGreen, '物质绿 · SPST', TpTokens.spstGreenLight, TpTokens.spstGreenDark),
+      (AppColorScheme.slstOrange, '生命橙 · SLST', TpTokens.slstOrangeLight, TpTokens.slstOrangeDark),
+      (AppColorScheme.semPurple, '创管紫 · SEM', TpTokens.semPurpleLight, TpTokens.semPurpleDark),
+      (AppColorScheme.scaMono, '创艺素 · SCA', TpTokens.scaMonoLight, TpTokens.scaMonoDark),
+      (AppColorScheme.bmeIndigo, '医工靛 · BME', TpTokens.bmeIndigoLight, TpTokens.bmeIndigoDark),
+      (AppColorScheme.ihMagenta, '人文梅 · IH', TpTokens.ihMagentaLight, TpTokens.ihMagentaDark),
+      (AppColorScheme.imsViolet, '数所紫 · IMS', TpTokens.imsVioletLight, TpTokens.imsVioletDark),
+    ];
+
+    for (final (scheme, label, lightBrand, darkBrand) in expectedPresets) {
+      expect(themeService.colorSchemeLabel(scheme), label);
+      expect(
+        themeService.previewColorForScheme(scheme, Brightness.light),
+        lightBrand,
+      );
+      expect(
+        themeService.previewColorForScheme(scheme, Brightness.dark),
+        darkBrand,
+      );
+
+      await themeService.setColorScheme(scheme);
+      expect(storage.colorScheme, scheme.name);
+      expect(ThemeService(storage).colorScheme, scheme);
+
+      await themeService.setMode(AppThemeMode.light);
+      final lightTp = themeService.lightTheme.extension<TpColors>()!;
+      expect(lightTp.brand, lightBrand);
+      expect(lightTp.canvas, TpTokens.lightCanvas);
+      expect(lightTp.surface, TpTokens.lightSurface);
+      expect(
+        contrastRatio(lightTp.brandInk, lightTp.surface),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        contrastRatio(lightTp.brandInk, lightTp.opaqueBrandContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+
+      await themeService.setMode(AppThemeMode.dark);
+      final darkTp = themeService.darkTheme.extension<TpColors>()!;
+      expect(darkTp.brand, darkBrand);
+      expect(darkTp.canvas, TpTokens.darkCanvas);
+      expect(darkTp.surface, TpTokens.darkSurface);
+      expect(
+        contrastRatio(darkTp.brandInk, darkTp.surface),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        contrastRatio(darkTp.brandInk, darkTp.opaqueBrandContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+
+      await themeService.setMode(AppThemeMode.amoled);
+      final amoledTp = themeService.darkTheme.extension<TpColors>()!;
+      expect(amoledTp.brand, darkBrand);
+      expect(amoledTp.canvas, TpTokens.amoledCanvas);
+      expect(amoledTp.surface, TpTokens.amoledSurface);
+      expect(
+        contrastRatio(amoledTp.brandInk, amoledTp.surface),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+  });
 }

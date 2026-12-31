@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/update_service.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import 'adaptive_alert_dialog.dart';
 import 'android_update_dialog.dart';
 
@@ -33,7 +34,7 @@ Future<void> showUpdateAvailableDialog(
   if (openReleasePage == true) {
     if (isAndroid() && release.source == UpdateSource.github) {
       if (context.mounted) {
-        await showDialog<void>(
+        await showTgMorphDialog<void>(
           context: context,
           barrierDismissible: false,
           builder: (_) => AndroidUpdateDialog(

@@ -12,7 +12,6 @@ import '../features/campus_card/domain/models/card_models.dart';
 import '../features/campus_card/domain/models/offline_models.dart';
 import '../features/campus_card/domain/ports/card_ports.dart';
 import '../features/campus_card/domain/ports/credential_store.dart';
-import 'api_base_url.dart';
 
 final class WatchSyncEvent {
   const WatchSyncEvent(
@@ -24,14 +23,12 @@ final class WatchSyncEvent {
 
 /// The phone remains the only authority for shared watch credentials and data.
 final class WatchSyncService extends ChangeNotifier {
-  WatchSyncService(this._runtime, this._session, {MethodChannel? channel, Uri Function()? sessionEndpoint})
-      : _channel = channel ?? const MethodChannel('techpie/watch'),
-        _sessionEndpoint = sessionEndpoint ?? (() => Uri.parse('$prodApiBaseUrl/auth/third-party/ecard'));
+  WatchSyncService(this._runtime, this._session, {MethodChannel? channel})
+      : _channel = channel ?? const MethodChannel('techpie/watch');
 
   final AppRuntime _runtime;
   final SessionCredentialStore _session;
   final MethodChannel _channel;
-  final Uri Function() _sessionEndpoint;
   final _mutex = AsyncMutex();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _disposed = false;
@@ -188,7 +185,6 @@ final class WatchSyncService extends ChangeNotifier {
           return;
         }
         final showProgress = enroll || refresh;
-        final endpoint = _sessionEndpoint();
         if (showProgress) {
           busy = true;
           _record(enroll ? '正在准备手表授权' : '正在更新卡片与离线授权');
@@ -243,12 +239,11 @@ final class WatchSyncService extends ChangeNotifier {
               await _session.readOpenId() != openID ||
               await _session.readOpenIdChannel() != channel ||
               await _session.readVerifiedIdSerial() != verifiedID ||
-              await _session.readVerifiedCardId() != verifiedCardID ||
-              _sessionEndpoint() != endpoint) {
+              await _session.readVerifiedCardId() != verifiedCardID) {
             return;
           }
           final previousRevision = status['revision'];
-          final exportOnline = card.status.permitsPayment && endpoint.scheme == 'https';
+          final exportOnline = card.status.permitsPayment;
           final value =
               await _channel.invokeMapMethod<String, dynamic>('publish', {
             'enroll': enroll,
@@ -270,7 +265,6 @@ final class WatchSyncService extends ChangeNotifier {
                     'method': channel.method,
                     'idSerial': verifiedID,
                     'cardID': verifiedCardID,
-                    'sessionEndpoint': endpoint.toString(),
                   }
                 : null,
           });

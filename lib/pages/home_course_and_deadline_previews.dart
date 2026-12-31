@@ -59,31 +59,69 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       );
     } else {
       summary = null;
-      final (icon, title, action, onTap) = switch ((
-        _tpAuth.hasIdsBinding,
-        loading,
-        failed,
-        _schedule.fullCourseTable != null || refresh == HomeRefreshStatus.succeeded,
-      )) {
-        (false, _, _, _) => (
-            TpIcons.linkedAccounts,
-            '绑定校园账号后可同步课程',
-            '绑定账号',
-            _openHomeBinding,
+      if (_tpAuth.hasIdsBinding && loading) {
+        final rows = switch (size) {
+          HomeWidgetSize.small => 1,
+          HomeWidgetSize.medium => 3,
+          HomeWidgetSize.large => 5,
+        };
+        const titleFactors = [0.58, 0.46, 0.64, 0.52, 0.60];
+        const subtitleFactors = [0.70, 0.62, 0.74, 0.66, 0.58];
+        const largeSubtitleFactors = [0.84, 0.78, 0.88, 0.80, 0.74];
+        content = Padding(
+          key: const ValueKey('loading-courses-skeleton'),
+          padding: const EdgeInsets.only(bottom: TpTokens.space1),
+          child: Semantics(
+            label: '正在同步课表',
+            child: ExcludeSemantics(
+              child: TpEnsureSkeletonScope(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < rows; i++)
+                      TpAccentRowSkeleton(
+                        hasSubtitle: true,
+                        hasTrailing: i == 0,
+                        trailingWidth: 48,
+                        showDivider: i < rows - 1,
+                        titleWidthFactor: titleFactors[i % titleFactors.length],
+                        subtitleWidthFactor: size == HomeWidgetSize.large
+                            ? largeSubtitleFactors[i % largeSubtitleFactors.length]
+                            : subtitleFactors[i % subtitleFactors.length],
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
-        (true, true, _, _) => (TpIcons.sync, '正在同步课表', null, null),
-        (true, false, true, _) => (TpIcons.refresh, '课表更新失败', null, null),
-        (true, false, false, true) => (TpIcons.sun, '近期没有课程', null, null),
-        _ => (TpIcons.calendar, '课表尚未同步', null, null),
-      };
-      content = _buildCompactEmpty(
-        key: ValueKey(title),
-        colors: colors,
-        icon: icon,
-        title: title,
-        actionLabel: action,
-        onTap: onTap,
-      );
+        );
+      } else {
+        final (icon, title, action, onTap) = switch ((
+          _tpAuth.hasIdsBinding,
+          failed,
+          _schedule.fullCourseTable != null ||
+              refresh == HomeRefreshStatus.succeeded,
+        )) {
+          (false, _, _) => (
+              TpIcons.linkedAccounts,
+              '绑定校园账号后可同步课程',
+              '绑定账号',
+              _openHomeBinding,
+            ),
+          (true, true, _) => (TpIcons.refresh, '课表更新失败', null, null),
+          (true, false, true) => (TpIcons.sun, '近期没有课程', null, null),
+          _ => (TpIcons.calendar, '课表尚未同步', null, null),
+        };
+        content = _buildCompactEmpty(
+          key: ValueKey(title),
+          colors: colors,
+          icon: icon,
+          title: title,
+          actionLabel: action,
+          onTap: onTap,
+        );
+      }
     }
 
     if (isLoggedIn) {
@@ -104,26 +142,32 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       );
     }
 
+    final sizeDuration = appAnimationDuration(context, TpTokens.durationSlow);
+    final switcher = AnimatedSwitcher(
+      key: ValueKey((_auth.session?.userId, _schedule.campusAccountRevision)),
+      duration: appAnimationDuration(context, TpTokens.durationNormal),
+      switchInCurve: appAnimationCurve(Curves.easeOutCubic),
+      switchOutCurve: appAnimationCurve(
+        Curves.easeInCubic,
+        iosCurve: Curves.easeInOut,
+      ),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: content,
+    );
+
     return TpCard(
       key: const ValueKey('home.today-courses'),
       title: '今日课程',
       trailing: summary == null ? null : Text(summary),
-      child: AnimatedSize(
-        duration: appAnimationDuration(context, TpTokens.durationSlow),
-        curve: appAnimationCurve(Curves.easeOutCubic),
-        alignment: Alignment.topCenter,
-        child: AnimatedSwitcher(
-          key: ValueKey((_auth.session?.userId, _schedule.campusAccountRevision)),
-          duration: appAnimationDuration(context, TpTokens.durationNormal),
-          switchInCurve: appAnimationCurve(Curves.easeOutCubic),
-          switchOutCurve: appAnimationCurve(
-            Curves.easeInCubic,
-            iosCurve: Curves.easeInOut,
-          ),
-          transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
-          child: content,
-        ),
-      ),
+      child: sizeDuration == Duration.zero
+          ? switcher
+          : AnimatedSize(
+              duration: sizeDuration,
+              curve: appAnimationCurve(Curves.easeOutCubic),
+              alignment: Alignment.topCenter,
+              child: switcher,
+            ),
     );
   }
 
@@ -232,8 +276,10 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
         unawaited(
           AdaptiveNavigationScaffold.showSheet<void>(
             context: context,
-            builder: (_, padding) => SingleChildScrollView(
-              child: CourseDetailContent(course: course, padding: padding),
+            expandable: true,
+            builder: (_, padding) => CourseDetailContent(
+              course: course,
+              padding: padding,
             ),
           ),
         );
@@ -308,29 +354,61 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
     final Widget? empty;
     if (pending.isNotEmpty || overdueCount > 0) {
       empty = null;
+    } else if (_auth.isLoggedIn && hasSources && loading) {
+      final rows = switch (size) {
+        HomeWidgetSize.small => 1,
+        HomeWidgetSize.medium => 3,
+        HomeWidgetSize.large => 5,
+      };
+      const titleFactors = [0.64, 0.52, 0.70, 0.58, 0.62];
+      const subtitleFactors = [0.48, 0.42, 0.54, 0.46, 0.50];
+      const largeSubtitleFactors = [0.76, 0.68, 0.82, 0.72, 0.74];
+      const trailingWidths = [56.0, 48.0, 52.0, 46.0, 54.0];
+      empty = Semantics(
+        key: const ValueKey('loading-deadlines-skeleton'),
+        label: '正在同步待办',
+        child: ExcludeSemantics(
+          child: TpEnsureSkeletonScope(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < rows; i++)
+                  TpProgressRowSkeleton(
+                    hasSubtitle: true,
+                    showDivider: i < rows - 1,
+                    titleWidthFactor: titleFactors[i % titleFactors.length],
+                    subtitleWidthFactor: size == HomeWidgetSize.large
+                        ? largeSubtitleFactors[i % largeSubtitleFactors.length]
+                        : subtitleFactors[i % subtitleFactors.length],
+                    trailingWidth: trailingWidths[i % trailingWidths.length],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
     } else {
       final (icon, title, action, onTap) = switch ((
         _auth.isLoggedIn,
         hasSources,
-        loading,
         failed,
         _storage.hasCachedAssignments || refresh == HomeRefreshStatus.succeeded,
       )) {
-        (false, _, _, _, _) => (
+        (false, _, _, _) => (
             TpIcons.login,
             '登录以同步待办',
             '登录',
             () => unawaited(startUniAuthLogin(context)),
           ),
-        (true, false, _, _, _) => (
+        (true, false, _, _) => (
             TpIcons.linkedAccounts,
             '绑定课程平台后可同步待办',
             '绑定账号',
             _openHomeBinding,
           ),
-        (true, true, true, _, _) => (TpIcons.sync, '正在同步待办', null, null),
-        (true, true, false, true, _) => (TpIcons.refresh, '待办更新失败', null, null),
-        (true, true, false, false, true) => (TpIcons.checkCircle, '没有待办事项', null, null),
+        (true, true, true, _) => (TpIcons.refresh, '待办更新失败', null, null),
+        (true, true, false, true) => (TpIcons.checkCircle, '没有待办事项', null, null),
         _ => (TpIcons.sync, '待办尚未同步', null, null),
       };
       empty = _buildCompactEmpty(
@@ -380,26 +458,32 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
       ],
     );
 
+    final sizeDuration = appAnimationDuration(context, TpTokens.durationSlow);
+    final switcher = AnimatedSwitcher(
+      key: ValueKey(_assignments.identityEpoch),
+      duration: appAnimationDuration(context, TpTokens.durationNormal),
+      switchInCurve: appAnimationCurve(Curves.easeOutCubic),
+      switchOutCurve: appAnimationCurve(
+        Curves.easeInCubic,
+        iosCurve: Curves.easeInOut,
+      ),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      child: content,
+    );
+
     return TpCard(
       key: const ValueKey('home.deadlines'),
       title: 'Deadlines',
       trailing: pending.isEmpty ? null : Text('${pending.length} 项待完成'),
-      child: AnimatedSize(
-        duration: appAnimationDuration(context, TpTokens.durationSlow),
-        curve: appAnimationCurve(Curves.easeOutCubic),
-        alignment: Alignment.topCenter,
-        child: AnimatedSwitcher(
-          key: ValueKey(_assignments.identityEpoch),
-          duration: appAnimationDuration(context, TpTokens.durationNormal),
-          switchInCurve: appAnimationCurve(Curves.easeOutCubic),
-          switchOutCurve: appAnimationCurve(
-            Curves.easeInCubic,
-            iosCurve: Curves.easeInOut,
-          ),
-          transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
-          child: content,
-        ),
-      ),
+      child: sizeDuration == Duration.zero
+          ? switcher
+          : AnimatedSize(
+              duration: sizeDuration,
+              curve: appAnimationCurve(Curves.easeOutCubic),
+              alignment: Alignment.topCenter,
+              child: switcher,
+            ),
     );
   }
 
@@ -410,24 +494,29 @@ extension _HomeCourseAndDeadlinePreviews on _HomePageState {
     Color? foreground,
   }) {
     final ink = foreground ?? colors.brandInk;
-    return TpTapSurface(
-      style: TpTapFeedbackStyle.row,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TpTypography.cardMeta(colors).copyWith(color: ink),
+    return Semantics(
+      button: true,
+      child: TpRipple(
+        onTap: onTap,
+        color: ink,
+        rippleAlpha: 0.08,
+        pressedScale: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TpTypography.cardMeta(colors).copyWith(color: ink),
+                ),
               ),
-            ),
-            const SizedBox(width: TpTokens.space1),
-            Icon(TpIcons.chevronRight, size: TpTokens.iconXs, color: ink),
-          ],
+              const SizedBox(width: TpTokens.space1),
+              Icon(TpIcons.chevronRight, size: TpTokens.iconXs, color: ink),
+            ],
+          ),
         ),
       ),
     );

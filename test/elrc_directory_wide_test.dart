@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_history.dart';
 import 'package:techpie/services/elrc_settings.dart';
 import 'package:techpie/services/storage_service.dart';
 import 'package:techpie/services/theme_service.dart';
-import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:techpie/widgets/elrc_directory.dart';
 import 'package:techpie/widgets/elrc_directory_split.dart';
 
@@ -68,7 +68,8 @@ void main() {
     expect(loads, 0);
     await tester.tap(find.text(a.name));
     await tester.pump();
-    expect(find.byType(TpSkeletonList), findsOneWidget);
+    expect(find.bySemanticsLabel('正在加载录播课次'), findsOneWidget);
+    expect(find.byType(TpSkeletonText), findsWidgets);
     loading.complete(lessons);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 300));
@@ -83,7 +84,7 @@ void main() {
     await tester.tap(find.text(b.name));
     await tester.pumpAndSettle();
     expect(find.text('暂无课次'), findsOneWidget);
-    await tester.tap(find.byTooltip('清除搜索'));
+    await tester.tap(find.byKey(TpTextField.clearButtonKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text(a.name));
     await tester.pumpAndSettle();
@@ -236,7 +237,8 @@ void main() {
         expect(field, findsOneWidget);
         expect(find.ancestor(of: field, matching: find.byType(TpCard)), findsNothing);
         final decoration = tester.widget<TextField>(field).decoration!;
-        expect(decoration.border, isNull);
+        expect(find.ancestor(of: field, matching: find.byType(TpTextField)), findsOneWidget);
+        expect(decoration.border, InputBorder.none);
         expect(decoration.enabledBorder, isNull);
         expect(decoration.focusedBorder, isNull);
       }

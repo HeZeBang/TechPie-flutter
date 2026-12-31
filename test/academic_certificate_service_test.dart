@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_text_form_field.dart';
 import 'package:techpie/models/academic_certificate.dart';
 import 'package:techpie/pages/academic_certificates_page.dart';
 import 'package:techpie/services/academic_certificate_service.dart';
@@ -99,7 +100,7 @@ void main() {
       await tester.tap(find.text('新申请'));
       await tester.pumpAndSettle();
       expect(find.text('申请理由'), findsOneWidget);
-      await tester.enterText(find.byType(TextFormField), '用于实习');
+      await tester.enterText(find.byType(TpTextFormField), '用于实习');
       await tester.tap(find.text('核对申请'));
       await tester.pumpAndSettle();
       expect(find.text('申请理由 · 用于实习'), findsOneWidget);

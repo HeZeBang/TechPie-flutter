@@ -139,7 +139,7 @@ class _GradesHomeWidget extends StatelessWidget {
                       ),
                     ),
                     for (final (index, (_, grade)) in preview.indexed)
-                      TpListRow(
+                      TpCell(
                         title: grade.courseName,
                         subtitle: [
                           grade.semester,
@@ -253,7 +253,7 @@ class _StudyPlanHomeWidget extends StatelessWidget {
                         child: Text('已修 $total', style: TpTypography.itemMeta(colors)),
                       ),
                     for (final (index, (_, category)) in preview.indexed)
-                      TpListRow(
+                      TpCell(
                         title: category.name,
                         subtitle: _studyPlanCredits(
                           category.completed,
@@ -327,7 +327,7 @@ class _CertificatesHomeWidget extends StatelessWidget {
               : Column(
                   children: [
                     for (final (index, (_, (kind, record))) in preview.indexed)
-                      TpListRow(
+                      TpCell(
                         title: kind.label,
                         subtitle: [
                           _applicationStatus(record.fields),
@@ -419,7 +419,7 @@ class _PnpMinorHomeWidget extends StatelessWidget {
                       ),
                     ),
                     for (final (index, (_, entry)) in preview.indexed)
-                      TpListRow(
+                      TpCell(
                         title: entry.row.title,
                         subtitle: [
                           entry.section == '已退选'

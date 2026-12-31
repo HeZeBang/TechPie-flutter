@@ -9,7 +9,6 @@ import '../core/config/app_environment.dart';
 import '../data/api/decrypted_http_trace.dart';
 import '../data/api/ecard_api_client.dart';
 import '../data/auth/ecard_openid_auth_port.dart';
-import '../data/auth/geekpie_ecard_session_issuer.dart';
 import '../data/crypto/sm2_offline_crypto.dart';
 import '../data/repositories/ecard_card_repository.dart';
 import '../data/repositories/ecard_offline_authorization_remote.dart';
@@ -30,7 +29,6 @@ AppRuntime buildRealRuntime(
   AppEnvironment environment, {
   SecureCredentialStore? secureCredentialStore,
   DecryptedHttpTraceInterceptor? httpTrace,
-  EcardSessionIssuer? sessionIssuer,
   Uri Function()? merchantAliasesEndpoint,
 }) {
   if (environment == AppEnvironment.demo) {
@@ -83,7 +81,6 @@ AppRuntime buildRealRuntime(
   }
 
   final auth = EcardOpenIdAuthPort(
-    sessionIssuer: sessionIssuer,
     httpTrace: httpTrace,
     sessionStore: sessionStore,
     purgeAccountBoundCredentials: purgeAccountMaterial,

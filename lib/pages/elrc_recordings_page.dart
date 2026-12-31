@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
@@ -17,8 +18,8 @@ import '../services/usage_telemetry.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
+import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/elrc_directory.dart';
 import '../widgets/elrc_history_view.dart';
 import '../widgets/elrc_player_route.dart';
@@ -918,7 +919,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
             ValueListenableBuilder<bool>(
               valueListenable: switching,
               builder: (_, active, __) => active
-                  ? const Align(alignment: Alignment.topCenter, child: LinearProgressIndicator())
+                  ? const Align(alignment: Alignment.topCenter, child: TpProgressBar())
                   : const SizedBox.shrink(),
             ),
           ],
@@ -976,10 +977,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         secondaryActionSfSymbol: 'person.crop.circle',
         onSecondaryAction: _busy ? null : _openLogin,
         footer: windowsFallback
-            ? TextButton.icon(
+            ? TpButton(
+                variant: TpButtonVariant.text,
                 onPressed: _openInBrowser,
-                icon: const Icon(TpIcons.externalLink),
-                label: const Text('前往课程录播网站'),
+                icon: TpIcons.externalLink,
+                label: '前往课程录播网站',
               )
             : null,
       );
@@ -998,7 +1000,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     );
   }
 
-  Widget _content(TpColors colors) {
+  Widget _content() {
     if (!_supportsEmbeddedPlayback) {
       return _stateCard(
         const TpStateCard.empty(
@@ -1008,30 +1010,19 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
     }
     if (_error != null && _courses == null && !_webVisible) {
-      final windowsFallback = _authorized &&
-          _controller == null &&
-          !kIsWeb &&
-          defaultTargetPlatform == TargetPlatform.windows;
+      final windowsFallback = _authorized && _controller == null && usesWindowsWebView2();
       return _stateCard(_errorCard(windowsFallback: windowsFallback));
     }
-    if ((_starting || _busy) && _courses == null) {
-      return TpPageBody(
-        child: ListView(
-          padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
-          children: [
-            Text('正在连接课程录播…', style: TpTypography.cardTitle(colors)),
-            const SizedBox(height: TpTokens.space1),
-            Text(
-              _linuxLoginOpen ? '请在登录窗口完成校园认证' : '正在自动同步校园认证会话',
-              style: TpTypography.cardMeta(colors),
-            ),
-            const SizedBox(height: TpTokens.space4),
-            const TpSkeletonList(itemCount: 5, lineCount: 1, showTrailingBadge: true),
-          ],
-        ),
-      );
-    }
+    final loading = (_starting || _busy) && _courses == null;
+    return TpSkeletonTransition(
+      loading: loading,
+      semanticLabel: _linuxLoginOpen ? '请在登录窗口完成校园认证' : '正在连接课程录播…',
+      skeleton: ElrcDirectorySkeleton(loginOpen: _linuxLoginOpen),
+      child: loading ? const SizedBox.shrink() : _directory(),
+    );
+  }
 
+  Widget _directory() {
     final courses = _courses;
     if (courses == null) return _stateCard(_errorCard());
     if (courses.isEmpty) {
@@ -1140,15 +1131,18 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           onSettings: _showSettings,
           onRefresh: _supportsEmbeddedPlayback && !_webVisible && !_starting ? _retryCourses : null,
         );
-    return Scaffold(
-      backgroundColor: colors.canvas,
-      appBar: history == null
-          ? toolbar()
-          : PreferredSize(
-              preferredSize: toolbar().preferredSize,
-              child: ListenableBuilder(listenable: history, builder: (_, __) => toolbar()),
-            ),
-      body: SafeArea(
+    // Pass the actual navigation bar to the scaffold so the native iOS
+    // coordinator can recognize it. Keep the authenticated WebView mounted.
+    return ListenableBuilder(
+      listenable: Listenable.merge([history]),
+      builder: (_, child) => AdaptiveNavigationScaffold(
+        backgroundColor: colors.canvas,
+        extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
+        appBar: toolbar(),
+        body: child!,
+      ),
+      child: SafeArea(
         top: false,
         bottom: false,
         child: Stack(
@@ -1173,12 +1167,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               ),
             if (!_webVisible || _controller == null)
               Positioned.fill(
-                child: ColoredBox(color: colors.canvas, child: _content(colors)),
+                child: ColoredBox(color: colors.canvas, child: _content()),
               ),
             if (_busy && _courses != null && !_webVisible)
               const Align(
                 alignment: Alignment.topCenter,
-                child: LinearProgressIndicator(),
+                child: TpProgressBar(),
               ),
           ],
         ),

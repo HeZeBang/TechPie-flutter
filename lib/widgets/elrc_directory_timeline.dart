@@ -152,9 +152,8 @@ class _CourseHeadingState extends State<_CourseHeading> {
                     backgroundColor: widget.selected ? colors.brandSoft : colors.surfaceSubtle,
                     child: AnimatedRotation(
                       turns: widget.expanded ? .5 : 0,
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : TpTokens.durationFast,
+                      duration:
+                          MediaQuery.disableAnimationsOf(context) ? Duration.zero : TgMotion.fast,
                       child: Icon(
                         widget.wide ? TpIcons.chevronRight : TpIcons.expandMore,
                         size: TpTokens.iconS,
@@ -165,17 +164,70 @@ class _CourseHeadingState extends State<_CourseHeading> {
                 ],
               ),
               const SizedBox(height: TpTokens.space2),
-              LinearProgressIndicator(
-                value: progress,
-                color: colors.brand,
-                backgroundColor: colors.surfaceSubtle,
-                semanticsLabel: '课程观看进度',
-                minHeight: TpTokens.progressBarHeight,
-                borderRadius: BorderRadius.circular(TpTokens.radiusBar),
+              Semantics(
+                label: '课程观看进度',
+                value: viewed,
+                child: TpProgressBar(
+                  progress: progress,
+                  height: TpTokens.progressBarHeight,
+                ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _LessonsSkeleton extends StatelessWidget {
+  const _LessonsSkeleton({required this.compact});
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: compact ? TpTokens.space2 : TpTokens.space3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: TpTokens.space3),
+          TpSkeletonText(style: TpTypography.cardMeta(colors), width: 56),
+          for (final width in const [.62, .76, .58])
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(1, 5, 9, 0),
+                    child: TpSkeleton.circle(size: 22),
+                  ),
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.all(TpTokens.space1),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TpSkeletonText(
+                                style: TpTypography.itemTitle(colors), widthFactor: width),
+                            const SizedBox(height: TpTokens.space1),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors).copyWith(height: 1.55),
+                              widthFactor: .88,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -9,6 +9,7 @@ export 'tp_page_body.dart';
 export 'tp_page_header.dart';
 export 'tp_press_scale.dart';
 export 'tp_progress_row.dart';
+export 'tp_ripple.dart';
 export 'tp_section_card.dart';
 export 'tp_segmented_control.dart';
 export 'tp_skeleton.dart';

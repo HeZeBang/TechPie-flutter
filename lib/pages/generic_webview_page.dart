@@ -19,6 +19,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart'
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart'
     show WebKitWebViewControllerCreationParams;
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../services/auth_service.dart';
 import '../services/service_provider.dart';
@@ -254,10 +255,8 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
 
       // The campus pages share one cookie store, whose reset on an account
       // change [CampusWebSession] owns: that wipe runs first (along with the
-      // feature's scheduled renew), then this page writes the cookies of the
-      // session it authenticates against — ecourse on the IDS/CASTGC session
-      // directly, egate on its own MOD_AUTH_CAS/_WEU session derived from it.
-      // Nothing is injected before the wipe, so nothing is collateral.
+      // feature's scheduled renew), then this page writes the feature's own
+      // campus session cookies before loading the page.
       await prepareHostSession();
       final session = _tpAuth!.campusWebSession;
       await session.clearLocalStorageIfDue(controller);
@@ -318,16 +317,20 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
           Text(message, textAlign: TextAlign.center),
           if (_authorized) ...[
             const SizedBox(height: TpTokens.space2),
-            TextButton(
+            TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _retry,
-              child: const Text('重试'),
+              label: '重试',
             ),
           ],
           if (widget.allowExternalBrowser && _authorized) ...[
             const Text('系统浏览器可能需要重新登录校园账号。'),
-            TextButton(
+            TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
               onPressed: _openExternalBrowser,
-              child: const Text('用系统浏览器打开'),
+              label: '用系统浏览器打开',
             ),
           ],
         ],
@@ -342,7 +345,7 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
       return Scaffold(
         appBar: appBar,
         body: _error == null
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TpCircularProgress())
             : _errorView(_error!),
       );
     }
@@ -358,7 +361,7 @@ class _GenericWebViewPageState extends State<GenericWebViewPage>
         child: _error != null
             ? _errorView(_error!)
             : controller == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: TpCircularProgress())
                 : WebViewWidget(controller: controller),
       ),
     );

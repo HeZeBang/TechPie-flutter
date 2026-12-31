@@ -70,6 +70,7 @@ void main() {
       }),
     );
     await storage.saveStudyPlanCache(false, {
+      'version': StudyPlanService.cacheVersion,
       'owner': owner,
       'snapshot': StudyPlanSnapshot(
         [

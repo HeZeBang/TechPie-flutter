@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../services/assignment_service.dart';
 import '../services/service_provider.dart';
@@ -19,7 +20,6 @@ import '../widgets/adaptive_text_area.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/schedule_picker_sheet.dart';
 
@@ -110,7 +110,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
       initialDate: (isLate ? _lateDate ?? _date : _date) ?? DateTime.now(),
       firstDate: DateTime(1),
       lastDate: DateTime(9999, 12, 31),
-      title: isLate ? '迟交截止日期' : '截止日期',
+      title: isLate ? '迟交日期' : '日期',
     );
     if (mounted && date != null) {
       setState(() {
@@ -161,11 +161,11 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
     final lateDate = _lateDate;
     final lateTime = _lateTime;
     if (title.isEmpty || date == null || time == null) {
-      _showError(title.isEmpty ? '请输入标题' : '请选择截止日期和时间');
+      _showError(title.isEmpty ? '请输入标题' : '请选择日期和时间');
       return;
     }
     if ((lateDate == null) != (lateTime == null)) {
-      _showError('请选择迟交截止日期和时间');
+      _showError('请选择迟交日期和时间');
       return;
     }
     final due = _dateTime(date, time);
@@ -285,7 +285,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
       extra: TpTokens.space3,
     );
 
-    final page = Scaffold(
+    final page = AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -316,7 +316,9 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
             null => null,
           };
           if (_workspaceChanged || (widget.deadline != null && current == null)) {
-            return const Center(child: Text('此 Deadline 已无法访问'));
+            return const TpChromeSafeBody(
+              child: Center(child: Text('此 Deadline 已无法访问')),
+            );
           }
           return ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -473,16 +475,16 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
     return TpCard(
       child: Column(
         children: [
-          TpListRow(
+          TpCell(
             icon: TpIcons.calendar,
             iconColor: colors.brandInk,
-            title: isLate ? '迟交截止日期' : '截止日期',
+            title: isLate ? '迟交日期' : '日期',
             subtitle: date == null ? '未选择' : DateFormat('yyyy-MM-dd').format(date),
             showChevron: true,
             showDivider: true,
             onTap: _busy ? null : () => _pickDate(isLate: isLate),
           ),
-          TpListRow(
+          TpCell(
             icon: TpIcons.deadlines,
             iconColor: colors.infoBlue,
             title: isLate ? '迟交截止时间' : '截止时间',
@@ -492,7 +494,7 @@ class _DeadlineEditorPageState extends State<DeadlineEditorPage> {
             onTap: _busy ? null : () => _pickTime(isLate: isLate),
           ),
           if (canClearLate)
-            TpListRow(
+            TpCell(
               icon: TpIcons.close,
               iconColor: colors.dangerRed,
               title: '清除迟交截止时间',
@@ -518,8 +520,6 @@ class DeadlineEditButton extends StatelessWidget {
 
   static const double desktopSize = 32;
   static const double mobileSize = 48;
-  static const double _editMenuWidth = 64;
-  static const double _editMenuItemHeight = 40;
 
   final Assignment assignment;
 
@@ -537,28 +537,27 @@ class DeadlineEditButton extends StatelessWidget {
       return SizedBox.square(
         key: ValueKey((epoch, assignment.platform, assignment.id)),
         dimension: desktopSize,
-        child: IconButton(
-          icon: const Icon(TpIcons.edit, size: 15),
+        child: TpIconButton(
+          icon: TpIcons.edit,
+          size: desktopSize,
+          iconSize: 15,
           tooltip: '编辑 Deadline',
           color: context.tpColors.textMuted,
-          visualDensity: VisualDensity.compact,
           onPressed: openEditor,
         ),
       );
     }
-    return PopupMenuButton<String>(
+    return TpPopupMenuButton(
       key: ValueKey((epoch, assignment.platform, assignment.id)),
-      icon: const Icon(TpIcons.more, size: 18),
+      icon: TpIcons.more,
+      size: mobileSize,
+      iconSize: 18,
       tooltip: 'Deadline 操作',
-      constraints: const BoxConstraints.tightFor(width: _editMenuWidth),
-      menuPadding: EdgeInsets.zero,
-      onSelected: (_) => openEditor(),
-      itemBuilder: (_) => const [
-        PopupMenuItem(
-          value: 'edit',
-          height: _editMenuItemHeight,
-          padding: EdgeInsets.symmetric(horizontal: TpTokens.space2),
-          child: Center(child: Text('编辑', textAlign: TextAlign.center)),
+      items: [
+        TpPopupMenuItem(
+          label: '编辑',
+          icon: TpIcons.edit,
+          onTap: openEditor,
         ),
       ],
     );

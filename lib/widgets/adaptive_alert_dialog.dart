@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../theme/theme.dart';
+import '../components/tp_dialog.dart';
 import '../utils/platform.dart';
 import 'macos/macos_native_controls.dart';
 
@@ -159,49 +159,21 @@ Future<T?> _showFlutterAlertDialog<T>({
   bool useRootNavigator = true,
   required bool centerContent,
 }) {
-  return showDialog<T>(
+  return TpDialog.show<T>(
     context: context,
+    title: title,
+    message: message.trim().isEmpty ? null : message,
     useRootNavigator: useRootNavigator,
-    builder: (dialogContext) {
-      final colors = dialogContext.tpColors;
-      final alignment = centerContent ? TextAlign.center : null;
-      final buttons = [
-        for (final action in actions)
-          action.isDefault && !action.isDestructive
-              ? FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, action.value),
-                  child: Text(action.label, textAlign: alignment),
-                )
-              : TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: action.isDestructive
-                        ? colors.dangerRed
-                        : colors.textSecondary,
-                  ),
-                  onPressed: () => Navigator.pop(dialogContext, action.value),
-                  child: Text(action.label, textAlign: alignment),
-                ),
-      ];
-      return AlertDialog(
-        // A release changelog can be longer than a dialog is tall; without this
-        // the content is clipped rather than scrolled.
-        scrollable: true,
-        title: Text(title, textAlign: alignment),
-        content: message.trim().isEmpty ? null : Text(message, textAlign: alignment),
-        actionsAlignment: centerContent ? MainAxisAlignment.center : null,
-        actions: centerContent && buttons.length == 2
-            ? [
-                Table(
-                  defaultColumnWidth: const FlexColumnWidth(),
-                  columnWidths: const {1: FixedColumnWidth(TpTokens.space2)},
-                  defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
-                  children: [
-                    TableRow(children: [buttons.first, const SizedBox.shrink(), buttons.last]),
-                  ],
-                ),
-              ]
-            : buttons,
-      );
-    },
+    centerContent: centerContent,
+    scrollable: true,
+    actions: <TpDialogAction>[
+      for (final AdaptiveAlertAction<T> action in actions)
+        TpDialogAction(
+          label: action.label,
+          result: action.value,
+          destructive: action.isDestructive,
+          isDefault: action.isDefault && !action.isDestructive,
+        ),
+    ],
   );
 }

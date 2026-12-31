@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/egate_app_service.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
@@ -13,7 +15,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import '../widgets/scanner/scan_page.dart';
@@ -222,21 +223,22 @@ class _EgateAppPageState extends State<_AccountActivities> {
     final identity = _currentIdentity(sp);
     if (identity == null) return;
     var input = '';
-    final wid = await showDialog<String>(
+    final wid = await showTgMorphDialog<String>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (dialogContext) {
-        final colors = dialogContext.tpColors;
         return StatefulBuilder(
           builder: (context, setDialogState) {
             final canSubmit = input.isNotEmpty;
-            return AlertDialog(
-              backgroundColor: colors.surface,
-              title: const Text('手动输入签到内容'),
-              content: TextField(
+            return TpDialog(
+              title: '手动输入签到内容',
+              scrollable: true,
+              content: TpTextField(
                 autofocus: true,
                 maxLines: 4,
                 minLines: 1,
                 textInputAction: TextInputAction.done,
+                hintText: '粘贴或输入二维码内容 (WID)',
                 onChanged: (value) =>
                     setDialogState(() => input = value.trim()),
                 onSubmitted: (value) {
@@ -244,23 +246,14 @@ class _EgateAppPageState extends State<_AccountActivities> {
                     Navigator.of(dialogContext).pop(value.trim());
                   }
                 },
-                decoration: const InputDecoration(
-                  hintText: '粘贴或输入二维码内容 (WID)',
-                ),
               ),
-              actions: [
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: colors.textSecondary,
-                  ),
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: canSubmit
-                      ? () => Navigator.of(dialogContext).pop(input)
-                      : null,
-                  child: const Text('提交'),
+              actions: <TpDialogAction>[
+                const TpDialogAction(label: '取消'),
+                TpDialogAction(
+                  label: '提交',
+                  isDefault: true,
+                  enabled: canSubmit,
+                  resultBuilder: () => input,
                 ),
               ],
             );
@@ -292,7 +285,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
     // Mobile camera scanning runs on Android / iOS / OHOS; desktop keeps manual.
     final canScanWithCamera = ScannerPage.supportsCamera;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -466,11 +459,13 @@ class _EgateAppPageState extends State<_AccountActivities> {
                                       .copyWith(color: colors.textPrimary),
                                 ),
                               ),
-                              TextButton(
+                              TpButton(
+                                variant: TpButtonVariant.text,
+                                size: TpButtonSize.small,
                                 onPressed: _loading
                                     ? null
                                     : () => unawaited(_refresh(service)),
-                                child: const Text('重试'),
+                                label: '重试',
                               ),
                             ],
                           ),
@@ -578,7 +573,7 @@ class _EgateAppPageState extends State<_AccountActivities> {
                               : Column(
                                   children: [
                                     for (var i = 0; i < history.length; i++)
-                                      TpListRow(
+                                      TpCell(
                                         icon: TpIcons.checkCircle,
                                         title: history[i].activityName,
                                         subtitle: [

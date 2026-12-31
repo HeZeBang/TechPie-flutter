@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/oa_gym.dart';
 import '../../services/oa_gym_service.dart';
 import '../../services/service_provider.dart';
@@ -9,7 +10,6 @@ import '../../theme/theme.dart';
 import '../adaptive_button.dart';
 import '../adaptive_feedback.dart';
 import '../app_shell/app_shell_metrics.dart';
-import '../design_system/design_system.dart';
 
 class GymProfileTab extends StatefulWidget {
   const GymProfileTab({super.key});
@@ -139,13 +139,18 @@ class _GymProfileTabState extends State<GymProfileTab>
     final service = sp.oaGymService;
     final ids = tpAuth.idsAccount;
 
-    final displayName = service.bookingProfile().name.isNotEmpty
-        ? service.bookingProfile().name
+    final profile = service.bookingProfile();
+    final hasProfileData = _name.text.trim().isNotEmpty ||
+        _phone.text.trim().isNotEmpty ||
+        _email.text.trim().isNotEmpty;
+    final showInitialSkeleton =
+        service.profileSyncing && !service.profileSynced && !hasProfileData;
+    final displayName = profile.name.isNotEmpty
+        ? profile.name
         : ids?.name?.isNotEmpty == true
             ? ids!.name!
             : (ids?.account.isNotEmpty == true ? ids!.account : 'TechPie 用户');
     final studentId = service.bookingStudentId;
-    final avatarText = displayName.characters.firstOrNull ?? 'U';
 
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -163,7 +168,10 @@ class _GymProfileTabState extends State<GymProfileTab>
                 padding: const EdgeInsets.all(TpTokens.space4),
                 child: Row(
                   children: [
-                    TpAvatarBadge(text: avatarText, size: 46),
+                    TpAvatar(
+                      name: displayName.characters.firstOrNull ?? 'U',
+                      size: 46,
+                    ),
                     const SizedBox(width: TpTokens.space3),
                     Expanded(
                       child: Column(
@@ -220,8 +228,8 @@ class _GymProfileTabState extends State<GymProfileTab>
                           TpTypography.itemMeta(colors).copyWith(height: 1.45),
                     ),
                     const SizedBox(height: TpTokens.space3),
-                    if (service.profileSyncing) ...[
-                      const LinearProgressIndicator(),
+                    if (service.profileSyncing && !showInitialSkeleton) ...[
+                      const TpProgressBar(),
                       const SizedBox(height: TpTokens.space2),
                       Text(
                         '正在从 OA 同步个人信息…',
@@ -252,48 +260,49 @@ class _GymProfileTabState extends State<GymProfileTab>
                       accessibilityLabel: '从 OA 同步个人信息',
                     ),
                     const SizedBox(height: TpTokens.space4),
-                    TextField(
-                      controller: _name,
-                      enabled: !_saving,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: '姓名',
-                        border: OutlineInputBorder(),
+                    TpSkeletonTransition(
+                      loading: showInitialSkeleton,
+                      semanticLabel: '正在从 OA 同步个人信息…',
+                      skeleton: const _GymProfileFormSkeleton(),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TpTextField(
+                            controller: _name,
+                            enabled: !_saving,
+                            textInputAction: TextInputAction.next,
+                            label: '姓名',
+                          ),
+                          const SizedBox(height: TpTokens.space3),
+                          TpTextField(
+                            controller: _phone,
+                            enabled: !_saving,
+                            textInputAction: TextInputAction.next,
+                            label: '手机号',
+                            keyboardType: TextInputType.phone,
+                          ),
+                          const SizedBox(height: TpTokens.space3),
+                          TpTextField(
+                            controller: _email,
+                            enabled: !_saving,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) => unawaited(_save()),
+                            label: '邮箱',
+                            keyboardType: TextInputType.emailAddress,
+                          ),
+                          const SizedBox(height: TpTokens.space4),
+                          AdaptiveButton(
+                            onPressed: _saving ? null : _save,
+                            icon: TpIcons.check,
+                            sfSymbol: 'square.and.arrow.down',
+                            label: '保存',
+                            role: AdaptiveButtonRole.prominent,
+                            loading: _saving,
+                            height: 46,
+                            accessibilityLabel: '保存预约信息',
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: TpTokens.space3),
-                    TextField(
-                      controller: _phone,
-                      enabled: !_saving,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: '手机号',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.phone,
-                    ),
-                    const SizedBox(height: TpTokens.space3),
-                    TextField(
-                      controller: _email,
-                      enabled: !_saving,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => unawaited(_save()),
-                      decoration: const InputDecoration(
-                        labelText: '邮箱',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.emailAddress,
-                    ),
-                    const SizedBox(height: TpTokens.space4),
-                    AdaptiveButton(
-                      onPressed: _saving ? null : _save,
-                      icon: TpIcons.check,
-                      sfSymbol: 'square.and.arrow.down',
-                      label: '保存',
-                      role: AdaptiveButtonRole.prominent,
-                      loading: _saving,
-                      height: 46,
-                      accessibilityLabel: '保存预约信息',
                     ),
                   ],
                 ),
@@ -302,6 +311,50 @@ class _GymProfileTabState extends State<GymProfileTab>
           ),
         ),
       ],
+    );
+  }
+}
+
+class _GymProfileFormSkeleton extends StatelessWidget {
+  const _GymProfileFormSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    const labelFactors = [0.28, 0.42, 0.56];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < labelFactors.length; i++) ...[
+            if (i > 0) const SizedBox(height: TpTokens.space3),
+            Padding(
+              padding: const EdgeInsets.only(top: TpTokens.space2),
+              child: Container(
+                height: 50,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                  border: Border.all(color: colors.divider),
+                ),
+                alignment: Alignment.centerLeft,
+                child: TpSkeletonText(
+                  style: TpTypography.itemTitle(colors),
+                  widthFactor: labelFactors[i],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: TpTokens.space4),
+          const TpSkeleton(
+            width: double.infinity,
+            height: 46,
+            borderRadius: TpTokens.radiusS,
+          ),
+        ],
+      ),
     );
   }
 }

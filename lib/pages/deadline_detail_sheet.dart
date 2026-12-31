@@ -5,13 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
-import '../widgets/design_system/design_system.dart';
 import 'deadline_editor_page.dart';
 import 'elearning_course_detail_page.dart';
 
@@ -22,10 +22,12 @@ Future<void> openDeadlineDetails(
   final epoch = ServiceProvider.of(context).assignmentService.identityEpoch;
   await AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
-    builder: (_, padding) => DeadlineDetailsContent(
+    expandable: true,
+    scrollBuilder: (_, scrollController, padding) => DeadlineDetailsContent(
       assignment: assignment,
       identityEpoch: epoch,
       padding: padding,
+      scrollController: scrollController,
     ),
   );
 }
@@ -38,12 +40,14 @@ class DeadlineDetailsContent extends StatelessWidget {
     required this.identityEpoch,
     required this.padding,
     this.stackActions = false,
+    this.scrollController,
   });
 
   final Assignment assignment;
   final int identityEpoch;
   final EdgeInsets padding;
   final bool stackActions;
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context) {
@@ -99,6 +103,10 @@ class DeadlineDetailsContent extends StatelessWidget {
           if (current.notes.trim().isNotEmpty) ('备注', current.notes.trim()),
         ];
         return SingleChildScrollView(
+          controller: scrollController,
+          physics: scrollController != null
+              ? const AlwaysScrollableScrollPhysics()
+              : null,
           padding: padding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -112,14 +120,14 @@ class DeadlineDetailsContent extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: TpTokens.space3),
-              for (final (label, value) in fields) TpListRow(title: label, subtitle: value),
+              for (final (label, value) in fields) TpCell(title: label, subtitle: value),
               if (canEdit)
-                TpListRow(
+                TpCell(
                   title: '状态',
                   subtitle: service.isCompleted(current) ? '已完成' : '待完成',
                 ),
               if (current.graded && current.score != null)
-                TpListRow(title: '成绩', subtitle: current.score, subtitleMaxLines: null),
+                TpCell(title: '成绩', subtitle: current.score, subtitleMaxLines: null),
               if (blackboardContent != null) ...[
                 const SizedBox(height: TpTokens.space3),
                 BlackboardAssignmentContent(

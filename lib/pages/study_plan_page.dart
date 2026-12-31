@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/study_plan.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/campus/campus_file_share.dart';
@@ -12,14 +13,12 @@ import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
 import '../widgets/coursebench/coursebench_inline_card.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 
@@ -194,21 +193,27 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       for (final root in summary.categories) {
         for (final group in root.descendants) {
           for (final course in group.courses) {
-            final current = statuses[course.code];
+            final key = _courseKey(course.code);
+            final current = statuses[key];
             if (current == null ||
                 _statusRank(course.status) > _statusRank(current)) {
-              statuses[course.code] = course.status;
+              statuses[key] = course.status;
             }
           }
         }
       }
     }
-    final tiles =
-        plan?.categories.map((c) => _tile(context, c, statuses)).whereType<Widget>().toList() ??
-            [];
+    final tiles = [
+      for (final (index, category)
+          in (plan?.categories ?? const <PlanCategoryProgress>[]).indexed)
+        if (_tile(context, category, statuses, path: '$index:${category.name}')
+            case final tile?)
+          tile,
+    ];
+    final showInitialSkeleton = _busy && plan == null && _error == null;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -260,18 +265,28 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               refreshing: _busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: _busy || !ready ? null : () => _load(refresh: true),
               ),
-            IconButton(
-              tooltip: '导出 PDF',
-              icon: _exporting
-                  ? const AdaptiveActivityIndicator(size: 18, strokeWidth: 2)
-                  : const Icon(TpIcons.document),
-              onPressed: _exporting || !ready ? null : _export,
-            ),
+            if (_exporting)
+              const TpTooltip(
+                message: '导出 PDF',
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Center(
+                    child: TpCircularProgress(size: 18, strokeWidth: 2),
+                  ),
+                ),
+              )
+            else
+              TpIconButton(
+                tooltip: '导出 PDF',
+                icon: TpIcons.document,
+                onPressed: !ready ? null : _export,
+              ),
           ],
         ),
       ),
@@ -282,16 +297,18 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               fallbackText: '请登录并绑定 IDS 后查看培养计划',
             )
           : isGraduate
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                    child: TpPageBody(
-                      maxWidth: 520,
-                      child: TpStateCard.empty(
-                        icon: TpIcons.graduation,
-                        title: '仅支持本科教务培养计划',
-                        message:
-                            '当前绑定为研究生账号，本科教务系统暂不支持查询研究生培养计划，请前往 eGate 研究生系统查看。',
+              ? const TpChromeSafeBody(
+                  child: Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                      child: TpPageBody(
+                        maxWidth: 520,
+                        child: TpStateCard.empty(
+                          icon: TpIcons.graduation,
+                          title: '仅支持本科教务培养计划',
+                          message:
+                              '当前绑定为研究生账号，本科教务系统暂不支持查询研究生培养计划，请前往 eGate 研究生系统查看。',
+                        ),
                       ),
                     ),
                   ),
@@ -314,24 +331,38 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (summary != null && summary.categories.isNotEmpty) ...[
+                        if (summary != null &&
+                            (summary.categories.isNotEmpty ||
+                                summary.requiredCredits != null)) ...[
                           TpCard(
                             padding: const EdgeInsets.all(TpTokens.space4),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '已完成 ${_n(summary.completed)} / ${_n(summary.requiredCredits)} 学分',
-                                  style: TpTypography.cardTitle(colors),
-                                ),
+                                if (summary.requiredCredits != null ||
+                                    summary.completed != null)
+                                  Text(
+                                    '已完成 ${_n(summary.completed)} / ${_n(summary.requiredCredits)} 学分',
+                                    style: TpTypography.cardTitle(colors),
+                                  )
+                                else if (modules.isNotEmpty)
+                                  Text(
+                                    '达标模块 ${modules.where((m) => m.met == true).length} / ${modules.length}',
+                                    style: TpTypography.cardTitle(colors),
+                                  ),
                                 if (summary.completionPercent case final percent?) ...[
                                   const SizedBox(height: TpTokens.space2),
-                                  LinearProgressIndicator(
-                                    value: (percent / 100).clamp(0, 1),
-                                    semanticsLabel: '学分完成度',
+                                  Semantics(
+                                    label: '学分完成度',
+                                    child: TpProgressBar(
+                                      progress: (percent / 100).clamp(0, 1),
+                                      height: TpTokens.progressBarHeight,
+                                    ),
                                   ),
                                 ],
-                                if (modules.isNotEmpty) ...[
+                                if (modules.isNotEmpty &&
+                                    (summary.requiredCredits != null ||
+                                        summary.completed != null)) ...[
                                   const SizedBox(height: TpTokens.space2),
                                   Text(
                                     '达标模块 ${modules.where((m) => m.met == true).length} / ${modules.length}',
@@ -340,6 +371,11 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                                 ],
                               ],
                             ),
+                          ),
+                          const SizedBox(height: TpTokens.space3),
+                        ] else if (showInitialSkeleton && summary == null) ...[
+                          const ExcludeSemantics(
+                            child: _StudyPlanSummarySkeleton(),
                           ),
                           const SizedBox(height: TpTokens.space3),
                         ],
@@ -352,22 +388,24 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           },
                         ),
                         const SizedBox(height: TpTokens.space3),
-                        TextField(
+                        TpTextField(
                           controller: _searchCtrl,
-                          decoration: InputDecoration(
-                            labelText: '搜索模块、课程名或代码',
-                            prefixIcon: const Icon(TpIcons.search),
-                            suffixIcon: _query.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: '清除搜索',
-                                    icon: const Icon(TpIcons.close),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() => _query = '');
-                                    },
-                                  ),
-                          ),
+                          hintText: '搜索模块、课程名或代码',
+                          prefixIcon: TpIcons.search,
+                          textInputAction: TextInputAction.search,
+                          showClearButton: false,
+                          suffix: _query.isEmpty
+                              ? null
+                              : TpIconButton(
+                                  tooltip: '清除搜索',
+                                  size: 28,
+                                  iconSize: TpTokens.iconS - 2,
+                                  icon: TpIcons.close,
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                ),
                           onChanged: (v) =>
                               setState(() => _query = v.trim().toLowerCase()),
                         ),
@@ -376,8 +414,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           value: _unfinished,
                           onChanged: (v) => setState(() => _unfinished = v),
                         ),
-                        if (_busy) ...[
-                          const LinearProgressIndicator(),
+                        if (_busy && !showInitialSkeleton) ...[
+                          const TpProgressBar(),
                           const SizedBox(height: TpTokens.space2),
                         ],
                         if (_error != null) ...[
@@ -389,21 +427,31 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                           ),
                           const SizedBox(height: TpTokens.space3),
                         ],
-                        if (plan != null && tiles.isEmpty)
-                          TpStateCard.empty(
-                            icon: TpIcons.studyPlan,
-                            title: plan.categories.isEmpty
-                                ? '当前账号暂无培养计划'
-                                : '没有符合条件的课程或模块',
-                            compact: true,
+                        TpSkeletonTransition(
+                          loading: showInitialSkeleton,
+                          semanticLabel: '正在加载培养计划',
+                          skeleton: const _StudyPlanModulesSkeleton(),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (plan != null && tiles.isEmpty)
+                                TpStateCard.empty(
+                                  icon: TpIcons.studyPlan,
+                                  title: plan.categories.isEmpty
+                                      ? '当前账号暂无培养计划'
+                                      : '没有符合条件的课程或模块',
+                                  compact: true,
+                                ),
+                              for (final tile in tiles)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: TpTokens.space2,
+                                  ),
+                                  child: TpCard(child: tile),
+                                ),
+                            ],
                           ),
-                        for (final tile in tiles)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: TpTokens.space2,
-                            ),
-                            child: TpCard(child: tile),
-                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -413,19 +461,43 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     );
   }
 
+  String _courseKey(String code) => code.trim().toUpperCase();
+
+  String? _groupSubtitle(PlanCategoryProgress group) {
+    if (group.requiredCredits != null && group.completed != null) {
+      return '完成 ${_n(group.completed)} / ${_n(group.requiredCredits)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}';
+    }
+    if (group.requiredCredits != null) {
+      return '要求 ${_n(group.requiredCredits)} 学分';
+    }
+    if (group.completed != null) {
+      return '已完成 ${_n(group.completed)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}';
+    }
+    return null;
+  }
+
   Widget? _tile(
     BuildContext context,
     PlanCategoryProgress group,
     Map<String, PlanCourseStatus> statuses, {
+    required String path,
     bool parentMatches = false,
   }) {
     PlanCourseStatus status(PlanCourseItem course) =>
-        statuses[course.code] ?? course.status;
+        statuses[_courseKey(course.code)] ?? course.status;
     final matches = parentMatches || group.name.toLowerCase().contains(_query);
-    final children = group.children
-        .map((c) => _tile(context, c, statuses, parentMatches: matches))
-        .whereType<Widget>()
-        .toList();
+    final children = [
+      for (final (index, child) in group.children.indexed)
+        if (_tile(
+              context,
+              child,
+              statuses,
+              path: '$path/$index:${child.name}',
+              parentMatches: matches,
+            )
+            case final tile?)
+          tile,
+    ];
     final courses = group.courses
         .where(
           (c) =>
@@ -438,49 +510,71 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
         courses.isEmpty &&
         (!matches ||
             (_unfinished &&
+                group.met != false &&
                 (group.met == true ||
                     group.courses.isNotEmpty ||
                     group.children.isNotEmpty)))) {
       return null;
     }
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        key: PageStorageKey((_full, group.depth, group.name, _query)),
-        initiallyExpanded: _query.isNotEmpty,
-        title: Text(group.name),
-        subtitle: group.requiredCredits == null
-            ? null
-            : Text(
-                '完成 ${_n(group.completed)} / ${_n(group.requiredCredits)} 学分${group.actual == null ? '' : ' · 实修 ${_n(group.actual)}'}',
-              ),
-        children: [
-          ...children,
-          for (final c in courses)
-            ListTile(
-              title: Text(c.name),
-              subtitle: Text(
-                [
-                  c.code,
-                  if (c.credits != null) '${_n(c.credits)} 学分',
-                  if (c.term.isNotEmpty) c.term,
-                  if (c.requiredCourse != null)
-                    c.requiredCourse! ? '必修' : '选修',
-                  if (c.department.isNotEmpty) c.department,
-                ].join(' · '),
-              ),
+    final colors = context.tpColors;
+    final subtitleText = _groupSubtitle(group);
+    final Widget? metBadge = group.met == null
+        ? null
+        : TpBadge(
+            label: group.met! ? '已达标' : '未达标',
+            tone: group.met! ? TpBadgeTone.success : TpBadgeTone.warning,
+          );
+    if (children.isEmpty && courses.isEmpty) {
+      return TpCell(
+        title: group.name,
+        titleMaxLines: null,
+        subtitle: subtitleText,
+        trailing: metBadge,
+      );
+    }
+    final nestedBorder = BoxDecoration(
+      border: Border(left: BorderSide(color: colors.divider, width: 1.5)),
+    );
+    return TpExpansionTile(
+      key: PageStorageKey((_full, path, _query)),
+      initiallyExpanded: _query.isNotEmpty,
+      title: group.name,
+      titleMaxLines: null,
+      subtitle: subtitleText,
+      trailing: metBadge,
+      childrenPadding: EdgeInsets.only(
+        left: group.depth < 3 ? TpTokens.space3 : TpTokens.space2,
+      ),
+      children: [
+        for (final child in children)
+          DecoratedBox(decoration: nestedBorder, child: child),
+        for (var i = 0; i < courses.length; i++)
+          DecoratedBox(
+            decoration: nestedBorder,
+            child: TpCell(
+              title: courses[i].name,
+              titleMaxLines: 2,
+              subtitle: [
+                courses[i].code,
+                if (courses[i].credits != null) '${_n(courses[i].credits)} 学分',
+                if (courses[i].term.isNotEmpty) courses[i].term,
+                if (courses[i].requiredCourse != null)
+                  courses[i].requiredCourse! ? '必修' : '选修',
+                if (courses[i].department.isNotEmpty) courses[i].department,
+              ].join(' · '),
+              showDivider: i < courses.length - 1,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   CourseBenchInlineBadge(
-                    courseCode: c.code,
-                    courseName: c.name,
+                    courseCode: courses[i].code,
+                    courseName: courses[i].name,
                   ),
-                  if (status(c) != PlanCourseStatus.unknown) ...[
+                  if (status(courses[i]) != PlanCourseStatus.unknown) ...[
                     const SizedBox(width: TpTokens.space1),
                     TpBadge(
-                      label: status(c).label,
-                      tone: switch (status(c)) {
+                      label: status(courses[i]).label,
+                      tone: switch (status(courses[i])) {
                         PlanCourseStatus.passed => TpBadgeTone.success,
                         PlanCourseStatus.studying => TpBadgeTone.info,
                         PlanCourseStatus.failed => TpBadgeTone.danger,
@@ -492,8 +586,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                 ],
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
@@ -502,4 +596,95 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       : n == n.roundToDouble()
           ? n.round().toString()
           : n.toString();
+}
+
+class _StudyPlanSummarySkeleton extends StatelessWidget {
+  const _StudyPlanSummarySkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpEnsureSkeletonScope(
+      child: TpCard(
+        padding: const EdgeInsets.all(TpTokens.space4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TpSkeletonText(
+              style: TpTypography.cardTitle(colors),
+              widthFactor: 0.56,
+            ),
+            const SizedBox(height: TpTokens.space2),
+            const TpSkeleton(
+              width: double.infinity,
+              height: TpTokens.progressBarHeight,
+              borderRadius: TpTokens.radiusBar,
+            ),
+            const SizedBox(height: TpTokens.space2),
+            TpSkeletonText(
+              style: TpTypography.itemMeta(colors),
+              widthFactor: 0.36,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StudyPlanModulesSkeleton extends StatelessWidget {
+  const _StudyPlanModulesSkeleton();
+
+  static const _titleFactors = <double>[0.48, 0.58, 0.42, 0.54];
+  static const _subtitleFactors = <double>[0.66, 0.72, 0.60, 0.68];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _titleFactors.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space2),
+              child: TpCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space4,
+                    vertical: TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.itemTitle(colors),
+                              widthFactor: _titleFactors[i],
+                            ),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: _subtitleFactors[i],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton(
+                        width: TpTokens.iconM,
+                        height: TpTokens.iconM,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

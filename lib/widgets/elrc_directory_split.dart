@@ -64,7 +64,7 @@ class _ElrcDirectorySplitState extends State<ElrcDirectorySplit> {
                           height: 36,
                           decoration: BoxDecoration(
                             color: context.tpColors.textMuted,
-                            borderRadius: BorderRadius.circular(2),
+                            borderRadius: BorderRadius.circular(TpTokens.radiusBar),
                           ),
                         ),
                       ],

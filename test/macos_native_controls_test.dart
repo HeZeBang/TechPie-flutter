@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_bottom_sheet.dart';
+import 'package:techpie/components/tp_dialog.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_checkbox.dart';
 import 'package:techpie/widgets/adaptive_context_menu.dart';
@@ -523,7 +525,11 @@ void main() {
         expect(find.byType(Dialog), findsOneWidget);
         await tester.tap(find.text('选项一'));
       } else {
-        expect(find.byType(SimpleDialog), findsOneWidget);
+        expect(
+          find.byType(TpDialog).evaluate().isNotEmpty ||
+              find.byKey(TpBottomSheet.sheetKey).evaluate().isNotEmpty,
+          isTrue,
+        );
         await tester.tap(find.text('选项一'));
       }
 

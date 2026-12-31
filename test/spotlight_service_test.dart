@@ -234,7 +234,7 @@ void main() {
       expect(courseSummary['id'], startsWith('deadline.course.cs100_计算机导论_'));
       expect(courseSummary['title'], 'DDL: CS100 计算机导论 — Lab 3 (11/30 23:59) · 共 2 项');
       expect(courseSummary['subtitle'], 'Lab 3 · HW 4');
-      expect(courseSummary['group'], '截止日期');
+      expect(courseSummary['group'], 'Deadline');
       expect(
         courseSummary['aliases'],
         containsAll([
@@ -256,7 +256,7 @@ void main() {
       expect(individual['id'], 'deadline.item.Gradescope:a1');
       expect(individual['title'], 'DDL: CS100 计算机导论 · Lab 3 (11/30 23:59)');
       expect(individual['subtitle'], '作业 · Gradescope');
-      expect(individual['group'], '截止日期');
+      expect(individual['group'], 'Deadline');
       expect(individual['rankingHint'], 85);
       expect(
         individual['expiresAt'],

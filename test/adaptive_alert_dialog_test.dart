@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_dialog.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
@@ -170,7 +171,7 @@ void main() {
 
       await tester.tap(find.text('ShowFallbackAlert'));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byType(TpDialog), findsOneWidget);
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
       expect(result, 'ok');

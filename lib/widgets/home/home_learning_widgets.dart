@@ -90,7 +90,7 @@ class _BlackboardHomeWidgetState extends State<_BlackboardHomeWidget> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (notice != null)
-                      TpListRow(
+                      TpCell(
                         title: '最新公告：${notice.title}',
                         subtitle: size == HomeWidgetSize.large && notice.text.isNotEmpty
                             ? notice.text
@@ -111,7 +111,7 @@ class _BlackboardHomeWidgetState extends State<_BlackboardHomeWidget> {
                         },
                       ),
                     for (var i = 0; i < preview.length; i++)
-                      TpListRow(
+                      TpCell(
                         title: preview[i].name,
                         subtitle: size != HomeWidgetSize.small && preview[i].code.isNotEmpty
                             ? preview[i].code
@@ -195,7 +195,7 @@ class _EcourseHomeWidget extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (final item in preview)
-                      TpListRow(
+                      TpCell(
                         title: item.title,
                         subtitle: [
                           if (item.course.isNotEmpty) item.course,
@@ -206,7 +206,7 @@ class _EcourseHomeWidget extends StatelessWidget {
                         showDivider: true,
                         onTap: () => unawaited(openDeadlineDetails(context, item)),
                       ),
-                    TpListRow(
+                    TpCell(
                       title: '查看全部',
                       showChevron: true,
                       onTap: () => _openCampusWidgetFeature(context, HomeWidgetId.campusEcourse),
@@ -245,7 +245,7 @@ class _CourseCatalogHomeWidget extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (var i = 0; i < recent.length; i++)
-                      TpListRow(
+                      TpCell(
                         title: recent[i],
                         icon: TpIcons.search,
                         showChevron: true,
@@ -308,7 +308,7 @@ class _CourseBenchHomeWidget extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var i = 0; i < recent.length; i++)
-                  TpListRow(
+                  TpCell(
                     title: recent[i].displayTitle.isNotEmpty
                         ? recent[i].displayTitle
                         : (recent[i].course?.name ?? '课程评教'),
@@ -360,7 +360,7 @@ class _CourseBenchHomeWidget extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (var i = 0; i < topCourses.length; i++)
-                      TpListRow(
+                      TpCell(
                         title: topCourses[i].name,
                         subtitle: '${topCourses[i].code} · ${topCourses[i].commentNum} 条评教',
                         trailing: TpBadge(

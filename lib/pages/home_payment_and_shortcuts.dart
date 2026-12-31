@@ -53,10 +53,12 @@ extension _HomePaymentAndShortcuts on _HomePageState {
     return TpCard(
       key: const ValueKey('home.quick-actions'),
       title: '快捷功能',
-      trailing: TextButton(
+      trailing: TpButton(
         key: const ValueKey('home.quick-actions-all'),
+        label: '全部服务',
+        variant: TpButtonVariant.text,
+        size: TpButtonSize.small,
         onPressed: () => unawaited(_openMoreCampusServices(storage)),
-        child: const Text('全部服务'),
       ),
       child: AppCard(
         features: homeQuickFeatures(storage.pinnedQuickFeatureIds),

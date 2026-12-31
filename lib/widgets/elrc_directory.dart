@@ -2,16 +2,109 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
 import '../theme/theme.dart';
-import 'design_system/design_system.dart';
+import '../utils/motion.dart';
+import 'app_shell/app_shell_metrics.dart';
+import 'design_system/tp_tap_surface.dart';
 import 'elrc_directory_swipe.dart';
 
 part 'elrc_directory_timeline.dart';
 
 typedef ElrcOpenLesson = void Function(ElrcCourse, ElrcLesson, Duration?);
 typedef ElrcListLessons = Future<List<ElrcLesson>> Function(ElrcCourse);
+
+/// Reserve the same search row, course header and progress track as the
+/// directory. A wide window leaves its detail pane clear until selection.
+class ElrcDirectorySkeleton extends StatelessWidget {
+  const ElrcDirectorySkeleton({super.key, required this.loginOpen});
+  final bool loginOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpPageBody(
+      maxWidth: 1440,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final wide = box.maxWidth >= TpTokens.bentoBreakpoint;
+          final list = ListView(
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space3,
+              TpTokens.pageHorizontalPadding,
+              AppShellMetrics.bottomContentPaddingOf(context),
+            ),
+            children: [
+              const TpSkeleton(height: 44, borderRadius: TpTokens.radiusPill),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 16, 4, 0),
+                child: Text(
+                  loginOpen ? '请在登录窗口完成校园认证' : '正在连接课程录播…',
+                  style: TpTypography.itemMeta(colors),
+                ),
+              ),
+              for (final width in const [.62, .76, .52, .69, .58])
+                Padding(
+                  padding: const EdgeInsets.only(top: TpTokens.space3),
+                  child: _CardSection(
+                    first: true,
+                    last: true,
+                    child: Padding(
+                      padding: context.tpDensity.cardPadding,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  children: [
+                                    TpSkeletonText(
+                                      style: TpTypography.cardTitle(colors),
+                                      widthFactor: width,
+                                    ),
+                                    const SizedBox(height: TpTokens.space1),
+                                    TpSkeletonText(
+                                      style: TpTypography.cardMeta(colors),
+                                      widthFactor: .82,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: TpTokens.space2),
+                              const TpSkeleton.circle(size: 28),
+                            ],
+                          ),
+                          const SizedBox(height: TpTokens.space2),
+                          const TpSkeleton(
+                            height: TpTokens.progressBarHeight,
+                            borderRadius: TpTokens.radiusBar,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+          if (!wide) return TpPageBody(child: list);
+          return Row(
+            children: [
+              SizedBox(width: box.maxWidth * .34, child: list),
+              VerticalDivider(width: 1, color: colors.divider),
+              const Spacer(),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
 
 /// The two instances (catalogue and player sidebar) share results, not
 /// scroll controllers. Only built lesson rows request a synopsis.
@@ -137,7 +230,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
       listenable: widget.history,
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
-          if (!widget.compact && box.maxWidth >= 980) {
+          if (!widget.compact && box.maxWidth >= TpTokens.bentoBreakpoint) {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -179,7 +272,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
     return ListView.builder(
       key: PageStorageKey('elrc.details.${courseKey(c)}'),
       primary: false,
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 116),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, AppShellMetrics.bottomContentPaddingOf(context)),
       itemCount: count + 1,
       itemBuilder: (context, i) {
         if (i == 0) {
@@ -228,7 +321,13 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
     if (_data[id]?.isEmpty == true) {
       return const TpStateCard.empty(title: '暂无课次', compact: true, icon: TpIcons.recordings);
     }
-    return const TpSkeletonList(showLeadingAvatar: true, lineCount: 1);
+    return Semantics(
+      container: true,
+      label: '正在加载录播课次',
+      child: ExcludeSemantics(
+        child: TpEnsureSkeletonScope(child: _LessonsSkeleton(compact: widget.compact)),
+      ),
+    );
   }
 
   Widget _catalog(BuildContext context, bool wide) {
@@ -281,7 +380,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
         widget.compact ? 8 : 16,
         12,
         widget.compact ? 8 : 16,
-        widget.compact ? 24 : 116,
+        widget.compact ? TpTokens.space5 : AppShellMetrics.bottomContentPaddingOf(context),
       ),
       physics: const AlwaysScrollableScrollPhysics(),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -291,21 +390,10 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
+              TpTextField.search(
                 controller: _query,
+                hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
                 onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
-                  prefixIcon: const Icon(TpIcons.search, size: TpTokens.iconS),
-                  suffixIcon: _query.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清除搜索',
-                          onPressed: () => setState(_query.clear),
-                          icon: const Icon(TpIcons.close, size: TpTokens.iconS),
-                        ),
-                ),
               ),
               if (!widget.compact && query.isEmpty && resume != null) ...[
                 const SizedBox(height: TpTokens.space3),
@@ -395,8 +483,8 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
                 else
                   AnimatedSize(
                     alignment: Alignment.topCenter,
-                    duration: TpTokens.durationNormal,
-                    curve: Curves.easeOutCubic,
+                    duration: TgMotion.base,
+                    curve: TgMotion.easeOutQuint,
                     child: body,
                   ),
               ],

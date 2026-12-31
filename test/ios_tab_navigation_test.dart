@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_cell.dart';
 import 'package:techpie/features/campus_card/app/app_runtime.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
@@ -124,7 +125,7 @@ void main() {
       menuBar.onMenuSelected!(more.id, 'addDeadline');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText).first, 'Submit report');
-      await tester.tap(find.text('截止日期'));
+      await tester.tap(find.text('日期'));
       await tester.pumpAndSettle();
       tester.widget<CupertinoDatePicker>(find.byType(CupertinoDatePicker))
           .onDateTimeChanged(DateTime.now().add(const Duration(days: 2)));
@@ -235,7 +236,7 @@ void main() {
       expect(confirmationCount, 3);
 
       await openEditor();
-      await tester.tap(find.text('截止日期'));
+      await tester.tap(find.text('日期'));
       await tester.pumpAndSettle();
       tester.widget<IosSheetHeader>(find.byType(IosSheetHeader)).onConfirm!();
       await tester.pumpAndSettle();
@@ -274,7 +275,7 @@ void main() {
       await tester.pumpAndSettle();
       final lastRow = find.ancestor(
         of: find.text('hidden-29'),
-        matching: find.byType(ListTile),
+        matching: find.byType(TpCell),
       );
       expect(tester.getBottomLeft(lastRow).dy, lessThanOrEqualTo(874 - 49));
 

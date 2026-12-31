@@ -75,7 +75,7 @@ class _AccountDeletionPageState extends State<AccountDeletionPage> {
       context,
       extra: TpTokens.space4,
     );
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

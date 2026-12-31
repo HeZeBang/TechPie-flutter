@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../components/tp_date_picker.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'adaptive_segmented_control.dart';
@@ -115,7 +116,7 @@ Future<DateTime?> showAdaptiveDatePicker({
   }
 
   if (!isIos()) {
-    return showDatePicker(
+    return showTpDatePicker(
       context: context,
       initialDate: initialDay,
       firstDate: firstDay,
@@ -332,7 +333,7 @@ Future<DateTimeRange?> showAdaptiveDateRangePicker({
     );
   }
 
-  return showDateRangePicker(
+  return showTpDateRangePicker(
     context: context,
     firstDate: firstDay,
     lastDate: lastDay,

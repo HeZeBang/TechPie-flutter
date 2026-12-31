@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:techpie/components/tp_button.dart';
+import 'package:techpie/components/tp_icon_button.dart';
 import 'package:techpie/theme/theme.dart';
 import 'package:techpie/utils/platform.dart';
 
@@ -49,22 +51,25 @@ class AdaptiveConfirmationButton extends StatelessWidget {
     final colors = context.tpColors;
     if (!isIos()) {
       final fg = destructive ? colors.dangerRed : colors.brandInk;
-      return SizedBox(
-        width: width,
-        height: constrainedHeight,
-        child: hasLabel
-            ? TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: fg),
-                onPressed: callback,
-                icon: Icon(icon, size: 18),
-                label: Text(label!),
-              )
-            : IconButton(
-                onPressed: callback,
-                color: fg,
-                icon: Icon(icon, size: 18),
-                tooltip: confirmTitle,
-              ),
+      if (hasLabel) {
+        final button = TpButton(
+          label: label!,
+          icon: icon,
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
+          pill: true,
+          foregroundColor: fg,
+          onPressed: callback,
+        );
+        return width == null ? button : SizedBox(width: width, child: button);
+      }
+      return TpIconButton(
+        icon: icon,
+        size: constrainedHeight,
+        iconSize: 18,
+        color: fg,
+        tooltip: confirmTitle,
+        onPressed: callback,
       );
     }
 

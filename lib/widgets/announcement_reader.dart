@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../services/announcement_service.dart';
+import '../theme/theme.dart';
 
 /// Present unread announcements on a non-dismissible DialogRoute. Removing
 /// that route (for example, on withdrawal) does not acknowledge the notice.
@@ -152,76 +154,104 @@ class _AnnouncementReaderState extends State<AnnouncementReader> with WidgetsBin
   @override
   Widget build(BuildContext context) {
     final announcement = widget.announcement;
-    final theme = Theme.of(context);
+    final colors = context.tpColors;
+    final maxScrollHeight =
+        (MediaQuery.sizeOf(context).height * 0.44).clamp(120.0, 440.0);
     final hints = [
       if (_required && _remaining > 0) '还需阅读 $_remaining 秒',
       if (_required && !_readToEnd) '请滚动至文末',
     ];
     return PopScope(
       canPop: widget.history,
-      child: AlertDialog(
-        constraints: const BoxConstraints(maxWidth: 548),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-        title: Text(announcement.title, maxLines: 3, overflow: TextOverflow.ellipsis),
-        content: SizedBox(
-          width: 488,
-          child: NotificationListener<ScrollMetricsNotification>(
-            onNotification: (notification) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _checkBottom();
-              });
-              return false;
-            },
-            child: SingleChildScrollView(
-              controller: _scroll,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  MarkdownBody(
-                    data: announcement.markdown,
-                    onTapLink: (text, href, title) => _openLink(href),
-                    imageBuilder: (uri, title, alt) => Text(alt ?? ''),
+      child: TpDialog(
+        maxWidth: 548,
+        title: announcement.title,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxScrollHeight),
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (notification) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _checkBottom();
+                  });
+                  return false;
+                },
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      MarkdownBody(
+                        data: announcement.markdown,
+                        onTapLink: (text, href, title) => _openLink(href),
+                        imageBuilder: (uri, title, alt) => Text(alt ?? ''),
+                      ),
+                      if (announcement.buttons.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: TpTokens.space4),
+                          child: Wrap(
+                            spacing: TpTokens.space2,
+                            runSpacing: TpTokens.space2,
+                            children: [
+                              for (final link in announcement.buttons)
+                                TpButton(
+                                  label: link.label,
+                                  icon: TpIcons.externalLink,
+                                  variant: TpButtonVariant.secondary,
+                                  size: TpButtonSize.small,
+                                  onPressed: () => _openLink(link.url),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-                  if (announcement.buttons.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final link in announcement.buttons)
-                            OutlinedButton.icon(
-                              onPressed: () => _openLink(link.url),
-                              icon: const Icon(Icons.open_in_new, size: 16),
-                              label: Text(link.label),
-                            ),
-                        ],
+                ),
+              ),
+            ),
+            const SizedBox(height: TpTokens.space4),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (_error != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _error!,
+                        style: TpTypography.itemMeta(colors)
+                            .copyWith(color: colors.dangerRed),
                       ),
                     ),
+                  if (hints.isNotEmpty)
+                    Text(
+                      hints.join(' · '),
+                      style: TpTypography.itemMeta(colors),
+                    ),
+                  TpButton(
+                    label: widget.history
+                        ? '关闭'
+                        : _saving
+                            ? '正在确认…'
+                            : '确认已读',
+                    variant: TpButtonVariant.primary,
+                    size: TpButtonSize.small,
+                    onPressed: _canConfirm ? _close : null,
+                  ),
                 ],
               ),
             ),
-          ),
+          ],
         ),
-        actions: [
-          if (_error != null)
-            Semantics(
-              liveRegion: true,
-              child: Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-            ),
-          if (hints.isNotEmpty) Text(hints.join(' · '), style: theme.textTheme.bodySmall),
-          FilledButton(
-            onPressed: _canConfirm ? _close : null,
-            child: Text(
-              widget.history
-                  ? '关闭'
-                  : _saving
-                      ? '正在确认…'
-                      : '确认已读',
-            ),
-          ),
-        ],
+        actions: const <TpDialogAction>[],
       ),
     );
   }

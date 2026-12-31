@@ -2,17 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../services/service_provider.dart';
 import '../../theme/theme.dart';
 import '../../widgets/adaptive_navigation_scaffold.dart';
 import '../../widgets/adaptive_page_navigation.dart';
-import '../../widgets/adaptive_progress_indicator.dart';
 import '../../widgets/blurred_app_bar.dart';
 import '../../widgets/coursebench/coursebench_markdown.dart';
 import '../../widgets/coursebench/coursebench_rating_badge.dart';
-import '../../widgets/design_system/design_system.dart';
 import '../../widgets/ios/ios_native_navigation_bar.dart';
 import '../../widgets/page_refresh.dart';
 import 'coursebench_course_detail_page.dart';
@@ -83,7 +82,7 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
       extra: TpTokens.pageHorizontalPadding,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -118,9 +117,9 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
         material: () => BlurredAppBar(
           title: Text(title),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '在网页打开',
-              icon: const Icon(TpIcons.externalLink),
+              icon: TpIcons.externalLink,
               onPressed: () => unawaited(
                 openCourseBenchWebPage(context, '/teacher/${widget.teacherId}'),
               ),
@@ -129,18 +128,32 @@ class _CourseBenchTeacherPageState extends State<CourseBenchTeacherPage> {
         ),
       ),
       body: _loading && _detail == null
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: const Center(child: AdaptiveActivityIndicator()),
+          ? TpPageBody(
+              maxWidth: 780,
+              child: TpSkeletonScope(
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    TpTokens.pageHorizontalPadding,
+                    topInset,
+                    TpTokens.pageHorizontalPadding,
+                    TpTokens.space6,
+                  ),
+                  children: const [
+                    _TeacherPageSkeleton(),
+                  ],
+                ),
+              ),
             )
           : _error != null && _detail == null
-              ? Padding(
-                  padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
-                  child: Center(
-                    child: TpStateCard.error(
-                      title: '加载教师信息失败',
-                      message: _error,
-                      onPrimaryAction: () => unawaited(_load()),
+              ? TpChromeSafeBody(
+                  child: Padding(
+                    padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+                    child: Center(
+                      child: TpStateCard.error(
+                        title: '加载教师信息失败',
+                        message: _error,
+                        onPrimaryAction: () => unawaited(_load()),
+                      ),
                     ),
                   ),
                 )
@@ -274,30 +287,102 @@ class _CourseItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListTile(
-          title: Text(course.name, style: TpTypography.itemTitle(colors)),
-          subtitle: Text(
-            '${course.code} · ${course.commentNum} 条评教',
-            style: TpTypography.itemMeta(colors),
+    return TpCell(
+      title: course.name,
+      subtitle: '${course.code} · ${course.commentNum} 条评教',
+      showDivider: showDivider,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CourseBenchRatingBadge(
+            score: course.averageScore,
+            commentNum: course.commentNum,
+            compact: true,
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
+          const SizedBox(width: TpTokens.space1),
+          Icon(TpIcons.chevronRight, size: TpTokens.iconS, color: colors.textMuted),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
+}
+
+class _TeacherPageSkeleton extends StatelessWidget {
+  const _TeacherPageSkeleton();
+
+  static const List<double> _courseTitleFactors = [0.64, 0.52, 0.72, 0.58];
+  static const List<double> _courseSubFactors = [0.42, 0.36, 0.46, 0.40];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TpCard(
+          padding: const EdgeInsets.all(TpTokens.space4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CourseBenchRatingBadge(
-                score: course.averageScore,
-                commentNum: course.commentNum,
-                compact: true,
+              Row(
+                children: [
+                  const TpAvatarSkeleton(size: 48),
+                  const SizedBox(width: TpTokens.space3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TpSkeletonText(
+                          style: TpTypography.cardTitle(colors).copyWith(fontSize: 18),
+                          widthFactor: 0.36,
+                        ),
+                        const SizedBox(height: 4),
+                        const Wrap(
+                          spacing: TpTokens.space2,
+                          runSpacing: TpTokens.space1,
+                          children: [
+                            TpSkeleton.pill(width: 54, height: 20),
+                            TpSkeleton.pill(width: 52, height: 20),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: TpTokens.space1),
-              Icon(TpIcons.chevronRight, size: TpTokens.iconS, color: colors.textMuted),
+              const SizedBox(height: TpTokens.space3),
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+                lines: 2,
+                lastLineWidthFactor: 0.68,
+              ),
             ],
           ),
-          onTap: onTap,
         ),
-        if (showDivider) Divider(height: 1, color: colors.divider),
+        const SizedBox(height: TpTokens.space4),
+        TpSkeletonText(
+          style: TpTypography.cardTitle(colors),
+          width: 108,
+        ),
+        const SizedBox(height: TpTokens.space2),
+        TpCard(
+          child: Column(
+            children: [
+              for (var i = 0; i < _courseTitleFactors.length; i++)
+                TpCellSkeleton(
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: 74,
+                  trailingHeight: 20,
+                  trailingIsPill: true,
+                  showDivider: i < _courseTitleFactors.length - 1,
+                  titleWidthFactor: _courseTitleFactors[i],
+                  subtitleWidthFactor: _courseSubFactors[i],
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

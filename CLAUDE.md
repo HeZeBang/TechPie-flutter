@@ -2,9 +2,102 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Working agreements
+
+`AGENTS.md` is a pointer to this file (`@CLAUDE.md`), so these rules bind every
+agent working here, not only Claude Code.
+
+- **Read [docs/product-language.md](docs/product-language.md) and [DESIGN.md](DESIGN.md) at the start of every
+  session** and follow them in all tasks and in every reply: `product-language.md`
+  fixes the product wording (for example "Deadline", never the retired phrasing it
+  lists), and `DESIGN.md` defines the mandatory PieUI component, 1:1 skeleton,
+  motion, and cross-platform visual engineering rules.
+
 ## Project Overview
 
 TechPie is a Flutter app providing third-party campus services for ShanghaiTech University. It supports Android, iOS, Linux, macOS, and HarmonyOS NEXT (OHOS). The backend API lives at `techpie.geekpie.club/api` (prod) / `localhost:3000` (dev toggle in settings).
+
+## Cross-platform parity
+
+TechPie ships one product on Android, iOS, Linux, macOS, Windows and HarmonyOS
+NEXT (OHOS). **Every platform is a target, not a fallback.** Two differences are
+declared up front: web is not a product target — the `kIsWeb` guards exist so
+shared code compiles, never to define what a platform can do — and the watch
+companion may differ where its surface genuinely forces it. Everything else gets
+the same feature with the same behaviour.
+
+1. **Never drop a feature from a platform to make a build compile or a page look
+   right.** A platform that lacks an API is a problem to solve — adaptive layout,
+   a capability probe with a fallback, a plugin fork (as with
+   `flutter_secure_storage_ohos`), or a native channel — not a reason to hide an
+   entry point, return early, or render nothing. "This platform is not adapted
+   yet" is not a merge reason; adapt it.
+2. **A platform branch must buy a unified experience, not an exemption.** Branch
+   to keep behaviour equal (native chrome, system pickers, haptics, gestures),
+   never to make one platform quietly do less.
+3. **Prefer the neutral route, in this order**: an existing cross-platform
+   dependency → an implementation already in this repository
+   (`lib/widgets/adaptive_*`, `lib/utils/adaptive_layout.dart`,
+   `lib/features/campus_card/platform/`) → a named capability helper → a platform
+   branch, last. Search before you branch: `rg 'isIos\(\)|isOhos\(\)|isDesktop\(\)' lib`
+   shows how the same question is answered elsewhere; do not invent a third
+   answer.
+4. **Keep the check central.** Platform predicates live in
+   `lib/utils/platform.dart` (`isIos()`, `isOhos()`, `isAndroid()`, `isMacOs()`,
+   `isLinux()`, `isDesktop()`, `isApplePlatform()`). Outside that file, never spell
+   `defaultTargetPlatform`, `TargetPlatform.x`, `Platform.isX`, the `'ohos'`
+   string, or `Theme.of(context).platform` to decide behaviour: add a named
+   capability helper (`supportsX()` / `usesX()`) there, so one question has one
+   answer. A `Theme.of(context).platform` branch in a page is the same special
+   case as an `isIos()` one. The raw checks already in the tree are known debt:
+   do not copy one into new code and do not extend one — route the question
+   through a helper instead.
+5. **Declare every special case in the PR, prominently.** A PR that adds or widens
+   a platform branch must carry a **Platform special cases** section at the top of
+   its description: a table of `file:line`, the class (see below), the platform,
+   what the branch does, what every other platform does instead, and how it will be
+   removed (or why it is permanent). An undeclared branch is a review blocker
+   however small the diff is, and reviewers treat a silent platform exclusion as a
+   bug.
+6. **Cover the branch.** Widget tests reach platform branches through the
+   `@visibleForTesting` switches in `platform.dart` (`debugUsesIosLiquidGlass`,
+   `debugForceDirectIosUiKitViews`, `debugForceMacosNativeUiModals`); a new branch
+   none of them can exercise is untested, not unreachable.
+
+### Telling an idiom from an exclusion
+
+Classify every branch before writing it; reviewers use the same three classes:
+
+| Class | What it does | Verdict |
+| --- | --- | --- |
+| **Idiom** | Keeps the same screens, actions and data, and draws them the way the platform draws them: iOS 26 Liquid Glass chrome (`usesIosLiquidGlass()`, a version probe whose `usesLegacyIosChrome()` is a complete fallback), Cupertino vs Material pickers, macOS menus, system haptics | expected; deleting it would only make the platform look foreign |
+| **Capability fallback** | The platform genuinely lacks an API, so the feature arrives another way: plugin fork, native channel, a smaller documented surface | allowed with a **probe** (a version, plugin presence, a failing call), never a platform name; the task stays reachable |
+| **Exclusion** | A platform loses what every other platform can do: `return null`, an early return, a hidden entry point, an empty placeholder | forbidden by rule 1; if it is ever right the product owner decides, and rule 5 declares it |
+
+Four questions, the first "no" decides:
+
+1. After the branch, can a user on every platform still complete the same task?
+   If not, it is an exclusion.
+2. Does the branch choose an idiom, or does it decide whether the feature exists?
+   Existence is an exclusion unless a probe proves the API absent.
+3. Is it an allowlist on a probe (`iOS 26+`, `plugin loaded`), or a denylist of
+   platform names? A denylist is an exclusion: a platform added tomorrow must be
+   in by default.
+4. Can this repository verify or test the reason — a version, a capability, a
+   failing call — or is it a sentence in a comment? Comment-only is an exclusion:
+   comments rot. `update_service.dart` justified its gate with "GitHub Releases do
+   not publish macOS or HarmonyOS artifacts"; releases already carried the HAPs,
+   and signed DMGs were attached days later, while the gate outlived both.
+
+Heuristic: **delete the branch and watch what happens.** Only the look changes →
+idiom, keep it. The feature comes back → exclusion, the branch is the bug. A call
+fails on that platform → capability, replace the platform name with a probe.
+
+Good: macOS reaches the same actions through `DesktopShell` plus a native menu
+hook (idiom); OHOS gets a plugin fork instead of a disabled control (capability).
+
+Bad: `if (isLinux()) return const SizedBox.shrink();` standing in for a feature
+(exclusion).
 
 ## Two Flutter SDKs
 
@@ -92,31 +185,91 @@ Campus web services (ecourse, student leave, etc.) are opened in an in-app WebVi
 
 ## Releasing
 
-`pubspec.yaml` is the single version source: `version: X.Y.Z[-rc.N]+B`. Nothing
-else declares a version — the OHOS `AppScope/app.json5` is generated from it at
-build time, Android/iOS/Windows/Linux derive their stamps from it, and a release
-tag must agree with it or the release workflow refuses to publish.
-`scripts/release-plan.mjs` implements the policy below and runs standalone
-(`node scripts/release-plan.mjs --ref master`) to show what a dispatch would
-release — the same thing the workflow prints into its run summary before it
-tags anything. It has two more modes, and they are how a stale `version:` is
-spotted and fixed instead of guessed:
+One version source: `pubspec.yaml`'s `version: X.Y.Z[-rc.N]+B`. Nothing else
+declares a version — the OHOS `AppScope/app.json5` is generated from it at build
+time, Android/iOS/Windows/Linux derive their stamps from it, and every tag a
+release creates must agree with it.
+
+- `X.Y.Z` — what users see: the settings tile, the store listing, `versionName`
+  and `CFBundleShortVersionString`.
+- `+B` — the build number: one global counter, never reused or reset, landing as
+  Android's `versionCode` and iOS's `CFBundleVersion`.
+- `-rc.N` — the candidate ordinal, derived from the tags at release time; never
+  written by hand.
+
+| Channel | Started by | Release name | Ships |
+| --- | --- | --- | --- |
+| candidate | `release.yml` dispatched on `master` | `X.Y.Z-rc.N` | GitHub pre-release: Android APKs (arm64 and arm32 splits, universal), Linux AppImage + Flatpak + `tar.gz`, Windows zip, unsigned OHOS hap and app pack; iOS goes to TestFlight |
+| stable | merging the release PR `prepare-release.yml` opens | `X.Y.Z` | the same artifacts as a GitHub Latest release, plus the `techpie-bin` Arch package |
+
+### The flow
+
+1. **Version and notes.** Write `version:` in `pubspec.yaml` and a `## [X.Y.Z]`
+   section in `CHANGELOG.md`. For a stable release, `prepare-release.yml`
+   proposes the line instead. Nothing else carries a version, and a release
+   without notes is refused.
+2. **Ask for the release.** A candidate is `gh workflow run release.yml --ref
+   master -f version=X.Y.Z+B` — stated in full, build number included, and
+   required there, because a dispatch on `master` has no other way to say what it
+   is for. A stable release is `prepare-release.yml`, whose PR is then merged —
+   that merge is the release.
+3. **The plan gates before anything is tagged.** It refuses a build number that
+   already shipped, a candidate on a line that already went stable, an `-rc.N`
+   that disagrees with the derived ordinal, missing notes, and a `pubspec.yaml`
+   that disagrees with the version the release is for — `release/X.Y.Z` names the
+   line (its build changes between builds of the same line), and
+   `-f version=X.Y.Z+B` must match base and build exactly. The tag, the artifact
+   names and the store version therefore cannot be three different numbers.
+4. **The same run verifies the commit**: `flutter analyze` and `flutter test` on
+   exactly what will be tagged.
+5. **Tag.** CI pushes `v<name>+B` and `ios-vX.Y.Z+B`; a hand-made tag is
+   forbidden (see Hard rules).
+6. **Build and publish.** A draft release opens first, the platform jobs attach
+   their artifacts, and `publish` flips it public last with one SHA-256 block.
+   Google Play and App Store Connect uploads stay manual; on AppGallery only the
+   test channel is automated (behind the `ohos` environment approval), and the
+   全网 version is a separate dispatch.
 
 ```bash
-node scripts/release-plan.mjs --check          # 已发布 tag 对照：version 行 / build number / 建议值
-node scripts/release-plan.mjs --check --strict # 同上，但“从这里发布会被拒”时退出 1
-node scripts/release-plan.mjs --require-version 1.0.4 --ref master   # 硬闸，prepare-release 用它
+# candidate: version + notes, push, dispatch
+$EDITOR pubspec.yaml CHANGELOG.md      # version: 1.1.2+39
+git commit -am "chore(release): 1.1.2 candidate"
+git push origin master
+gh workflow run release.yml -R HeZeBang/TechPie-flutter --ref master -f version=1.1.2+39
+
+# stable: CI cuts release/X.Y.Z and proposes the bump; merging that PR releases it
+gh workflow run prepare-release.yml -R HeZeBang/TechPie-flutter --ref master -f version=1.1.2
 ```
 
-`--check` 从不阻断：master 的版本行落后于最新 stable 是**合法待发状态**（那条线还没开新版本），
-它只把「pubspec 的 `X.Y.Z` 与最高 stable 版本」「`+B` 与最高已发布 build」「建议写什么」并排打印出来，
-`chore: bump version` 那次提交就照它写。`--require-version` 才是闸：从 `master` 发一个**更老**的版本线、
-或重发一个**已经 stable 发布过**的 `X.Y.Z`，都会被拒（旧线维护走 `release/1.0.1` 这类分支，
-重发 stable 走 `release/X.Y.Z` + 更高的 `+B`）。`prepare-release.yml` 两步都跑：先报告，再闸，
-所以准备 PR 之前就能看到数字，而提出来的版本一定合规。
+### Checking a version before you dispatch
 
-同一个闸还有一条对应的候选版规则：在 `master` 上 dispatch 一个**已落后于最新 stable** 的版本线会直接
-被 `release-plan` 拒绝——候选版是“尚未冻结的那条线”，否则会得到 `1.0.1-rc.10` 这种已发布版本线的 rc。
+`scripts/release-plan.mjs` is the same policy the plan job runs, and it runs
+standalone (`node scripts/release-plan.mjs --ref master`) to show what a dispatch
+would release — the same thing the workflow prints into its run summary before it
+tags anything. A stale `version:` is spotted and fixed with it, never guessed:
+
+```bash
+node scripts/release-plan.mjs --check          # against published tags: version line / build number / suggestion
+node scripts/release-plan.mjs --check --strict # same, but exits 1 when a release from here would be refused
+node scripts/release-plan.mjs --require-version 1.1.2 --ref master   # the hard gate prepare-release.yml uses
+```
+
+`--check` never blocks: a `master` version line that lags the newest stable is a
+**legal about-to-release state** (that line has not opened a new version yet). It
+only prints, side by side, the `X.Y.Z` in pubspec against the newest stable
+version, `+B` against the highest published build, and the number to write; the
+`chore: bump version` commit copies that number. `--require-version` is the gate:
+releasing an **older** version line from `master`, or re-shipping an `X.Y.Z` that
+already went out as stable, is refused (maintaining an old line goes through a
+branch such as `release/1.0.1`; rebuilding a stable version goes through
+`release/X.Y.Z` with a higher `+B`). `prepare-release.yml` runs both steps —
+report, then gate — so the numbers are visible before the PR is prepared and the
+proposed version is always legal.
+
+The same gate has a matching candidate rule: dispatching a version line on
+`master` that is **older than the newest stable** is refused by `release-plan`
+outright — a candidate is "the line that has not been frozen yet", and anything
+else would produce the rc of an already published line, such as `1.0.1-rc.10`.
 
 ### Hard rules
 
@@ -184,7 +337,7 @@ Two entries, both deliberate:
 | Entry | What decides | Channel | Release name |
 | --- | --- | --- | --- |
 | merging the release PR (`prepare-release.yml` → PR → merge) | that merge's push, and only when it *moves* `version:` | stable | `X.Y.Z` |
-| `gh workflow run release.yml --ref master` | the dispatch itself | pre-release | `X.Y.Z-rc.N` |
+| `gh workflow run release.yml --ref master -f version=X.Y.Z+B` | the dispatch itself | pre-release | `X.Y.Z-rc.N` |
 
 That gate is the difference. A push to `release/**` publishes only when it moves
 the `version:` line: merging the release PR does, cutting the release branch does
@@ -217,8 +370,8 @@ that actually shipped.
 | You want | Do | CI publishes |
 | --- | --- | --- |
 | nothing yet — docs, CI, refactors | leave `version:` alone | nothing |
-| a candidate testers can install | bump `+B` on `master`, write the notes, dispatch on `master` | `X.Y.Z-rc.N` |
-| another candidate | bump `+B` again, dispatch again | `X.Y.Z-rc.(N+1)` |
+| a candidate testers can install | bump `+B` on `master`, write the notes, dispatch on `master` with `-f version=X.Y.Z+B` | `X.Y.Z-rc.N` |
+| another candidate | bump `+B` again, dispatch again with the new `-f version=X.Y.Z+B` | `X.Y.Z-rc.(N+1)` |
 | the version users get | `prepare-release.yml` on `master`, review the PR, merge it | `X.Y.Z` |
 | a rebuild of the same stable version | `prepare-release.yml` on the release branch, merge | `X.Y.Z`, new build |
 | the next patch line | `prepare-release.yml` on the old release branch, with the new `X.Y.Z'` | `X.Y.Z'` |
@@ -229,21 +382,9 @@ tagged `v<name>+B` / `ios-vX.Y.Z+B`, built, and published by CI in that order.
 A candidate is an rc only because it is a build number of a version line that has
 not been frozen yet; freezing it is what makes the same numbers a release.
 
-```bash
-# a candidate, on master. The plan names it (candidate N of this version line),
-# so the build number is the only number you write here.
-$EDITOR pubspec.yaml          # version: 1.0.0+5
-$EDITOR CHANGELOG.md          # what changed — a release without it is refused
-git commit -m "chore(release): 1.0.0 candidate"
-git push origin master
-gh workflow run release.yml --repo HeZeBang/TechPie-flutter --ref master
-
-# the stable release: CI cuts the branch and proposes the bump, you merge it
-gh workflow run prepare-release.yml --repo HeZeBang/TechPie-flutter \
-  --ref master -f version=1.0.0
-#  → cuts release/1.0.0 at master, opens release-prep/1.0.0 → release/1.0.0
-#  → merging that PR is the release: that push moves `version:`
-```
+The commands are in [The flow](#the-flow). `prepare-release.yml` cuts
+`release/X.Y.Z` at `master` and opens `release-prep/X.Y.Z` → `release/X.Y.Z`:
+merging that PR is the release, because that push moves `version:`.
 
 The release PR carries the version line, not the notes: the notes are reviewed
 where they live, in `CHANGELOG.md`, and `prepare-release.yml` refuses to open a
@@ -256,9 +397,10 @@ whose candidates were skipped — there is nothing to bump: the branch is still 
 and the run tells you to publish it with `gh workflow run release.yml --ref
 release/X.Y.Z`.
 
-Preview a dispatch with `-f dry_run=true` (it still runs `flutter analyze` and
-`flutter test`, but tags and builds nothing), and re-run a single platform for an
-existing tag with `gh workflow run android-release.yml -f tag=v1.0.0+5`
+Preview a dispatch with `-f dry_run=true` (it still checks the intent, runs
+`flutter analyze` and `flutter test`, but tags and builds nothing), and re-run a
+single platform for an existing tag with
+`gh workflow run android-release.yml -f tag=v1.0.0+5`
 (`ohos-release.yml` takes `release_tag` instead of `tag`).
 
 ### Release notes
@@ -483,12 +625,26 @@ distinguishable in git, and the file names deliberately do not try to.
   for OHOS: it downloads the *unsigned* `.app` the release already carries,
   verifies its sha256, signs it with the release certificate, checks that signing
   changed no payload entry, and pushes it through `scripts/agc-publish.mjs`. The
-  channel is not an input, it follows the release name: `X.Y.Z-rc.N` goes to the
-  **test** channel (releaseType 6), `X.Y.Z` to the 全网 one (releaseType 1), and
-  either is submitted for review, because an unreviewed version cannot be
-  installed. Three write levels are separate because only one is reversible:
-  `publish=false` reads AGC and writes nothing, `publish=true` uploads and stops
-  at 待提交, `submit=true` adds the review request.
+  channel follows the release name — `X.Y.Z-rc.N` goes to the **test** channel
+  (releaseType 6), `X.Y.Z` to the general-availability one (releaseType 1) — but
+  **only the test channel runs by itself**: a release workflow call on a stable
+  tag resolves `skip=true` and the job never starts. Publishing 全网 is a dispatch
+  of this workflow with that tag, because its submission needs a TV filing number
+  (视听备案号), a description no script can invent and a test account, and no
+  release should reach the store as a side effect. Whichever channel runs submits
+  for review, because an unreviewed version cannot be installed. Three write
+  levels are separate because only one is reversible: `publish=false` reads AGC and
+  writes nothing, `publish=true` uploads and stops at pending submission,
+  `submit=true` adds the review request.
+
+  智慧屏 is out of the submission on every path: the HAP declares
+  `phone, tablet, 2in1` (`ohos/entry/src/main/module.json5`), the test version
+  already omitted deviceType 8, and the 全网 version's app record is rewritten
+  without it before upload. The review refused the big-screen build for a missing
+  视听备案号 and a privacy dialog that cannot open there, so it stays out until
+  that filing exists. A version is also refused when it carries no test account
+  (`AGC_TEST_USER` / `AGC_TEST_PASSWORD`): the script now stops before uploading
+  instead of shipping a submission the reviewer cannot sign in to.
 
   The job runs behind the **`ohos` environment**, whose required reviewer is what
   turns a run into a store action, and it is deliberately not a `needs` of
@@ -501,7 +657,10 @@ distinguishable in git, and the file names deliberately do not try to.
   shipped. AGC answers a business refusal with HTTP 200 and a `ret.code`, so the
   scripts surface that code instead of pretending success — `errorCode 991` on the
   package compile is "invalid package, possibly unsigned", which is exactly what
-  an unsigned upload produces.
+  an unsigned upload produces. `newFeatures` is capped at 1000 characters
+  (`ret.code` 203489281, "size must be between 0 and 1000"), and the refusal
+  comes *after* the package is attached, so `agc-publish.mjs` trims the changelog
+  section to that limit instead of to 1024.
 
   A **test** version needs one record the Publishing API cannot write. The age
   rating lives per version serial (`srvSerialNo` = the versionId), not per app: the
@@ -512,9 +671,10 @@ distinguishable in git, and the file names deliberately do not try to.
   `extInfo.contentRating` on the version PUT is accepted and ignored (measured on
   v1.0.4-rc.1+19), and `POST /api/publish/v2/app-age-rating` only rates the app for
   `releaseType` 1/7 — never 6, the test channel. So the test version's rating is
-  confirmed in the console (分发 → 版本信息 → 测试版本 → 内容分级) once per version;
-  the workflow stops at 待提交 with exit 2 and says so. The 全网 channel needs
-  nothing extra: its rating is the app's.
+  confirmed in the console (Distribution → Version information → Test version →
+  Content rating) once per version; the workflow stops at pending submission with
+  exit 2 and says so. The general-availability channel needs nothing extra: its
+  rating is the app's.
 - **One concurrency group per platform.** Group names are repository-wide and a
   group holds only one *pending* entry, so platform workflows that share a group
   cancel each other's queued jobs: 1.0.1-rc.2's Windows job was cancelled one

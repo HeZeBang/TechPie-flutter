@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../components/components.dart';
 import '../services/campus/campus_file_share.dart';
 import '../services/debug_logger.dart';
 import '../services/service_provider.dart';
@@ -19,7 +20,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class DebugLogPage extends StatefulWidget {
@@ -227,24 +227,24 @@ class _DebugLogPageState extends State<DebugLogPage> {
             material: () => BlurredAppBar(
               title: const Text('诊断日志'),
               actions: [
-                IconButton(
+                TpIconButton(
                   key: const ValueKey('diagnostics.copy'),
-                  icon: const Icon(TpIcons.copy),
+                  icon: TpIcons.copy,
                   onPressed:
                       hasEntries ? () => unawaited(_copyLogs(logger)) : null,
                   tooltip: '复制日志',
                 ),
-                IconButton(
+                TpIconButton(
                   key: const ValueKey('diagnostics.export'),
-                  icon: const Icon(TpIcons.share),
+                  icon: TpIcons.share,
                   onPressed: hasEntries && !_exporting
                       ? () => unawaited(_exportLogs(logger))
                       : null,
                   tooltip: '导出日志',
                 ),
-                IconButton(
+                TpIconButton(
                   key: const ValueKey('diagnostics.clear'),
-                  icon: const Icon(TpIcons.delete),
+                  icon: TpIcons.delete,
                   onPressed: hasEntries
                       ? () => unawaited(_confirmClearLogs(logger))
                       : null,
@@ -268,7 +268,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         TpCard(
-                          child: TpListRow(
+                          child: TpCell(
                             key: const ValueKey('diagnostics.toggle'),
                             icon: TpIcons.bug,
                             iconColor: colors.textSecondary,
@@ -296,13 +296,11 @@ class _DebugLogPageState extends State<DebugLogPage> {
                                 : '遇到网络或同步异常时可临时开启，复现问题后导出或复制给开发者排查。',
                           ),
                         if (hasEntries) ...[
-                          TextField(
+                          TpTextField(
                             key: const ValueKey('diagnostics.filter'),
-                            decoration: const InputDecoration(
-                              prefixIcon: Icon(TpIcons.search),
-                              labelText: '搜索诊断日志',
-                              hintText: '域名、请求方法、标记或状态码',
-                            ),
+                            prefixIcon: TpIcons.search,
+                            label: '搜索诊断日志',
+                            hintText: '域名、请求方法、标记或状态码',
                             onChanged: (text) => setState(
                               () => _filter = text.trim().toLowerCase(),
                             ),
@@ -399,68 +397,41 @@ class _LogTile extends StatelessWidget {
 
     final hasDetails =
         entry.requestBody != null || entry.responseBody != null || hasError;
+    final metaParts = <String>[
+      if (entry.tag != null && entry.tag!.isNotEmpty) entry.tag!,
+      if (durationStr != null) durationStr,
+      timeStr,
+    ];
 
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        initiallyExpanded: expanded,
-        onExpansionChanged: onExpansionChanged,
-        tilePadding: const EdgeInsets.symmetric(
-          horizontal: TpTokens.cardPaddingHorizontal,
-          vertical: 2,
-        ),
-        title: Row(
-          children: [
-            TpBadge(label: entry.method, tone: tone),
-            const SizedBox(width: TpTokens.space2),
-            Expanded(
-              child: Text(
-                entry.url,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13.5),
+    return TpExpansionTile(
+      initiallyExpanded: expanded,
+      onExpansionChanged: onExpansionChanged,
+      leading: TpBadge(label: entry.method, tone: tone),
+      title: entry.url,
+      subtitle: metaParts.join(' · '),
+      trailing: entry.statusCode != null
+          ? Text(
+              'HTTP ${entry.statusCode}',
+              style: TpTypography.itemMeta(colors).copyWith(
+                color: hasError
+                    ? colors.dangerRed
+                    : ok
+                        ? colors.successGreen
+                        : colors.textSecondary,
+                fontWeight: FontWeight.w600,
               ),
-            ),
-          ],
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Wrap(
-            spacing: TpTokens.space2,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (entry.statusCode != null)
-                Text(
-                  'HTTP ${entry.statusCode}',
-                  style: TpTypography.itemMeta(colors).copyWith(
-                    color: hasError
-                        ? colors.dangerRed
-                        : ok
-                            ? colors.successGreen
-                            : colors.textSecondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              if (entry.tag != null && entry.tag!.isNotEmpty)
-                Text(entry.tag!, style: TpTypography.itemMeta(colors)),
-              if (durationStr != null)
-                Text(durationStr, style: TpTypography.itemMeta(colors)),
-              Text(timeStr, style: TpTypography.itemMeta(colors)),
-            ],
-          ),
-        ),
-        children: hasDetails
-            ? [
-                if (entry.requestBody != null)
-                  _DetailSection(title: '请求摘要', content: entry.requestBody!),
-                if (entry.responseBody != null)
-                  _DetailSection(title: '响应摘要', content: entry.responseBody!),
-                if (hasError)
-                  _DetailSection(title: '错误信息', content: entry.error!),
-              ]
-            : const [],
-      ),
+            )
+          : null,
+      children: hasDetails
+          ? [
+              if (entry.requestBody != null)
+                _DetailSection(title: '请求摘要', content: entry.requestBody!),
+              if (entry.responseBody != null)
+                _DetailSection(title: '响应摘要', content: entry.responseBody!),
+              if (hasError)
+                _DetailSection(title: '错误信息', content: entry.error!),
+            ]
+          : const [],
     );
   }
 }

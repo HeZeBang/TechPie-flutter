@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_button.dart';
 import 'package:techpie/services/announcement_service.dart';
 import 'package:techpie/widgets/announcement_reader.dart';
 
@@ -54,7 +55,7 @@ Future<GlobalKey<NavigatorState>> openReader(
 }
 
 bool confirmEnabled(WidgetTester tester) =>
-    tester.widget<FilledButton>(find.widgetWithText(FilledButton, '确认已读')).onPressed != null;
+    tester.widget<TpButton>(find.widgetWithText(TpButton, '确认已读')).onPressed != null;
 
 void main() {
   testWidgets('forced notice counts foreground time before the first lifecycle event',

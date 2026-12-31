@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.1+35
+version: 1.1.2+38
 
 environment:
   sdk: ">=3.6.2 <4.0.0"
@@ -99,6 +99,10 @@ dependencies:
       url: https://gitee.com/openharmony-sig/flutter_packages.git
       path: packages/shared_preferences/shared_preferences_ohos
       ref: 35fb467533e174411a117b2a030c15d2a3a9687c
+  techpie_native_plugin:
+    git:
+      url: https://github.com/vvbbnn00/techpie-native-plugin-release.git
+      ref: 4a3d52ffaa46c8193752f43bfd98e26650f4ca8d
   url_launcher: ^6.3.0
   url_launcher_ohos:
     git:
@@ -164,6 +168,12 @@ dependency_overrides:
   screen_brightness_android: 2.1.3
   # Newer iOS releases require FlutterSceneLifeCycleDelegate, absent in Flutter 3.27.
   screen_brightness_ios: 2.1.2
+  # webview_core 1.1.0 switches exhaustively on TargetPlatform without a
+  # default branch, which fails to compile on the OHOS Flutter fork
+  # (TargetPlatform.ohos). Keep this minimal local override until upstream
+  # handles unknown TargetPlatform values.
+  webview_core:
+    path: packages/webview_core
   webview_flutter_platform_interface:
     git:
       url: https://github.com/HeZeBang/br_webview_flutter_ohos.git

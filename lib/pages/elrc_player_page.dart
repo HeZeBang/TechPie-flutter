@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:fvp/fvp.dart' show FvpCreateCancellation;
 import 'package:video_player/video_player.dart';
 
+import '../components/components.dart';
 import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
@@ -1712,7 +1713,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(),
+            TpCircularProgress(size: 32, strokeWidth: 3),
             SizedBox(height: 16),
             Text('正在加载视频'),
           ],
@@ -1734,12 +1735,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 const SizedBox(height: 8),
                 Text(error, textAlign: TextAlign.center),
                 const SizedBox(height: 16),
-                FilledButton(
+                TpButton(
                   onPressed: () {
                     _unavailable.clear();
                     unawaited(_load(_selected));
                   },
-                  child: const Text('重新加载'),
+                  label: '重新加载',
                 ),
                 const SizedBox(height: 16),
                 Text(ElrcPlayerPage.diagnosticHint, style: Theme.of(context).textTheme.bodySmall),
@@ -2295,22 +2296,26 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
           onMenuSelected: (_, value) => unawaited(_runMenuAction(value)),
         ),
         material: () => BlurredAppBar(
-          leading: BackButton(onPressed: _close),
+          leading: TpIconButton(
+            tooltip: '返回',
+            onPressed: _close,
+            icon: TpIcons.chevronLeft,
+          ),
           title: _header(),
           actions: [
             if (_wide && widget.directory != null)
-              IconButton(
+              TpIconButton(
                 tooltip: _directory ? '收起课程目录' : '展开课程目录',
                 onPressed: () => setState(() => _directory = !_directory),
-                icon: const Icon(TpIcons.sidebarRight),
+                icon: TpIcons.sidebarRight,
               ),
             if (isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '录播设置',
                 onPressed: () => unawaited(showElrcSettings(context, _settings)),
-                icon: const Icon(TpIcons.settings),
+                icon: TpIcons.settings,
               ),
-            IconButton(tooltip: '更多', onPressed: _menu, icon: const Icon(TpIcons.more)),
+            TpIconButton(tooltip: '更多', onPressed: _menu, icon: TpIcons.more),
           ],
         ),
       );
@@ -2338,7 +2343,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                     ),
                   ),
                 )
-              : Scaffold(appBar: _bar(), body: _normalBody()),
+              : AdaptiveNavigationScaffold(
+                  extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+                  insetBodyTop: true,
+                  appBar: _bar(),
+                  body: _normalBody(),
+                ),
         ),
       );
 }

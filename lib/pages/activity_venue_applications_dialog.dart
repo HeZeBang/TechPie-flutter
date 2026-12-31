@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/activity_venue_service.dart';
 import '../services/campus/campus_errors.dart';
 import '../theme/theme.dart';
+import '../utils/tg_springs.dart';
 
 Future<bool?> showActivityVenueApplicationsDialog(
   BuildContext context,
@@ -12,7 +14,7 @@ Future<bool?> showActivityVenueApplicationsDialog(
   Set<String> confirmedNumbers = const {},
   ValueChanged<String>? onSubmitted,
 }) =>
-    showDialog<bool>(
+    showTgMorphDialog<bool>(
       context: context,
       builder: (_) => _ActivityVenueApplicationsDialog(
         service: service,
@@ -117,72 +119,77 @@ class _ActivityVenueApplicationsDialogState extends State<_ActivityVenueApplicat
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('待核对申请'),
+  Widget build(BuildContext context) => TpDialog(
+        title: '待核对申请',
         scrollable: true,
-        content: SizedBox(
-          width: 420,
-          child: _applications.isEmpty
-              ? Text(_readError ?? '当前没有待核对的申请。')
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final application in _applications)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: TpTokens.space3),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.knownVenueNames[application.venueId] ??
-                                  application.venueName ??
-                                  '活动场馆预约',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            Text('预约日期 ${_dateLabel(application.day)}'),
-                            if (_results[application.number] case final result?)
-                              Semantics(liveRegion: true, child: Text(result)),
-                            Wrap(
-                              spacing: TpTokens.space2,
-                              children: [
-                                TextButton(
-                                  onPressed:
-                                      _checking == null ? () => _check(application.number) : null,
-                                  child: Text(
-                                    _checking == application.number ? '正在核对…' : '查询学校记录',
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () => setState(() {
-                                    if (!_visibleNumbers.remove(application.number)) {
-                                      _visibleNumbers.add(application.number);
-                                    }
-                                  }),
-                                  child: Text(
-                                    _visibleNumbers.contains(application.number) ? '收起编号' : '查看编号',
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (_visibleNumbers.contains(application.number)) ...[
-                              const Text('Egate 申请编号'),
-                              SelectableText(application.number),
+        maxWidth: 460,
+        content: _applications.isEmpty
+            ? Text(_readError ?? '当前没有待核对的申请。')
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final application in _applications)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: TpTokens.space3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.knownVenueNames[application.venueId] ??
+                                application.venueName ??
+                                '活动场馆预约',
+                            style: TpTypography.cardTitle(context.tpColors),
+                          ),
+                          Text('预约日期 ${_dateLabel(application.day)}'),
+                          if (_results[application.number] case final result?)
+                            Semantics(liveRegion: true, child: Text(result)),
+                          Wrap(
+                            spacing: TpTokens.space2,
+                            children: [
+                              TpButton(
+                                variant: TpButtonVariant.text,
+                                size: TpButtonSize.small,
+                                onPressed: _checking == null
+                                    ? () => _check(application.number)
+                                    : null,
+                                label: _checking == application.number
+                                    ? '正在核对…'
+                                    : '查询学校记录',
+                              ),
+                              TpButton(
+                                variant: TpButtonVariant.text,
+                                size: TpButtonSize.small,
+                                onPressed: () => setState(() {
+                                  if (!_visibleNumbers.remove(application.number)) {
+                                    _visibleNumbers.add(application.number);
+                                  }
+                                }),
+                                label: _visibleNumbers.contains(application.number)
+                                    ? '收起编号'
+                                    : '查看编号',
+                              ),
                             ],
+                          ),
+                          if (_visibleNumbers.contains(application.number)) ...[
+                            const Text('Egate 申请编号'),
+                            SelectableText(application.number),
                           ],
-                        ),
+                        ],
                       ),
-                  ],
-                ),
-        ),
+                    ),
+                ],
+              ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('关闭'),
+          const TpDialogAction(
+            label: '关闭',
+            result: false,
           ),
-          FilledButton(
-            onPressed: _readError != null ? null : () => Navigator.of(context).pop(true),
-            child: const Text('打开 Egate'),
+          TpDialogAction(
+            label: '打开 Egate',
+            isDefault: true,
+            enabled: _readError == null,
+            result: true,
           ),
         ],
       );

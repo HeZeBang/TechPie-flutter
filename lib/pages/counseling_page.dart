@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/counseling_reservation.dart';
 import '../models/feature.dart';
 import '../services/campus/campus_errors.dart';
@@ -9,13 +10,13 @@ import '../services/campus/emap_client.dart';
 import '../services/counseling_service.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/egate_visit.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
@@ -90,7 +91,7 @@ class _CounselingPanelsState extends State<CounselingPanels> {
   }
 
   Future<void> _openBookingDialog(String date, CounselingSlot slot) async {
-    final booked = await showDialog<bool>(
+    final booked = await showTgMorphDialog<bool>(
       context: context,
       builder: (_) => _CounselingBookingDialog(
         service: service,
@@ -115,24 +116,23 @@ class _CounselingPanelsState extends State<CounselingPanels> {
   Widget scheduleList(List<CounselingSlot> items) => TpCard(
         child: Column(
           children: [
-            if (items.isEmpty) const ListTile(title: Text('当日暂无排班')),
+            if (items.isEmpty) const TpCell(title: '当日暂无排班'),
             for (final item in items)
-              ListTile(
-                title: Text(
-                  [item.periodLabel, item.name]
-                      .where((v) => v.isNotEmpty)
-                      .join('　'),
-                ),
-                subtitle: Text(
-                  [item.time, item.place, item.displayStatus, item.bio]
-                      .where((v) => v.isNotEmpty)
-                      .join('\n'),
-                ),
+              TpCell(
+                title: [item.periodLabel, item.name]
+                    .where((v) => v.isNotEmpty)
+                    .join('　'),
+                subtitle: [item.time, item.place, item.displayStatus, item.bio]
+                    .where((v) => v.isNotEmpty)
+                    .join('\n'),
+                subtitleMaxLines: null,
                 trailing: item.isBookable && selectedDate != null
-                    ? TextButton(
+                    ? TpButton(
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
                         onPressed: () =>
                             _openBookingDialog(selectedDate!, item),
-                        child: const Text('预约'),
+                        label: '预约',
                       )
                     : null,
               ),
@@ -144,7 +144,7 @@ class _CounselingPanelsState extends State<CounselingPanels> {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -181,9 +181,9 @@ class _CounselingPanelsState extends State<CounselingPanels> {
           actions: [
             PageRefreshButton(onRefresh: _refresh),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: () => unawaited(_refresh()),
               ),
           ],
@@ -199,10 +199,11 @@ class _CounselingPanelsState extends State<CounselingPanels> {
               segments: const ['我的预约', '日期排班'],
               onChanged: changeTab,
             ),
-            OutlinedButton.icon(
+            TpButton(
+              variant: TpButtonVariant.secondary,
               onPressed: _openWebFallback,
-              icon: const Icon(TpIcons.externalLink),
-              label: const Text('在校园网页中预约'),
+              icon: TpIcons.externalLink,
+              label: '在校园网页中预约',
             ),
             if (tab == 0)
               EgateQueryResult(
@@ -212,25 +213,24 @@ class _CounselingPanelsState extends State<CounselingPanels> {
                   child: Column(
                     children: [
                       if (items.isEmpty)
-                        ListTile(
-                          title: const Text('暂无预约'),
-                          trailing: TextButton(
+                        TpCell(
+                          title: '暂无预约',
+                          trailing: TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
                             onPressed: () => changeTab(1),
-                            child: const Text('查看排班'),
+                            label: '查看排班',
                           ),
                         ),
                       for (final b in items)
-                        ListTile(
-                          title: Text(
-                            [b.date, b.period]
-                                .where((v) => v.isNotEmpty)
-                                .join('　'),
-                          ),
-                          subtitle: Text(
-                            [b.name, b.place, b.bio, b.contact]
-                                .where((v) => v.isNotEmpty)
-                                .join('\n'),
-                          ),
+                        TpCell(
+                          title: [b.date, b.period]
+                              .where((v) => v.isNotEmpty)
+                              .join('　'),
+                          subtitle: [b.name, b.place, b.bio, b.contact]
+                              .where((v) => v.isNotEmpty)
+                              .join('\n'),
+                          subtitleMaxLines: null,
                         ),
                     ],
                   ),
@@ -241,16 +241,17 @@ class _CounselingPanelsState extends State<CounselingPanels> {
                 key: ValueKey(('dates', _refreshNonce)),
                 load: service.dates,
                 builder: (items) => items.isEmpty
-                    ? const TpCard(child: ListTile(title: Text('暂无可预约日期')))
+                    ? const TpCard(child: TpCell(title: '暂无可预约日期'))
                     : Wrap(
                         spacing: TpTokens.space2,
                         runSpacing: TpTokens.space2,
                         children: [
                           for (final date in items)
-                            ChoiceChip(
-                              label: Text(date),
+                            TpChip(
+                              label: date,
                               selected: selectedDate == date,
-                              onSelected: (_) => selectDate(date),
+                              variant: TpChipVariant.choice,
+                              onTap: () => selectDate(date),
                             ),
                         ],
                       ),
@@ -354,74 +355,98 @@ class _CounselingBookingDialogState extends State<_CounselingBookingDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return AlertDialog(
-      backgroundColor: colors.surface,
-      scrollable: true,
-      title: const Text('预约心理咨询'),
-      content: SizedBox(
-        width: 400,
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                [
-                  widget.date,
-                  widget.slot.periodLabel,
-                  widget.slot.name,
-                ].where((v) => v.isNotEmpty).join(' · '),
+    final media = MediaQuery.of(context);
+    final maxScrollHeight =
+        (media.size.height - media.viewInsets.bottom - media.padding.vertical - 220)
+            .clamp(120.0, 480.0);
+    return TpDialog(
+      maxWidth: 440,
+      title: '预约心理咨询',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxScrollHeight),
+              child: SingleChildScrollView(
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        [
+                          widget.date,
+                          widget.slot.periodLabel,
+                          widget.slot.name,
+                        ].where((v) => v.isNotEmpty).join(' · '),
+                      ),
+                      const SizedBox(height: TpTokens.space3),
+                      TpTextFormField(
+                        key: const ValueKey('counseling-phone'),
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        label: '手机号（11 位）',
+                        validator: (v) =>
+                            CounselingService.validPhone(v ?? '') ? null : '请输入 11 位中国大陆手机号',
+                      ),
+                      const SizedBox(height: TpTokens.space2),
+                      TpTextFormField(
+                        key: const ValueKey('counseling-note'),
+                        controller: noteCtrl,
+                        minLines: 2,
+                        maxLines: 4,
+                        label: '咨询简述（选填）',
+                      ),
+                      const SizedBox(height: TpTokens.space2),
+                      Text(
+                        '仅本次访问内存保留，离开页面或换号自动清空',
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                      if (error != null) ...[
+                        const SizedBox(height: TpTokens.space2),
+                        Text(error!, style: TextStyle(color: colors.dangerRed)),
+                      ],
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: TpTokens.space3),
-              TextFormField(
-                key: const ValueKey('counseling-phone'),
-                controller: phoneCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(labelText: '手机号（11 位）'),
-                validator: (v) =>
-                    CounselingService.validPhone(v ?? '') ? null : '请输入 11 位中国大陆手机号',
-              ),
-              const SizedBox(height: TpTokens.space2),
-              TextFormField(
-                key: const ValueKey('counseling-note'),
-                controller: noteCtrl,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: '咨询简述（选填）'),
-              ),
-              const SizedBox(height: TpTokens.space2),
-              Text(
-                '仅本次访问内存保留，离开页面或换号自动清空',
-                style: TpTypography.itemMeta(colors),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: TpTokens.space2),
-                Text(error!, style: TextStyle(color: colors.dangerRed)),
+            ),
+            const SizedBox(height: TpTokens.space3),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: TpTokens.space2,
+              runSpacing: TpTokens.space1,
+              children: [
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  onPressed: busy ? null : () => Navigator.of(context).pop(false),
+                  label: '取消',
+                ),
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  onPressed: busy
+                      ? null
+                      : () {
+                          Navigator.of(context).pop(false);
+                          widget.onOpenWeb();
+                        },
+                  label: '网页完整预约',
+                ),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  size: TpButtonSize.small,
+                  onPressed: busy ? null : _submit,
+                  label: busy ? '提交中…' : '提交预约',
+                ),
               ],
-            ],
-          ),
+            ),
+          ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
-        ),
-        TextButton(
-          onPressed: busy
-              ? null
-              : () {
-                  Navigator.of(context).pop(false);
-                  widget.onOpenWeb();
-                },
-          child: const Text('网页完整预约'),
-        ),
-        FilledButton(
-          onPressed: busy ? null : _submit,
-          child: Text(busy ? '提交中…' : '提交预约'),
-        ),
-      ],
+        actions: const [],
     );
   }
 }

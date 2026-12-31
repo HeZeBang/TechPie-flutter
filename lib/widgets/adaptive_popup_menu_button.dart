@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 
+import '../components/tp_popup_menu.dart';
+import '../components/tp_ripple.dart';
+import '../components/tp_tooltip.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'macos/macos_native_controls.dart';
@@ -148,58 +153,84 @@ class AdaptivePopupMenuButton<T> extends StatelessWidget {
       );
     }
 
+    final List<TpPopupMenuItem> pieItems = <TpPopupMenuItem>[
+      for (final AdaptivePopupMenuItem<T> item in items)
+        if (item.isDivider)
+          TpPopupMenuItem.gap(key: item.key)
+        else
+          TpPopupMenuItem(
+            key: item.key,
+            label: item.label,
+            icon: item.icon,
+            selected: item.checked ?? false,
+            destructive: item.destructive,
+            enabled: item.enabled,
+            onTap: () {
+              final T? value = item.value;
+              if (value != null) onSelected(value);
+            },
+          ),
+    ];
+
     final hasCustomTrigger =
         child != null || (label != null && label!.isNotEmpty);
-    return PopupMenuButton<T>(
-      enabled: enabled,
-      padding: padding,
-      initialValue: initialValue,
-      icon: hasCustomTrigger ? null : Icon(icon),
-      tooltip: tooltip,
-      onSelected: onSelected,
-      itemBuilder: (_) => [
-        for (final item in items)
-          if (item.isDivider)
-            PopupMenuDivider(key: item.key)
-          else if (item.checked != null)
-            CheckedPopupMenuItem<T>(
-              key: item.key,
-              value: item.value as T,
-              checked: item.checked!,
-              enabled: item.enabled,
-              child: Text(item.label),
-            )
-          else
-            PopupMenuItem<T>(
-              key: item.key,
-              value: item.value as T,
-              enabled: item.enabled,
-              child: Row(
-                children: [
-                  if (item.icon != null) ...[
-                    Icon(item.icon, size: TpTokens.iconM),
-                    const SizedBox(width: TpTokens.space3),
-                  ],
-                  Flexible(child: Text(item.label)),
-                ],
+    if (!hasCustomTrigger) {
+      return TpPopupMenuButton(
+        icon: icon,
+        tooltip: tooltip,
+        items: enabled ? pieItems : const <TpPopupMenuItem>[],
+      );
+    }
+
+    final colors = context.tpColors;
+    final Widget triggerContent = child ??
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: TpTokens.iconS, color: colors.textSecondary),
+              const SizedBox(width: 6),
+              Text(
+                label!,
+                style: TpTypography.itemTitle(colors).copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ),
-      ],
-      child: child ??
-          ((label != null && label!.isNotEmpty)
-              ? Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(icon, size: TpTokens.iconS),
-                      const SizedBox(width: 6),
-                      Text(label!),
-                    ],
-                  ),
-                )
-              : null),
+            ],
+          ),
+        );
+
+    Widget trigger = Builder(
+      builder: (BuildContext triggerContext) {
+        return TpRipple(
+          onTap: enabled && pieItems.isNotEmpty
+              ? () {
+                  final RenderObject? box = triggerContext.findRenderObject();
+                  final Rect anchor = box is RenderBox
+                      ? box.localToGlobal(Offset.zero) & box.size
+                      : Rect.zero;
+                  unawaited(
+                    showTpPopupMenu(
+                      context: triggerContext,
+                      anchor: anchor,
+                      items: pieItems,
+                    ),
+                  );
+                }
+              : null,
+          borderRadius: BorderRadius.circular(TpTokens.radiusS),
+          rippleAlpha: 0.08,
+          enabled: enabled,
+          child: triggerContent,
+        );
+      },
     );
+
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      trigger = TpTooltip(message: tooltip!, child: trigger);
+    }
+    return Opacity(opacity: enabled ? 1.0 : 0.45, child: trigger);
   }
 }

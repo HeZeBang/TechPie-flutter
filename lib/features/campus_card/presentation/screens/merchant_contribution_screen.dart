@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:techpie/components/components.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../domain/models/merchant_contribution_models.dart';
@@ -182,29 +183,29 @@ final class _MerchantContributionScreenState
                       key: _form,
                       child: Column(
                         children: [
-                          TextFormField(
+                          TpTextFormField(
                             controller: _cafeteria,
                             maxLength: 80,
-                            decoration:
-                                const InputDecoration(labelText: '食堂或区域'),
+                            label: '食堂或区域',
                             validator: (value) =>
                                 value?.trim().isNotEmpty == true
                                     ? null
                                     : '请填写食堂或区域。',
                           ),
-                          TextFormField(
+                          const SizedBox(height: 12),
+                          TpTextFormField(
                             controller: _floor,
                             maxLength: 40,
-                            decoration:
-                                const InputDecoration(labelText: '楼层（可选）'),
+                            label: '楼层（可选）',
                           ),
-                          if (widget.posCode != null)
-                            TextFormField(
+                          if (widget.posCode != null) ...[
+                            const SizedBox(height: 12),
+                            TpTextFormField(
                               controller: _stall,
                               maxLength: 80,
-                              decoration:
-                                  const InputDecoration(labelText: '店铺名称（可选）'),
+                              label: '店铺名称（可选）',
                             ),
+                          ],
                         ],
                       ),
                     ),
@@ -225,18 +226,20 @@ final class _MerchantContributionScreenState
                     if (!_preview)
                       Align(
                         alignment: Alignment.centerRight,
-                        child: IconButton(
+                        child: TpIconButton(
                           tooltip: '移除照片',
-                          icon: Icon(GpPlatformIcons.delete(context)),
+                          icon: GpPlatformIcons.delete(context),
                           onPressed: () => setState(() => _photo = null),
                         ),
                       ),
                   ],
                   if (!_preview)
-                    TextButton.icon(
+                    TpButton(
+                      label: '选择招牌照片（可选）',
+                      icon: GpPlatformIcons.photoLibrary(context),
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
                       onPressed: _busy ? null : _choosePhoto,
-                      icon: Icon(GpPlatformIcons.photoLibrary(context)),
-                      label: const Text('选择招牌照片（可选）'),
                     ),
                   const SizedBox(height: 12),
                   const Text('资料将在 GitHub 公开，需要 GitHub 账户。提交后由维护者核实。'),
@@ -255,7 +258,10 @@ final class _MerchantContributionScreenState
                       ),
                     ),
                   const SizedBox(height: 24),
-                  FilledButton(
+                  TpButton(
+                    label: _preview ? '确认并前往 GitHub' : '预览资料',
+                    variant: TpButtonVariant.primary,
+                    expand: true,
                     onPressed: _busy
                         ? null
                         : _preview
@@ -269,7 +275,6 @@ final class _MerchantContributionScreenState
                                   _scroll.jumpTo(0);
                                 }
                               },
-                    child: Text(_preview ? '确认并前往 GitHub' : '预览资料'),
                   ),
                 ],
               ),

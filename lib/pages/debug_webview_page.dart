@@ -4,6 +4,7 @@ import 'package:desktop_webview_window/desktop_webview_window.dart' show Webview
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../components/components.dart';
 import '../services/webview_bridge.dart';
 import 'webview_host.dart';
 
@@ -118,17 +119,19 @@ class _DebugWebViewPageState extends State<DebugWebViewPage>
       child: Row(
         children: [
           Expanded(
-            child: TextField(
+            child: TpTextField(
               controller: _urlController,
-              decoration: const InputDecoration(
-                hintText: 'https://…', isDense: true, border: OutlineInputBorder(),
-              ),
+              hintText: 'https://…',
               keyboardType: TextInputType.url,
               onSubmitted: (_) => unawaited(_load()),
             ),
           ),
           const SizedBox(width: 8),
-          FilledButton(onPressed: _load, child: const Text('Go')),
+          TpButton(
+            variant: TpButtonVariant.primary,
+            onPressed: _load,
+            label: 'Go',
+          ),
         ],
       ),
     );

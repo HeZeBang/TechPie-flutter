@@ -113,6 +113,9 @@ double adaptiveTopBarHeight() => usesIosLiquidGlass() ? 64.0 : kToolbarHeight;
 /// Check if the current platform is native Linux, independently of window size.
 bool isLinux() => !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
 
+/// The Windows embedded browser requires the separately installed WebView2 runtime.
+bool usesWindowsWebView2() => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
 /// Check if the current platform is a native desktop target.
 bool isDesktop() =>
     !kIsWeb &&

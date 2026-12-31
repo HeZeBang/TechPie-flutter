@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_select.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_select.dart';
 
@@ -90,7 +91,7 @@ void main() {
       ),
     );
     expect(find.byType(UiKitView), findsNothing);
-    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.tap(find.byType(TpSelect<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dark').last);
     await tester.pumpAndSettle();

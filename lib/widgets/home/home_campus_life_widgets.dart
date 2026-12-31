@@ -44,7 +44,7 @@ class _OaGymHomeWidget extends StatelessWidget {
               : Column(
                   children: [
                     for (final (index, sport) in sports.indexed)
-                      TpListRow(
+                      TpCell(
                         title: sport.label,
                         showChevron: true,
                         showDivider: index < sports.length - 1,
@@ -143,7 +143,7 @@ class _StudentLeaveHomeWidgetState extends State<_StudentLeaveHomeWidget> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       for (var i = 0; i < preview.length; i++)
-                        TpListRow(
+                        TpCell(
                           title: preview[i].type.isEmpty ? '请假申请' : preview[i].type,
                           subtitle: _subtitleFor(preview[i]),
                           trailing: preview[i].status.isEmpty
@@ -249,7 +249,7 @@ class _HolidayTravelHomeWidgetState extends State<_HolidayTravelHomeWidget> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       for (var i = 0; i < preview.length; i++)
-                        TpListRow(
+                        TpCell(
                           title: preview[i].holiday.isEmpty ? '节假日离返校' : preview[i].holiday,
                           subtitle: _subtitleFor(preview[i]),
                           trailing: preview[i].status.isEmpty
@@ -438,7 +438,7 @@ class _ActivitiesHomeWidgetState extends State<_ActivitiesHomeWidget> {
                         ),
                       ),
                     for (final (index, record) in preview.indexed)
-                      TpListRow(
+                      TpCell(
                         title: record.activityName,
                         subtitle: [
                           if (record.date?.isNotEmpty ?? false) record.date!,
@@ -495,7 +495,7 @@ class _LibraryReservationHomeWidget extends StatelessWidget {
               : Column(
                   children: [
                     for (final (index, space) in spaces.indexed)
-                      TpListRow(
+                      TpCell(
                         title: space.label,
                         showChevron: true,
                         showDivider: index < spaces.length - 1,

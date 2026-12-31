@@ -11,6 +11,10 @@ import 'storage_service.dart';
 import 'study_plan_parser.dart';
 
 class StudyPlanService extends ChangeNotifier {
+  /// Bump whenever [parseStudyPlan] changes its output structure so stale
+  /// persisted snapshots are invalidated instead of masking parser fixes.
+  static const int cacheVersion = 2;
+
   StudyPlanService(this.eams, this.storage, this.account, this.changes) {
     changes.addListener(_changed);
     _restore();
@@ -38,7 +42,9 @@ class StudyPlanService extends ChangeNotifier {
     for (final full in [false, true]) {
       final entry = storage.studyPlanCache(full);
       if (entry == null) continue;
-      if (_owner != null && entry['owner'] == _owner) {
+      if (_owner != null &&
+          entry['owner'] == _owner &&
+          entry['version'] == cacheVersion) {
         try {
           _plans[full] = StudyPlanSnapshot.fromJson(entry['snapshot'] as Map<String, dynamic>);
         } catch (_) {
@@ -90,7 +96,11 @@ class StudyPlanService extends ChangeNotifier {
         }
         final snapshot = await compute(parseStudyPlan, (page: page, detail: detail, full: full));
         _check(generation);
-        await storage.saveStudyPlanCache(full, {'owner': _owner, 'snapshot': snapshot.toJson()});
+        await storage.saveStudyPlanCache(full, {
+          'version': cacheVersion,
+          'owner': _owner,
+          'snapshot': snapshot.toJson(),
+        });
         _check(generation);
         if (exportFields != null) _exportFormFields = exportFields;
         _plans[full] = snapshot;
@@ -136,9 +146,17 @@ Map<String, String> _exportFields(String source) => _formFields(source, 'myPlan!
 Map<String, String> _detailFields(String source) =>
     _formFields(source, 'myPlanCompl!compulsoryInfo.action');
 Map<String, String> _formFields(String source, String action) {
-  final form = html.parse(source).querySelector('form[action\$="$action"]');
-  return {
-    for (final input in form?.querySelectorAll('input[type="hidden"][name]') ?? <Element>[])
-      input.attributes['name']!: input.attributes['value'] ?? '',
-  };
+  final form = html.parse(source).querySelector('form[action*="$action"]');
+  final fields = <String, String>{};
+  final actionAttr = form?.attributes['action'];
+  if (actionAttr != null && actionAttr.isNotEmpty) {
+    final uri = Uri.tryParse(actionAttr);
+    if (uri != null) {
+      fields.addAll(uri.queryParameters);
+    }
+  }
+  for (final input in form?.querySelectorAll('input[type="hidden"][name]') ?? <Element>[]) {
+    fields[input.attributes['name']!] = input.attributes['value'] ?? '';
+  }
+  return fields;
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../components/components.dart';
 import '../../models/academic_certificate.dart';
 import '../../models/assignment.dart';
 import '../../models/campus_job.dart';
@@ -42,7 +43,6 @@ import '../../theme/theme.dart';
 import '../adaptive_button.dart';
 import '../adaptive_page_navigation.dart';
 import '../adaptive_progress_indicator.dart';
-import '../design_system/design_system.dart';
 import '../scanner/scan_page.dart';
 import 'home_refresh_coordinator.dart';
 import 'home_widget_chrome.dart';
@@ -286,13 +286,14 @@ class _CampusServiceCardState extends State<_CampusServiceCard> {
     final original = widget.child;
     final primary = ServiceProvider.of(context).authService;
     final accounts = ServiceProvider.of(context).thirdPartyAuthService;
-    final body = !widget.autoRefresh || original is! _CompactPromptBody
+    final size = _CampusWidgetSize.of(context);
+    final skeleton = _campusServiceSkeletonFor(context, id, size);
+    final showInitialSkeleton =
+        original is _CompactPromptBody && busy && error == null && skeleton != null;
+    final resolvedBody = !widget.autoRefresh || original is! _CompactPromptBody
         ? original
         : switch (status) {
-            HomeRefreshStatus.loading => _CompactPromptBody(
-                icon: original.icon,
-                title: '正在查询',
-              ),
+            HomeRefreshStatus.loading => original,
             HomeRefreshStatus.succeeded => _CompactPromptBody(
                 icon: original.icon,
                 title: widget.emptyLabel,
@@ -304,6 +305,14 @@ class _CampusServiceCardState extends State<_CampusServiceCard> {
               _CompactPromptBody(icon: original.icon, title: '绑定校园账号后查看'),
             HomeRefreshStatus.idle => original,
           };
+    final body = skeleton == null
+        ? resolvedBody
+        : TpSkeletonTransition(
+            loading: showInitialSkeleton,
+            semanticLabel: '正在查询${meta.title}',
+            skeleton: skeleton,
+            child: resolvedBody,
+          );
 
     return LayoutBuilder(
       builder: (context, constraints) => TpCard(
@@ -322,14 +331,13 @@ class _CampusServiceCardState extends State<_CampusServiceCard> {
                   height: 44,
                   child: busy
                       ? const Center(child: AdaptiveActivityIndicator(size: 16))
-                      : IconButton(
+                      : TpIconButton(
                           key: ValueKey('home.widget-refresh-${id.key}'),
                           tooltip: '刷新${meta.title}',
-                          icon: Icon(
-                            TpIcons.refresh,
-                            size: TpTokens.iconXs,
-                            color: colors.textSecondary,
-                          ),
+                          icon: TpIcons.refresh,
+                          size: 40,
+                          iconSize: TpTokens.iconXs,
+                          color: colors.textSecondary,
                           onPressed: _refresh,
                         ),
                 )
@@ -432,4 +440,276 @@ class _CompactPromptBody extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Returns a dedicated 1:1 skeleton matching the exact loaded layout of [id],
+/// or `null` when [id] does not have a predictable initial-loading card layout.
+Widget? _campusServiceSkeletonFor(
+  BuildContext context,
+  HomeWidgetId id,
+  HomeWidgetSize size,
+) {
+  final colors = context.tpColors;
+  final standardLimit = switch (size) {
+    HomeWidgetSize.small => 1,
+    HomeWidgetSize.medium => 3,
+    HomeWidgetSize.large => 5,
+  };
+  final compactLimit = switch (size) {
+    HomeWidgetSize.small => 1,
+    HomeWidgetSize.medium => 2,
+    HomeWidgetSize.large => 3,
+  };
+
+  const titleFactors = [0.60, 0.48, 0.66, 0.52, 0.58];
+  const subtitleFactors = [0.50, 0.42, 0.56, 0.46, 0.52];
+
+  return switch (id) {
+    // Matches _GradesHomeWidget: _academicOverviewPadding meta line + TpCell
+    // rows with semester/credits subtitle and score TpBadge trailing.
+    HomeWidgetId.campusGrades => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: _academicOverviewPadding,
+              child: TpSkeletonText(
+                style: TpTypography.itemMeta(colors),
+                widthFactor: size == HomeWidgetSize.large ? 0.56 : 0.36,
+              ),
+            ),
+            for (var i = 0; i < standardLimit; i++)
+              TpCellSkeleton(
+                hasSubtitle: true,
+                hasTrailing: true,
+                trailingWidth: 36,
+                trailingHeight: 20,
+                showDivider: i < standardLimit - 1,
+                titleWidthFactor: titleFactors[i % titleFactors.length],
+                subtitleWidthFactor: size == HomeWidgetSize.large
+                    ? (subtitleFactors[i % subtitleFactors.length] + 0.14)
+                    : subtitleFactors[i % subtitleFactors.length],
+              ),
+          ],
+        ),
+      ),
+
+    // Matches _StudyPlanHomeWidget: _academicOverviewPadding total-credits line
+    // + TpCell category rows with credit progress subtitle and status TpBadge.
+    HomeWidgetId.campusStudyPlan => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: _academicOverviewPadding,
+              child: TpSkeletonText(
+                style: TpTypography.itemMeta(colors),
+                widthFactor: size == HomeWidgetSize.large ? 0.62 : 0.44,
+              ),
+            ),
+            for (var i = 0; i < standardLimit; i++)
+              TpCellSkeleton(
+                hasSubtitle: true,
+                hasTrailing: true,
+                trailingWidth: 48,
+                trailingHeight: 20,
+                showDivider: i < standardLimit - 1,
+                titleWidthFactor: titleFactors[i % titleFactors.length],
+                subtitleWidthFactor: size == HomeWidgetSize.small ? 0.42 : 0.68,
+              ),
+          ],
+        ),
+      ),
+
+    // Matches _CertificatesHomeWidget: TpCell rows with status/date subtitle
+    // and optional "PDF 可用" TpBadge trailing.
+    HomeWidgetId.campusCertificates => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < compactLimit; i++)
+              TpCellSkeleton(
+                hasSubtitle: true,
+                hasTrailing: i == 0,
+                trailingWidth: 58,
+                trailingHeight: 20,
+                showDivider: i < compactLimit - 1,
+                titleWidthFactor: titleFactors[i % titleFactors.length],
+                subtitleWidthFactor: size == HomeWidgetSize.large ? 0.72 : 0.56,
+              ),
+          ],
+        ),
+      ),
+
+    // Matches _PnpMinorHomeWidget: _academicOverviewPadding Wrap of P/NP & 辅修
+    // window badges + plain TpCell rows (no trailing badge or chevron).
+    HomeWidgetId.campusPnpMinor => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: _academicOverviewPadding,
+              child: Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space1,
+                children: [
+                  TpSkeleton.pill(width: 74, height: 22),
+                  TpSkeleton.pill(width: 68, height: 22),
+                ],
+              ),
+            ),
+            for (var i = 0; i < compactLimit; i++)
+              TpCellSkeleton(
+                hasSubtitle: true,
+                showDivider: i < compactLimit - 1,
+                titleWidthFactor: titleFactors[i % titleFactors.length],
+                subtitleWidthFactor: size == HomeWidgetSize.large ? 0.78 : 0.62,
+              ),
+          ],
+        ),
+      ),
+
+    // Matches _BlackboardHomeWidget: announcement TpCell (subtitle on large) +
+    // course TpCell rows (course code subtitle on medium/large) with chevrons.
+    HomeWidgetId.campusBlackboard => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TpCellSkeleton(
+              hasSubtitle: size == HomeWidgetSize.large,
+              showChevron: true,
+              showDivider: standardLimit > 1,
+              titleWidthFactor: 0.76,
+              subtitleWidthFactor: 0.86,
+            ),
+            for (var i = 1; i < standardLimit; i++)
+              TpCellSkeleton(
+                hasSubtitle: size != HomeWidgetSize.small,
+                showChevron: true,
+                showDivider: i < standardLimit - 1,
+                titleWidthFactor: titleFactors[i % titleFactors.length],
+                subtitleWidthFactor: 0.34,
+              ),
+          ],
+        ),
+      ),
+
+    // Matches _EcourseHomeWidget: pending assignment TpCell rows with chevrons
+    // and dividers, followed by the single-line "查看全部" TpCell footer.
+    HomeWidgetId.campusEcourse => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < compactLimit; i++)
+              TpCellSkeleton(
+                hasSubtitle: true,
+                showChevron: true,
+                showDivider: true,
+                titleWidthFactor: titleFactors[i % titleFactors.length],
+                subtitleWidthFactor: 0.66,
+              ),
+            const TpCellSkeleton(
+              hasSubtitle: false,
+              showChevron: true,
+              showDivider: false,
+              titleWidthFactor: 0.28,
+            ),
+          ],
+        ),
+      ),
+
+    // Matches _StudentLeaveHomeWidget: bottom TpTokens.space2 padding + TpCell
+    // rows with date-range subtitle and approval-status TpBadge trailing.
+    HomeWidgetId.campusStudentLeave => TpEnsureSkeletonScope(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: TpTokens.space2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < compactLimit; i++)
+                TpCellSkeleton(
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: 56,
+                  trailingHeight: 20,
+                  showDivider: i < compactLimit - 1,
+                  titleWidthFactor: 0.32 + (i % 2) * 0.10,
+                  subtitleWidthFactor: 0.64,
+                ),
+            ],
+          ),
+        ),
+      ),
+
+    // Matches _HolidayTravelHomeWidget: bottom TpTokens.space2 padding + TpCell
+    // rows with region/date subtitle and registration-status TpBadge trailing.
+    HomeWidgetId.campusHolidayTravel => TpEnsureSkeletonScope(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: TpTokens.space2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < compactLimit; i++)
+                TpCellSkeleton(
+                  hasSubtitle: true,
+                  hasTrailing: true,
+                  trailingWidth: 48,
+                  trailingHeight: 20,
+                  showDivider: i < compactLimit - 1,
+                  titleWidthFactor: 0.36 + (i % 2) * 0.10,
+                  subtitleWidthFactor: 0.68,
+                ),
+            ],
+          ),
+        ),
+      ),
+
+    // Matches _JobsHomeWidget: single compact summary TpCell on small, or two
+    // program summary TpCells + opening preview TpCells on medium/large.
+    HomeWidgetId.campusJobs => TpEnsureSkeletonScope(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (size == HomeWidgetSize.small)
+              const TpCellSkeleton(
+                hasSubtitle: true,
+                showChevron: true,
+                titleWidthFactor: 0.32,
+                subtitleWidthFactor: 0.78,
+              )
+            else ...[
+              const TpCellSkeleton(
+                hasSubtitle: true,
+                showChevron: true,
+                showDivider: true,
+                titleWidthFactor: 0.26,
+                subtitleWidthFactor: 0.34,
+              ),
+              const TpCellSkeleton(
+                hasSubtitle: true,
+                showChevron: true,
+                showDivider: true,
+                titleWidthFactor: 0.32,
+                subtitleWidthFactor: 0.34,
+              ),
+              for (var i = 0; i < compactLimit; i++)
+                TpCellSkeleton(
+                  hasSubtitle: true,
+                  showChevron: true,
+                  showDivider: i < compactLimit - 1,
+                  titleWidthFactor: titleFactors[i % titleFactors.length],
+                  subtitleWidthFactor: subtitleFactors[i % subtitleFactors.length],
+                ),
+            ],
+          ],
+        ),
+      ),
+
+    _ => null,
+  };
 }

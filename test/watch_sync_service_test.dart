@@ -32,14 +32,12 @@ void main() {
   late bool enabled;
   late bool ready;
   String? boundSubject;
-  late Uri sessionEndpoint;
 
   setUp(() async {
     calls = [];
     enabled = false;
     ready = true;
     boundSubject = null;
-    sessionEndpoint = Uri.parse('https://example.invalid/api/auth/third-party/ecard');
     secure = InMemorySecureCredentialStore();
     session = SecureSessionCredentialStore(secure);
     eventsAuth = _EventsAuth();
@@ -83,7 +81,7 @@ void main() {
         'subject': boundSubject,
       };
     });
-    sync = WatchSyncService(runtime, session, channel: channel, sessionEndpoint: () => sessionEndpoint);
+    sync = WatchSyncService(runtime, session, channel: channel);
   });
   tearDown(() async {
     sync.dispose();
@@ -155,19 +153,11 @@ void main() {
         'method': method,
         'idSerial': 'DEMO-CARD-0001',
         'cardID': 'TEST-CARD',
-        'sessionEndpoint': sessionEndpoint.toString(),
       });
       expect(body['subject'], subject);
       expect(sync.events.map((event) => event.text).join(), isNot(contains('SYNTHETIC_OPENID')));
     });
   }
-
-  test('an insecure development endpoint does not export online credentials', () async {
-    sessionEndpoint = Uri.parse('http://localhost:3000/api/auth/third-party/ecard');
-    await sync.enable();
-    final body = calls.singleWhere((call) => call.method == 'publish').arguments as Map;
-    expect(body['onlineAccount'], isNull);
-  });
 
   test('a blocked card does not claim to have exported online authorization', () async {
     cards.card = const CampusCard(
@@ -179,17 +169,6 @@ void main() {
     final body = calls.singleWhere((call) => call.method == 'publish').arguments as Map;
     expect(body['onlineAccount'], isNull);
     expect(sync.message, contains('卡片信息已发送'));
-  });
-
-  test('an endpoint change during card refresh prevents stale credential export', () async {
-    cards.cachePresent = false;
-    cards.pending = Completer<CampusCard?>();
-    final pending = sync.enable();
-    await pumpEventQueue();
-    sessionEndpoint = Uri.parse('https://changed.invalid/api/auth/third-party/ecard');
-    cards.pending!.complete(cards.card);
-    await pending;
-    expect(calls.where((call) => call.method == 'publish'), isEmpty);
   });
 
   test('an existing grant exports even when the API opening flag is false',

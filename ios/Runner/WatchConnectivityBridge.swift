@@ -55,6 +55,12 @@ final class WatchConnectivityBridge: NSObject, WCSessionDelegate {
   }
   private func save() throws { try WatchKeychain.write(JSONEncoder().encode(state), key: "phone.state") }
 
+  // Pending data may predate the native plugin. Send only the current wire format.
+  private var pendingForDelivery: Data? {
+    guard let data = state.pending, let snapshot = try? JSONDecoder().decode(WatchSnapshot.self, from: data) else { return nil }
+    return try? JSONEncoder().encode(snapshot)
+  }
+
   private func status() -> [String: Any] {
     var value: [String: Any] = ["installed": session.isWatchAppInstalled,
       "ready": storageReady && peer.canEnroll,
@@ -175,7 +181,7 @@ final class WatchConnectivityBridge: NSObject, WCSessionDelegate {
 
   private func deliver() {
     guard peer.canDeliver(to: state.targetID), state.acknowledged < state.revision,
-      let data = state.pending else { return }
+      let data = pendingForDelivery else { return }
     // Keep one latest full state, including revocation, for eventual delivery.
     for transfer in session.outstandingUserInfoTransfers { transfer.cancel() }
     session.transferUserInfo(["snapshot": data])
@@ -247,10 +253,11 @@ final class WatchConnectivityBridge: NSObject, WCSessionDelegate {
       // Reply on the working watch-initiated channel even if iOS's installation
       // metadata still says false. The payload stays bound to the enrolled peer.
       if message["watchID"] as? String == self.state.targetID,
-        self.peer.canDeliver(to: self.state.targetID), let data = self.state.pending,
+        self.peer.canDeliver(to: self.state.targetID),
         self.state.acknowledged < self.state.revision ||
           message["knownSourceID"] as? String != self.sourceID ||
-          message["knownRevision"] as? Int != self.state.revision {
+          message["knownRevision"] as? Int != self.state.revision,
+        let data = self.pendingForDelivery {
         replyHandler(["snapshot": data])
       } else { replyHandler([:]) }
     }

@@ -21,7 +21,7 @@ balance in fen, and the phone fetch time.
 
 1. Install the phone and watch apps, and open TechPie on the watch.
 2. In the phone's Settings, open Apple Watch and enable the campus card.
-3. The phone sends the verified card's OPENID, login channel and HTTPS API endpoint
+3. The phone sends the verified card's OPENID and login channel
    to the enrolled watch. A valid offline authorization is optional for online
    codes and required for offline codes.
 4. Phone card refreshes and successful authorization renewals trigger sync.

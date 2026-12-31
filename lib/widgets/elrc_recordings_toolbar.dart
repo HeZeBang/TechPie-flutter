@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../theme/theme.dart';
 import 'adaptive_navigation_scaffold.dart';
 import 'blurred_app_bar.dart';
@@ -86,34 +87,32 @@ PreferredSizeWidget elrcRecordingsToolbar(
       onMenuSelected: (_, value) => select(value),
     ),
     material: () {
-      final count = direct;
+      Widget actionButton(String id) {
+        final action = actions[id]!;
+        final button = TpIconButton(
+          tooltip: action.label,
+          icon: action.icon,
+          onPressed: busy ? null : action.run,
+        );
+        return id == 'favorites' ? TpCountBadge(count: favoriteCount, child: button) : button;
+      }
+
       return BlurredAppBar(
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          for (final action in actions.values.take(count))
-            IconButton(
-              tooltip: action.label,
-              icon: action.icon == TpIcons.star && favoriteCount > 0
-                  ? Badge(
-                      backgroundColor: context.tpColors.brand,
-                      textColor: context.tpColors.onBrand,
-                      textStyle:
-                          TpTypography.badge(context.tpColors.onBrand).copyWith(fontSize: 10),
-                      label: Text(favoriteCount > 99 ? '99+' : '$favoriteCount'),
-                      child: Icon(action.icon),
-                    )
-                  : Icon(action.icon),
-              onPressed: busy ? null : action.run,
-            ),
-          if (actions.length > count)
-            PopupMenuButton<String>(
+          for (final id in actions.keys.take(direct)) actionButton(id),
+          if (actions.length > direct)
+            TpPopupMenuButton(
               tooltip: '更多操作',
-              icon: const Icon(TpIcons.more),
-              enabled: !busy,
-              onSelected: select,
-              itemBuilder: (_) => [
-                for (final item in actions.entries.skip(count))
-                  PopupMenuItem(value: item.key, child: Text(item.value.label)),
+              icon: TpIcons.more,
+              items: [
+                if (!busy)
+                  for (final item in actions.entries.skip(direct))
+                    TpPopupMenuItem(
+                      icon: item.value.icon,
+                      label: item.value.label,
+                      onTap: () => select(item.key),
+                    ),
               ],
             ),
         ],

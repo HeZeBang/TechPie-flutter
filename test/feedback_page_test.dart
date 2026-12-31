@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_dialog.dart';
 import 'package:techpie/pages/feedback_page.dart';
 import 'package:techpie/services/feedback_service.dart';
 import 'package:techpie/services/usage_telemetry.dart';
@@ -75,7 +76,7 @@ void main() {
       }
 
       await submit();
-      final dialog = find.byType(AlertDialog);
+      final dialog = find.byType(TpDialog);
       final title = switch (outcome) {
         'success' => '反馈已提交',
         'failure' => '提交失败',

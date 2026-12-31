@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart' show ImagePicker, XFile;
 
+import '../components/components.dart';
 import '../models/student_leave.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/student_leave_attachments.dart';
 import '../services/student_leave_service.dart';
 import '../services/student_leave_submission.dart';
 import '../theme/theme.dart';
+import '../utils/tg_springs.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_date_picker.dart';
 import '../widgets/adaptive_feedback.dart';
@@ -17,7 +19,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 Future<bool?> openStudentLeaveEditor(
@@ -225,7 +226,7 @@ class _LeaveEditorState extends State<_LeaveEditor> {
   }
 
   Future<void> pickRegion() async {
-    final region = await showDialog<LeaveRegion>(
+    final region = await showTgMorphDialog<LeaveRegion>(
       context: context,
       builder: (_) => _RegionSearch(service: service, revision: rev),
     );
@@ -359,8 +360,11 @@ class _LeaveEditorState extends State<_LeaveEditor> {
     final title = edit ? '编辑请假' : '填写请假申请';
     return PopScope(
       canPop: !busy,
-      child: Scaffold(
+      child: AdaptiveNavigationScaffold(
         backgroundColor: context.tpColors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: title,
@@ -394,9 +398,11 @@ class _LeaveEditorState extends State<_LeaveEditor> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(_leaveError(snapshot.error!)),
-                          TextButton(
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
                             onPressed: () => setState(() => startup = load()),
-                            child: const Text('重试'),
+                            label: '重试',
                           ),
                         ],
                       ),
@@ -445,17 +451,19 @@ class _LeaveEditorState extends State<_LeaveEditor> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(instructions, style: Theme.of(context).textTheme.bodySmall),
               ),
-            OutlinedButton.icon(
+            TpButton(
+              variant: TpButtonVariant.secondary,
               onPressed: type.isEmpty ? null : pickDates,
-              icon: const Icon(TpIcons.calendar),
-              label: Text(dateText),
+              icon: TpIcons.calendar,
+              label: dateText,
             ),
             field('QJSY', '请假事由', lines: 2, limit: 1000),
             section('请假去向'),
-            OutlinedButton.icon(
+            TpButton(
+              variant: TpButtonVariant.secondary,
               onPressed: pickRegion,
-              icon: const Icon(TpIcons.location),
-              label: Text(value('DZ_QJQX_DISPLAY').isEmpty ? '选择省市区' : value('DZ_QJQX_DISPLAY')),
+              icon: TpIcons.location,
+              label: value('DZ_QJQX_DISPLAY').isEmpty ? '选择省市区' : value('DZ_QJQX_DISPLAY'),
             ),
             field('DZ_XXDZ', '详细地址'),
             section('联系方式'),
@@ -519,21 +527,21 @@ class _LeaveEditorState extends State<_LeaveEditor> {
             children: [
               if (error != null)
                 Text(error!, style: TextStyle(color: context.tpColors.dangerRed)),
-              FilledButton(
+              TpButton(
+                variant: TpButtonVariant.primary,
+                expand: true,
                 onPressed: busy
                     ? null
                     : uncertain
                         ? returnToHistory
                         : save,
-                child: Text(
-                  busy
-                      ? '处理中…'
-                      : uncertain
-                          ? '返回查看请假记录'
-                          : edit
-                              ? '保存修改'
-                              : '提交请假申请',
-                ),
+                label: busy
+                    ? '处理中…'
+                    : uncertain
+                        ? '返回查看请假记录'
+                        : edit
+                            ? '保存修改'
+                            : '提交请假申请',
               ),
             ],
           ),
@@ -600,10 +608,10 @@ class _LeaveEditorState extends State<_LeaveEditor> {
   Widget field(String code, String label, {TextInputType? keyboard, int lines = 1, int? limit}) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
-        child: TextFormField(
+        child: TpTextFormField(
           key: ValueKey(code),
           initialValue: value(code),
-          decoration: InputDecoration(labelText: label),
+          label: label,
           minLines: lines,
           maxLines: lines,
           keyboardType: keyboard,
@@ -618,22 +626,23 @@ class _LeaveEditorState extends State<_LeaveEditor> {
     return [
       if (value(key).isNotEmpty) Text(selected.isEmpty ? '已保留原有$label' : '所选文件将替换原有$label'),
       for (final f in selected)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(TpIcons.attach),
-          title: Text(f.name),
-          trailing: IconButton(
+        TpCell(
+          icon: TpIcons.attach,
+          title: f.name,
+          trailing: TpIconButton(
             tooltip: '移除 ${f.name}',
-            icon: const Icon(TpIcons.close),
+            icon: TpIcons.close,
             onPressed: () => setState(() => selected.remove(f)),
           ),
         ),
       Align(
         alignment: AlignmentDirectional.centerStart,
-        child: TextButton.icon(
+        child: TpButton(
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
           onPressed: () => pickFiles(course),
-          icon: const Icon(TpIcons.attach),
-          label: Text('添加$label'),
+          icon: TpIcons.attach,
+          label: '添加$label',
         ),
       ),
       Text(
@@ -679,68 +688,74 @@ class _RegionSearchState extends State<_RegionSearch> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('选择省市区'),
-        content: SizedBox(
-          width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _controller,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: '搜索地区名称',
-                  hintText: '如：上海市、浦东新区',
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (keyword.isNotEmpty)
-                        IconButton(
-                          tooltip: '清除搜索',
-                          onPressed: clear,
-                          icon: const Icon(TpIcons.close),
-                        ),
-                      IconButton(
-                        tooltip: '搜索',
-                        onPressed: search,
-                        icon: const Icon(TpIcons.search),
-                      ),
-                    ],
+  Widget build(BuildContext context) => TpDialog(
+        title: '选择省市区',
+        maxWidth: 420,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TpTextField(
+              controller: _controller,
+              autofocus: true,
+              label: '搜索地区名称',
+              hintText: '如：上海市、浦东新区',
+              showClearButton: false,
+              suffix: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: TpTokens.space1,
+                children: [
+                  if (keyword.isNotEmpty)
+                    TpIconButton(
+                      tooltip: '清除搜索',
+                      size: 32,
+                      iconSize: TpTokens.iconS,
+                      onPressed: clear,
+                      icon: TpIcons.close,
+                    ),
+                  TpIconButton(
+                    tooltip: '搜索',
+                    size: 32,
+                    iconSize: TpTokens.iconS,
+                    onPressed: search,
+                    icon: TpIcons.search,
                   ),
-                ),
-                onChanged: (v) => setState(() => keyword = v),
-                textInputAction: TextInputAction.search,
-                onSubmitted: (_) => search(),
+                ],
               ),
-              if (result != null)
-                Flexible(
-                  child: FutureBuilder<List<LeaveRegion>>(
-                    future: result,
-                    builder: (context, s) {
-                      if (s.connectionState != ConnectionState.done) {
-                        return const LinearProgressIndicator();
-                      }
-                      if (s.hasError) return Text(_leaveError(s.error!));
-                      if (s.requireData.isEmpty) return const Text('未找到地区');
-                      return ListView(
-                        shrinkWrap: true,
-                        children: [
-                          for (final area in s.requireData)
-                            ListTile(
-                              title: Text(area.label),
-                              onTap: () => Navigator.of(context).pop(area),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
+              onChanged: (v) => setState(() => keyword = v),
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => search(),
+            ),
+            if (result != null) ...[
+              const SizedBox(height: TpTokens.space2),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: FutureBuilder<List<LeaveRegion>>(
+                  future: result,
+                  builder: (context, s) {
+                    if (s.connectionState != ConnectionState.done) {
+                      return const TpProgressBar();
+                    }
+                    if (s.hasError) return Text(_leaveError(s.error!));
+                    if (s.requireData.isEmpty) return const Text('未找到地区');
+                    return ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final area in s.requireData)
+                          TpCell(
+                            title: area.label,
+                            onTap: () => Navigator.of(context).pop(area),
+                          ),
+                      ],
+                    );
+                  },
                 ),
+              ),
             ],
-          ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        actions: const [
+          TpDialogAction(label: '取消'),
         ],
       );
 }

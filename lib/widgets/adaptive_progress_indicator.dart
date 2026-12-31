@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 
+import '../components/tp_circular_progress.dart';
 import '../utils/platform.dart';
 
 /// Platform-adaptive loading spinner using native Apple
@@ -33,13 +33,11 @@ class AdaptiveActivityIndicator extends StatelessWidget {
       return indicator;
     }
 
-    return SizedBox.square(
-      dimension: size,
-      child: CircularProgressIndicator(
-        strokeWidth: strokeWidth,
-        color: color,
-        semanticsLabel: semanticLabel,
-      ),
+    return TpCircularProgress(
+      size: size,
+      strokeWidth: strokeWidth,
+      color: color,
+      semanticLabel: semanticLabel,
     );
   }
 }

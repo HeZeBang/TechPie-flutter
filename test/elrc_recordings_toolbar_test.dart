@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/elrc_recordings_toolbar.dart';
 
@@ -69,7 +70,8 @@ void main() {
             await tester.pumpAndSettle();
           }
           expect(calls, ['favorites', 'history', 'study', 'settings', 'refresh']);
-          await tester.tap(ios ? find.byIcon(CupertinoIcons.back) : find.byType(BackButton));
+          await tester
+              .tap(ios ? find.byIcon(CupertinoIcons.back) : find.byIcon(TpIcons.chevronLeft));
           await tester.pumpAndSettle();
           expect(find.text('home'), findsOneWidget);
         },

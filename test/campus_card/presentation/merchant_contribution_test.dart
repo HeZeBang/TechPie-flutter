@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_text_form_field.dart';
 import 'package:techpie/features/campus_card/data/storage/merchant_contribution_preferences.dart';
 import 'package:techpie/features/campus_card/domain/models/merchant_contribution_models.dart';
 import 'package:techpie/features/campus_card/presentation/screens/merchant_contribution_screen.dart';
@@ -46,11 +47,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.byType(TextFormField).at(0),
+        find.byType(TpTextFormField).at(0),
         List.filled(30, '区域').join(),
       );
       await tester.enterText(
-        find.byType(TextFormField).at(2),
+        find.byType(TpTextFormField).at(2),
         List.filled(30, '店铺').join(),
       );
       final scrollable = find
@@ -73,6 +74,8 @@ void main() {
         200,
         scrollable: scrollable,
       );
+      await tester.ensureVisible(find.text('预览资料'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('预览资料'));
       await tester.pumpAndSettle();
       expect(opened, isNull);
@@ -156,11 +159,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(
-      find.byType(TextFormField).at(0),
+      find.byType(TpTextFormField).at(0),
       'Synthetic cafeteria',
     );
-    await tester.enterText(find.byType(TextFormField).at(1), '2');
-    await tester.enterText(find.byType(TextFormField).at(2), 'Synthetic stall');
+    await tester.enterText(find.byType(TpTextFormField).at(1), '2');
+    await tester.enterText(find.byType(TpTextFormField).at(2), 'Synthetic stall');
     await tester.scrollUntilVisible(
       find.text('预览资料'),
       200,
@@ -174,7 +177,7 @@ void main() {
     await tester.tap(find.text('预览资料'));
     await tester.pumpAndSettle();
     expect(opened, isNull);
-    expect(find.byType(TextFormField), findsNothing);
+    expect(find.byType(TpTextFormField), findsNothing);
     expect(find.text('Synthetic cafeteria'), findsOneWidget);
     expect(find.text('Synthetic stall'), findsOneWidget);
     await tester.ensureVisible(find.text('确认并前往 GitHub'));
@@ -197,9 +200,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(TextFormField), findsNWidgets(2));
+    expect(find.byType(TpTextFormField), findsNWidgets(2));
     await tester.enterText(
-      find.byType(TextFormField).first,
+      find.byType(TpTextFormField).first,
       'Synthetic cafeteria',
     );
     await tester.ensureVisible(find.text('预览资料'));

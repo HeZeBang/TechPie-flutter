@@ -928,6 +928,7 @@ class _AppShellState extends State<AppShell> {
           services.authService,
           services.thirdPartyAuthService,
           services.campusCardService,
+          services.storageService.pinnedQuickFeaturesVersion,
         ],
       ];
       if (listenables.isEmpty) {
@@ -951,6 +952,9 @@ class _AppShellState extends State<AppShell> {
           builder: (context, child) {
             final deadlineBadge =
                 computeDeadlineSidebarBadge(services!.assignmentService);
+            final pinnedFeatures = homeQuickFeatures(
+              services.storageService.pinnedQuickFeatureIds,
+            );
             return DesktopShell(
               destinations: _destinations,
               selectedIndex: effectiveSelectedIndex,
@@ -966,6 +970,9 @@ class _AppShellState extends State<AppShell> {
               accountDestinationIndex: AppShell.accountTabIndex,
               onOpenAccount: () =>
                   _onDestinationSelected(AppShell.accountTabIndex),
+              pinnedFeatures: pinnedFeatures,
+              onPinnedFeatureSelected: (feature) =>
+                  unawaited(openCampusFeature(_activeNavigationContext(), feature)),
               child: child!,
             );
           },

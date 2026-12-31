@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/foundation.dart';
@@ -6,8 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../models/third_party_account.dart';
-import '../models/user_session.dart';
 import '../services/api_base_url.dart';
 import '../services/auth_service.dart';
 import '../services/class_reminder_service.dart';
@@ -27,6 +28,7 @@ import '../utils/adaptive_layout.dart';
 import '../utils/platform.dart';
 import '../utils/product_version.dart';
 import '../utils/reactive_projections.dart';
+import '../utils/tg_springs.dart';
 import '../utils/user_display_name.dart';
 import '../widgets/adaptive_alert_dialog.dart';
 import '../widgets/adaptive_button.dart';
@@ -37,7 +39,6 @@ import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/desktop_popup.dart';
 import '../widgets/experience_plan_notice.dart';
 import '../widgets/ids_rebind_banner.dart';
@@ -100,11 +101,30 @@ class _SettingsBodyState extends State<_SettingsBody> {
   bool _checkingUpdate = false;
   bool _wasVisible = false;
   IslandCapability? _islandCapability;
+  final ValueNotifier<double> _profileScrollOffset = ValueNotifier<double>(0.0);
 
   @override
   void initState() {
     super.initState();
     unawaited(_loadAppVersion());
+  }
+
+  @override
+  void dispose() {
+    _profileScrollOffset.dispose();
+    super.dispose();
+  }
+
+  bool _onProfileScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final double next = notification.metrics.pixels.clamp(-80.0, 260.0);
+    if ((next - _profileScrollOffset.value).abs() >= 0.05 ||
+        (next == 0.0 && _profileScrollOffset.value != 0.0)) {
+      _profileScrollOffset.value = next;
+    }
+    return false;
   }
 
   @override
@@ -142,7 +162,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
 
   String get _islandSubtitle {
     final capability = _islandCapability;
-    if (capability == null) return '显示当前课程、下一节课和即将到期的截止日期';
+    if (capability == null) return '显示当前课程、下一节课和即将到期的 Deadline';
     if (!capability.notificationsEnabled) return '请允许 TechPie 发送通知';
     return switch (capability.displayBackend) {
       'hyper_island' => '通过 HyperOS 超级岛显示',
@@ -226,47 +246,147 @@ class _SettingsBodyState extends State<_SettingsBody> {
     final tpAuth = sp.thirdPartyAuthService;
     final campusCard = sp.campusCardService;
     final updateSourceLabel = sp.updateService.source.label;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(
-      context,
-      extra: TpTokens.space3,
-    );
+    final media = MediaQuery.of(context);
+    final statusTop = math.max(media.padding.top, media.viewPadding.top);
+    final bool useFloatingAbsorption =
+        AdaptiveNavigationScaffold.extendsBodyBehindAppBar();
+    // Leave a comfortable breathing margin (24dp) below the status bar so the
+    // centered hero avatar never feels cramped against the top edge, while
+    // avoiding a huge 56dp toolbar + extra 20pt void.
+    final double listTopPadding =
+        useFloatingAbsorption ? (statusTop + TpTokens.space5) : 0.0;
+    final double restAvatarTop = listTopPadding;
 
-    return AdaptiveNavigationScaffold(
-      extendBodyBehindAppBar:
-          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
-      clipBodyBelowAppBar: true,
-      appBar: AdaptiveNavigationScaffold.adaptiveBar(
-        ios: () => const IosNativeNavigationBar(
-          title: '我的',
-          largeTitleMode: true,
-        ),
-        material: () => const BlurredAppBar(title: Text('我的')),
-      ),
-      body: ColoredBox(
-        color: colors.canvas,
-        child: ListenableBuilder(
-          listenable: Listenable.merge([
-            auth,
-            themeService,
-            tpAuth,
-            campusCard,
-            sp.syncService,
-            if (sp.telemetry != null) sp.telemetry!,
-            if (sp.spendingAlertService != null) sp.spendingAlertService!,
-            if (sp.classReminderService != null) sp.classReminderService!,
-            if (sp.librarySignInReminderService != null) sp.librarySignInReminderService!,
-          ]),
-          builder: (context, _) {
-            final session = auth.session;
-            final boundCount =
-                tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        auth,
+        themeService,
+        tpAuth,
+        campusCard,
+        sp.syncService,
+        if (sp.telemetry != null) sp.telemetry!,
+        if (sp.spendingAlertService != null) sp.spendingAlertService!,
+        if (sp.classReminderService != null) sp.classReminderService!,
+        if (sp.librarySignInReminderService != null)
+          sp.librarySignInReminderService!,
+      ]),
+      builder: (context, _) {
+        final session = auth.session;
+        final displayName = resolveUserDisplayName(
+          session: session,
+          idsRealName: tpAuth.idsAccount?.name,
+          campusCardOwnerName: campusCard.cachedOwnerName,
+        );
+        final resolvedTitle = session != null
+            ? (displayName.isNotEmpty ? displayName : session.userId)
+            : '登录 TechPie';
+        final resolvedSubtitle = session != null
+            ? 'GeekPie Uni-Auth'
+            : '通过 GeekPie Uni-Auth 同步课表与校园服务';
+        final Widget? resolvedBadge = session != null
+            ? const TpBadge(
+                label: '在线',
+                tone: TpBadgeTone.success,
+              )
+            : null;
+        final avatarLabel =
+            session != null ? userAvatarLabel(displayName) : '';
+        final List<TpPopupMenuItem> moreMenuItems = <TpPopupMenuItem>[
+          if (session != null) ...<TpPopupMenuItem>[
+            TpPopupMenuItem(
+              icon: TpIcons.linkedAccounts,
+              label: '第三方账号',
+              onTap: () => unawaited(
+                pushAdaptivePage<void>(
+                  context,
+                  builder: (_) => const ThirdPartyAccountsPage(),
+                ),
+              ),
+            ),
+            TpPopupMenuItem(
+              icon: TpIcons.sync,
+              label: '云同步',
+              onTap: () => unawaited(
+                pushAdaptivePage<void>(
+                  context,
+                  builder: (_) => const SyncSettingsPage(),
+                ),
+              ),
+            ),
+          ] else
+            TpPopupMenuItem(
+              icon: TpIcons.login,
+              label: '通过 GeekPie Uni-Auth 登录',
+              onTap: () => unawaited(startUniAuthLogin(context)),
+            ),
+          TpPopupMenuItem(
+            icon: TpIcons.refresh,
+            label: '检查更新',
+            enabled: _appVersion.isNotEmpty && !_checkingUpdate,
+            onTap: () => unawaited(
+              sp.announcements?.duringUpdatePrompt(_checkForUpdate) ??
+                  _checkForUpdate(),
+            ),
+          ),
+          if (session != null) ...<TpPopupMenuItem>[
+            const TpPopupMenuItem.gap(),
+            TpPopupMenuItem(
+              icon: TpIcons.logout,
+              label: '退出登录',
+              destructive: true,
+              onTap: () => unawaited(_confirmLogout(auth)),
+            ),
+          ],
+        ];
+        final appBar = AdaptiveNavigationScaffold.adaptiveBar(
+          ios: () => IosNativeNavigationBar(
+            title: resolvedTitle,
+            largeTitleMode: true,
+          ),
+          // Title & GeekPie Uni-Auth glide smoothly into the top-left of this
+          // bar via TpProfileAbsorptionOverlay; top-right '...' balances the bar.
+          material: () => BlurredAppBar(
+            actions: <Widget>[
+              TpPopupMenuButton(
+                key: const ValueKey('settings.more-menu'),
+                icon: TpIcons.more,
+                tooltip: '更多操作',
+                items: moreMenuItems,
+              ),
+            ],
+          ),
+        );
+        // Delay the frosted AppBar fill until the '第三方账号' card approaches
+        // the top bar so the backdrop never cuts across the avatar absorption
+        // or gliding two-line title animation.
+        final double heroHeight = TpProfileHeader.defaultAvatarSize +
+            TpProfileHeader.titleTopGap +
+            TpProfileHeader.heroTitleHeightOf(context) +
+            TpProfileHeader.subRowTopGap +
+            TpProfileHeader.heroSubtitleHeightOf(context) +
+            TpTokens.space4 +
+            (session == null ? TpTokens.space4 + 44.0 : 0.0);
+        final double appBarBottom = statusTop + adaptiveTopBarHeight();
+        final double snapExtent =
+            (listTopPadding + heroHeight - appBarBottom).clamp(
+          TpProfileHeader.defaultCollapseDistance,
+          240.0,
+        );
+        final double collapseDistance = session == null
+            ? math.min(snapExtent, 152.0)
+            : snapExtent;
+        final double frostStartOffset = math.max(
+          collapseDistance * 0.85,
+          snapExtent - 32.0,
+        );
+        final boundCount =
+            tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
             final island = sp.islandService;
             final spending = sp.spendingAlertService;
             final classReminders = sp.classReminderService;
             final libraryReminders = sp.librarySignInReminderService;
-            final hasDeadlineWidgets = !kIsWeb &&
-                defaultTargetPlatform == TargetPlatform.linux &&
-                sp.deadlineWidgetService != null;
+            final hasDeadlineWidgets =
+                isLinux() && sp.deadlineWidgetService != null;
             final hasIsland = island != null && island.supported;
             final hasSpending = spending != null && spending.supported;
             final hasClassReminders =
@@ -274,7 +394,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
 
             final deviceEntries = <Widget Function(bool showDivider)>[
               if (_showsHuaweiWatch)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       icon: TpIcons.watch,
                       iconColor: colors.textSecondary,
                       title: 'Huawei Watch',
@@ -288,7 +408,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (supportsAppleWatch())
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       icon: TpIcons.watch,
                       iconColor: colors.textSecondary,
                       title: 'Apple Watch',
@@ -302,12 +422,12 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasDeadlineWidgets)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.deadline-widgets'),
                       icon: TpIcons.activities,
                       iconColor: colors.textSecondary,
                       title: '桌面小组件',
-                      subtitle: '与桌面共享截止日期标题与时间；TechPie 关闭时展示本地缓存',
+                      subtitle: '与桌面共享 Deadline 的标题与时间；TechPie 关闭时展示本地缓存',
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(
                         value: storage.deadlineWidgetsEnabled,
@@ -328,11 +448,11 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasIsland)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.island'),
                       icon: TpIcons.bellRing,
                       iconColor: colors.textSecondary,
-                      title: '课程与截止日期通知',
+                      title: '课程与 Deadline 通知',
                       subtitle: _islandSubtitle,
                       showDivider: showDivider,
                       trailing: AdaptiveSwitch(
@@ -345,7 +465,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasSpending)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.spending-alerts'),
                       icon: TpIcons.bell,
                       iconColor: colors.textSecondary,
@@ -361,7 +481,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           unawaited(spending.setEnabled(!spending.enabled)),
                     ),
               if (hasClassReminders)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.class-reminders'),
                       icon: TpIcons.clock,
                       iconColor: colors.textSecondary,
@@ -378,7 +498,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (hasClassReminders && classReminders.enabled)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.class-reminder-lead'),
                       icon: TpIcons.sliders,
                       iconColor: colors.textSecondary,
@@ -406,7 +526,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       ),
                     ),
               if (libraryReminders != null && libraryReminders.supported)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       key: const ValueKey('settings.library-sign-in-reminders'),
                       icon: TpIcons.library,
                       iconColor: colors.textSecondary,
@@ -421,7 +541,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           unawaited(libraryReminders.setEnabled(!libraryReminders.enabled)),
                     ),
               if (libraryReminders != null && libraryReminders.needsNotificationPermission)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       title: '在系统设置中允许通知',
                       subtitle: 'TechPie 需要通知权限才能发送图书馆签到提醒。',
                       icon: TpIcons.bell,
@@ -431,7 +551,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                       onTap: () => unawaited(libraryReminders.openNotificationSettings()),
                     ),
               if (libraryReminders != null && libraryReminders.needsExactAlarmPermission)
-                (showDivider) => TpListRow(
+                (showDivider) => TpCell(
                       title: '允许图书馆准时提醒',
                       icon: TpIcons.clock,
                       iconColor: colors.textSecondary,
@@ -441,48 +561,96 @@ class _SettingsBodyState extends State<_SettingsBody> {
                     ),
             ];
 
-            return ListView(
-              padding: EdgeInsets.fromLTRB(
-                TpTokens.pageHorizontalPadding,
-                topInset,
-                TpTokens.pageHorizontalPadding,
-                AppShellMetrics.bottomContentPaddingOf(context),
-              ),
+            return Stack(
               children: [
-                TpPageBody(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (tpAuth.needsIdsRebind ||
-                          storage.debugForceIdsRebindBanner) ...[
-                        IdsRebindBanner(
-                          onRebind: () => unawaited(
-                            pushAdaptivePage<void>(
-                              context,
-                              rootNavigator: true,
-                              builder: (_) => const ThirdPartyBindPage(
-                                platform: ThirdPartyPlatform.ids,
-                              ),
-                            ),
-                          ),
+                AdaptiveNavigationScaffold(
+                  extendBodyBehindAppBar:
+                      AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+                  clipBodyBelowAppBar: true,
+                  appBarScrollStartOffset: frostStartOffset,
+                  appBarScrollFadeDistance: 32.0,
+                  appBar: appBar,
+                  body: ColoredBox(
+                    color: colors.canvas,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onProfileScroll,
+                      child: ListView(
+                        physics: useFloatingAbsorption
+                            ? TpProfileSnapScrollPhysics(snapExtent: snapExtent)
+                            : null,
+                        padding: EdgeInsets.fromLTRB(
+                          TpTokens.pageHorizontalPadding,
+                          listTopPadding,
+                          TpTokens.pageHorizontalPadding,
+                          AppShellMetrics.bottomContentPaddingOf(context),
                         ),
-                        const SizedBox(height: TpTokens.sectionGap),
-                      ],
+                        children: [
+                          TpPageBody(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                // 0. Telegram-style separated centered profile hero
+                                TpProfileHeader(
+                                  key: const ValueKey('settings.profile-header'),
+                                  title: resolvedTitle,
+                                  avatarName: avatarLabel,
+                                  avatar: session == null
+                                      ? const TpBrandMark(
+                                          size: 72,
+                                          variant: TpBrandMarkVariant.badge,
+                                        )
+                                      : null,
+                                  online: session != null,
+                                  subtitle: resolvedSubtitle,
+                                  badge: resolvedBadge,
+                                  action: session == null
+                                      ? AdaptiveButton(
+                                          icon: TpIcons.login,
+                                          sfSymbol:
+                                              'person.crop.circle.badge.plus',
+                                          label: '通过 GeekPie Uni-Auth 登录',
+                                          role: AdaptiveButtonRole.prominent,
+                                          height: 44,
+                                          accessibilityLabel: '登录 TechPie',
+                                          onPressed: () => unawaited(
+                                            startUniAuthLogin(context),
+                                          ),
+                                        )
+                                      : null,
+                                  hideAvatarForOverlay: useFloatingAbsorption,
+                                  hideTitleForOverlay: useFloatingAbsorption,
+                                  scrollOffsetListenable: _profileScrollOffset,
+                                  collapseDistance: collapseDistance,
+                                  padding: const EdgeInsets.only(
+                                    bottom: TpTokens.space4,
+                                  ),
+                                ),
 
-                      // 1. 账号与绑定
-                      _buildAccountSection(
-                        context: context,
-                        colors: colors,
-                        auth: auth,
-                        session: session,
-                        displayName: resolveUserDisplayName(
-                          session: session,
-                          idsRealName: tpAuth.idsAccount?.name,
-                          campusCardOwnerName: campusCard.cachedOwnerName,
-                        ),
-                        syncService: sp.syncService,
-                        boundCount: boundCount,
-                      ),
+                                if (tpAuth.needsIdsRebind ||
+                                    storage.debugForceIdsRebindBanner) ...[
+                                  IdsRebindBanner(
+                                    onRebind: () => unawaited(
+                                      pushAdaptivePage<void>(
+                                        context,
+                                        rootNavigator: true,
+                                        builder: (_) =>
+                                            const ThirdPartyBindPage(
+                                          platform: ThirdPartyPlatform.ids,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: TpTokens.sectionGap),
+                                ],
+
+                                // 1. 账号与绑定（与居中大头像剥离的纯操作卡片）
+                                _buildAccountSection(
+                                  context: context,
+                                  colors: colors,
+                                  auth: auth,
+                                  syncService: sp.syncService,
+                                  boundCount: boundCount,
+                                ),
                       const SizedBox(height: TpTokens.sectionGap),
 
                       // 2. 外观
@@ -513,7 +681,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         TpSectionCard(
                           title: '网络',
                           children: [
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.app-proxy-address'),
                               icon: TpIcons.globe,
                               iconColor: colors.textSecondary,
@@ -536,7 +704,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         title: '支持与关于',
                         children: [
                           if (sp.announcements case final announcements?)
-                            TpListRow(
+                            TpCell(
                               icon: TpIcons.bell,
                               iconColor: colors.textSecondary,
                               title: '历史公告',
@@ -548,7 +716,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                                 ),
                               ),
                             ),
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.feedback,
                             iconColor: colors.textSecondary,
                             title: '问题反馈 / 功能建议',
@@ -569,7 +737,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                           ),
                           _SettingsLogRow(logger: logger),
                           if (sp.telemetry case final metrics?) ...[
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.usage-statistics'),
                               icon: TpIcons.privacy,
                               iconColor: colors.textSecondary,
@@ -584,19 +752,23 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                               onTap: () => changeExperiencePlan(context, metrics, !metrics.enabled),
                             ),
-                            TpListRow(
+                            TpCell(
                               icon: TpIcons.info,
                               iconColor: colors.textSecondary,
                               title: '查看用户体验计划说明',
                               showChevron: true,
                               showDivider: true,
-                              onTap: () => showDialog<void>(
-                                context: context,
-                                builder: (_) => const ExperiencePlanNotice(),
+                              onTap: () => unawaited(
+                                showTgMorphDialog<void>(
+                                  context: context,
+                                  barrierColor:
+                                      Colors.black.withValues(alpha: 0.42),
+                                  builder: (_) => const ExperiencePlanNotice(),
+                                ),
                               ),
                             ),
                           ],
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.privacy,
                             iconColor: colors.textSecondary,
                             title: '隐私政策与使用支持',
@@ -613,7 +785,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                             ),
                           ),
-                          TpListRow(
+                          TpCell(
                             key: const ValueKey('settings.contributors'),
                             icon: TpIcons.gitBranch,
                             iconColor: colors.textSecondary,
@@ -627,7 +799,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               ),
                             ),
                           ),
-                          TpListRow(
+                          TpCell(
                             key: const ValueKey('settings.check-update'),
                             icon: TpIcons.refresh,
                             iconColor: colors.textSecondary,
@@ -660,7 +832,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                         TpSectionCard(
                           title: '账号操作',
                           children: [
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.logout'),
                               icon: TpIcons.logout,
                               iconColor: colors.textSecondary,
@@ -668,7 +840,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                               showDivider: true,
                               onTap: () => unawaited(_confirmLogout(auth)),
                             ),
-                            TpListRow(
+                            TpCell(
                               key: const ValueKey('settings.delete-account'),
                               icon: TpIcons.delete,
                               title: '注销账号',
@@ -702,10 +874,33 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   ),
                 ),
               ],
-            );
-          },
+            ),
+          ),
         ),
       ),
+      if (useFloatingAbsorption)
+        Positioned.fill(
+          child: TpProfileAbsorptionOverlay(
+            scrollOffset: _profileScrollOffset,
+            restAvatarTop: restAvatarTop,
+            collapseDistance: collapseDistance,
+            avatarName: avatarLabel,
+            title: resolvedTitle,
+            subtitle: resolvedSubtitle,
+            badge: resolvedBadge,
+            dockedTitleRight: 56.0,
+            customAvatar: session == null
+                ? const TpBrandMark(
+                    size: 72,
+                    variant: TpBrandMarkVariant.badge,
+                  )
+                : null,
+            online: session != null,
+          ),
+        ),
+    ],
+  );
+      },
     );
   }
 
@@ -713,154 +908,41 @@ class _SettingsBodyState extends State<_SettingsBody> {
     required BuildContext context,
     required TpColors colors,
     required AuthService auth,
-    required UserSession? session,
-    required String displayName,
     required SyncService syncService,
     required int boundCount,
   }) {
-    return TpCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (session != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space4,
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space3,
-              ),
-              child: Row(
-                children: [
-                  TpAvatarBadge(
-                    text: userAvatarLabel(displayName),
-                    size: 46,
-                  ),
-                  const SizedBox(width: TpTokens.space3),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                displayName.isNotEmpty
-                                    ? displayName
-                                    : session.userId,
-                                style: TpTypography.cardTitle(colors)
-                                    .copyWith(fontSize: 17),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: TpTokens.space2),
-                            const TpBadge(
-                              label: '在线',
-                              tone: TpBadgeTone.success,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'GeekPie Uni-Auth',
-                          style: TpTypography.itemMeta(colors),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space4,
-                TpTokens.cardPaddingHorizontal,
-                TpTokens.space3,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const TpBrandMark(
-                        size: 40,
-                        variant: TpBrandMarkVariant.badge,
-                      ),
-                      const SizedBox(width: TpTokens.space3),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '登录 TechPie',
-                              style: TpTypography.cardTitle(colors)
-                                  .copyWith(fontSize: 17),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '通过 GeekPie Uni-Auth 同步课表与校园服务',
-                              style: TpTypography.itemMeta(colors),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: TpTokens.space3),
-                  AdaptiveButton(
-                    icon: TpIcons.login,
-                    sfSymbol: 'person.crop.circle.badge.plus',
-                    label: '通过 GeekPie Uni-Auth 登录',
-                    role: AdaptiveButtonRole.prominent,
-                    height: 44,
-                    accessibilityLabel: '登录 TechPie',
-                    onPressed: () => unawaited(startUniAuthLogin(context)),
-                  ),
-                ],
-              ),
+    return TpSectionCard(
+      title: '账号与同步',
+      children: [
+        TpCell(
+          icon: TpIcons.linkedAccounts,
+          iconColor: colors.textSecondary,
+          title: '第三方账号',
+          subtitle: '已绑定 $boundCount / 4 项 · IDS / eCard / Gradescope / Hydro',
+          showChevron: true,
+          showDivider: auth.isLoggedIn,
+          onTap: () => unawaited(
+            pushAdaptivePage<void>(
+              context,
+              builder: (_) => const ThirdPartyAccountsPage(),
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: TpTokens.cardPaddingHorizontal,
-            ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
           ),
-          TpListRow(
-            icon: TpIcons.linkedAccounts,
+        ),
+        if (auth.isLoggedIn)
+          TpCell(
+            icon: TpIcons.sync,
             iconColor: colors.textSecondary,
-            title: '第三方账号',
-            subtitle: '已绑定 $boundCount / 4 项 · IDS / eCard / Gradescope / Hydro',
+            title: '云同步',
+            subtitle: _cloudSyncSubtitle(syncService),
             showChevron: true,
-            showDivider: auth.isLoggedIn,
             onTap: () => unawaited(
               pushAdaptivePage<void>(
                 context,
-                builder: (_) => const ThirdPartyAccountsPage(),
+                builder: (_) => const SyncSettingsPage(),
               ),
             ),
           ),
-          if (auth.isLoggedIn)
-            TpListRow(
-              icon: TpIcons.sync,
-              iconColor: colors.textSecondary,
-              title: '云同步',
-              subtitle: _cloudSyncSubtitle(syncService),
-              showChevron: true,
-              onTap: () => unawaited(
-                pushAdaptivePage<void>(
-                  context,
-                  builder: (_) => const SyncSettingsPage(),
-                ),
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -872,7 +954,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
   ) {
     final hasNext = themeService.supportsColorSchemeSelection;
     return AdaptiveNavigationScaffold.adaptiveChrome(
-      ios: () => TpListRow(
+      ios: () => TpCell(
         icon: _themeModeIcon(themeService.mode),
         iconColor: colors.textSecondary,
         title: '主题模式',
@@ -907,7 +989,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
         ),
       ),
       material: () => Builder(
-        builder: (tileContext) => TpListRow(
+        builder: (tileContext) => TpCell(
           icon: _themeModeIcon(themeService.mode),
           iconColor: colors.textSecondary,
           title: '主题模式',
@@ -927,7 +1009,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
   ) {
     final brightness = Theme.of(context).brightness;
     return AdaptiveNavigationScaffold.adaptiveChrome(
-      ios: () => TpListRow(
+      ios: () => TpCell(
         icon: TpIcons.sparkles,
         iconColor: colors.textSecondary,
         title: '主题色',
@@ -954,7 +1036,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
         ),
       ),
       material: () => Builder(
-        builder: (tileContext) => TpListRow(
+        builder: (tileContext) => TpCell(
           icon: TpIcons.sparkles,
           iconColor: colors.textSecondary,
           title: '主题色',
@@ -1007,8 +1089,9 @@ class _SettingsBodyState extends State<_SettingsBody> {
     StorageService storage,
     UniAuthService uniAuth,
   ) async {
-    final result = await showDialog<({bool enabled, String url})>(
+    final result = await showTgMorphDialog<({bool enabled, String url})>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (_) => _ProxySettingsDialog(
         initialEnabled: storage.appProxyEnabled,
         initialUrl: storage.appProxyUrl,
@@ -1055,7 +1138,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                   child: Text('选择主题模式', style: theme.textTheme.titleSmall),
                 ),
-                const Divider(height: 1),
+                const TpDivider(height: 1),
                 _ThemeModeOptions(
                   themeService: themeService,
                   desktop: true,
@@ -1073,18 +1156,20 @@ class _SettingsBodyState extends State<_SettingsBody> {
     }
 
     unawaited(
-      CNBottomSheet.show<void>(
+      AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        builder: (context) => SafeArea(
+        expandable: false,
+        builder: (context, contentPadding) => Padding(
+          padding: EdgeInsets.only(bottom: contentPadding.bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Text(
                   '选择主题模式',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: TpTypography.cardTitle(context.tpColors),
                 ),
               ),
               _ThemeModeOptions(
@@ -1094,7 +1179,6 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   Navigator.pop(context);
                 },
               ),
-              const SizedBox(height: TpTokens.space2),
             ],
           ),
         ),
@@ -1122,50 +1206,65 @@ class _SettingsBodyState extends State<_SettingsBody> {
           final theme = Theme.of(context);
           final colors = context.tpColors;
           return DesktopPopoverSurface(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                  child: Text('选择主题色', style: theme.textTheme.titleSmall),
-                ),
-                const Divider(height: 1),
-                for (final scheme in AppColorScheme.values)
-                  DesktopMenuRow(
-                    selected: themeService.colorScheme == scheme,
-                    leading: _ColorSwatchDot(
-                      color: themeService.previewColorForScheme(
-                        scheme,
-                        theme.brightness,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                    child: Text('选择主题色', style: theme.textTheme.titleSmall),
+                  ),
+                  const TpDivider(height: 1),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final scheme in AppColorScheme.values)
+                            DesktopMenuRow(
+                              selected: themeService.colorScheme == scheme,
+                              leading: _ColorSwatchDot(
+                                color: themeService.previewColorForScheme(
+                                  scheme,
+                                  theme.brightness,
+                                ),
+                              ),
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      themeService.colorSchemeLabel(scheme),
+                                      style:
+                                          theme.textTheme.bodyMedium?.copyWith(
+                                        fontWeight:
+                                            themeService.colorScheme == scheme
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ),
+                                  if (themeService.colorScheme == scheme)
+                                    Icon(
+                                      TpIcons.check,
+                                      size: TpTokens.iconS,
+                                      color: colors.brandInk,
+                                    ),
+                                ],
+                              ),
+                              onTap: () {
+                                unawaited(themeService.setColorScheme(scheme));
+                                close();
+                              },
+                            ),
+                        ],
                       ),
                     ),
-                    title: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            themeService.colorSchemeLabel(scheme),
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: themeService.colorScheme == scheme
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                        if (themeService.colorScheme == scheme)
-                          Icon(
-                            TpIcons.check,
-                            size: TpTokens.iconS,
-                            color: colors.brandInk,
-                          ),
-                      ],
-                    ),
-                    onTap: () {
-                      unawaited(themeService.setColorScheme(scheme));
-                      close();
-                    },
                   ),
-              ],
+                ],
+              ),
             ),
           );
         },
@@ -1174,47 +1273,42 @@ class _SettingsBodyState extends State<_SettingsBody> {
     }
 
     unawaited(
-      CNBottomSheet.show<void>(
+      AdaptiveNavigationScaffold.showSheet<void>(
         context: context,
         useRootNavigator: true,
-        builder: (context) {
+        expandable: true,
+        title: '选择主题色',
+        scrollBuilder: (context, scrollController, contentPadding) {
           final colors = context.tpColors;
           final brightness = Theme.of(context).brightness;
-          return SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  child: Text(
-                    '选择主题色',
-                    style: Theme.of(context).textTheme.titleMedium,
+          return ListView.builder(
+            controller: scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(bottom: contentPadding.bottom),
+            itemCount: AppColorScheme.values.length,
+            itemBuilder: (context, index) {
+              final scheme = AppColorScheme.values[index];
+              return TpCell(
+                leading: _ColorSwatchDot(
+                  color: themeService.previewColorForScheme(
+                    scheme,
+                    brightness,
                   ),
                 ),
-                for (final scheme in AppColorScheme.values)
-                  TpListRow(
-                    leading: _ColorSwatchDot(
-                      color: themeService.previewColorForScheme(
-                        scheme,
-                        brightness,
-                      ),
-                    ),
-                    title: themeService.colorSchemeLabel(scheme),
-                    trailing: themeService.colorScheme == scheme
-                        ? Icon(
-                            TpIcons.check,
-                            size: TpTokens.iconS,
-                            color: colors.brandInk,
-                          )
-                        : null,
-                    onTap: () {
-                      unawaited(themeService.setColorScheme(scheme));
-                      Navigator.pop(context);
-                    },
-                  ),
-                const SizedBox(height: TpTokens.space2),
-              ],
-            ),
+                title: themeService.colorSchemeLabel(scheme),
+                trailing: themeService.colorScheme == scheme
+                    ? Icon(
+                        TpIcons.check,
+                        size: TpTokens.iconS,
+                        color: colors.brandInk,
+                      )
+                    : null,
+                onTap: () {
+                  unawaited(themeService.setColorScheme(scheme));
+                  Navigator.pop(context);
+                },
+              );
+            },
           );
         },
       ),
@@ -1308,7 +1402,7 @@ class _ThemeModeOptions extends StatelessWidget {
               onTap: () => onSelected(mode),
             )
           else
-            TpListRow(
+            TpCell(
               icon: _iconForMode(mode),
               iconColor: themeService.mode == mode
                   ? colors.brandInk
@@ -1367,46 +1461,44 @@ class _ProxySettingsDialogState extends State<_ProxySettingsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return AlertDialog(
-      title: const Text('应用代理'),
-      content: SizedBox(
-        width: 340,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AdaptiveSwitchRow(
+    return TpDialog(
+      title: '应用代理',
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.tpColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(TpTokens.radiusS),
+            ),
+            child: AdaptiveSwitchRow(
               key: const ValueKey('settings.app-proxy-enabled'),
               title: '启用应用代理',
               subtitle: '使用自定义 HTTP 代理转发请求',
               value: _enabled,
               onChanged: (value) => setState(() => _enabled = value),
             ),
-            const SizedBox(height: TpTokens.space3),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '代理地址 (host:port)',
-                hintText: '127.0.0.1:7890',
-              ),
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          TpTextField(
+            controller: _controller,
+            autofocus: true,
+            label: '代理地址 (host:port)',
+            hintText: '127.0.0.1:7890',
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: colors.textSecondary),
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('保存'),
+      actions: <TpDialogAction>[
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: '保存',
+          isDefault: true,
+          resultBuilder: () => (enabled: _enabled, url: _controller.text.trim()),
         ),
       ],
     );
@@ -1427,7 +1519,7 @@ class _SettingsLogRow extends StatelessWidget {
           (logger.enabled, logger.enabled ? logger.entryCount : 0),
       builder: (context, value, _) {
         final (enabled, count) = value;
-        return TpListRow(
+        return TpCell(
           key: ValueKey(
             developer ? 'settings.developer-options' : 'settings.diagnostics-logs',
           ),

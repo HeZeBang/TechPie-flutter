@@ -63,7 +63,6 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: PrivacyNotice())),
     );
-    expect(find.text('登录即表示你已阅读并同意'), findsOneWidget);
-    expect(find.text('《隐私政策》'), findsOneWidget);
+    expect(find.text('查看隐私政策'), findsOneWidget);
   });
 }

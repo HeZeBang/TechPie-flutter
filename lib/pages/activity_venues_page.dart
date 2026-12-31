@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart' show WebViewUserScript;
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../services/activity_venue_service.dart';
 import '../services/campus/emap_client.dart';
@@ -13,7 +14,6 @@ import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/egate_visit.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'activity_venue_booking_dialog.dart';
@@ -107,7 +107,7 @@ class _VenueCatalogState extends State<_VenueCatalog> {
   Widget build(BuildContext context) {
     const title = ActivityVenuesPage._title;
     final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: context.tpColors.canvas,
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
@@ -140,10 +140,10 @@ class _VenueCatalogState extends State<_VenueCatalog> {
         material: () => BlurredAppBar(
           title: const Text(title),
           actions: [
-            IconButton(
+            TpIconButton(
               tooltip: '刷新场馆列表',
               onPressed: _reload,
-              icon: const Icon(TpIcons.refresh),
+              icon: TpIcons.refresh,
             ),
           ],
         ),
@@ -151,17 +151,15 @@ class _VenueCatalogState extends State<_VenueCatalog> {
       body: EgateVisitBody(
         topInset: topInset,
         children: [
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(TpIcons.search),
-              labelText: '搜索场馆名称或位置',
-            ),
+          TpTextField.search(
+            hintText: '搜索场馆名称或位置',
             onChanged: (value) => setState(() {
               _query = value.trim().toLowerCase();
               _expandedVenue = null;
             }),
           ),
-          FilledButton.icon(
+          TpButton(
+            variant: TpButtonVariant.primary,
             onPressed: () => pushAdaptivePage<void>(
               context,
               builder: (_) => ActivityVenueReservationsPage(
@@ -169,13 +167,14 @@ class _VenueCatalogState extends State<_VenueCatalog> {
                 onOpenWeb: ActivityVenuesPage._openWeb,
               ),
             ),
-            icon: const Icon(TpIcons.calendar),
-            label: const Text('我的预约'),
+            icon: TpIcons.calendar,
+            label: '我的预约',
           ),
-          OutlinedButton.icon(
+          TpButton(
+            variant: TpButtonVariant.secondary,
             onPressed: () => unawaited(ActivityVenuesPage._openWeb(context)),
-            icon: const Icon(TpIcons.externalLink),
-            label: const Text('在校园网页中预约或查看借用'),
+            icon: TpIcons.externalLink,
+            label: '在校园网页中预约或查看借用',
           ),
           EgateQueryResult<List<ActivityVenue>>(
             key: ValueKey(_refresh),
@@ -217,7 +216,7 @@ class _VenueCatalogState extends State<_VenueCatalog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TpListRow(
+          TpCell(
             title: venue.name,
             subtitle: venue.location,
             icon: TpIcons.building,
@@ -359,7 +358,7 @@ class _VenueSlotsState extends State<_VenueSlots> {
         Row(
           children: [
             Expanded(
-              child: TpListRow(
+              child: TpCell(
                 title: '查询日期',
                 subtitle: '${date.year}年${date.month}月${date.day}日',
                 icon: TpIcons.calendar,
@@ -367,9 +366,9 @@ class _VenueSlotsState extends State<_VenueSlots> {
                 onTap: () => unawaited(_pickDate()),
               ),
             ),
-            IconButton(
+            TpIconButton(
               tooltip: '刷新当天时段',
-              icon: const Icon(TpIcons.refresh),
+              icon: TpIcons.refresh,
               onPressed: _refreshing ? null : _refreshAvailability,
             ),
           ],
@@ -386,9 +385,27 @@ class _VenueSlotsState extends State<_VenueSlots> {
                 compact: true,
               );
             }
-            return FilledButton(
-              onPressed: () => unawaited(_book(date, available)),
-              child: const Text('填写预约申请'),
+            final colors = context.tpColors;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('可预约时段', style: TpTypography.itemTitle(colors)),
+                const SizedBox(height: TpTokens.space2),
+                Wrap(
+                  spacing: TpTokens.space2,
+                  runSpacing: TpTokens.space1,
+                  children: [
+                    for (final slot in available)
+                      TpBadge(label: slot.time, tone: TpBadgeTone.muted),
+                  ],
+                ),
+                const SizedBox(height: TpTokens.space3),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  onPressed: () => unawaited(_book(date, available)),
+                  label: '填写预约申请',
+                ),
+              ],
             );
           },
         ),

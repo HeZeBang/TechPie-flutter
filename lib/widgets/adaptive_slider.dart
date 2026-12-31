@@ -1,6 +1,7 @@
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 
+import '../components/tp_slider.dart';
 import '../utils/platform.dart';
 import 'ios/ios_native_controls.dart';
 import 'macos/macos_native_controls.dart';
@@ -79,11 +80,13 @@ class AdaptiveSlider extends StatelessWidget {
       );
     }
 
-    return Slider(
+    return TpSlider(
       value: clamped,
       min: min,
       max: max,
       divisions: divisions,
+      enabled: interactive,
+      semanticLabel: semanticLabel,
       onChanged: interactive ? onChanged : null,
     );
   }
