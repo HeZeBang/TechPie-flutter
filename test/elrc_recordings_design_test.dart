@@ -1492,6 +1492,36 @@ void main() {
       await tester.tap(find.text('Course 1'));
       await tester.pumpAndSettle();
 
+      // Cancelling while camera lookup is delayed must not start playback,
+      // fetch a signed URL, or prevent opening this lesson again.
+      final controller = browser.controller;
+      final pending = controller.beforeResponse = Completer<void>();
+      await tester.tap(find.text('第1周 星期一 · 1节'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('正在获取视频信息'), findsOneWidget);
+      expect(controller.scripts.last, contains('relation/videos'));
+      await tester.tap(find.text('取消加载'));
+      await tester.pumpAndSettle();
+      expect(find.text('第1周 星期一 · 1节'), findsOneWidget);
+      controller.beforeResponse = null;
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(controller.scripts.where((s) => s.contains('fileinfo')), isEmpty);
+      expect(player.sources, isEmpty);
+
+      // Even a failure before the loading route finishes animating must
+      // close it, preserve the directory, and allow retrying the same lesson.
+      controller.status = 403;
+      await tester.tap(find.text('第1周 星期一 · 1节'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在获取视频信息'), findsNothing);
+      expect(find.textContaining('没有访问权限'), findsOneWidget);
+      expect(player.sources, isEmpty);
+      controller.status = 200;
+      await tester.ensureVisible(find.text('第1周 星期一 · 1节'));
+      await tester.pumpAndSettle();
+
       // The recording route opens a real loopback listener, even with a fake player.
       await tester.runAsync(() async {
         await tester.tap(find.text('第1周 星期一 · 1节'));
@@ -1956,6 +1986,7 @@ class _Controller extends PlatformWebViewController {
   final Object? Function(Uri)? responseData;
   JavaScriptChannelParams? _channel;
   Completer<void>? stalled;
+  Completer<void>? beforeResponse;
   int status = 200;
   final scripts = <String>[];
   final loads = <LoadRequestParams>[];
@@ -1973,6 +2004,7 @@ class _Controller extends PlatformWebViewController {
     if (stalled case final pending?) return pending.future;
     if (responseData == null || !javaScript.contains('TechPieElrc.postMessage')) return;
     scripts.add(javaScript);
+    if (beforeResponse case final barrier?) await barrier.future;
     final id = RegExp(r'const id = (\d+);').firstMatch(javaScript)!.group(1)!;
     final url = RegExp(r'fetch\("([^"]+)"').firstMatch(javaScript)!.group(1)!;
     _channel!.onMessageReceived(

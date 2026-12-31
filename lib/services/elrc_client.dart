@@ -402,9 +402,11 @@ class ElrcClient {
 
   Future<List<ElrcSource>> sources(
     ElrcCourse course,
-    ElrcLesson lesson,
-  ) async {
+    ElrcLesson lesson, {
+    bool Function()? isActive,
+  }) async {
     final videos = await _videos(course, lesson);
+    if (isActive?.call() == false) throw const ElrcException('已取消加载');
     final key = _cameraKey(course, lesson);
     final lookup = _cameraLookups[key];
     try {

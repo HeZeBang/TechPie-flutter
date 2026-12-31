@@ -857,9 +857,16 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     await showElrcSettings(context, settings);
   }
 
-  Future<ElrcMediaRelay> _relay(ElrcClient client, ElrcCourse course, ElrcLesson lesson) async {
-    final sources = await client.sources(course, lesson);
-    if (!mounted || !identical(client, _client)) throw const ElrcException('录播会话已结束');
+  Future<ElrcMediaRelay> _relay(
+    ElrcClient client,
+    ElrcCourse course,
+    ElrcLesson lesson, {
+    required bool Function() isActive,
+  }) async {
+    final sources = await client.sources(course, lesson, isActive: isActive);
+    if (!mounted || !identical(client, _client) || !isActive()) {
+      throw const ElrcException('录播会话已结束');
+    }
     return ElrcMediaRelay.start(
       sources: sources,
       referer: course.referer,
@@ -892,7 +899,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final current = ValueNotifier<Widget?>(null);
     final switching = ValueNotifier<bool>(false);
     var closed = false, relogin = false;
-    bool valid() => !closed && !relogin && mounted && request == _request;
+    bool valid() =>
+        !closed && !relogin && mounted && request == _request && playerRoute?.isActive == true;
     void requestLogin() {
       final route = playerRoute;
       if (!valid() || route == null || !route.isActive) return;
@@ -945,7 +953,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       ElrcMediaRelay? next;
       try {
         // Keep the previous recording running until a new source is available.
-        next = await _relay(client, nextCourse, nextLesson);
+        next = await _relay(client, nextCourse, nextLesson, isActive: valid);
         if (!valid() || playerRoute?.isCurrent != true) return;
         final previous = relay;
         current.value = null;
@@ -972,19 +980,71 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         await next?.close();
       }
     };
+
+    // The route owns loading as well as playback. Popping it must finish the
+    // interaction immediately, even if a WebView request is still pending.
+    Future<void> loadInitial(PageRoute<void> route) async {
+      ElrcMediaRelay? initial;
+      try {
+        initial = await _relay(client, course, lesson, isActive: valid);
+        if (!valid()) return;
+        current.value = player(course, lesson, target, initial);
+        relay = initial;
+        initial = null;
+        setState(() => _busy = false);
+      } catch (error) {
+        if (!valid()) return;
+        final failure = error is ElrcException ? error : null;
+        logger.log(
+          method: 'PLAYER',
+          operation: '打开录播',
+          tag: 'ELRC',
+          error: failure == null ? '播放失败' : '获取视频信息失败',
+        );
+        setState(() {
+          final message = failure?.message ?? '打开录播失败，请重试。';
+          _error = '$message\n${ElrcPlayerPage.diagnosticHint}';
+          _sessionReloadRequired = _sessionReloadRequired || (failure?.needsLogin ?? false);
+        });
+        route.navigator!.removeRoute(route);
+      } finally {
+        await initial?.close();
+      }
+    }
+
     try {
-      final initial = await _relay(client, course, lesson);
-      relay = initial;
-      if (!mounted || request != _request) return;
-      current.value = player(course, lesson, target, initial);
-      setState(() => _busy = false);
       final route = elrcPlayerRoute<void>(
         builder: (_) => Stack(
           fit: StackFit.expand,
           children: [
             ValueListenableBuilder<Widget?>(
               valueListenable: current,
-              builder: (_, body, __) => body ?? const ColoredBox(color: Colors.black),
+              builder: (context, body, _) {
+                if (body != null) return body;
+                if (switching.value) return const ColoredBox(color: Colors.black);
+                return Scaffold(
+                  body: SafeArea(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const TpCircularProgress(label: '正在获取视频信息'),
+                            const SizedBox(height: TpTokens.space4),
+                            TpButton(
+                              label: '取消加载',
+                              variant: TpButtonVariant.text,
+                              onPressed: () {
+                                if (playerRoute?.isCurrent == true) Navigator.of(context).pop();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
             ValueListenableBuilder<bool>(
               valueListenable: switching,
@@ -997,19 +1057,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
       playerRoute = route;
       _playerRoute = route;
-      unawaited(Navigator.of(context, rootNavigator: true).push(route));
+      final popped = Navigator.of(context, rootNavigator: true).push(route);
+      unawaited(loadInitial(route));
+      await popped;
+      closed = true;
       await route.completed;
-    } on ElrcException catch (error) {
-      if (!mounted || request != _request) return;
-      logger.log(method: 'PLAYER', operation: '打开录播', tag: 'ELRC', error: '获取视频信息失败');
-      setState(() {
-        _error = '${error.message}\n${ElrcPlayerPage.diagnosticHint}';
-        _sessionReloadRequired = error.needsLogin;
-      });
-    } catch (_) {
-      if (!mounted || request != _request) return;
-      logger.log(method: 'PLAYER', operation: '打开录播', tag: 'ELRC', error: '播放失败');
-      setState(() => _error = '打开录播失败，请重试。\n${ElrcPlayerPage.diagnosticHint}');
     } finally {
       closed = true;
       current.dispose();
