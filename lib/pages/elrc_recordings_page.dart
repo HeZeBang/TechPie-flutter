@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../services/auth_service.dart';
 import '../services/elrc_client.dart';
+import '../services/elrc_media_relay.dart';
 import '../services/service_provider.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/usage_telemetry.dart';
@@ -25,6 +26,9 @@ import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
 import 'elrc_player_page.dart';
+import 'elrc_webview.dart';
+
+enum _LinuxElrcSso { unavailable, ready, inProgress }
 
 class ElrcRecordingsPage extends StatefulWidget {
   const ElrcRecordingsPage({super.key, this.visit});
@@ -47,6 +51,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   final _searchCtrl = TextEditingController();
   WebViewController? _controller;
   ElrcClient? _client;
+  PageRoute<void>? _playerRoute;
   List<ElrcCourse>? _courses;
   ElrcCourse? _selectedCourse;
   List<ElrcLesson>? _lessons;
@@ -55,7 +60,6 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   UsageTelemetry? _telemetry;
   bool _backgrounded = false;
   bool _routeVisible = true;
-  bool _playingLesson = false;
   bool? _visitVisible;
   String? _visibleError;
   String? get _error => _visibleError;
@@ -63,6 +67,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (value != null) _visit?.recordingError();
     _visibleError = value;
   }
+
   Uri? _activeUri;
   int _request = 0;
   bool _starting = true;
@@ -71,6 +76,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _reviewFinished = false;
   bool _sessionReloadRequired = false;
   bool _loginPresented = false;
+  bool _linuxLoginOpen = false;
+  _LinuxElrcSso _linuxSso = _LinuxElrcSso.unavailable;
   var _expectedMainFrameCancellations = 0;
   ThirdPartyAuthService? _tpAuth;
   AuthService? _auth;
@@ -79,14 +86,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _campusAttempted = false;
 
   bool get _supportsEmbeddedPlayback =>
-      isApplePlatform() || isAndroid() || isOhos();
+      isDesktop() || isApplePlatform() || isAndroid() || isOhos();
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final services = ServiceProvider.of(context);
     _telemetry = services.telemetry;
-    _routeVisible = (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
+    _routeVisible =
+        (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
     _updateVisit();
     if (_tpAuth != null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -110,9 +118,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   void _primaryAccountChanged() {
     if (_authorized || !mounted) return;
     _request++;
-    _client?.dispose();
-    _client = null;
-    _controller = null;
+    _releaseWebView();
     setState(() {
       _courses = null;
       _lessons = null;
@@ -131,9 +137,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _request++;
     _campusAttempted = false;
     _loginPresented = false;
-    _client?.dispose();
-    _client = null;
-    _controller = null;
+    _linuxSso = _LinuxElrcSso.unavailable;
+    _releaseWebView();
     setState(() {
       _courses = null;
       _lessons = null;
@@ -145,51 +150,81 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (_supportsEmbeddedPlayback) unawaited(_prepare());
   }
 
-  Future<void> _openInBrowser() async {
-    try {
-      if (await launchUrl(_reviewUri, mode: LaunchMode.externalApplication)) {
-        return;
-      }
-    } on Exception catch (error) {
-      _trace('could not launch the browser: ${error.runtimeType}');
+  void _releaseWebView() {
+    if (_linuxLoginOpen) unawaited(dismissLinuxElrcLogin());
+    if (_playerRoute case final route?) {
+      // The player is pushed above the tabs and can outlive this page.
+      scheduleMicrotask(() {
+        if (route.isActive) route.navigator?.removeRoute(route);
+      });
     }
-    if (!mounted) return;
-    showAdaptiveFeedback(
-      context: context,
-      message: '无法启动浏览器，请重试',
-      style: AdaptiveFeedbackStyle.error,
-    );
+    _client?.dispose();
+    _client = null;
+    unawaited(disposeElrcWebView(_controller));
+    _controller = null;
   }
 
   Future<void> _writeCampusSession(WebViewController controller) async {
+    final owner = _tpAuth!.campusWebSession.owner;
     try {
       final session = CampusSessionHandle(_tpAuth!, _tpAuth!.idsNode);
       await session.prepare();
+      if (isLinux()) {
+        bool isCurrent() =>
+            mounted && _authorized && _tpAuth!.campusWebSession.owner == owner;
+        final ssoAvailable = await prepareLinuxElrcSession(
+          owner: owner,
+          cookies: session.cookies,
+          isCurrent: isCurrent,
+        );
+        if (isCurrent()) {
+          _linuxSso = ssoAvailable ? _LinuxElrcSso.ready : _LinuxElrcSso.unavailable;
+        }
+        return;
+      }
+      if (isDesktopElrcWebView(controller)) {
+        prepareWindowsElrcSession(
+          controller,
+          owner: owner,
+          cookies: session.cookies,
+          isCurrent: () =>
+              mounted &&
+              _authorized &&
+              _tpAuth!.campusWebSession.owner == owner &&
+              identical(_controller, controller),
+        );
+        return;
+      }
       await _tpAuth!.campusWebSession.clearLocalStorageIfDue(controller);
       final cookieManager = WebViewCookieManager();
       for (final cookie in session.cookies) {
         await cookieManager.setCookie(cookie);
       }
     } catch (error) {
+      // A failed reset must not let Linux load the previous account's session.
+      if (isLinux()) rethrow;
       _trace('campus session pre-flight failed: ${error.runtimeType}');
     }
   }
 
   Future<void> _prepare() async {
     final generation = _bindingOwner;
-    final controller = WebViewController();
+    final controller = createElrcWebViewController();
     final client = ElrcClient(controller);
     try {
       await _writeCampusSession(controller);
-      _campusAttempted = true;
+      await checkElrcWebViewRuntime(controller);
       if (!mounted || !_authorized || generation != _bindingOwner) {
         client.dispose();
+        await disposeElrcWebView(controller);
         return;
       }
+      _campusAttempted = true;
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await client.initialize();
       await controller.setNavigationDelegate(
-        NavigationDelegate(
+        elrcNavigationDelegate(
+          controller,
           onNavigationRequest: (request) {
             if (!_authorized || !identical(_controller, controller)) {
               return NavigationDecision.prevent;
@@ -238,6 +273,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
       if (!mounted || !_authorized || generation != _bindingOwner) {
         client.dispose();
+        await disposeElrcWebView(controller);
         return;
       }
       _controller = controller;
@@ -246,6 +282,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       await controller.loadRequest(_reviewUri);
     } catch (_) {
       client.dispose();
+      await disposeElrcWebView(controller);
       if (!mounted || generation != _bindingOwner) return;
       if (identical(_client, client)) {
         _client = null;
@@ -310,7 +347,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
     if (!mounted) return;
 
-    final login = _isLogin(uri);
+    final login = _isLogin(uri) && !isLinux();
     setState(() {
       _webVisible = login;
       if (login) {
@@ -339,6 +376,19 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       return;
     }
     if (_isLogin(uri) && _isLogin(_activeUri) && mounted) {
+      if (isLinux()) {
+        if (_linuxLoginOpen) return;
+        if (!_loginPresented) {
+          unawaited(_openLogin());
+        } else {
+          setState(() {
+            _starting = false;
+            _sessionReloadRequired = true;
+            _error = '请重新登录课程录播';
+          });
+        }
+        return;
+      }
       setState(() {
         _starting = false;
         _webVisible = true;
@@ -403,14 +453,23 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   Future<void> _openLogin() async {
+    if (_linuxLoginOpen) return;
     final controller = _controller;
     if (controller == null) {
+      if (_starting || !_authorized) return;
+      setState(() {
+        _starting = true;
+        _error = null;
+      });
       await _prepare();
       return;
     }
+    final silentSso = _linuxSso == _LinuxElrcSso.ready && !_isLogin(_activeUri);
+    _linuxSso = silentSso ? _LinuxElrcSso.inProgress : _LinuxElrcSso.unavailable;
     _reviewFinished = false;
     setState(() {
-      _loginPresented = true;
+      if (!silentSso) _loginPresented = true;
+      _linuxLoginOpen = isLinux() && !silentSso;
       _error = null;
       _starting = true;
       _busy = false;
@@ -426,13 +485,28 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         _trace('IDS cookie written; awaiting official SSO');
       }
       if (!mounted || request != _request) return;
-      await controller.loadRequest(_loginUri);
+      if (_linuxLoginOpen) {
+        final signedIn = await openLinuxElrcLogin(_loginUri);
+        if (!mounted || request != _request) return;
+        if (signedIn) {
+          await _reloadReview();
+        } else {
+          setState(() {
+            _starting = false;
+            _error = '已取消课程录播登录';
+          });
+        }
+      } else {
+        await controller.loadRequest(_loginUri);
+      }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _starting = false;
         _error = 'ELRC 登录页面加载失败';
       });
+    } finally {
+      _linuxLoginOpen = false;
     }
   }
 
@@ -451,6 +525,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       final courses = await client.courses();
       if (!mounted || request != _request) return;
       _trace('course request completed with ${courses.length} courses');
+      if (_linuxSso == _LinuxElrcSso.inProgress) {
+        _linuxSso = _LinuxElrcSso.unavailable;
+        _loginPresented = true;
+      }
       if (courses.isEmpty && !_loginPresented) {
         _trace('empty initial course list; opening login');
         await _openLogin();
@@ -465,7 +543,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
       _trace('course request failed; needsLogin=${error.needsLogin}');
-      if (error.needsLogin) {
+      if (error.needsLogin && (!isLinux() || !_loginPresented)) {
         await _openLogin();
         return;
       }
@@ -513,41 +591,60 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Future<void> _openLesson(ElrcLesson lesson) async {
     final course = _selectedCourse;
     final client = _client;
-    if (course == null || client == null || _busy) return;
+    if (course == null || client == null || _busy || _playerRoute != null) return;
     final request = ++_request;
     setState(() {
       _busy = true;
       _error = null;
       _sessionReloadRequired = false;
     });
+    ElrcMediaRelay? relay;
+    PageRoute<void>? playerRoute;
+    final logger = ServiceProvider.of(context).debugLogger;
+    var stage = '获取播放地址';
     try {
       final sources = await client.sources(course, lesson);
       if (!mounted || request != _request) return;
+      stage = '启动视频转发';
+      relay = await ElrcMediaRelay.start(
+        sources: sources,
+        referer: course.referer,
+        cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
+      );
+      if (!mounted || request != _request) return;
+      final playbackSources = relay.sources;
+      final takeFailureStatus = relay.takeFailureStatus;
+      stage = '打开播放器';
       setState(() => _busy = false);
       // The player covers the tab bar but belongs to the same recording visit.
-      _playingLesson = true;
-      await pushAdaptivePage<void>(
-        context,
-        rootNavigator: true,
+      final route = adaptivePageRoute<void>(
         builder: (_) => ElrcPlayerPage(
+          logger: logger,
+          takeFailureStatus: takeFailureStatus,
           onPlaybackError: () => _visit?.recordingError(),
           courseName: course.name,
           lessonTitle: lesson.title,
-          referer: course.referer,
-          sources: sources,
+          sources: playbackSources,
         ),
       );
+      playerRoute = route;
+      _playerRoute = route;
+      unawaited(Navigator.of(context, rootNavigator: true).push(route));
+      await route.completed;
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
+      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '获取视频信息失败');
       setState(() {
-        _error = error.message;
+        _error = '${error.message}\n${ElrcPlayerPage.diagnosticHint}';
         _sessionReloadRequired = error.needsLogin;
       });
     } catch (_) {
       if (!mounted || request != _request) return;
-      setState(() => _error = '播放地址加载失败');
+      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '$stage失败');
+      setState(() => _error = '$stage失败，请重试。\n${ElrcPlayerPage.diagnosticHint}');
     } finally {
-      _playingLesson = false;
+      await relay?.close();
+      if (identical(_playerRoute, playerRoute)) _playerRoute = null;
       if (mounted && request == _request) setState(() => _busy = false);
     }
   }
@@ -707,23 +804,21 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         ),
       );
 
-  Widget _content(TpColors colors) {
-    if (isDesktop() && !isMacOs()) {
-      return _stateCard(
-        colors,
-        icon: TpIcons.recordings,
-        title: '在浏览器中观看录播',
-        subtitle: '通过学校的课程录播网站登录并播放课程。',
-        action: AdaptiveButton(
-          onPressed: _openInBrowser,
-          icon: TpIcons.externalLink,
-          sfSymbol: 'arrow.up.right.square',
-          label: '前往课程录播网站',
-          role: AdaptiveButtonRole.prominent,
-          height: 44,
-        ),
-      );
+  Future<void> _openInBrowser() async {
+    try {
+      if (await launchUrl(_reviewUri, mode: LaunchMode.externalApplication)) return;
+    } on Exception catch (error) {
+      _trace('could not launch the browser: ${error.runtimeType}');
     }
+    if (!mounted) return;
+    showAdaptiveFeedback(
+      context: context,
+      message: '无法启动浏览器，请重试',
+      style: AdaptiveFeedbackStyle.error,
+    );
+  }
+
+  Widget _content(TpColors colors) {
     if (!_supportsEmbeddedPlayback) {
       return _stateCard(
         colors,
@@ -732,18 +827,32 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       );
     }
     if (_error != null && _courses == null && !_webVisible) {
+      final windowsFallback = _authorized && _controller == null &&
+          !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
       return _stateCard(
         colors,
         icon: TpIcons.info,
         title: _error!,
-        action: AdaptiveButton(
-          onPressed: _busy ? null : _retryCourses,
-          icon: TpIcons.refresh,
-          sfSymbol: 'arrow.clockwise',
-          label: '重新加载',
-          role: AdaptiveButtonRole.prominent,
-          height: 44,
-          width: 200,
+        subtitle: windowsFallback ? '请检查 WebView2 运行时，或通过浏览器观看录播。' : null,
+        action: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AdaptiveButton(
+              onPressed: _busy ? null : _retryCourses,
+              icon: TpIcons.refresh,
+              sfSymbol: 'arrow.clockwise',
+              label: '重新加载',
+              role: AdaptiveButtonRole.prominent,
+              height: 44,
+              width: 200,
+            ),
+            if (windowsFallback)
+              TextButton.icon(
+                onPressed: _openInBrowser,
+                icon: const Icon(TpIcons.externalLink),
+                label: const Text('前往课程录播网站'),
+              ),
+          ],
         ),
       );
     }
@@ -752,7 +861,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         colors,
         icon: TpIcons.recordings,
         title: '正在连接课程录播…',
-        subtitle: '正在自动同步校园认证会话',
+        subtitle: _linuxLoginOpen
+            ? '请在登录窗口完成校园认证'
+            : '正在自动同步校园认证会话',
         loading: true,
       );
     }
@@ -1094,7 +1205,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   void _updateVisit() {
-    final visible = (_routeVisible || _playingLesson) && !_backgrounded;
+    final visible = (_routeVisible || _playerRoute != null) && !_backgrounded;
     if (visible == _visitVisible) return;
     final first = _visitVisible == null;
     _visitVisible = visible;
@@ -1124,9 +1235,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _auth?.removeListener(_primaryAccountChanged);
     _request++;
     _tpAuth?.removeListener(_bindingChanged);
-    _client?.dispose();
-    _client = null;
-    _controller = null;
+    _releaseWebView();
     super.dispose();
   }
 
@@ -1226,7 +1335,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                         ignoring: !_webVisible,
                         child: ExcludeSemantics(
                           excluding: !_webVisible,
-                          child: WebViewWidget(controller: controller),
+                          child: buildElrcWebView(controller),
                         ),
                       ),
                     ),
@@ -1236,9 +1345,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                 Positioned.fill(
                   child: ColoredBox(color: colors.canvas, child: _content(colors)),
                 ),
-              if (_busy &&
-                  (_courses != null || _lessons != null) &&
-                  !_webVisible)
+              if (_busy && (_courses != null || _lessons != null) && !_webVisible)
                 const Align(
                   alignment: Alignment.topCenter,
                   child: LinearProgressIndicator(),
