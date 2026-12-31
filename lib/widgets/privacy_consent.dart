@@ -3,10 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../services/service_provider.dart';
+import '../theme/theme.dart';
 import 'adaptive_alert_dialog.dart';
 import 'adaptive_button.dart';
-import 'design_system/tp_brand_mark.dart';
 import 'experience_plan_notice.dart';
 
 const privacyPolicyUrl = 'https://techpie.geekpie.club/privacy';
@@ -126,10 +127,12 @@ class PrivacyConsentPage extends StatelessWidget {
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
-          child: TextButton.icon(
+          child: TpButton(
+            label: '查看《隐私政策》',
+            icon: TpIcons.externalLink,
+            variant: TpButtonVariant.text,
+            size: TpButtonSize.small,
             onPressed: () => openPrivacyPolicy(),
-            icon: const Icon(Icons.open_in_new, size: 18),
-            label: const Text('查看《隐私政策》'),
           ),
         ),
         const SizedBox(height: 8),
@@ -138,7 +141,7 @@ class PrivacyConsentPage extends StatelessWidget {
             Expanded(
               child: AdaptiveButton(
                 label: '不同意',
-                icon: Icons.close,
+                icon: TpIcons.close,
                 sfSymbol: 'xmark',
                 role: AdaptiveButtonRole.plain,
                 onPressed: () {
@@ -154,7 +157,7 @@ class PrivacyConsentPage extends StatelessWidget {
             Expanded(
               child: AdaptiveButton(
                 label: '同意并继续',
-                icon: Icons.check,
+                icon: TpIcons.check,
                 sfSymbol: 'checkmark',
                 role: AdaptiveButtonRole.prominent,
                 onPressed: () => unawaited(onAccept()),
@@ -194,10 +197,11 @@ Future<bool> ensurePrivacyAccepted(BuildContext context) async {
   final storage = ServiceProvider.of(context).storageService;
   if (storage.privacyAccepted) return true;
   var accepted = false;
-  await showModalBottomSheet<void>(
+  await TpBottomSheet.show<void>(
     context: context,
     isScrollControlled: true,
-    useSafeArea: true,
+    useRootNavigator: true,
+    padding: EdgeInsets.zero,
     builder: (sheetContext) => PrivacyConsentPage(
       compact: true,
       onAccept: () async {

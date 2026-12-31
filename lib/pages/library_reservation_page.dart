@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/library_reservation_service.dart';
 import '../services/library_sign_in_reminder_service.dart';
@@ -14,14 +15,12 @@ import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/library_reservation_timeline.dart';
 import '../widgets/page_refresh.dart';
@@ -419,7 +418,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
     final canOpenRecords = !_submitting && _isReady && _service != null;
     final canRefresh = !_submitting && !_loading && _isReady;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -465,21 +464,20 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
               refreshing: _loading,
             ),
             if (_auth == null || _auth!.isLoggedIn)
-              TextButton(
+              TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: canOpenRecords ? _openRecords : null,
-                child: const Text('我的预约'),
+                label: '我的预约',
               ),
             const SizedBox(width: TpTokens.space1),
           ],
         ),
       ),
       body: !_isReady
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: const CampusPrerequisiteView(
-                icon: TpIcons.library,
-                title: '图书馆预约',
-              ),
+          ? const CampusPrerequisiteView(
+              icon: TpIcons.library,
+              title: '图书馆预约',
             )
           : ScrollConfiguration(
               behavior: ScrollConfiguration.of(context)
@@ -584,6 +582,10 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
                           style: TpTypography.itemMeta(colors),
                         ),
                       ],
+                      if (_loading) ...[
+                        const SizedBox(height: TpTokens.space2),
+                        const TpProgressBar(),
+                      ],
                     ],
                   ],
                 ),
@@ -591,15 +593,27 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
             ),
           ),
         ),
-        if (_loading)
-          const SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.all(TpTokens.space6),
-                child: AdaptiveActivityIndicator(
-                  size: 26,
-                  semanticLabel: '正在查询所选日期的可用时段',
+        if (_loading && availability == null)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              0,
+              TpTokens.pageHorizontalPadding,
+              bottomPadding,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: Semantics(
+                    label: '正在查询所选日期的可用时段',
+                    child: ExcludeSemantics(
+                      child: _LibraryAvailabilitySkeleton(
+                        compactTimeline: _compactTimeline,
+                        showCapacity: _type == LibrarySpaceType.discussion,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -752,19 +766,21 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
                   selected: selected || inRange,
                   label: label,
                   child: ExcludeSemantics(
-                    child: Material(
-                      color: bgColor,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                        side: BorderSide(
-                          color: borderColor,
-                          width: selected ? 1.5 : 1,
+                    child: TpRipple(
+                      borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                      enabled: enabled,
+                      pressedScale: 0.985,
+                      rippleAlpha: 0.10,
+                      onTap: enabled ? () => _selectDate(day) : null,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: bgColor,
+                          borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                          border: Border.all(
+                            color: borderColor,
+                            width: selected ? 1.5 : 1,
+                          ),
                         ),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: TpTapSurface(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                        onTap: enabled ? () => _selectDate(day) : null,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: TpTokens.space1,
@@ -843,7 +859,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
             builder: (context, constraints) {
               final narrow = constraints.maxWidth < 260;
               final actionButton = AdaptiveButton(
-                onPressed: !selectable || _submitting
+                onPressed: !selectable || _submitting || _loading
                     ? null
                     : () => setState(() {
                           _room = selected && !_continuous ? null : room;
@@ -1016,7 +1032,7 @@ class _LibraryReservationPageState extends State<LibraryReservationPage> {
                   ],
                 );
 
-                final clearButton = Tooltip(
+                final clearButton = TpTooltip(
                   message: '清除已选时段',
                   child: AdaptiveButton(
                     accessibilityLabel: '清除已选时段',
@@ -1158,156 +1174,133 @@ class _DiscussionDialogState extends State<_DiscussionDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return AlertDialog(
-      backgroundColor: colors.surface,
+    return TpDialog(
       scrollable: true,
-      title: const Text('讨论室信息'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TpListRow(
-              title: '会议类型',
-              showDivider: true,
-              trailing: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: AdaptiveSelect(
-                  accessibilityLabel: '会议类型',
-                  value: _type,
-                  options: [
-                    for (final entry in widget.types.entries)
-                      AdaptiveSelectOption(
-                        value: entry.key,
-                        label: entry.value,
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _type = value),
-                ),
-              ),
-            ),
-            TpListRow(
-              title: '主题',
-              trailing: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: AdaptiveSelect(
-                  accessibilityLabel: '主题',
-                  value: _topic,
-                  options: [
-                    for (final entry in widget.topics.entries)
-                      AdaptiveSelectOption(
-                        value: entry.key,
-                        label: entry.value,
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _topic = value),
-                ),
-              ),
-            ),
-            const SizedBox(height: TpTokens.space3),
-            AdaptiveTextFieldGroup(
-              items: [
-                AdaptiveTextFieldGroupItem(
-                  controller: _search,
-                  placeholder: '同行人姓名或学号（可选）',
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => unawaited(_find()),
-                ),
-              ],
-            ),
-            const SizedBox(height: TpTokens.space2),
-            AdaptiveButton(
-              onPressed: _searching ? null : () => unawaited(_find()),
-              icon: TpIcons.search,
-              sfSymbol: 'magnifyingglass',
-              label: '搜索同行人',
-              role: AdaptiveButtonRole.plain,
-              loading: _searching,
-              height: 40,
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: TpTokens.space2),
-                child: Text(
-                  _error!,
-                  style: TpTypography.itemMeta(colors).copyWith(
-                    color: colors.dangerRed,
-                  ),
-                ),
-              ),
-            if (_results.isNotEmpty) ...[
-              const SizedBox(height: TpTokens.space2),
-              for (var i = 0; i < _results.length; i++)
-                Builder(
-                  builder: (context) {
-                    final person = _results[i];
-                    final isPicked = _selected.any(
-                      (item) => item.number == person.number,
-                    );
-                    return TpListRow(
-                      title: person.name,
-                      subtitle: person.number,
-                      showDivider: i < _results.length - 1,
-                      trailing: Icon(
-                        isPicked ? TpIcons.checkCircle : TpIcons.circleDot,
-                        size: TpTokens.iconM,
-                        color: isPicked ? colors.brandInk : colors.textMuted,
-                      ),
-                      onTap: () => _toggleParticipant(person),
-                    );
-                  },
-                ),
-            ],
-            if (_selected.isNotEmpty) ...[
-              const SizedBox(height: TpTokens.space3),
-              Wrap(
-                spacing: TpTokens.space2,
-                runSpacing: TpTokens.space2,
-                children: [
-                  for (final person in _selected)
-                    InputChip(
-                      label: Text(person.name),
-                      deleteIcon: const Icon(TpIcons.close, size: 14),
-                      onDeleted: () =>
-                          setState(() => _selected.remove(person)),
+      maxWidth: 460,
+      title: '讨论室信息',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpCell(
+            title: '会议类型',
+            showDivider: true,
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: AdaptiveSelect(
+                accessibilityLabel: '会议类型',
+                value: _type,
+                options: [
+                  for (final entry in widget.types.entries)
+                    AdaptiveSelectOption(
+                      value: entry.key,
+                      label: entry.value,
                     ),
                 ],
+                onChanged: (value) => setState(() => _type = value),
+              ),
+            ),
+          ),
+          TpCell(
+            title: '主题',
+            trailing: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: AdaptiveSelect(
+                accessibilityLabel: '主题',
+                value: _topic,
+                options: [
+                  for (final entry in widget.topics.entries)
+                    AdaptiveSelectOption(
+                      value: entry.key,
+                      label: entry.value,
+                    ),
+                ],
+                onChanged: (value) => setState(() => _topic = value),
+              ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space3),
+          AdaptiveTextFieldGroup(
+            items: [
+              AdaptiveTextFieldGroupItem(
+                controller: _search,
+                placeholder: '同行人姓名或学号（可选）',
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => unawaited(_find()),
               ),
             ],
-          ],
-        ),
-      ),
-      actions: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 96),
-          child: AdaptiveButton(
-            onPressed: () => Navigator.pop(context),
-            label: '取消',
-            icon: TpIcons.close,
-            sfSymbol: 'xmark',
+          ),
+          const SizedBox(height: TpTokens.space2),
+          AdaptiveButton(
+            onPressed: _searching ? null : () => unawaited(_find()),
+            icon: TpIcons.search,
+            sfSymbol: 'magnifyingglass',
+            label: '搜索同行人',
             role: AdaptiveButtonRole.plain,
+            loading: _searching,
             height: 40,
           ),
-        ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 96),
-          child: AdaptiveButton(
-            onPressed: _type == null || _topic == null
-                ? null
-                : () => Navigator.pop(
-                      context,
-                      _DiscussionDetails(
-                        meetingType: _type!,
-                        topic: _topic!,
-                        participants: List.unmodifiable(_selected),
-                      ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: TpTokens.space2),
+              child: Text(
+                _error!,
+                style: TpTypography.itemMeta(colors).copyWith(
+                  color: colors.dangerRed,
+                ),
+              ),
+            ),
+          if (_results.isNotEmpty) ...[
+            const SizedBox(height: TpTokens.space2),
+            for (var i = 0; i < _results.length; i++)
+              Builder(
+                builder: (context) {
+                  final person = _results[i];
+                  final isPicked = _selected.any(
+                    (item) => item.number == person.number,
+                  );
+                  return TpCell(
+                    title: person.name,
+                    subtitle: person.number,
+                    showDivider: i < _results.length - 1,
+                    trailing: Icon(
+                      isPicked ? TpIcons.checkCircle : TpIcons.circleDot,
+                      size: TpTokens.iconM,
+                      color: isPicked ? colors.brandInk : colors.textMuted,
                     ),
-            label: '继续',
-            icon: TpIcons.chevronRight,
-            sfSymbol: 'chevron.right',
-            role: AdaptiveButtonRole.prominent,
-            height: 40,
+                    onTap: () => _toggleParticipant(person),
+                  );
+                },
+              ),
+          ],
+          if (_selected.isNotEmpty) ...[
+            const SizedBox(height: TpTokens.space3),
+            Wrap(
+              spacing: TpTokens.space2,
+              runSpacing: TpTokens.space2,
+              children: [
+                for (final person in _selected)
+                  TpChip(
+                    label: person.name,
+                    variant: TpChipVariant.choice,
+                    onDeleted: () =>
+                        setState(() => _selected.remove(person)),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        const TpDialogAction(label: '取消'),
+        TpDialogAction(
+          label: '继续',
+          isDefault: true,
+          enabled: _type != null && _topic != null,
+          resultBuilder: () => _DiscussionDetails(
+            meetingType: _type!,
+            topic: _topic!,
+            participants: List.unmodifiable(_selected),
           ),
         ),
       ],
@@ -1333,7 +1326,7 @@ class _TimeField extends StatelessWidget {
   final bool showDivider;
 
   @override
-  Widget build(BuildContext context) => TpListRow(
+  Widget build(BuildContext context) => TpCell(
         title: label,
         showDivider: showDivider,
         trailing: ConstrainedBox(
@@ -1387,3 +1380,236 @@ String _time(int minutes) =>
 
 String _weekday(DateTime date) =>
     const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][date.weekday - 1];
+
+class _LibraryAvailabilitySkeleton extends StatelessWidget {
+  const _LibraryAvailabilitySkeleton({
+    required this.compactTimeline,
+    required this.showCapacity,
+  });
+
+  final bool compactTimeline;
+  final bool showCapacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
+    final stripHeight = math.max(58.0, 52.0 * scale);
+    const titleFactors = [0.46, 0.54, 0.42];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _LibraryDateStripSkeleton(stripHeight: stripHeight),
+          const SizedBox(height: TpTokens.space3),
+          Wrap(
+            spacing: TpTokens.space4,
+            runSpacing: TpTokens.space2,
+            children: [
+              for (final labelWidth in const [36.0, 36.0, 48.0, 36.0])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const TpSkeleton(
+                      width: TpTokens.iconXs,
+                      height: TpTokens.iconXs,
+                      borderRadius: TpTokens.radiusBar,
+                    ),
+                    const SizedBox(width: TpTokens.space1 + 2),
+                    TpSkeletonText(
+                      style: TpTypography.itemMeta(colors),
+                      width: labelWidth,
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (compactTimeline) ...[
+            const SizedBox(height: TpTokens.space1 + 2),
+            TpSkeletonText(
+              style: TpTypography.itemMeta(colors),
+              widthFactor: 0.68,
+            ),
+          ],
+          const SizedBox(height: TpTokens.space3),
+          for (var i = 0; i < titleFactors.length; i++) ...[
+            if (i > 0) const SizedBox(height: TpTokens.sectionGap),
+            _LibraryRoomCardSkeleton(
+              titleWidthFactor: titleFactors[i],
+              showCapacity: showCapacity,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryDateStripSkeleton extends StatelessWidget {
+  const _LibraryDateStripSkeleton({required this.stripHeight});
+
+  final double stripHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    const count = 7;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final gap = width >= count * 60 ? TpTokens.space2 : TpTokens.space1;
+        final dayWidth = ((width - gap * (count - 1)) / count)
+            .clamp(52.0, double.infinity);
+
+        return SizedBox(
+          height: stripHeight,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: count,
+            separatorBuilder: (_, __) => SizedBox(width: gap),
+            itemBuilder: (_, __) => SizedBox(
+              width: dayWidth,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                  border: Border.all(color: colors.divider),
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: TpTokens.space1,
+                    vertical: TpTokens.space1,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TpSkeleton(
+                        width: 24,
+                        height: 10,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                      SizedBox(height: 5),
+                      TpSkeleton(
+                        width: 28,
+                        height: 12,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _LibraryRoomCardSkeleton extends StatelessWidget {
+  const _LibraryRoomCardSkeleton({
+    required this.titleWidthFactor,
+    required this.showCapacity,
+  });
+
+  final double titleWidthFactor;
+  final bool showCapacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpCard(
+      borderWidth: 0.75,
+      padding: const EdgeInsets.fromLTRB(
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.cardPaddingVertical,
+        TpTokens.cardPaddingHorizontal,
+        TpTokens.space3,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 260;
+              final titleInfo = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TpSkeletonText(
+                    style: TpTypography.cardTitle(colors),
+                    widthFactor: titleWidthFactor,
+                  ),
+                  if (showCapacity) ...[
+                    const SizedBox(height: 2),
+                    TpSkeletonText(
+                      style: TpTypography.itemMeta(colors),
+                      width: 36,
+                    ),
+                  ],
+                ],
+              );
+
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    titleInfo,
+                    const SizedBox(height: TpTokens.space2),
+                    const TpSkeleton(
+                      width: double.infinity,
+                      height: 40,
+                      borderRadius: TpTokens.radiusS,
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleInfo),
+                  const SizedBox(width: TpTokens.space2),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 124),
+                    child: const TpSkeleton(
+                      width: 104,
+                      height: 40,
+                      borderRadius: TpTokens.radiusS,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: TpTokens.space2),
+          SizedBox(
+            height: 18,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: List.generate(
+                4,
+                (_) => const TpSkeleton(
+                  width: 34,
+                  height: 10,
+                  borderRadius: TpTokens.radiusXs,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: TpTokens.space1 / 2),
+          const SizedBox(
+            height: TpTokens.space8,
+            child: Align(
+              alignment: Alignment.center,
+              child: TpSkeleton(
+                width: double.infinity,
+                height: 24,
+                borderRadius: TpTokens.radiusXs,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

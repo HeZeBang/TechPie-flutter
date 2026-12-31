@@ -1,0 +1,13 @@
+{
+  "pins" : [
+    {
+      "identity" : "techpie-native-plugin-release",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/vvbbnn00/techpie-native-plugin-release.git",
+      "state" : {
+        "revision" : "4a3d52ffaa46c8193752f43bfd98e26650f4ca8d"
+      }
+    }
+  ],
+  "version" : 2
+}

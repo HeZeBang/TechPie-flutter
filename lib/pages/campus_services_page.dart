@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../models/quick_shortcuts.dart';
 import '../services/service_provider.dart';
@@ -14,7 +15,6 @@ import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'campus_feature_navigation.dart';
 
@@ -111,9 +111,9 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
             material: () => BlurredAppBar(
               title: const Text('校园服务中心'),
               actions: [
-                IconButton(
+                TpIconButton(
                   tooltip: '编辑首页快捷',
-                  icon: const Icon(TpIcons.sliders),
+                  icon: TpIcons.sliders,
                   onPressed: () => _openShortcutEditor(context),
                 ),
               ],
@@ -124,7 +124,7 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
         ? 0.0
         : AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar: !widget.isRootDestination &&
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -169,85 +169,28 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
                       padding: const EdgeInsets.only(bottom: TpTokens.space4),
                       subtitle: '全部校内应用与快捷入口',
                       title: '校园服务',
-                      trailing: Semantics(
-                        button: true,
-                        label: '编辑首页快捷',
-                        child: Tooltip(
-                          message: '编辑首页快捷',
-                          child: TpPressScale(
-                            pressedScale: 0.96,
-                            child: Material(
-                              key: const ValueKey(
-                                'campus_services.edit-shortcuts',
-                              ),
-                              color: colors.surface,
-                              shape: StadiumBorder(
-                                side: BorderSide(color: colors.divider),
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: TpTapSurface(
-                                style: TpTapFeedbackStyle.button,
-                                customBorder: const StadiumBorder(),
-                                enablePressScale: false,
-                                onTap: () => _openShortcutEditor(context),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: TpTokens.space3,
-                                    vertical: TpTokens.space2,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        TpIcons.sliders,
-                                        size: TpTokens.iconS,
-                                        color: colors.brandInk,
-                                      ),
-                                      const SizedBox(width: TpTokens.space2),
-                                      Text(
-                                        '首页快捷',
-                                        style: TpTypography.itemTitle(colors)
-                                            .copyWith(
-                                          fontSize: 13.5,
-                                          color: colors.textPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
+                      trailing: TpTooltip(
+                        message: '编辑首页快捷',
+                        child: TpButton(
+                          key: const ValueKey(
+                            'campus_services.edit-shortcuts',
                           ),
+                          variant: TpButtonVariant.secondary,
+                          size: TpButtonSize.small,
+                          pill: true,
+                          icon: TpIcons.sliders,
+                          label: '首页快捷',
+                          semanticLabel: '编辑首页快捷',
+                          onPressed: () => _openShortcutEditor(context),
                         ),
                       ),
                     ),
                   ],
-                  TextField(
+                  TpTextField.search(
                     controller: _search,
+                    hintText: '搜索服务（输入服务名、拼音或关键词）',
                     onChanged: (text) => setState(() => _query = text),
-                    textInputAction: TextInputAction.search,
-                    decoration: InputDecoration(
-                      labelText: '搜索服务',
-                      hintText: '输入服务名、拼音或关键词',
-                      filled: true,
-                      fillColor: colors.surface,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                        borderSide: BorderSide(color: colors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                        borderSide: BorderSide(color: colors.border),
-                      ),
-                      prefixIcon: Icon(TpIcons.search, color: colors.textMuted),
-                      suffixIcon: _query.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清除搜索',
-                              onPressed: _clear,
-                              icon: const Icon(TpIcons.close),
-                            ),
-                    ),
+                    onClear: () => setState(() => _query = ''),
                   ),
                   if (results.isEmpty)
                     Padding(
@@ -297,39 +240,61 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
                               width: width,
                               child: TpCard(
                                 onTap: () => openCampusFeature(context, f),
-                                child: ListTile(
-                                  leading: Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      color: colors.brandSoft,
-                                      borderRadius: BorderRadius.circular(
-                                        TpTokens.radiusS,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: TpTokens.space4,
+                                    vertical: TpTokens.space3,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: colors.brandSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            TpTokens.radiusS,
+                                          ),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Icon(
+                                          f.icon.icon ?? TpIcons.activities,
+                                          size: TpTokens.iconM,
+                                          color: colors.brandInk,
+                                        ),
                                       ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Icon(
-                                      f.icon.icon ?? TpIcons.activities,
-                                      size: TpTokens.iconM,
-                                      color: colors.brandInk,
-                                    ),
-                                  ),
-                                  title: Text(
-                                    f.description,
-                                    style: TpTypography.itemTitle(colors),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  subtitle: Text(
-                                    f.subtitle,
-                                    style: TpTypography.itemMeta(colors),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  trailing: Icon(
-                                    TpIcons.chevronRight,
-                                    size: TpTokens.iconS,
-                                    color: colors.textMuted,
+                                      const SizedBox(width: TpTokens.space3),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              f.description,
+                                              style:
+                                                  TpTypography.itemTitle(colors),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              f.subtitle,
+                                              style:
+                                                  TpTypography.itemMeta(colors),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: TpTokens.space2),
+                                      Icon(
+                                        TpIcons.chevronRight,
+                                        size: TpTokens.iconS,
+                                        color: colors.textMuted,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -411,8 +376,11 @@ class _HomeShortcutEditorPageState extends State<HomeShortcutEditorPage> {
     final colors = context.tpColors;
     return PopScope(
       canPop: !_saving,
-      child: Scaffold(
+      child: AdaptiveNavigationScaffold(
         backgroundColor: colors.canvas,
+        extendBodyBehindAppBar:
+            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        insetBodyTop: true,
         appBar: AdaptiveNavigationScaffold.adaptiveBar(
           ios: () => IosNativeNavigationBar(
             title: '编辑首页快捷',
@@ -454,20 +422,24 @@ class _HomeShortcutEditorPageState extends State<HomeShortcutEditorPage> {
             },
           ),
           material: () => BlurredAppBar(
-            leading: IconButton(
+            leading: TpIconButton(
               tooltip: '取消',
-              icon: const Icon(TpIcons.close),
+              icon: TpIcons.close,
               onPressed: _saving ? null : () => Navigator.of(context).pop(),
             ),
             title: const Text('编辑首页快捷'),
             actions: [
-              TextButton(
+              TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: _saving ? null : _resetDefaults,
-                child: const Text('恢复默认'),
+                label: '恢复默认',
               ),
-              TextButton(
+              TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: _saving ? null : _save,
-                child: const Text('保存'),
+                label: '保存',
               ),
             ],
           ),
@@ -487,36 +459,37 @@ class _HomeShortcutEditorPageState extends State<HomeShortcutEditorPage> {
                 child: Column(
                   children: [
                     for (var i = 0; i < _selected.length; i++)
-                      ListTile(
+                      TpCell(
                         key: ValueKey('pin-${_selected[i]}'),
-                        leading: Icon(
-                          _available[_selected[i]]!.icon.icon ??
-                              TpIcons.activities,
-                          color: colors.brandInk,
-                        ),
-                        title: Text(_available[_selected[i]]!.description),
-                        subtitle: Text(
-                          _available[_selected[i]]!.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        icon: _available[_selected[i]]!.icon.icon ??
+                            TpIcons.activities,
+                        iconColor: colors.brandInk,
+                        title: _available[_selected[i]]!.description,
+                        subtitle: _available[_selected[i]]!.subtitle,
+                        subtitleMaxLines: 1,
+                        showDivider: i < _selected.length - 1,
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
+                          spacing: TpTokens.space1,
                           children: [
-                            IconButton(
+                            TpIconButton(
                               tooltip: '上移',
+                              size: 36,
+                              iconSize: TpTokens.iconS + 2,
                               onPressed: i == 0 || _saving
                                   ? null
                                   : () => _move(i, -1),
-                              icon: const Icon(TpIcons.arrowUp),
+                              icon: TpIcons.arrowUp,
                             ),
-                            IconButton(
+                            TpIconButton(
                               tooltip: '下移',
+                              size: 36,
+                              iconSize: TpTokens.iconS + 2,
                               onPressed:
                                   i == _selected.length - 1 || _saving
                                       ? null
                                       : () => _move(i, 1),
-                              icon: const Icon(TpIcons.arrowDown),
+                              icon: TpIcons.arrowDown,
                             ),
                           ],
                         ),

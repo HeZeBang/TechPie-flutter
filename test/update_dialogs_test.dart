@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_button.dart';
 import 'package:techpie/services/android_apk_update.dart';
 import 'package:techpie/services/update_service.dart';
 import 'package:techpie/utils/product_version.dart';
@@ -196,7 +197,7 @@ void main() {
       expect(find.text('更新未完成'), findsOneWidget);
       expect(find.textContaining('暂未提供适合本机'), findsOneWidget);
       expect(find.text('重试'), findsNothing);
-      expect(find.widgetWithText(FilledButton, '前往 GitHub'), findsOneWidget);
+      expect(find.widgetWithText(TpButton, '前往 GitHub'), findsOneWidget);
 
       await tester.tap(find.text('前往 GitHub'));
       await tester.pumpAndSettle();

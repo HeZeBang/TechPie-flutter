@@ -322,11 +322,11 @@ void main() {
           findsOneWidget,
         );
 
-        // Open Widget Gallery on desktop -> renders centered Dialog, toggles
+        // Open Widget Gallery on desktop -> renders centered glass modal, toggles
         // campus card style to compact, and closes cleanly.
         await tester.tap(find.byKey(const ValueKey('home.open-gallery')));
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.byKey(const ValueKey('home.gallery-close')), findsOneWidget);
         await tester
             .tap(find.byKey(const ValueKey('home.gallery-style-compact')));
         await tester.pumpAndSettle();
@@ -336,7 +336,7 @@ void main() {
         );
         await tester.tap(find.byKey(const ValueKey('home.gallery-close')));
         await tester.pumpAndSettle();
-        expect(find.byType(Dialog), findsNothing);
+        expect(find.byKey(const ValueKey('home.gallery-close')), findsNothing);
 
         // Press Escape to exit edit mode -> single populated column expands cleanly.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -373,14 +373,26 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('编辑'), findsNothing);
 
-        // Press and hold quickActions outside Edit Mode (past 260ms delay):
-        // lifts a translucent scaled copy of the real card AND auto-enters Edit
-        // Mode so card-level style/settings controls become discoverable.
+        // Brief hold (320ms) must NOT trigger drag accidentally on desktop.
         final quickDrag =
             find.byKey(const ValueKey('home.draggable-quick_actions'));
+        final shortHold =
+            await tester.startGesture(tester.getCenter(quickDrag));
+        await tester.pump(const Duration(milliseconds: 320));
+        expect(
+          find.byKey(const ValueKey('home.drag-feedback-quick_actions')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('home.edit-bar')), findsNothing);
+        await shortHold.cancel();
+        await tester.pumpAndSettle();
+
+        // Press and hold quickActions outside Edit Mode (past 520ms delay):
+        // pops out with a Telegram spring lift AND auto-enters Edit Mode so
+        // card-level style/settings controls become discoverable.
         final gesture = await tester.startGesture(tester.getCenter(quickDrag));
-        await tester.pump(const Duration(milliseconds: 300));
-        await tester.pump(const Duration(milliseconds: 160));
+        await tester.pump(const Duration(milliseconds: 560));
+        await tester.pump(const Duration(milliseconds: 400));
 
         final dragFeedback =
             find.byKey(const ValueKey('home.drag-feedback-quick_actions'));
@@ -398,7 +410,7 @@ void main() {
             matching: find.byType(Opacity),
           ).first,
         );
-        expect(feedbackOpacity.opacity, closeTo(0.58, 0.01));
+        expect(feedbackOpacity.opacity, closeTo(0.88, 0.02));
         final feedbackScale = tester.widget<Transform>(
           find.descendant(
             of: dragFeedback,
@@ -407,7 +419,7 @@ void main() {
             ),
           ),
         );
-        expect(feedbackScale.transform.storage[0], closeTo(0.86, 0.01));
+        expect(feedbackScale.transform.storage[0], closeTo(0.94, 0.02));
         expect(find.byKey(const ValueKey('home.edit-bar')), findsOneWidget);
         expect(
           find.byKey(const ValueKey('home.campus-card-style-compact')),
@@ -485,8 +497,8 @@ void main() {
             find.byKey(const ValueKey('home.draggable-quick_actions')),
           ),
         );
-        await tester.pump(const Duration(milliseconds: 300));
-        await tester.pump(const Duration(milliseconds: 160));
+        await tester.pump(const Duration(milliseconds: 560));
+        await tester.pump(const Duration(milliseconds: 400));
         expect(find.byKey(const ValueKey('home.edit-bar')), findsOneWidget);
         final wokenSecondary =
             find.byKey(const ValueKey('home.empty-column-secondary'));
@@ -518,13 +530,17 @@ void main() {
       body: (_) async {
         final coursesCard = find.byKey(const ValueKey('home.today-courses'));
         final gesture = await tester.startGesture(tester.getCenter(coursesCard));
-        await tester.pump(const Duration(milliseconds: 150));
-        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 200));
 
-        // Anticipation focus halo renders past 120ms without entering edit mode yet.
+        // Anticipation focus halo renders past 180ms without lifting or entering edit mode yet.
         expect(
           find.byKey(const ValueKey('home.hold-halo-today_courses')),
           findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('home.mobile-drag-proxy-today_courses')),
+          findsNothing,
         );
         expect(find.byKey(const ValueKey('home.edit-bar')), findsNothing);
 
@@ -593,13 +609,33 @@ void main() {
         final targetPointerY = campusRect.top - 24;
 
         final gesture = await tester.startGesture(coursesCenter);
-        await tester.pump(const Duration(milliseconds: 420));
+        // Holding 400ms must NOT trigger reorder prematurely on mobile.
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(
+          find.byKey(const ValueKey('home.mobile-drag-proxy-today_courses')),
+          findsNothing,
+        );
+        await tester.pump(const Duration(milliseconds: 240));
 
-        // Card lifts past hold delay without shifting the list into Edit Mode mid-drag.
+        // Card pops out past 580ms hold delay without shifting the list into Edit Mode mid-drag.
         expect(
           find.byKey(const ValueKey('home.mobile-drag-proxy-today_courses')),
           findsOneWidget,
         );
+        // Mid-lift Telegram spring pops out past 1.0x with elevation lift.
+        await tester.pump(const Duration(milliseconds: 100));
+        final poppedScale = tester
+            .widgetList<Transform>(
+              find.descendant(
+                of: find.byKey(
+                  const ValueKey('home.mobile-drag-proxy-today_courses'),
+                ),
+                matching: find.byType(Transform),
+              ),
+            )
+            .map((t) => t.transform.storage[0])
+            .firstWhere((s) => s != 1.0);
+        expect(poppedScale, greaterThan(1.01));
         expect(find.byKey(const ValueKey('home.edit-bar')), findsNothing);
 
         final totalDeltaY = targetPointerY - coursesCenter.dy;
@@ -640,7 +676,7 @@ void main() {
         final campusItemCenter = tester
             .getCenter(find.byKey(const ValueKey('home.campus-card-strip')));
         final gUp = await tester.startGesture(campusItemCenter);
-        await tester.pump(const Duration(milliseconds: 260));
+        await tester.pump(const Duration(milliseconds: 380));
         expect(
           find.byKey(const ValueKey('home.mobile-drag-proxy-campus_card')),
           findsOneWidget,
@@ -670,7 +706,7 @@ void main() {
             .getRect(find.byKey(const ValueKey('home.mobile-item-today_courses')))
             .bottom;
         final gDown = await tester.startGesture(campusCenterAfterUp);
-        await tester.pump(const Duration(milliseconds: 260));
+        await tester.pump(const Duration(milliseconds: 380));
         expect(
           find.byKey(const ValueKey('home.mobile-drag-proxy-campus_card')),
           findsOneWidget,
@@ -744,7 +780,7 @@ void main() {
         final targetY = campusRectC.top - 24;
 
         final gesture = await tester.startGesture(coursesCenter);
-        await tester.pump(const Duration(milliseconds: 280));
+        await tester.pump(const Duration(milliseconds: 380));
         expect(
           find.byKey(const ValueKey('home.mobile-drag-proxy-today_courses')),
           findsOneWidget,

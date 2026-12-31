@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../theme/tp_icons.dart';
+import '../components/tp_refresh_indicator.dart';
 import '../utils/platform.dart';
 import 'adaptive_feedback.dart';
-import 'adaptive_progress_indicator.dart';
 
-/// A mouse-accessible refresh action for native desktop pages.
+/// A mouse-accessible refresh action for native desktop pages backed by PieUI's
+/// [TpRefreshButton].
 ///
 /// Owns the pending operation so every page awaits its entire refresh before
 /// allowing another click. Existing background loads can also disable it.
@@ -50,38 +50,36 @@ class _PageRefreshButtonState extends State<PageRefreshButton> {
   Widget build(BuildContext context) {
     if (!isDesktop()) return const SizedBox.shrink();
     final busy = _pending || widget.refreshing;
-    return IconButton(
+    return TpRefreshButton(
+      refreshing: busy,
       tooltip: busy ? '正在刷新' : '刷新',
-      onPressed: widget.enabled && !busy ? _refresh : null,
-      icon: busy
-          ? const AdaptiveActivityIndicator(
-              size: 20,
-              strokeWidth: 2,
-              semanticLabel: '正在刷新',
-            )
-          : const Icon(TpIcons.refresh),
+      onRefresh: widget.enabled && !busy ? _refresh : null,
     );
   }
 }
 
-/// Desktop uses the page action; other platforms retain their native pull gesture.
+/// Desktop uses the page action; other platforms retain their PieUI pull
+/// gesture ([TpRefreshIndicator]) with optional [edgeOffset] below frosted bars.
 class PageRefreshIndicator extends StatelessWidget {
   const PageRefreshIndicator({
     super.key,
     required this.onRefresh,
     required this.child,
+    this.edgeOffset,
     this.notificationPredicate = defaultScrollNotificationPredicate,
   });
 
   final Future<void> Function() onRefresh;
   final Widget child;
+  final double? edgeOffset;
   final ScrollNotificationPredicate notificationPredicate;
 
   @override
   Widget build(BuildContext context) => isDesktop()
       ? child
-      : RefreshIndicator.adaptive(
+      : TpRefreshIndicator(
           onRefresh: onRefresh,
+          edgeOffset: edgeOffset,
           notificationPredicate: notificationPredicate,
           child: child,
         );

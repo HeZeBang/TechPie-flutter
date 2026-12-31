@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/home_layout.dart';
 import '../../theme/theme.dart';
 import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
+import '../../utils/motion.dart';
+import '../../utils/tg_springs.dart';
 import '../adaptive_button.dart';
 import '../adaptive_navigation_scaffold.dart';
-import '../design_system/design_system.dart';
 import 'home_widget_chrome.dart';
 
 /// Live state snapshot synchronized between HomePage and the Widget Gallery sheet.
@@ -38,27 +40,53 @@ Future<void> showHomeWidgetGallery({
   final isWide = MediaQuery.sizeOf(context).width >= TpTokens.bentoBreakpoint;
   if (isWide) {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.82;
-    return showDialog<void>(
+    return showTgMorphDialog<void>(
       context: context,
       useRootNavigator: true,
+      barrierColor: Colors.black.withValues(alpha: 0.42),
       builder: (dialogCtx) {
         final colors = dialogCtx.tpColors;
-        return Dialog(
-          backgroundColor: colors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(TpTokens.radiusL),
-            side: BorderSide(color: colors.divider),
+        final viewInsets = MediaQuery.viewInsetsOf(dialogCtx);
+        final safePadding = MediaQuery.paddingOf(dialogCtx);
+        return AnimatedPadding(
+          padding: EdgeInsets.fromLTRB(
+            TpTokens.space5 + viewInsets.left,
+            safePadding.top > TpTokens.space4 ? safePadding.top : TpTokens.space4,
+            TpTokens.space5 + viewInsets.right,
+            viewInsets.bottom > 0
+                ? viewInsets.bottom + TpTokens.space3
+                : (safePadding.bottom > TpTokens.space4
+                    ? safePadding.bottom
+                    : TpTokens.space4),
           ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 500, maxHeight: maxHeight),
-            child: _HomeWidgetGalleryBody(
-              hostContext: dialogCtx,
-              contentPadding: const EdgeInsets.all(TpTokens.space5),
-              stateListenable: stateListenable,
-              onAddWidget: onAddWidget,
-              onRemoveWidget: onRemoveWidget,
-              onChangeCampusCardStyle: onChangeCampusCardStyle,
-              onResetDefaults: onResetDefaults,
+          duration: appAnimationDuration(dialogCtx, TgMotion.fast),
+          curve: TgMotion.keyboard,
+          child: MediaQuery.removeViewInsets(
+            context: dialogCtx,
+            removeLeft: true,
+            removeTop: true,
+            removeRight: true,
+            removeBottom: true,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: 500, maxHeight: maxHeight),
+                child: TpGlassSurface(
+                  borderRadius: BorderRadius.circular(TpTokens.radiusL),
+                  alpha: colors.isDark ? 0.86 : 0.92,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: _HomeWidgetGalleryBody(
+                      hostContext: dialogCtx,
+                      contentPadding: const EdgeInsets.all(TpTokens.space5),
+                      stateListenable: stateListenable,
+                      onAddWidget: onAddWidget,
+                      onRemoveWidget: onRemoveWidget,
+                      onChangeCampusCardStyle: onChangeCampusCardStyle,
+                      onResetDefaults: onResetDefaults,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         );
@@ -69,9 +97,12 @@ Future<void> showHomeWidgetGallery({
   return AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
     useRootNavigator: true,
-    builder: (sheetCtx, contentPadding) => _HomeWidgetGalleryBody(
+    expandable: true,
+    scrollBuilder: (sheetCtx, scrollController, contentPadding) =>
+        _HomeWidgetGalleryBody(
       hostContext: sheetCtx,
       contentPadding: contentPadding,
+      scrollController: scrollController,
       stateListenable: stateListenable,
       onAddWidget: onAddWidget,
       onRemoveWidget: onRemoveWidget,
@@ -85,6 +116,7 @@ class _HomeWidgetGalleryBody extends StatefulWidget {
   const _HomeWidgetGalleryBody({
     required this.hostContext,
     required this.contentPadding,
+    this.scrollController,
     required this.stateListenable,
     required this.onAddWidget,
     required this.onRemoveWidget,
@@ -94,6 +126,7 @@ class _HomeWidgetGalleryBody extends StatefulWidget {
 
   final BuildContext hostContext;
   final EdgeInsets contentPadding;
+  final ScrollController? scrollController;
   final ValueListenable<HomeGalleryState> stateListenable;
   final ValueChanged<HomeWidgetId> onAddWidget;
   final ValueChanged<HomeWidgetId> onRemoveWidget;
@@ -193,41 +226,19 @@ class _HomeWidgetGalleryBodyState extends State<_HomeWidgetGalleryBody> {
                 style: TpTypography.itemMeta(colors),
               ),
               const SizedBox(height: TpTokens.space3),
-              TextField(
+              TpTextField.search(
                 key: const ValueKey('home.gallery-search'),
                 controller: _searchCtrl,
+                hintText: '搜索组件（如 GPA、请假、Blackboard）',
                 onChanged: (value) => setState(() => _query = value),
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  labelText: '搜索组件',
-                  hintText: '按名称或关键词筛选，如 GPA、请假、Blackboard',
-                  filled: true,
-                  fillColor: colors.surfaceSubtle,
-                  isDense: true,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                    borderSide: BorderSide(color: colors.border),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                    borderSide: BorderSide(color: colors.border),
-                  ),
-                  prefixIcon: Icon(TpIcons.search, color: colors.textMuted),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清除搜索',
-                          icon: const Icon(TpIcons.close),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                ),
               ),
               const SizedBox(height: TpTokens.space3),
               Flexible(
                 child: SingleChildScrollView(
+                  controller: widget.scrollController,
+                  physics: widget.scrollController != null
+                      ? const AlwaysScrollableScrollPhysics()
+                      : null,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -353,52 +364,58 @@ class _StyleOptionTile extends StatelessWidget {
       context,
       const Duration(milliseconds: 160),
     );
-    return TpTapSurface(
-      style: TpTapFeedbackStyle.card,
-      borderRadius: radius,
-      onTap: () {
-        unawaited(AppHaptics.play(AppHaptics.selection));
-        onTap();
-      },
-      child: AnimatedContainer(
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.all(TpTokens.space3),
-        decoration: BoxDecoration(
-          color: selected ? colors.brandSoft : colors.surfaceSubtle,
-          borderRadius: radius,
-          border: Border.all(
-            color: selected ? colors.brandInk : colors.divider,
-            width: selected ? 1.5 : 0.75,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: TpRipple(
+        borderRadius: radius,
+        color: selected ? colors.brand : colors.textPrimary,
+        rippleAlpha: 0.10,
+        pressedScale: 0.98,
+        onTap: () {
+          unawaited(AppHaptics.play(AppHaptics.selection));
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.all(TpTokens.space3),
+          decoration: BoxDecoration(
+            color: selected ? colors.brandSoft : colors.surfaceSubtle,
+            borderRadius: radius,
+            border: Border.all(
+              color: selected ? colors.brandInk : colors.divider,
+              width: selected ? 1.5 : 0.75,
+            ),
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TpTypography.itemTitle(colors).copyWith(
-                      fontSize: 14,
-                      color: selected ? colors.brandInk : colors.textPrimary,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TpTypography.itemTitle(colors).copyWith(
+                        fontSize: 14,
+                        color: selected ? colors.brandInk : colors.textPrimary,
+                      ),
                     ),
                   ),
-                ),
-                if (selected)
-                  Icon(TpIcons.checkCircle, size: 16, color: colors.brandInk),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: TpTypography.itemMeta(colors),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+                  if (selected)
+                    Icon(TpIcons.checkCircle, size: 16, color: colors.brandInk),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TpTypography.itemMeta(colors),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -424,7 +441,7 @@ class _GalleryWidgetRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final meta = homeWidgetMetaFor(id);
 
-    return TpListRow(
+    return TpCell(
       icon: homeWidgetIcon(id),
       title: meta.title,
       subtitle: meta.subtitle,

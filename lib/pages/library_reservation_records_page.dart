@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/auth_service.dart';
 import '../services/ics/ics_export_service.dart';
 import '../services/ics/ics_file_saver.dart';
@@ -22,7 +23,6 @@ import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 
@@ -365,7 +365,7 @@ class _LibraryReservationRecordsPageState
     final canRefresh =
         _isReady && !_loading && !_confirming && _cancellingId == null && _exportingId == null;
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -405,21 +405,18 @@ class _LibraryReservationRecordsPageState
               refreshing: _loading,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新预约记录',
                 onPressed: canRefresh ? () => unawaited(_load(page: 1)) : null,
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
               ),
           ],
         ),
       ),
       body: !_isReady
-          ? Padding(
-              padding: EdgeInsets.only(top: topInset),
-              child: const CampusPrerequisiteView(
-                icon: TpIcons.library,
-                title: '图书馆预约',
-              ),
+          ? const CampusPrerequisiteView(
+              icon: TpIcons.library,
+              title: '图书馆预约',
             )
           : PageRefreshIndicator(
               onRefresh: () => _load(page: 1),
@@ -449,7 +446,17 @@ class _LibraryReservationRecordsPageState
                             _reminderSettings(reminders),
                             const SizedBox(height: TpTokens.sectionGap),
                           ],
-                          ..._buildRecordsContent(context),
+                          TpSkeletonTransition(
+                            loading: _loading && _records.isEmpty,
+                            semanticLabel: '正在加载预约记录',
+                            skeleton: _LibraryRecordListSkeleton(
+                              showActions: !_history,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: _buildRecordsContent(context),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -472,7 +479,7 @@ class _LibraryReservationRecordsPageState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TpListRow(
+              TpCell(
                 title: '系统签到提醒',
                 subtitle: '签到截止前 15 分钟通知',
                 showDivider: needsNotifications || hasExactAlarmRow || hasPreviewRow,
@@ -484,7 +491,7 @@ class _LibraryReservationRecordsPageState
                 ),
               ),
               if (needsNotifications)
-                TpListRow(
+                TpCell(
                   icon: TpIcons.bell,
                   iconColor: colors.textSecondary,
                   title: '在系统设置中允许通知',
@@ -494,7 +501,7 @@ class _LibraryReservationRecordsPageState
                   onTap: () => unawaited(reminders.openNotificationSettings()),
                 ),
               if (hasExactAlarmRow)
-                TpListRow(
+                TpCell(
                   icon: TpIcons.clock,
                   iconColor: colors.textSecondary,
                   title: '允许准时提醒',
@@ -503,7 +510,7 @@ class _LibraryReservationRecordsPageState
                   onTap: () => unawaited(reminders.openExactAlarmSettings()),
                 ),
               if (hasPreviewRow)
-                TpListRow(
+                TpCell(
                   icon: TpIcons.bell,
                   iconColor: colors.textSecondary,
                   title: '发送测试通知',
@@ -527,17 +534,7 @@ class _LibraryReservationRecordsPageState
   List<Widget> _buildRecordsContent(BuildContext context) {
     final colors = context.tpColors;
     if (_loading && _records.isEmpty) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: TpTokens.space8),
-          child: Center(
-            child: AdaptiveActivityIndicator(
-              size: 24,
-              semanticLabel: '正在加载预约记录',
-            ),
-          ),
-        ),
-      ];
+      return const [];
     }
     if (_error != null && _records.isEmpty) {
       return [
@@ -556,14 +553,15 @@ class _LibraryReservationRecordsPageState
         TpCard(
           color: colors.opaqueDangerContainer,
           borderColor: colors.dangerRed.withValues(alpha: 0.35),
-          child: TpListRow(
+          child: TpCell(
             icon: TpIcons.alertCircle,
             iconColor: colors.dangerRed,
             title: _error!,
-            trailing: IconButton(
+            trailing: TpIconButton(
               tooltip: '重试',
               onPressed: () => unawaited(_load()),
-              icon: Icon(TpIcons.refresh, color: colors.dangerRed),
+              icon: TpIcons.refresh,
+              color: colors.dangerRed,
             ),
           ),
         ),
@@ -729,6 +727,86 @@ class _LibraryReservationRecordsPageState
                     ),
                   ),
               ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryRecordListSkeleton extends StatelessWidget {
+  const _LibraryRecordListSkeleton({required this.showActions});
+
+  final bool showActions;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    const titleFactors = [0.54, 0.44, 0.60];
+    const metaFactors = [0.76, 0.68, 0.72];
+
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < titleFactors.length; i++) ...[
+            if (i > 0) const SizedBox(height: TpTokens.sectionGap),
+            TpCard(
+              padding: const EdgeInsets.fromLTRB(
+                TpTokens.cardPaddingHorizontal,
+                TpTokens.space3,
+                TpTokens.cardPaddingHorizontal,
+                TpTokens.space3,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.cardTitle(colors),
+                              widthFactor: titleFactors[i],
+                            ),
+                            const SizedBox(height: TpTokens.space1),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: metaFactors[i],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton.pill(width: 52, height: 20),
+                    ],
+                  ),
+                  if (showActions) ...[
+                    const SizedBox(height: TpTokens.space3),
+                    const Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: TpTokens.space2,
+                      runSpacing: TpTokens.space1,
+                      children: [
+                        TpSkeleton(
+                          width: 108,
+                          height: 44,
+                          borderRadius: TpTokens.radiusS,
+                        ),
+                        TpSkeleton(
+                          width: 108,
+                          height: 44,
+                          borderRadius: TpTokens.radiusS,
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ],

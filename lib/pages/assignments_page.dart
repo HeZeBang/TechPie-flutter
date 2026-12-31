@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../models/assignment_overrides.dart';
 import '../models/feature.dart';
@@ -27,10 +28,8 @@ import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_popup_menu_button.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/desktop_popup.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
@@ -544,7 +543,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         context,
         builder: (_) => const GenericWebViewPage(
           title: 'E 云课堂',
-          url: 'https://ecourse.shanghaitech.edu.cn/',
+          url: 'https://ecourse.shanghaitech.edu.cn:8080/',
           cookieType: CookieType.ecourse,
         ),
       ),
@@ -556,7 +555,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     final services = ServiceProvider.of(context);
     final assignmentService = services.assignmentService;
     final reminders = services.deadlineReminderService;
-    final topInset = AdaptiveNavigationScaffold.contentTopInsetOf(context);
 
     return ListenableBuilder(
       listenable: assignmentService,
@@ -564,8 +562,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         final items = _deadlineItems(assignmentService);
         final visible = items.filtered;
         return AdaptiveNavigationScaffold(
+          backgroundColor: context.tpColors.canvas,
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+          insetBodyTop: true,
           appBar: _selectionMode
               ? _buildSelectionAppBar(assignmentService, visible, reminders)
               : _buildNormalAppBar(
@@ -589,7 +589,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               context,
               assignmentService,
               items,
-              topInset,
             ),
           ),
         );
@@ -611,10 +610,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       sfSymbol: _showSearch ? 'xmark' : 'magnifyingglass',
       accessibilityLabel: searchLabel,
     );
-    Widget searchButton() => IconButton(
+    Widget searchButton() => TpIconButton(
       tooltip: searchLabel,
       onPressed: _toggleSearch,
-      icon: Icon(_showSearch ? TpIcons.close : TpIcons.search),
+      icon: _showSearch ? TpIcons.close : TpIcons.search,
     );
 
     final platformFilter = widget.platformFilter;
@@ -658,13 +657,19 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         material: () => BlurredAppBar(
           title: Text(title),
           actions: [
-            if (canSearch) searchButton(),
-            if (showEcourseWebsite)
-              IconButton(
+            if (canSearch) ...[
+              searchButton(),
+              if (showEcourseWebsite || isDesktop())
+                const SizedBox(width: TpTokens.space1),
+            ],
+            if (showEcourseWebsite) ...[
+              TpIconButton(
                 tooltip: _ecourseWebLabel,
                 onPressed: () => _openEcourseWebsite(context),
-                icon: const Icon(TpIcons.globe),
+                icon: TpIcons.globe,
               ),
+              if (isDesktop()) const SizedBox(width: TpTokens.space1),
+            ],
             if (isDesktop())
               PageRefreshButton(
                 onRefresh: () => _refresh(service),
@@ -764,16 +769,21 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       material: () => BlurredAppBar(
         title: const Text('Deadlines'),
         actions: [
-          if (canSearch) searchButton(),
-          if (isDesktop())
+          if (canSearch) ...[
+            searchButton(),
+            const SizedBox(width: TpTokens.space1),
+          ],
+          if (isDesktop()) ...[
             PageRefreshButton(
               onRefresh: () => _refresh(service),
               refreshing: service.loading,
             ),
+            const SizedBox(width: TpTokens.space1),
+          ],
           if (usesSidebarLayout(context))
             Builder(
-              builder: (anchorContext) => IconButton(
-                icon: const Icon(TpIcons.more),
+              builder: (anchorContext) => TpIconButton(
+                icon: TpIcons.more,
                 tooltip: '更多操作',
                 onPressed: () => _showDesktopMoreMenu(
                   anchorContext,
@@ -879,12 +889,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   _toggleExamsVisibility();
                 },
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
+              const Padding(
+                padding: EdgeInsets.symmetric(
                   horizontal: TpTokens.space2,
                   vertical: 4,
                 ),
-                child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+                child: TpDivider(height: 1),
               ),
               if (onSelect != null)
                 DesktopMenuRow(
@@ -1122,38 +1132,51 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         },
       ),
       material: () => BlurredAppBar(
-        leading: IconButton(
-          icon: const Icon(TpIcons.close),
-          onPressed: _selectionBusy ? null : _exitSelection,
-          tooltip: '退出多选',
+        leading: Center(
+          child: TpIconButton(
+            icon: TpIcons.close,
+            onPressed: _selectionBusy ? null : _exitSelection,
+            tooltip: '退出多选',
+          ),
         ),
         title: Text(selectionStatus),
         actions: [
-          IconButton(
-            icon: Icon(allSelected ? TpIcons.deselect : TpIcons.selectAll),
+          TpIconButton(
+            icon: allSelected ? TpIcons.deselect : TpIcons.selectAll,
             tooltip: allSelected ? '全不选' : '全选',
             onPressed: _selectionBusy || visibleKeys.isEmpty ? null : () => _selectAll(visibleKeys),
           ),
+          const SizedBox(width: TpTokens.space1),
           if (_selectingReminders)
-            TextButton(onPressed: save, child: Text(saveLabel))
+            Center(
+              child: TpButton(
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                onPressed: save,
+                label: saveLabel,
+              ),
+            )
           else ...[
-            IconButton(
-              icon: const Icon(TpIcons.invertSelection),
+            TpIconButton(
+              icon: TpIcons.invertSelection,
               tooltip: '反选',
               onPressed: _selectionBusy ? null : () => _invertSelection(visible),
             ),
-            IconButton(
-              icon: const Icon(TpIcons.check),
+            const SizedBox(width: TpTokens.space1),
+            TpIconButton(
+              icon: TpIcons.check,
               tooltip: '标记完成',
               onPressed: complete,
             ),
-            IconButton(
-              icon: const Icon(TpIcons.eyeOff),
+            const SizedBox(width: TpTokens.space1),
+            TpIconButton(
+              icon: TpIcons.eyeOff,
               tooltip: '忽略所选事项',
               onPressed: hide,
             ),
-            IconButton(
-              icon: const Icon(TpIcons.refresh),
+            const SizedBox(width: TpTokens.space1),
+            TpIconButton(
+              icon: TpIcons.refresh,
               tooltip: '重置状态',
               onPressed: canUpdate ? () => unawaited(_resetSelected(service, manageEpoch)) : null,
             ),
@@ -1167,7 +1190,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     BuildContext context,
     AssignmentService service,
     _DeadlineItems items,
-    double topInset,
   ) {
     final colors = context.tpColors;
     final banner = _PlatformErrorsBanner(
@@ -1183,29 +1205,30 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               TpTokens.space2,
             ),
             child: TpPageBody(
-              child: TextField(
+              child: TpTextField(
                 controller: _searchController,
                 focusNode: _searchFocus,
+                label: '课程名或标题',
+                prefixIcon: TpIcons.search,
+                showClearButton: false,
                 onChanged: (_) {
                   _scrollSearchListToTop();
                   setState(() {});
                 },
                 textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  labelText: '课程名或标题',
-                  prefixIcon: const Icon(TpIcons.search),
-                  suffixIcon: _searchController.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '清除搜索',
-                          onPressed: () {
-                            _scrollSearchListToTop();
-                            setState(_searchController.clear);
-                            _searchFocus.requestFocus();
-                          },
-                          icon: const Icon(TpIcons.close),
-                        ),
-                ),
+                suffix: _searchController.text.isEmpty
+                    ? null
+                    : TpIconButton(
+                        tooltip: '清除搜索',
+                        size: 28,
+                        iconSize: TpTokens.iconS - 2,
+                        onPressed: () {
+                          _scrollSearchListToTop();
+                          setState(_searchController.clear);
+                          _searchFocus.requestFocus();
+                        },
+                        icon: TpIcons.close,
+                      ),
               ),
             ),
           )
@@ -1222,9 +1245,18 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         context,
         Axis.vertical,
       );
+      final accounts = ServiceProvider.of(context).thirdPartyAuthService;
+      final ecourse = widget.platformFilter == 'ecourse';
+      final hasSources =
+          ecourse ? accounts.hasIdsBinding : accounts.boundPlatforms.isNotEmpty;
+      final ecourseUnavailable = ecourse && !service.supportsEcourseSync;
+      final showInitialSkeleton =
+          !ecourseUnavailable &&
+          hasSources &&
+          service.loading &&
+          !service.hasCachedData;
       return Column(
         children: [
-          SizedBox(height: topInset),
           banner,
           if (searchField != null) searchField,
           Expanded(
@@ -1236,21 +1268,31 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,
-                  TpTokens.space4,
+                  showInitialSkeleton ? TpTokens.space3 : TpTokens.space4,
                   TpTokens.pageHorizontalPadding,
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),
                 children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: MediaQuery.of(context).size.height * 0.55,
-                    ),
-                    child: Center(
-                      child: TpPageBody(
-                        child: _emptyState(context, service),
+                  if (showInitialSkeleton)
+                    const TpPageBody(
+                      child: TpSkeletonTransition(
+                        loading: true,
+                        semanticLabel: '正在同步 Deadline…',
+                        skeleton: _AssignmentsListSkeleton(),
+                        child: SizedBox.shrink(),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: MediaQuery.of(context).size.height * 0.55,
+                      ),
+                      child: Center(
+                        child: TpPageBody(
+                          child: _emptyState(context, service),
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -1261,7 +1303,6 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
 
     return Column(
       children: [
-        SizedBox(height: topInset),
         banner,
         if (searchField != null) searchField,
         if (_selectionMode && _hasSearchQuery)
@@ -1487,9 +1528,11 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       builder: (context, constraints) {
         final inheritPrimary = PrimaryScrollController.shouldInherit(context, Axis.vertical);
         final preview = _preview;
+        final bool widePaneHost =
+            isDesktop() || usesDesktopSidebarShell(context);
         Assignment? detail;
         if (preview != null) {
-          if (isMacOs() &&
+          if (widePaneHost &&
               !_selectionMode &&
               constraints.maxWidth >= 920 &&
               service.identityEpoch == preview.epoch) {
@@ -1507,7 +1550,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           }
         }
         final supportsPane =
-            isMacOs() && widget.platformFilter == null && constraints.maxWidth >= 920;
+            widePaneHost && widget.platformFilter == null && constraints.maxWidth >= 920;
         final horizontalPadding = math.max(
           TpTokens.pageHorizontalPadding,
           ((constraints.maxWidth - (detail == null ? 0 : 360)) - TpTokens.singleColumnMaxWidth) / 2,
@@ -1581,8 +1624,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 ),
               ),
               if (!collapsed) ...[
-                SliverToBoxAdapter(
-                  child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+                const SliverToBoxAdapter(
+                  child: TpDivider(height: 1),
                 ),
                 rows(group),
               ],
@@ -1641,7 +1684,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                         ],
                       ),
                     ),
-                    Divider(height: 1, thickness: 0.5, color: colors.divider),
+                    const TpDivider(height: 1),
                     if (upcoming.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(
@@ -1659,9 +1702,11 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                             ),
                             if (!_showAssignments && !_showExams) ...[
                               const SizedBox(height: TpTokens.space2),
-                              TextButton(
+                              TpButton(
+                                variant: TpButtonVariant.text,
+                                size: TpButtonSize.small,
                                 onPressed: _restoreAllVisibility,
-                                child: const Text('恢复显示全部'),
+                                label: '恢复显示全部',
                               ),
                             ],
                           ],
@@ -2147,13 +2192,11 @@ class _SectionToggleRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final trailingColor = actionColor ?? colors.textMuted;
-    return InkWell(
+    return TpRipple(
       onTap: onTap,
-      hoverColor: colors.textPrimary.withValues(
-        alpha: colors.isDark ? 0.06 : 0.04,
-      ),
-      splashColor: colors.brandSoft,
-      highlightColor: colors.surfacePressed.withValues(alpha: 0.35),
+      color: colors.brand,
+      rippleAlpha: 0.08,
+      pressedScale: 1,
       child: Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: TpTokens.cardPaddingHorizontal,
@@ -2234,7 +2277,6 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
     final errors = widget.service.platformErrors.entries
         .where((entry) => filter == null || entry.key == filter);
     if (errors.isEmpty) return const SizedBox.shrink();
-    final colors = context.tpColors;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -2250,55 +2292,23 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
             for (final entry in errors)
               Padding(
                 padding: const EdgeInsets.only(bottom: TpTokens.space2),
-                child: TpCard(
-                  color: colors.opaqueDangerContainer,
-                  borderColor: colors.dangerRed.withValues(alpha: 0.30),
-                  borderRadius: TpTokens.radiusS,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: TpTokens.space3,
-                    vertical: TpTokens.space2,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        TpIcons.info,
-                        size: TpTokens.iconS,
-                        color: colors.dangerRed,
-                      ),
-                      const SizedBox(width: TpTokens.space2),
-                      Expanded(
-                        child: Text(
-                          '${_formatPlatformLabel(entry.key)}：${entry.value}'
-                          '${widget.service.hasCachedItemsFor(entry.key) ? '。正在显示上次同步的事项' : ''}',
-                          style: TpTypography.itemMeta(colors).copyWith(
-                            color: colors.dangerRed,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: _retrying.contains(entry.key)
-                            ? AdaptiveActivityIndicator(
-                                size: 16,
-                                strokeWidth: 2,
-                                color: colors.dangerRed,
-                              )
-                            : const Icon(TpIcons.refresh, size: TpTokens.iconS),
-                        onPressed: _retrying.contains(entry.key) ||
-                                !widget.service.canRefreshPlatform(entry.key)
-                            ? null
-                            : () => unawaited(_retryPlatform(entry.key)),
-                        color: colors.dangerRed,
-                        tooltip: '重试 ${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}',
-                        constraints: const BoxConstraints.tightFor(
-                          width: 36,
-                          height: 36,
-                        ),
-                        padding: EdgeInsets.zero,
-                      ),
-                    ],
-                  ),
-                ),
+                child: () {
+                  final retrying = _retrying.contains(entry.key);
+                  final canRefresh = widget.service.canRefreshPlatform(entry.key);
+                  final retryLabel =
+                      '重试 ${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}';
+                  return TpBanner(
+                    tone: TpBannerTone.danger,
+                    icon: TpIcons.info,
+                    message:
+                        '${_formatPlatformLabel(entry.key)}：${entry.value}'
+                        '${widget.service.hasCachedItemsFor(entry.key) ? '。正在显示上次同步的事项' : ''}',
+                    actionLabel: retrying ? '正在重试…' : retryLabel,
+                    onAction: canRefresh && !retrying
+                        ? () => unawaited(_retryPlatform(entry.key))
+                        : null,
+                  );
+                }(),
               ),
           ],
         ),
@@ -2427,10 +2437,10 @@ class _DeadlineDetailPane extends StatelessWidget {
               ),
               child: Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: IconButton(
+                child: TpIconButton(
                   tooltip: '关闭详情',
                   onPressed: onClose,
-                  icon: const Icon(TpIcons.close),
+                  icon: TpIcons.close,
                 ),
               ),
             ),
@@ -2495,12 +2505,9 @@ class _AssignmentRowState extends State<_AssignmentRow> {
   static const double _selectionIconGap = 10;
   static const double _desktopQuickActionSize = 16;
   static const double _desktopQuickActionsGap = 6;
-  static const _desktopQuickActionConstraints = BoxConstraints.tightFor(
-    width: _desktopQuickActionSize,
-    height: _desktopQuickActionSize,
-  );
 
   bool _hovered = false;
+  bool _focused = false;
   final focus = FocusNode(debugLabel: 'Deadline row');
 
   @override
@@ -2679,290 +2686,288 @@ class _AssignmentRowState extends State<_AssignmentRow> {
       onExit: (_) {
         if (_hovered) setState(() => _hovered = false);
       },
-      child: Material(
-        color: highlighted ? colors.opaqueBrandContainer : colors.surface,
-        child: InkWell(
-          focusNode: focus,
-          focusColor: colors.brandSoft,
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
-          hoverColor: colors.textPrimary.withValues(
-            alpha: colors.isDark ? 0.06 : 0.04,
+      child: FocusableActionDetector(
+        focusNode: focus,
+        enabled: widget.onTap != null,
+        onShowFocusHighlight: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
           ),
-          splashColor: colors.brandSoft,
-          highlightColor: colors.surfacePressed.withValues(alpha: 0.35),
-          child: DecoratedBox(
-            decoration: highlighted
-                ? BoxDecoration(
-                    border: Border(
-                      left: BorderSide(color: colors.brand, width: 3),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: ColoredBox(
+          color: highlighted
+              ? colors.opaqueBrandContainer
+              : (_focused ? colors.brandSoft : colors.surface),
+          child: TpRipple(
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            color: colors.brand,
+            rippleAlpha: 0.08,
+            pressedScale: 1,
+            child: DecoratedBox(
+              decoration: highlighted
+                  ? BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: colors.brand, width: 3),
+                      ),
+                    )
+                  : const BoxDecoration(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      TpTokens.cardPaddingHorizontal,
+                      11,
+                      0,
+                      11,
                     ),
-                  )
-                : const BoxDecoration(),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    TpTokens.cardPaddingHorizontal,
-                    11,
-                    0,
-                    11,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Row 1: Title + Urgency Countdown + subtle desktop quick actions.
-                      // Exactly ONE flex child (Expanded on the left) guarantees
-                      // countdown & actions are always pinned flush to the right edge.
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          SizedBox(
-                            height: canEdit ? editButtonHeight : _selectionIconSize,
-                          ),
-                          if (widget.selectionMode) ...[
-                            Icon(
-                              selected
-                                  ? TpIcons.checkCircle
-                                  : TpIcons.circle,
-                              size: _selectionIconSize,
-                              color:
-                                  selected ? colors.brandInk : colors.textMuted,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Row 1: Title + Urgency Countdown + subtle desktop quick actions.
+                        // Exactly ONE flex child (Expanded on the left) guarantees
+                        // countdown & actions are always pinned flush to the right edge.
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            SizedBox(
+                              height: canEdit ? editButtonHeight : _selectionIconSize,
                             ),
-                            const SizedBox(width: _selectionIconGap),
-                          ],
-                          Expanded(
-                            child: Row(
-                              children: [
-                                if (assignment.kind == DeadlineKind.exam) ...[
-                                  const Flexible(
-                                    flex: 0,
-                                    child: _CompactKindTag(
-                                      label: '考试',
-                                      tone: TpBadgeTone.danger,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ] else if (assignment.kind ==
-                                    DeadlineKind.custom) ...[
-                                  const Flexible(
-                                    flex: 0,
-                                    child: _CompactKindTag(
-                                      label: '自定义',
-                                      tone: TpBadgeTone.info,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
-                                Flexible(
-                                  child: Text(
-                                    assignment.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style:
-                                        TpTypography.itemTitle(colors).copyWith(
-                                      fontSize: 14.5,
-                                      height: 1.3,
-                                      color: completed
-                                          ? colors.textSecondary
-                                          : colors.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                                if (widget.showCompletionOverride) ...[
-                                  const SizedBox(width: 5),
-                                  Tooltip(
-                                    message: '本地标记',
-                                    child: Icon(
-                                      TpIcons.edit,
-                                      size: 12,
-                                      color: colors.brandInk,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          SizedBox(width: titleEndGap),
-                          Flexible(
-                            flex: 0,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: completed ? 192 : (desktop ? 180 : 112),
+                            if (widget.selectionMode) ...[
+                              Icon(
+                                selected
+                                    ? TpIcons.checkCircle
+                                    : TpIcons.circle,
+                                size: _selectionIconSize,
+                                color:
+                                    selected ? colors.brandInk : colors.textMuted,
                               ),
-                              child: AnimatedSwitcher(
+                              const SizedBox(width: _selectionIconGap),
+                            ],
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if (assignment.kind == DeadlineKind.exam) ...[
+                                    const Flexible(
+                                      flex: 0,
+                                      child: TpBadge(
+                                        label: '考试',
+                                        tone: TpBadgeTone.danger,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ] else if (assignment.kind ==
+                                      DeadlineKind.custom) ...[
+                                    const Flexible(
+                                      flex: 0,
+                                      child: TpBadge(
+                                        label: '自定义',
+                                        tone: TpBadgeTone.info,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Flexible(
+                                    child: Text(
+                                      assignment.title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          TpTypography.itemTitle(colors).copyWith(
+                                        fontSize: 14.5,
+                                        height: 1.3,
+                                        color: completed
+                                            ? colors.textSecondary
+                                            : colors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  if (widget.showCompletionOverride) ...[
+                                    const SizedBox(width: 5),
+                                    TpTooltip(
+                                      message: '本地标记',
+                                      child: Icon(
+                                        TpIcons.edit,
+                                        size: 12,
+                                        color: colors.brandInk,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            SizedBox(width: titleEndGap),
+                            Flexible(
+                              flex: 0,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: completed ? 192 : (desktop ? 180 : 112),
+                                ),
+                                child: AnimatedSwitcher(
+                                  duration: appAnimationDuration(
+                                    context,
+                                    const Duration(milliseconds: 240),
+                                  ),
+                                  switchInCurve: appAnimationCurve(
+                                    Curves.easeOutCubic,
+                                    iosCurve: Curves.easeOut,
+                                  ),
+                                  switchOutCurve: appAnimationCurve(
+                                    Curves.easeInCubic,
+                                    iosCurve: Curves.easeIn,
+                                  ),
+                                  transitionBuilder: (child, animation) =>
+                                      FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                                  child: countdownWidget,
+                                ),
+                              ),
+                            ),
+                            if (widget.editAction case final action?) action,
+                            if (showQuickActions) ...[
+                              const SizedBox(width: _desktopQuickActionsGap),
+                              AnimatedOpacity(
+                                opacity: _hovered ? 1.0 : 0.42,
                                 duration: appAnimationDuration(
                                   context,
-                                  const Duration(milliseconds: 240),
+                                  const Duration(milliseconds: 140),
                                 ),
-                                switchInCurve: appAnimationCurve(
-                                  Curves.easeOutCubic,
-                                  iosCurve: Curves.easeOut,
-                                ),
-                                switchOutCurve: appAnimationCurve(
-                                  Curves.easeInCubic,
-                                  iosCurve: Curves.easeIn,
-                                ),
-                                transitionBuilder: (child, animation) =>
-                                    FadeTransition(
-                                  opacity: animation,
-                                  child: child,
-                                ),
-                                child: countdownWidget,
-                              ),
-                            ),
-                          ),
-                          if (widget.editAction case final action?) action,
-                          if (showQuickActions) ...[
-                            const SizedBox(width: _desktopQuickActionsGap),
-                            AnimatedOpacity(
-                              opacity: _hovered ? 1.0 : 0.42,
-                              duration: appAnimationDuration(
-                                context,
-                                const Duration(milliseconds: 140),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (widget.onQuickToggleComplete != null)
-                                    IconButton(
-                                      icon: Icon(
-                                        completed
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: TpTokens.space1,
+                                  children: [
+                                    if (widget.onQuickToggleComplete != null)
+                                      TpIconButton(
+                                        icon: completed
                                             ? TpIcons.close
                                             : TpIcons.checkCircle,
-                                        size: 15,
+                                        size: _desktopQuickActionSize,
+                                        iconSize: 15,
+                                        color: completed
+                                            ? colors.textMuted
+                                            : colors.successGreen,
+                                        tooltip: completed ? '取消完成' : '标记完成',
+                                        onPressed: widget.onQuickToggleComplete,
                                       ),
-                                      color: completed
-                                          ? colors.textMuted
-                                          : colors.successGreen,
-                                      tooltip: completed ? '取消完成' : '标记完成',
-                                      visualDensity: VisualDensity.standard,
-                                      style: IconButton.styleFrom(
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
+                                    if (widget.onQuickHide != null)
+                                      TpIconButton(
+                                        icon: TpIcons.delete,
+                                        size: _desktopQuickActionSize,
+                                        iconSize: 15,
+                                        color: colors.textMuted,
+                                        tooltip: '忽略',
+                                        onPressed: widget.onQuickHide,
                                       ),
-                                      constraints: _desktopQuickActionConstraints,
-                                      padding: EdgeInsets.zero,
-                                      onPressed: widget.onQuickToggleComplete,
-                                    ),
-                                  if (widget.onQuickHide != null)
-                                    IconButton(
-                                      icon: const Icon(
-                                        TpIcons.delete,
-                                        size: 15,
-                                      ),
-                                      color: colors.textMuted,
-                                      hoverColor: colors.dangerRed
-                                          .withValues(alpha: 0.10),
-                                      tooltip: '忽略',
-                                      visualDensity: VisualDensity.standard,
-                                      style: IconButton.styleFrom(
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      constraints: _desktopQuickActionConstraints,
-                                      padding: EdgeInsets.zero,
-                                      onPressed: widget.onQuickHide,
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          SizedBox(width: headerEndPadding),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Padding(
-                        padding: const EdgeInsetsDirectional.only(
-                          end: TpTokens.cardPaddingHorizontal,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // Row 2: Single subtle metadata line (course · platform | due time).
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    metaLeft.isNotEmpty
-                                        ? metaLeft
-                                        : (assignment is CustomDeadline
-                                            ? '自定义截止事项'
-                                            : '截止事项'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: TpTokens.space2),
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth: desktop ? 240 : 156,
-                                  ),
-                                  child: Text(
-                                    dueText,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.end,
-                                    style: TpTypography.itemMeta(colors).copyWith(
-                                      fontSize: 11.5,
-                                      color: !completed && (isPast || isLateWindow)
-                                          ? colors.dangerRed
-                                          : colors.textMuted,
-                                      fontWeight:
-                                          !completed && (isPast || isLateWindow)
-                                              ? FontWeight.w500
-                                              : FontWeight.w400,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (notes.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(
-                                notes,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TpTypography.itemMeta(colors).copyWith(
-                                  fontSize: 12,
+                                  ],
                                 ),
                               ),
                             ],
-                            const SizedBox(height: TpTokens.space2),
-                            // Row 3: Thin rounded urgency progress bar.
-                            TpProgressBar(
-                              progress: progress,
-                              color: completed
-                                  ? urgencyColor.withValues(alpha: 0.45)
-                                  : urgencyColor,
-                              height: TpTokens.progressBarHeight,
-                            ),
+                            SizedBox(width: headerEndPadding),
                           ],
                         ),
+                        const SizedBox(height: 3),
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            end: TpTokens.cardPaddingHorizontal,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Row 2: Single subtle metadata line (course · platform | due time).
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      metaLeft.isNotEmpty
+                                          ? metaLeft
+                                          : (assignment is CustomDeadline
+                                              ? '自定义截止事项'
+                                              : '截止事项'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TpTypography.itemMeta(colors).copyWith(
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: TpTokens.space2),
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: desktop ? 240 : 156,
+                                    ),
+                                    child: Text(
+                                      dueText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.end,
+                                      style: TpTypography.itemMeta(colors).copyWith(
+                                        fontSize: 11.5,
+                                        color: !completed && (isPast || isLateWindow)
+                                            ? colors.dangerRed
+                                            : colors.textMuted,
+                                        fontWeight:
+                                            !completed && (isPast || isLateWindow)
+                                                ? FontWeight.w500
+                                                : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (notes.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  notes,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TpTypography.itemMeta(colors).copyWith(
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: TpTokens.space2),
+                              // Row 3: Thin rounded urgency progress bar.
+                              TpProgressBar(
+                                progress: progress,
+                                color: completed
+                                    ? urgencyColor.withValues(alpha: 0.45)
+                                    : urgencyColor,
+                                height: TpTokens.progressBarHeight,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (widget.showDivider)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: TpTokens.cardPaddingHorizontal,
                       ),
-                    ],
-                  ),
-                ),
-                if (widget.showDivider)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: TpTokens.cardPaddingHorizontal,
+                      child: TpDivider(height: 1),
                     ),
-                    child: Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      color: colors.divider,
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -2971,39 +2976,182 @@ class _AssignmentRowState extends State<_AssignmentRow> {
   }
 }
 
-class _CompactKindTag extends StatelessWidget {
-  const _CompactKindTag({
-    required this.label,
-    required this.tone,
-  });
+/// 1:1 skeleton mirroring the loaded Deadlines list:
+/// 1) Grouped "即将截止" [TpCard] with its title + count pill + sort hint
+///    header, full-width divider, and 4 [_AssignmentRow]-isomorphic rows
+///    (same vertical padding, action-aligned title + urgency countdown row,
+///    course/platform + due-time metadata row, 3dp urgency progress bar, and
+///    inset row dividers).
+/// 2) Collapsed section card matching [_SectionToggleRow].
+class _AssignmentsListSkeleton extends StatelessWidget {
+  const _AssignmentsListSkeleton();
 
-  final String label;
-  final TpBadgeTone tone;
+  // (titleFactor, countdownWidth, metaFactor, dueWidth)
+  static const List<(double, double, double, double)> _rows = [
+    (0.66, 62, 0.56, 86),
+    (0.54, 54, 0.48, 84),
+    (0.72, 58, 0.62, 86),
+    (0.48, 50, 0.44, 84),
+  ];
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final alpha = colors.isDark ? 0.18 : 0.11;
-    final (fg, bg) = switch (tone) {
-      TpBadgeTone.danger => (
-          colors.dangerRed,
-          colors.dangerRed.withValues(alpha: alpha),
-        ),
-      TpBadgeTone.info => (
-          colors.infoBlue,
-          colors.infoBlue.withValues(alpha: alpha),
-        ),
-      _ => (colors.brandInk, colors.brandSoft),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-      ),
-      child: Text(
-        label,
-        style: TpTypography.badge(fg).copyWith(fontSize: 10.5),
+    final rowHeaderHeight = isDesktop()
+        ? DeadlineEditButton.desktopSize
+        : DeadlineEditButton.mobileSize;
+
+    return TpEnsureSkeletonScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TpCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    TpTokens.cardPaddingHorizontal,
+                    TpTokens.cardPaddingVertical,
+                    TpTokens.cardPaddingHorizontal,
+                    TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.cardTitle(colors),
+                              width: 64,
+                            ),
+                            const SizedBox(width: TpTokens.space2),
+                            const TpSkeleton.pill(width: 42, height: 20),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      TpSkeletonText(
+                        style: TpTypography.cardMeta(colors),
+                        width: 68,
+                        alignment: Alignment.centerRight,
+                      ),
+                    ],
+                  ),
+                ),
+                const TpDivider(height: 1),
+                for (var i = 0; i < _rows.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: TpTokens.cardPaddingHorizontal,
+                      vertical: 11,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            SizedBox(height: rowHeaderHeight),
+                            Expanded(
+                              child: TpSkeletonText(
+                                style: TpTypography.itemTitle(colors).copyWith(
+                                  fontSize: 14.5,
+                                  height: 1.3,
+                                ),
+                                widthFactor: _rows[i].$1,
+                              ),
+                            ),
+                            const SizedBox(width: TpTokens.space2),
+                            TpSkeletonText(
+                              style: TpTypography.badge(colors.textMuted)
+                                  .copyWith(fontSize: 12),
+                              width: _rows[i].$2,
+                              alignment: Alignment.centerRight,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: TpSkeletonText(
+                                style: TpTypography.itemMeta(colors).copyWith(
+                                  fontSize: 12,
+                                ),
+                                widthFactor: _rows[i].$3,
+                              ),
+                            ),
+                            const SizedBox(width: TpTokens.space2),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors).copyWith(
+                                fontSize: 11.5,
+                              ),
+                              width: _rows[i].$4,
+                              alignment: Alignment.centerRight,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: TpTokens.space2),
+                        const TpSkeleton(
+                          width: double.infinity,
+                          height: TpTokens.progressBarHeight,
+                          borderRadius: TpTokens.radiusBar,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (i < _rows.length - 1)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: TpTokens.cardPaddingHorizontal,
+                      ),
+                      child: TpDivider(height: 1),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: TpTokens.sectionGap),
+          TpCard(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: TpTokens.cardPaddingHorizontal,
+                vertical: TpTokens.space3,
+              ),
+              child: Row(
+                children: [
+                  const TpSkeleton.circle(size: TpTokens.iconS),
+                  const SizedBox(width: TpTokens.space2),
+                  Expanded(
+                    child: TpSkeletonText(
+                      style: TpTypography.cardTitle(colors).copyWith(
+                        fontSize: 14,
+                      ),
+                      width: 84,
+                    ),
+                  ),
+                  const SizedBox(width: TpTokens.space2),
+                  TpSkeletonText(
+                    style: TpTypography.cardMeta(colors),
+                    width: 28,
+                    alignment: Alignment.centerRight,
+                  ),
+                  const SizedBox(width: 2),
+                  const TpSkeleton(
+                    width: TpTokens.iconS + 2,
+                    height: TpTokens.iconS + 2,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

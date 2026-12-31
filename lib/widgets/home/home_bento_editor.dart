@@ -1,8 +1,14 @@
+import 'dart:async';
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
 import '../../models/home_layout.dart';
 import '../../theme/theme.dart';
 import '../../utils/adaptive_motion.dart';
+import '../../utils/haptics.dart';
+import '../../utils/motion.dart';
 import 'home_widget_chrome.dart';
 
 /// Builds a rendered card widget for a given [HomeWidgetId] in Home.
@@ -208,9 +214,20 @@ class _HomeBentoEditorState extends State<HomeBentoEditor> {
     final framed = _wrapCard(id, column, index, count);
     final isDragging = _draggingId != null;
     final isThisDragging = _draggingId == id;
-    final surface = Opacity(
+    final dragFadeDuration = appAnimationDuration(
+      context,
+      const Duration(milliseconds: 200),
+    );
+    final surface = AnimatedOpacity(
+      duration: dragFadeDuration,
+      curve: TgMotion.easeOutQuint,
       opacity: isThisDragging ? 0.28 : 1.0,
-      child: framed,
+      child: AnimatedScale(
+        duration: dragFadeDuration,
+        curve: TgMotion.easeOutQuint,
+        scale: isThisDragging ? 0.975 : 1.0,
+        child: framed,
+      ),
     );
     final feedback = _DesktopDragFeedbackCard(
       key: ValueKey('home.drag-feedback-${id.key}'),
@@ -219,6 +236,7 @@ class _HomeBentoEditorState extends State<HomeBentoEditor> {
     );
 
     void onDragStarted() {
+      unawaited(AppHaptics.play(AppHaptics.mediumImpact));
       setState(() {
         _draggingId = id;
         _hoveredSlot = null;
@@ -257,7 +275,7 @@ class _HomeBentoEditorState extends State<HomeBentoEditor> {
           : LongPressDraggable<HomeWidgetId>(
               key: ValueKey('home.draggable-${id.key}'),
               data: id,
-              delay: const Duration(milliseconds: 260),
+              delay: HomeEditableCardFrame.desktopHoldDelay,
               maxSimultaneousDrags: 1,
               dragAnchorStrategy: childDragAnchorStrategy,
               ignoringFeedbackPointer: true,
@@ -333,7 +351,7 @@ class _CardSnapHalfTarget extends StatelessWidget {
   }
 }
 
-class _DesktopDragFeedbackCard extends StatelessWidget {
+class _DesktopDragFeedbackCard extends StatefulWidget {
   const _DesktopDragFeedbackCard({
     super.key,
     required this.width,
@@ -344,49 +362,138 @@ class _DesktopDragFeedbackCard extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_DesktopDragFeedbackCard> createState() =>
+      _DesktopDragFeedbackCardState();
+}
+
+class _DesktopDragFeedbackCardState extends State<_DesktopDragFeedbackCard>
+    with SingleTickerProviderStateMixin {
+  static final SpringSimulation _popSpring = SpringSimulation(
+    const SpringDescription(mass: 1.0, stiffness: 420.0, damping: 24.0),
+    0.0,
+    1.0,
+    3.6,
+  );
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 340),
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduceMotion) {
+      _controller.value = 1.0;
+    } else {
+      unawaited(_controller.forward());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final radius = BorderRadius.circular(TpTokens.radiusL);
     final borderColor = colors.brandInk.withValues(
-      alpha: colors.isDark ? 0.55 : 0.42,
+      alpha: colors.isDark ? 0.56 : 0.44,
     );
 
     return IgnorePointer(
       child: Material(
         type: MaterialType.transparency,
         child: SizedBox(
-          width: width,
-          child: Transform.scale(
-            scale: 0.86,
-            alignment: Alignment.center,
-            child: Opacity(
-              opacity: 0.58,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: radius,
-                  boxShadow: [
-                    BoxShadow(
-                      color: colors.textPrimary.withValues(
-                        alpha: colors.isDark ? 0.34 : 0.18,
+          width: widget.width,
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              final progress = _controller.value.clamp(0.0, 1.0);
+              final double scale;
+              final double liftY;
+              final double visualT;
+              if (reduceMotion) {
+                scale = 0.94;
+                liftY = 0.0;
+                visualT = 1.0;
+              } else {
+                // Telegram-style pop-out: surges briefly from compressed 0.968
+                // up to ~1.025, then settles into a crisp floating 0.94 preview
+                // so drop targets remain readable underneath.
+                final popT = progress <= 0 || progress >= 1
+                    ? progress
+                    : _popSpring.x(progress * 0.34);
+                final popPulse = progress < 0.45
+                    ? Curves.easeOutCubic.transform(progress / 0.45)
+                    : 1.0 -
+                        Curves.easeOutCubic
+                            .transform((progress - 0.45) / 0.55);
+                scale = lerpDouble(0.968, 0.94, popT.clamp(0.0, 1.0))! +
+                    0.065 * popPulse;
+                liftY = lerpDouble(0.0, -6.0, popT.clamp(0.0, 1.2))!;
+                visualT = popT.clamp(0.0, 1.0);
+              }
+              final opacity = lerpDouble(1.0, 0.88, visualT)!;
+
+              return Transform.translate(
+                offset: Offset(0, liftY),
+                child: Transform.scale(
+                  scale: scale,
+                  alignment: Alignment.center,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: radius,
+                        boxShadow: [
+                          BoxShadow(
+                            color: colors.textPrimary.withValues(
+                              alpha: (colors.isDark ? 0.38 : 0.18) * visualT,
+                            ),
+                            blurRadius: 28 * visualT,
+                            spreadRadius: 1 * visualT,
+                            offset: Offset(0, 14 * visualT),
+                          ),
+                          BoxShadow(
+                            color: colors.brandInk.withValues(
+                              alpha: (colors.isDark ? 0.20 : 0.09) * visualT,
+                            ),
+                            blurRadius: 14 * visualT,
+                            offset: Offset(0, 4 * visualT),
+                          ),
+                        ],
                       ),
-                      blurRadius: 24,
-                      offset: const Offset(0, 12),
+                      child: DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          borderRadius: radius,
+                          border: Border.all(
+                            color: borderColor.withValues(
+                              alpha: (colors.isDark ? 0.56 : 0.44) * visualT,
+                            ),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: radius,
+                          child: child,
+                        ),
+                      ),
                     ),
-                  ],
-                ),
-                child: DecoratedBox(
-                  position: DecorationPosition.foreground,
-                  decoration: BoxDecoration(
-                    borderRadius: radius,
-                    border: Border.all(color: borderColor, width: 1.5),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: radius,
-                    child: child,
                   ),
                 ),
-              ),
-            ),
+              );
+            },
+            child: widget.child,
           ),
         ),
       ),
@@ -449,8 +556,9 @@ class _BentoColumn extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (showDropChrome)
-              Padding(
+            _BentoSmoothReveal(
+              visible: showDropChrome,
+              child: Padding(
                 key: ValueKey('home.bento-header-$_colName'),
                 padding: const EdgeInsets.only(
                   left: TpTokens.space1,
@@ -463,15 +571,17 @@ class _BentoColumn extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
             if (items.isEmpty)
-              if (showDropChrome)
-                _EmptyColumnDropZone(
+              _BentoSmoothReveal(
+                visible: showDropChrome,
+                scaleStart: 0.94,
+                child: _EmptyColumnDropZone(
                   key: ValueKey('home.empty-column-$_colName'),
                   draggingId: draggingId,
                   onAccept: (id) => onAcceptSlot(id, 0),
-                )
-              else
-                const SizedBox.shrink()
+                ),
+              )
             else ...[
               _BentoDropSlot(
                 key: ValueKey('home.drop-$_colName-0'),
@@ -546,7 +656,7 @@ class _BentoDropSlot extends StatelessWidget {
     final colors = context.tpColors;
     final duration = appAnimationDuration(
       context,
-      const Duration(milliseconds: 140),
+      const Duration(milliseconds: 240),
     );
     final double idleHeight;
     if (!isEditing && !isDraggingAny) {
@@ -573,27 +683,43 @@ class _BentoDropSlot extends StatelessWidget {
 
         return AnimatedContainer(
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: TgMotion.easeOutQuint,
           height: hovered ? 44 : idleHeight,
           margin: EdgeInsets.symmetric(vertical: hovered ? TpTokens.space1 : 0),
-          decoration: hovered
-              ? BoxDecoration(
-                  color: colors.brandSoft,
-                  borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                  border: Border.all(
-                    color: colors.brandInk,
-                    width: 1.5,
-                  ),
-                )
-              : null,
-          child: hovered
-              ? Center(
-                  child: Text(
-                    label,
-                    style: TpTypography.badge(colors.brandInk),
-                  ),
-                )
-              : null,
+          decoration: BoxDecoration(
+            color: hovered ? colors.brandSoft : colors.brandSoft.withValues(alpha: 0),
+            borderRadius: BorderRadius.circular(TpTokens.radiusM),
+            border: Border.all(
+              color: hovered
+                  ? colors.brandInk
+                  : colors.brandInk.withValues(alpha: 0),
+              width: 1.5,
+            ),
+          ),
+          child: AnimatedSwitcher(
+            duration: appAnimationDuration(
+              context,
+              const Duration(milliseconds: 180),
+            ),
+            switchInCurve: TgMotion.easeOutQuint,
+            switchOutCurve: Curves.easeOutCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
+                child: child,
+              ),
+            ),
+            child: hovered
+                ? Center(
+                    key: ValueKey<String>('drop-label-$label'),
+                    child: Text(
+                      label,
+                      style: TpTypography.badge(colors.brandInk),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         );
       },
     );
@@ -615,7 +741,7 @@ class _EmptyColumnDropZone extends StatelessWidget {
     final colors = context.tpColors;
     final duration = appAnimationDuration(
       context,
-      const Duration(milliseconds: 150),
+      const Duration(milliseconds: 240),
     );
 
     return DragTarget<HomeWidgetId>(
@@ -632,6 +758,7 @@ class _EmptyColumnDropZone extends StatelessWidget {
 
         return AnimatedContainer(
           duration: duration,
+          curve: TgMotion.easeOutQuint,
           constraints: const BoxConstraints(minHeight: 160),
           padding: const EdgeInsets.all(TpTokens.space4),
           decoration: BoxDecoration(
@@ -663,6 +790,97 @@ class _EmptyColumnDropZone extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Telegram-style height + opacity + subtle scale/slide reveal for Bento edit
+/// chrome (column headers and empty-column drop zones) so toggling Edit Mode
+/// or waking a collapsed column never teleports surrounding cards.
+class _BentoSmoothReveal extends StatefulWidget {
+  const _BentoSmoothReveal({
+    required this.visible,
+    required this.child,
+    this.scaleStart = 0.97,
+  });
+
+  final bool visible;
+  final Widget child;
+  final double scaleStart;
+
+  @override
+  State<_BentoSmoothReveal> createState() => _BentoSmoothRevealState();
+}
+
+class _BentoSmoothRevealState extends State<_BentoSmoothReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      value: widget.visible ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 200),
+    );
+  }
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  @override
+  void didUpdateWidget(covariant _BentoSmoothReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      if (_reduceMotion) {
+        _ctrl.value = widget.visible ? 1.0 : 0.0;
+      } else if (widget.visible) {
+        unawaited(_ctrl.forward());
+      } else {
+        unawaited(_ctrl.reverse());
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, child) {
+        final raw = _ctrl.value;
+        if (!widget.visible && raw <= 0.001) {
+          return const SizedBox.shrink();
+        }
+        final t = _ctrl.status == AnimationStatus.reverse
+            ? Curves.easeOutCubic.transform(raw)
+            : TgMotion.easeOutQuint.transform(raw);
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: t.clamp(0.0, 1.0),
+            child: Opacity(
+              opacity: Curves.easeOut.transform(raw).clamp(0.0, 1.0),
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - t) * -6.0),
+                child: Transform.scale(
+                  scale: lerpDouble(widget.scaleStart, 1.0, t)!,
+                  alignment: Alignment.topCenter,
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:techpie/components/tp_text_field.dart';
 import 'package:techpie/pages/contributors_page.dart';
 import 'package:techpie/services/github_contributors_service.dart';
 import 'package:techpie/theme/theme.dart';
@@ -90,7 +91,7 @@ void main() {
 
     tester.view.physicalSize = const Size(812, 375);
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(TextField)).width, 680);
+    expect(tester.getSize(find.byType(TpTextField)).width, 680);
     expect(tester.takeException(), isNull);
   });
 

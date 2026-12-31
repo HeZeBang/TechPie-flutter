@@ -47,12 +47,35 @@ abstract final class TgGlass {
     );
   }
 
-  /// Backdrop filter: gaussian blur then saturation ×3, matching the
-  /// original's RenderEffect chain.
-  static ImageFilter backdrop({double sigma = 24}) => ImageFilter.compose(
-        outer: const ColorFilter.matrix(_saturation3),
-        inner: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-      );
+  /// Backdrop filter: gaussian blur then saturation boost (default ×3),
+  /// matching Telegram's RenderEffect chain. Pass [saturation] interpolated
+  /// from `1.0` to `3.0` for progressive scroll-linked glass transitions.
+  static ImageFilter backdrop({
+    double sigma = 24,
+    double saturation = saturationBoost,
+  }) {
+    final ImageFilter blur = ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
+    if ((saturation - 1.0).abs() < 0.001) return blur;
+    final List<double> matrix = (saturation - saturationBoost).abs() < 0.001
+        ? _saturation3
+        : _saturationMatrix(saturation);
+    return ImageFilter.compose(
+      outer: ColorFilter.matrix(matrix),
+      inner: blur,
+    );
+  }
+
+  static List<double> _saturationMatrix(double s) {
+    final double sr = (1.0 - s) * 0.213;
+    final double sg = (1.0 - s) * 0.715;
+    final double sb = (1.0 - s) * 0.072;
+    return <double>[
+      sr + s, sg, sb, 0, 0,
+      sr, sg + s, sb, 0, 0,
+      sr, sg, sb + s, 0, 0,
+      0, 0, 0, 1, 0,
+    ];
+  }
 
   /// Precomputed 32-stop quintic smootherstep positions `[0.0 .. 1.0]`.
   static final List<double> smootherstepStops32 = List<double>.unmodifiable([

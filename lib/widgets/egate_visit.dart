@@ -128,7 +128,7 @@ class _EgateQueryResultState<T> extends State<EgateQueryResult<T>> {
         future: future,
         builder: (context, state) {
           if (state.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator();
+            return const TpProgressBar();
           }
           if (state.hasError) {
             return TpStateCard.error(

@@ -10,6 +10,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_app_bar.dart';
+import 'package:techpie/components/tp_fab.dart';
+import 'package:techpie/components/tp_profile_header.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/data/mock/in_memory_ports.dart';
 import 'package:techpie/features/campus_card/data/storage/flutter_secure_credential_store.dart';
@@ -511,7 +514,7 @@ void main() {
       expect(headerWeek(1), findsOneWidget);
       expect(find.text('上周课程').hitTestable(), findsOneWidget);
       expect(tester.widget<CustomScrollView>(agenda).controller!.position, same(position));
-      final floatingToday = find.byType(FloatingActionButton);
+      final floatingToday = find.byType(TpFab);
       expect(floatingToday, findsOneWidget);
       expect(
         tester.widget<Icon>(find.descendant(of: floatingToday, matching: find.byType(Icon))).icon,
@@ -958,12 +961,7 @@ void main() {
     expect(find.text('恢复显示全部'), findsOneWidget);
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is PopupMenuItem<String> && widget.value == 'toggleExams',
-      ),
-    );
+    await tester.tap(find.text('显示考试'));
     await tester.pumpAndSettle();
     expect(find.text('体系结构期末考试'), findsOneWidget);
 
@@ -1390,15 +1388,22 @@ void main() {
       await tester.pumpWidget(host.widget);
       await tester.pumpAndSettle();
 
-      expect(find.text('我的'), findsOneWidget);
+      // Telegram-style profile hero: user display name replaces static '我的'
+      // and glides to the top-left AppBar on scroll; no '我的' title bar text.
+      expect(find.text('我的'), findsNothing);
       expect(find.text('张同学'), findsOneWidget);
       expect(find.text('GeekPie Uni-Auth'), findsOneWidget);
       expect(find.textContaining('20240001'), findsNothing);
       expect(find.text('Huawei Watch'), findsNothing);
       expect(find.text('设备与提醒'), findsNothing);
       expect(find.text('在线'), findsOneWidget);
+      expect(find.text('账号与同步'), findsOneWidget);
       expect(find.text('第三方账号'), findsOneWidget);
       expect(find.text('云同步'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('账号与同步')).dy,
+        lessThan(tester.getTopLeft(find.text('第三方账号')).dy),
+      );
       expect(find.text('外观'), findsOneWidget);
       expect(find.text('网络'), findsOneWidget);
       expect(find.byKey(const ValueKey('settings.app-proxy-address')), findsOneWidget);
@@ -1437,8 +1442,12 @@ void main() {
     (tester) async {
       tester.view.physicalSize = const Size(412, 915);
       tester.view.devicePixelRatio = 1;
+      tester.view.viewPadding = const FakeViewPadding(top: 34);
+      tester.view.padding = const FakeViewPadding(top: 34);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
 
       final host = await _buildTestHost(
         signedIn: true,
@@ -1452,6 +1461,64 @@ void main() {
       expect(find.byKey(const ValueKey('settings.app-proxy-address')), findsNothing);
       expect(find.text('设备与提醒'), findsOneWidget);
       expect(find.text('Huawei Watch'), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings.more-menu')), findsOneWidget);
+
+      // Balanced top breathing room: avatar sits ~24dp below the 34dp status
+      // bar (~58dp), neither cramped against the cutout nor pushed down by a
+      // full 56dp toolbar + extra 20pt void.
+      final avatarTop = tester
+          .getTopLeft(find.byKey(TpProfileAbsorptionOverlay.floatingAvatarKey))
+          .dy;
+      expect(avatarTop, inInclusiveRange(54.0, 64.0));
+
+      // Both display name and 'GeekPie Uni-Auth' start horizontally centered,
+      // and AppBar frosted surface stays transparent during early scroll.
+      final restTitleRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingTitleKey),
+      );
+      final restSubRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingSubtitleKey),
+      );
+      expect(restTitleRect.center.dx, closeTo(206.0, 2.0));
+      expect(restSubRect.center.dx, closeTo(206.0, 2.0));
+      expect(
+        tester.widget<TpFrostedBarSurface>(find.byType(TpFrostedBarSurface)).progress,
+        0.0,
+      );
+
+      // Small slow drag stays transparent mid-drag, then snaps cleanly back to 0.
+      final listFinder = find.byType(ListView).first;
+      final gesture = await tester.startGesture(const Offset(206, 500));
+      await gesture.moveBy(const Offset(0, -48));
+      await tester.pump();
+      expect(
+        tester.widget<TpFrostedBarSurface>(find.byType(TpFrostedBarSurface)).progress,
+        0.0,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TpFrostedBarSurface>(find.byType(TpFrostedBarSurface)).progress,
+        0.0,
+      );
+
+      // Scrolling until '第三方账号' approaches the top bar triggers the frosted
+      // AppBar fill and docks both title & 'GeekPie Uni-Auth' to top-left.
+      await tester.drag(listFinder, const Offset(0, -170));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TpFrostedBarSurface>(find.byType(TpFrostedBarSurface)).progress,
+        greaterThan(0.5),
+      );
+      final dockedTitleRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingTitleKey),
+      );
+      final dockedSubRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingSubtitleKey),
+      );
+      expect(dockedTitleRect.left, closeTo(TpTokens.pageHorizontalPadding, 1.5));
+      expect(dockedSubRect.left, closeTo(TpTokens.pageHorizontalPadding, 1.5));
+      expect(dockedTitleRect.center.dy, lessThan(dockedSubRect.center.dy));
     },
   );
 
@@ -1908,7 +1975,7 @@ void main() {
       await tester.tap(find.text('日程'));
       await tester.pump();
       final fabIcon = tester.widget<Icon>(
-        find.descendant(of: find.byType(FloatingActionButton), matching: find.byType(Icon)),
+        find.descendant(of: find.byType(TpFab), matching: find.byType(Icon)),
       );
       expect(fabIcon.icon, TpIcons.expandLess);
 

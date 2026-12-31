@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show FlutterView;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/foundation.dart';
@@ -66,6 +67,11 @@ bool debugForceMacosNativeUiModals = false;
 
 /// Check if the current platform is iOS and not web.
 bool isIos() => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+// Use the display, not the current window (e.g. iPad split view).
+bool isPhoneDisplay(FlutterView view) =>
+    (isIos() || isAndroid() || isOhos()) &&
+    view.display.size.shortestSide / view.display.devicePixelRatio < 600;
 
 /// Check if the current platform is macOS and not web.
 bool isMacOs() => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;

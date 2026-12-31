@@ -5,14 +5,14 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
+import '../../components/components.dart';
 import '../../models/home_layout.dart';
 import '../../theme/theme.dart';
-import '../../utils/adaptive_motion.dart';
 import '../../utils/haptics.dart';
 import '../../utils/motion.dart';
+import '../../utils/tg_springs.dart';
 import '../adaptive_context_menu.dart';
 import '../adaptive_popup_menu_button.dart';
-import '../design_system/design_system.dart';
 import 'home_mobile_reorder_list.dart';
 
 IconData homeWidgetIcon(HomeWidgetId id) => switch (id) {
@@ -109,6 +109,23 @@ class _HomeMobileDragProxyScope extends InheritedWidget {
 ///   pressing/holding lets the parent drag directly with a quiet press cue; in
 ///   edit mode an editorial toolbar exposes move/swap/style/remove controls.
 class HomeEditableCardFrame extends StatefulWidget {
+  /// Deliberate long-press threshold outside Edit Mode on mobile so casual
+  /// taps and thumb rests while reading never trigger card reorder.
+  static const Duration mobileHoldDelay = Duration(milliseconds: 580);
+  static const Duration mobileChargeDelay = Duration(milliseconds: 180);
+  static const Duration mobileChargeDuration = Duration(milliseconds: 380);
+
+  /// Deliberate long-press threshold outside Edit Mode on desktop/wide Bento.
+  static const Duration desktopHoldDelay = Duration(milliseconds: 520);
+  static const Duration desktopChargeDelay = Duration(milliseconds: 160);
+  static const Duration desktopChargeDuration = Duration(milliseconds: 340);
+
+  /// Shorter hold delay on the card body once already inside mobile Edit Mode
+  /// (while the corner drag handle remains instant 0ms).
+  static const Duration mobileEditBodyHoldDelay = Duration(milliseconds: 340);
+  static const Duration mobileEditChargeDelay = Duration(milliseconds: 110);
+  static const Duration mobileEditChargeDuration = Duration(milliseconds: 220);
+
   const HomeEditableCardFrame({
     super.key,
     required this.id,
@@ -154,7 +171,43 @@ class HomeEditableCardFrame extends StatefulWidget {
   State<HomeEditableCardFrame> createState() => _HomeEditableCardFrameState();
 }
 
-class _HomeEditableCardFrameState extends State<HomeEditableCardFrame> {
+class _HomeEditableCardFrameState extends State<HomeEditableCardFrame>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _editCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _editCtrl = AnimationController(
+      vsync: this,
+      value: widget.isEditing ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 280),
+      reverseDuration: const Duration(milliseconds: 220),
+    );
+  }
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  @override
+  void didUpdateWidget(covariant HomeEditableCardFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isEditing != widget.isEditing) {
+      if (_reduceMotion) {
+        _editCtrl.value = widget.isEditing ? 1.0 : 0.0;
+      } else if (widget.isEditing) {
+        unawaited(_editCtrl.forward());
+      } else {
+        unawaited(_editCtrl.reverse());
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _editCtrl.dispose();
+    super.dispose();
+  }
   Future<void> _showDesktopContextMenu(TapDownDetails details) async {
     final meta = homeWidgetMetaFor(widget.id);
 
@@ -229,10 +282,6 @@ class _HomeEditableCardFrameState extends State<HomeEditableCardFrame> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final duration = appAnimationDuration(
-      context,
-      const Duration(milliseconds: 180),
-    );
     final canMoveUp = widget.index > 0 && widget.onMoveUp != null;
     final canMoveDown =
         widget.index < widget.itemCount - 1 && widget.onMoveDown != null;
@@ -245,39 +294,11 @@ class _HomeEditableCardFrameState extends State<HomeEditableCardFrame> {
       child: widget.child,
     );
 
-    if (!widget.isEditing) {
-      if (widget.isDesktopMode) {
-        return GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onSecondaryTapDown: _showDesktopContextMenu,
-          child: _HomeHoldAffordance(
-            id: widget.id,
-            enabled: true,
-            desktopMode: true,
-            immediateScale: 1.0,
-            chargedScale: 0.986,
-            child: content,
-          ),
-        );
-      }
-      if (isProxy) {
-        return _HomeDragProxyVisual(
-          animation: proxyAnimation,
-          borderRadius: BorderRadius.circular(TpTokens.radiusL),
-          child: content,
-        );
-      }
-      return HomeMobileDelayedDragStartListener(
-        index: widget.index,
-        delay: const Duration(milliseconds: 360),
-        child: _HomeHoldAffordance(
-          id: widget.id,
-          enabled: true,
-          desktopMode: false,
-          immediateScale: widget.id == HomeWidgetId.campusCard ? 0.992 : 0.98,
-          chargedScale: 0.968,
-          child: content,
-        ),
+    if (isProxy && !widget.isEditing) {
+      return _HomeDragProxyVisual(
+        animation: proxyAnimation,
+        borderRadius: BorderRadius.circular(TpTokens.radiusL),
+        child: content,
       );
     }
 
@@ -305,7 +326,7 @@ class _HomeEditableCardFrameState extends State<HomeEditableCardFrame> {
               ),
             ),
           )
-        : Tooltip(
+        : TpTooltip(
             message: '拖动调整位置',
             child: MouseRegion(
               cursor: SystemMouseCursors.grab,
@@ -321,70 +342,138 @@ class _HomeEditableCardFrameState extends State<HomeEditableCardFrame> {
 
     final canDelayedBodyDrag =
         !widget.isDesktopMode && widget.enableReorderDragHandle && !isProxy;
-    const editDragDelay = Duration(milliseconds: 220);
+    const editDragDelay = HomeEditableCardFrame.mobileEditBodyHoldDelay;
 
-    final bodyContent = canDelayedBodyDrag
-        ? HomeMobileDelayedDragStartListener(
-            index: widget.index,
-            delay: editDragDelay,
-            child: _HomeHoldAffordance(
-              id: widget.id,
-              enabled: true,
-              desktopMode: false,
-              chargeDelay: const Duration(milliseconds: 80),
-              chargeDuration: const Duration(milliseconds: 140),
-              immediateScale: 0.992,
-              chargedScale: 0.978,
-              child: content,
-            ),
-          )
-        : content;
-
-    final frame = AnimatedContainer(
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      decoration: BoxDecoration(
-        color: colors.surfaceSubtle.withValues(alpha: colors.isDark ? 0.55 : 0.72),
-        borderRadius: BorderRadius.circular(TpTokens.radiusL + 2),
-        border: Border.all(
-          color: colors.brandInk.withValues(alpha: colors.isDark ? 0.45 : 0.30),
-          width: 1.2,
+    final Widget bodyContent;
+    if (widget.isDesktopMode) {
+      bodyContent = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: widget.isEditing ? null : _showDesktopContextMenu,
+        child: _HomeHoldAffordance(
+          id: widget.id,
+          enabled: !widget.isEditing,
+          desktopMode: true,
+          chargeDelay: HomeEditableCardFrame.desktopChargeDelay,
+          chargeDuration: HomeEditableCardFrame.desktopChargeDuration,
+          immediateScale: 0.995,
+          chargedScale: 0.968,
+          child: content,
         ),
-      ),
-      padding: const EdgeInsets.all(TpTokens.space2),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(
-              left: TpTokens.space1,
-              right: TpTokens.space1,
-              bottom: TpTokens.space2,
-            ),
-            child: _EditHeaderRow(
-              id: widget.id,
-              isDesktopMode: widget.isDesktopMode,
-              column: widget.column,
-              canMoveUp: canMoveUp,
-              canMoveDown: canMoveDown,
-              campusCardStyle: widget.campusCardStyle,
-              onCampusCardStyleChanged: widget.onCampusCardStyleChanged,
-              widgetSize: widget.widgetSize,
-              onSizeChanged: widget.onSizeChanged,
-              onConfigureQuickActions: widget.onConfigureQuickActions,
-              onMoveUp: widget.onMoveUp,
-              onMoveDown: widget.onMoveDown,
-              onSwapColumn: widget.onSwapColumn,
-              onRemove: widget.onRemove,
-              dragHandle: dragHandle,
-              delayedDragIndex: canDelayedBodyDrag ? widget.index : null,
-              delayedDragDelay: canDelayedBodyDrag ? editDragDelay : null,
+      );
+    } else if (!isProxy && (!widget.isEditing || canDelayedBodyDrag)) {
+      bodyContent = HomeMobileDelayedDragStartListener(
+        index: widget.index,
+        delay: widget.isEditing
+            ? editDragDelay
+            : HomeEditableCardFrame.mobileHoldDelay,
+        child: _HomeHoldAffordance(
+          id: widget.id,
+          enabled: true,
+          desktopMode: false,
+          chargeDelay: widget.isEditing
+              ? HomeEditableCardFrame.mobileEditChargeDelay
+              : HomeEditableCardFrame.mobileChargeDelay,
+          chargeDuration: widget.isEditing
+              ? HomeEditableCardFrame.mobileEditChargeDuration
+              : HomeEditableCardFrame.mobileChargeDuration,
+          immediateScale: widget.isEditing
+              ? 0.992
+              : (widget.id == HomeWidgetId.campusCard ? 0.992 : 0.986),
+          chargedScale: widget.isEditing ? 0.968 : 0.955,
+          child: content,
+        ),
+      );
+    } else {
+      bodyContent = content;
+    }
+
+    final frame = AnimatedBuilder(
+      animation: _editCtrl,
+      builder: (context, child) {
+        final raw = isProxy && widget.isEditing ? 1.0 : _editCtrl.value;
+        final t = _editCtrl.status == AnimationStatus.reverse
+            ? Curves.easeOutCubic.transform(raw)
+            : TgMotion.easeOutQuint.transform(raw);
+        final showChrome = widget.isEditing || raw > 0.001;
+        final pad = TpTokens.space2 * t;
+        final radius = lerpDouble(TpTokens.radiusL, TpTokens.radiusL + 2, t)!;
+        final bgAlpha = (colors.isDark ? 0.55 : 0.72) * t;
+        final borderAlpha = (colors.isDark ? 0.45 : 0.30) * t;
+
+        return DecoratedBox(
+          decoration: t <= 0.001
+              ? const BoxDecoration()
+              : BoxDecoration(
+                  color: colors.surfaceSubtle.withValues(alpha: bgAlpha),
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(
+                    color: colors.brandInk.withValues(alpha: borderAlpha),
+                    width: 1.2,
+                  ),
+                ),
+          child: Padding(
+            padding: EdgeInsets.all(pad),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showChrome)
+                  ClipRect(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      heightFactor: t.clamp(0.0, 1.0),
+                      child: Opacity(
+                        opacity: Curves.easeOut.transform(raw).clamp(0.0, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(0, (1.0 - t) * -8.0),
+                          child: Transform.scale(
+                            scale: lerpDouble(0.95, 1.0, t)!,
+                            alignment: Alignment.center,
+                            child: IgnorePointer(
+                              ignoring: !widget.isEditing,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: TpTokens.space1,
+                                  right: TpTokens.space1,
+                                  bottom: TpTokens.space2,
+                                ),
+                                child: _EditHeaderRow(
+                                  id: widget.id,
+                                  isDesktopMode: widget.isDesktopMode,
+                                  column: widget.column,
+                                  canMoveUp: canMoveUp,
+                                  canMoveDown: canMoveDown,
+                                  campusCardStyle: widget.campusCardStyle,
+                                  onCampusCardStyleChanged:
+                                      widget.onCampusCardStyleChanged,
+                                  widgetSize: widget.widgetSize,
+                                  onSizeChanged: widget.onSizeChanged,
+                                  onConfigureQuickActions:
+                                      widget.onConfigureQuickActions,
+                                  onMoveUp: widget.onMoveUp,
+                                  onMoveDown: widget.onMoveDown,
+                                  onSwapColumn: widget.onSwapColumn,
+                                  onRemove: widget.onRemove,
+                                  dragHandle: dragHandle,
+                                  delayedDragIndex:
+                                      canDelayedBodyDrag ? widget.index : null,
+                                  delayedDragDelay:
+                                      canDelayedBodyDrag ? editDragDelay : null,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                child!,
+              ],
             ),
           ),
-          bodyContent,
-        ],
-      ),
+        );
+      },
+      child: bodyContent,
     );
 
     if (isProxy) {
@@ -409,6 +498,13 @@ class _HomeDragProxyVisual extends StatelessWidget {
   final BorderRadius borderRadius;
   final Widget child;
 
+  static final SpringSimulation _popOutSpring = SpringSimulation(
+    const SpringDescription(mass: 1.0, stiffness: 420.0, damping: 24.0),
+    0.0,
+    1.0,
+    3.2,
+  );
+
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
@@ -421,43 +517,78 @@ class _HomeDragProxyVisual extends StatelessWidget {
         child: AnimatedBuilder(
           animation: animation,
           builder: (context, child) {
-            final t = Curves.easeOutCubic.transform(animation.value);
-            final scale = reduceMotion ? 1.0 : lerpDouble(1.0, 1.028, t)!;
-            final opacity = lerpDouble(1.0, 0.92, t)!;
+            final progress = animation.value.clamp(0.0, 1.0);
+            final isDropping = animation.status == AnimationStatus.reverse;
+            final double scale;
+            final double liftY;
+            final double visualT;
+            if (reduceMotion) {
+              scale = 1.0;
+              liftY = 0.0;
+              visualT = progress;
+            } else if (isDropping) {
+              final settleT = Curves.easeOutCubic.transform(progress);
+              scale = lerpDouble(1.0, 1.032, settleT)!;
+              liftY = lerpDouble(0.0, -6.0, settleT)!;
+              visualT = settleT;
+            } else {
+              // Telegram-style spring pop-out from the compressed charged
+              // hold scale (0.955) -> lively overshoot (~1.046) -> floating
+              // rest scale (1.032).
+              final springT = progress <= 0 || progress >= 1
+                  ? progress
+                  : _popOutSpring.x(progress * 0.34);
+              scale = lerpDouble(0.955, 1.032, springT)!;
+              liftY = lerpDouble(0.0, -6.0, springT.clamp(0.0, 1.25))!;
+              visualT = springT.clamp(0.0, 1.0);
+            }
+            final opacity = lerpDouble(1.0, 0.96, visualT)!;
 
-            return Transform.scale(
-              scale: scale,
-              alignment: Alignment.center,
-              child: Opacity(
-                opacity: opacity,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: borderRadius,
-                    boxShadow: [
-                      if (t > 0.01)
-                        BoxShadow(
-                          color: colors.textPrimary.withValues(
-                            alpha: (colors.isDark ? 0.34 : 0.16) * t,
-                          ),
-                          blurRadius: 22 * t,
-                          offset: Offset(0, 10 * t),
-                        ),
-                    ],
-                  ),
+            return Transform.translate(
+              offset: Offset(0, liftY),
+              child: Transform.scale(
+                scale: scale,
+                alignment: Alignment.center,
+                child: Opacity(
+                  opacity: opacity,
                   child: DecoratedBox(
-                    position: DecorationPosition.foreground,
                     decoration: BoxDecoration(
                       borderRadius: borderRadius,
-                      border: Border.all(
-                        color: colors.brandInk.withValues(
-                          alpha: (colors.isDark ? 0.55 : 0.44) * t,
-                        ),
-                        width: 1.5,
-                      ),
+                      boxShadow: [
+                        if (visualT > 0.01) ...[
+                          BoxShadow(
+                            color: colors.textPrimary.withValues(
+                              alpha: (colors.isDark ? 0.38 : 0.16) * visualT,
+                            ),
+                            blurRadius: 28 * visualT,
+                            spreadRadius: 1 * visualT,
+                            offset: Offset(0, 14 * visualT),
+                          ),
+                          BoxShadow(
+                            color: colors.brandInk.withValues(
+                              alpha: (colors.isDark ? 0.22 : 0.10) * visualT,
+                            ),
+                            blurRadius: 14 * visualT,
+                            offset: Offset(0, 4 * visualT),
+                          ),
+                        ],
+                      ],
                     ),
-                    child: ClipRRect(
-                      borderRadius: borderRadius,
-                      child: child,
+                    child: DecoratedBox(
+                      position: DecorationPosition.foreground,
+                      decoration: BoxDecoration(
+                        borderRadius: borderRadius,
+                        border: Border.all(
+                          color: colors.brandInk.withValues(
+                            alpha: (colors.isDark ? 0.56 : 0.42) * visualT,
+                          ),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: borderRadius,
+                        child: child,
+                      ),
                     ),
                   ),
                 ),
@@ -583,12 +714,7 @@ class _HomeHoldAffordanceState extends State<_HomeHoldAffordance>
     }
 
     _chargeTimer?.cancel();
-    _chargeTimer = Timer(
-      widget.desktopMode
-          ? const Duration(milliseconds: 110)
-          : widget.chargeDelay,
-      _beginHoldCharge,
-    );
+    _chargeTimer = Timer(widget.chargeDelay, _beginHoldCharge);
   }
 
   void _beginHoldCharge() {
@@ -601,7 +727,7 @@ class _HomeHoldAffordanceState extends State<_HomeHoldAffordance>
       _scale.animateTo(
         widget.chargedScale,
         duration: widget.chargeDuration,
-        curve: Curves.easeOutCubic,
+        curve: Curves.easeInOutCubic,
       ),
     );
     unawaited(_charge.forward(from: _charge.value));
@@ -645,7 +771,7 @@ class _HomeHoldAffordanceState extends State<_HomeHoldAffordance>
     unawaited(
       _scale
           .animateWith(
-            SpringSimulation(TgMotion.tactileSpring, _scale.value, 1.0, 0),
+            SpringSimulation(TgSprings.glassLiftOff, _scale.value, 1.0, 0),
           )
           .whenComplete(() {
         if (mounted && !_pressed) _scale.value = 1.0;
@@ -891,44 +1017,28 @@ class _RemoveWidgetButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Semantics(
-      button: true,
-      label: '移除$title',
-      child: Tooltip(
-        message: '移除$title',
-        child: SizedBox(
-          width: 32,
-          height: 32,
-          child: Center(
-            child: TpPressScale(
-              pressedScale: 0.88,
-              child: Material(
-                color: colors.dangerRed
-                    .withValues(alpha: colors.isDark ? 0.22 : 0.12),
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: TpTapSurface(
-                  key: ValueKey('home.remove-${widgetId.key}'),
-                  style: TpTapFeedbackStyle.button,
-                  customBorder: const CircleBorder(),
-                  pressedColor: colors.dangerRed,
-                  enablePressScale: false,
-                  onTap: () {
-                    unawaited(AppHaptics.play(AppHaptics.lightImpact));
-                    onPressed();
-                  },
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Icon(
-                      TpIcons.minus,
-                      size: 14,
-                      color: colors.dangerRed,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+    return SizedBox(
+      width: 32,
+      height: 32,
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.dangerRed
+                .withValues(alpha: colors.isDark ? 0.22 : 0.12),
+            shape: BoxShape.circle,
+          ),
+          child: TpIconButton(
+            key: ValueKey('home.remove-${widgetId.key}'),
+            icon: TpIcons.minus,
+            size: 24,
+            iconSize: 14,
+            color: colors.dangerRed,
+            tooltip: '移除$title',
+            semanticLabel: '移除$title',
+            onPressed: () {
+              unawaited(AppHaptics.play(AppHaptics.lightImpact));
+              onPressed();
+            },
           ),
         ),
       ),
@@ -945,85 +1055,36 @@ class _CampusCardStyleSegmented extends StatelessWidget {
   final HomeCampusCardStyle current;
   final ValueChanged<HomeCampusCardStyle> onChanged;
 
+  void _select(HomeCampusCardStyle next) {
+    if (current == next) return;
+    unawaited(AppHaptics.play(AppHaptics.selection));
+    onChanged(next);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(TpTokens.radiusPill),
-        border: Border.all(color: colors.divider),
-      ),
-      padding: const EdgeInsets.all(2),
+    return Semantics(
+      container: true,
+      label: '校园卡样式',
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _SegmentChoice(
+          TpChip(
             key: const ValueKey('home.campus-card-style-compact'),
             label: '精简',
+            variant: TpChipVariant.choice,
             selected: current == HomeCampusCardStyle.compact,
-            onTap: () {
-              if (current == HomeCampusCardStyle.compact) return;
-              unawaited(AppHaptics.play(AppHaptics.selection));
-              onChanged(HomeCampusCardStyle.compact);
-            },
+            onTap: () => _select(HomeCampusCardStyle.compact),
           ),
-          _SegmentChoice(
+          const SizedBox(width: TpTokens.space1),
+          TpChip(
             key: const ValueKey('home.campus-card-style-full'),
             label: '完整',
+            variant: TpChipVariant.choice,
             selected: current == HomeCampusCardStyle.full,
-            onTap: () {
-              if (current == HomeCampusCardStyle.full) return;
-              unawaited(AppHaptics.play(AppHaptics.selection));
-              onChanged(HomeCampusCardStyle.full);
-            },
+            onTap: () => _select(HomeCampusCardStyle.full),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SegmentChoice extends StatelessWidget {
-  const _SegmentChoice({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final radius = BorderRadius.circular(TpTokens.radiusPill);
-    final duration = appAnimationDuration(
-      context,
-      const Duration(milliseconds: 160),
-    );
-    return TpTapSurface(
-      style: TpTapFeedbackStyle.button,
-      borderRadius: radius,
-      pressedColor: selected ? colors.onBrand : null,
-      pressedScale: 0.94,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? colors.brandInk : Colors.transparent,
-          borderRadius: radius,
-        ),
-        child: Text(
-          label,
-          style: TpTypography.badge(
-            selected ? colors.onBrand : colors.textSecondary,
-          ),
-        ),
       ),
     );
   }
@@ -1043,41 +1104,16 @@ class _ToolbarChipButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    return Semantics(
-      button: true,
+    return TpButton(
       label: label,
-      child: TpPressScale(
-        pressedScale: 0.94,
-        child: Material(
-          color: colors.surface,
-          shape: StadiumBorder(side: BorderSide(color: colors.divider)),
-          clipBehavior: Clip.antiAlias,
-          child: TpTapSurface(
-            style: TpTapFeedbackStyle.button,
-            customBorder: const StadiumBorder(),
-            enablePressScale: false,
-            onTap: () {
-              unawaited(AppHaptics.play(AppHaptics.lightImpact));
-              onTap();
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 12, color: colors.brandInk),
-                  const SizedBox(width: 4),
-                  Text(
-                    label,
-                    style: TpTypography.badge(colors.textPrimary),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      icon: icon,
+      variant: TpButtonVariant.secondary,
+      size: TpButtonSize.small,
+      pill: true,
+      onPressed: () {
+        unawaited(AppHaptics.play(AppHaptics.lightImpact));
+        onTap();
+      },
     );
   }
 }
@@ -1097,28 +1133,14 @@ class _SmallIconAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final enabled = onPressed != null;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: tooltip,
-      child: Tooltip(
-        message: tooltip,
-        child: InkResponse(
-          onTap: onPressed,
-          radius: 13,
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: Icon(
-              icon,
-              size: 14,
-              color: enabled
-                  ? colors.textSecondary
-                  : colors.textMuted.withValues(alpha: 0.35),
-            ),
-          ),
-        ),
-      ),
+    return TpIconButton(
+      icon: icon,
+      size: 24,
+      iconSize: 14,
+      color: colors.textSecondary,
+      tooltip: tooltip,
+      semanticLabel: tooltip,
+      onPressed: onPressed,
     );
   }
 }

@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/tp_tokens.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_switch.dart';
 import 'package:techpie/widgets/page_refresh.dart';
@@ -749,17 +751,16 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                       },
                     if (debugMode && card != null) ...[
                       const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () => ref
-                              .read(
-                                paymentCodeControllerProvider.notifier,
-                              )
-                              .debugComplete(),
-                          icon: Icon(GpPlatformIcons.debug(context)),
-                          label: const Text('调试：触发支付成功'),
-                        ),
+                      TpButton(
+                        label: '调试：触发支付成功',
+                        icon: GpPlatformIcons.debug(context),
+                        variant: TpButtonVariant.secondary,
+                        expand: true,
+                        onPressed: () => ref
+                            .read(
+                              paymentCodeControllerProvider.notifier,
+                            )
+                            .debugComplete(),
                       ),
                     ],
                     if (showOfflineAuthorizationBanner) ...[
@@ -779,28 +780,16 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                     ],
                     if (_offlineError != null) ...[
                       const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: context.gpColors.danger.withValues(
-                            alpha: 0.09,
+                      TpBanner(
+                        tone: TpBannerTone.danger,
+                        message: _offlineError!,
+                        actionLabel: '离线授权',
+                        onAction: () => unawaited(
+                          pushCampusCardPage<void>(
+                            context,
+                            builder: (_) =>
+                                const OfflineAuthorizationScreen(),
                           ),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(_offlineError!)),
-                            TextButton(
-                              onPressed: () => unawaited(
-                                pushCampusCardPage<void>(
-                                  context,
-                                  builder: (_) =>
-                                      const OfflineAuthorizationScreen(),
-                                ),
-                              ),
-                              child: const Text('离线授权'),
-                            ),
-                          ],
                         ),
                       ),
                     ],
@@ -826,7 +815,15 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                   ApplePinnedHeaderLayout.contentBottom(context),
                 ),
                 sliver: switch (transactions) {
-                  AsyncData(:final value) => TransactionList(
+                  AsyncError(:final error) => SliverToBoxAdapter(
+                      child: GpStateView.error(
+                        error,
+                        onRetry: () => ref.invalidate(
+                          transactionFeedProvider(_allTransactions),
+                        ),
+                      ),
+                    ),
+                  AsyncValue(valueOrNull: final value?) => TransactionList(
                       showAllRecords: showAllRecords,
                       aliases: ref.watch(effectiveMerchantAliasConfigProvider),
                       items: value.items
@@ -849,27 +846,8 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
                         ),
                       ),
                     ),
-                  AsyncError(:final error) => SliverToBoxAdapter(
-                      child: GpStateView.error(
-                        error,
-                        onRetry: () => ref.invalidate(
-                          transactionFeedProvider(_allTransactions),
-                        ),
-                      ),
-                    ),
-                  _ => SliverToBoxAdapter(
-                      child: Container(
-                        height: 128,
-                        decoration: BoxDecoration(
-                          color: context.gpColors.surface,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Center(
-                          child: CupertinoActivityIndicator(
-                            color: context.gpColors.textSecondary,
-                          ),
-                        ),
-                      ),
+                  _ => const SliverToBoxAdapter(
+                      child: _RecentTransactionsSkeleton(),
                     ),
                 },
               ),
@@ -907,85 +885,95 @@ class _PaymentCodePageState extends ConsumerState<PaymentCodePage> {
   }
 
   Future<void> _showStatusSheet({required CampusCard card}) async {
-    final selected = await CNBottomSheet.show<bool>(
-      context: context,
-      useRootNavigator: false,
-      isScrollControlled: true,
-      useSafeArea: true,
-      // A fixed-height sheet: iOS shows no grabber on one.
-      showDragHandle: Theme.of(context).platform != TargetPlatform.iOS,
-      builder: (sheetContext) => ApplePinnedHeaderLayout.sheetInsets(
-        sheetContext,
-        Consumer(
-          builder: (context, ref, _) {
-            final payment = ref.watch(paymentCodeControllerProvider);
-            final networkState =
-                ref.watch(campusNetworkStateProvider).valueOrNull ??
-                _networkStatus.state;
-            final manualOffline = ref.watch(manualOfflineModeProvider);
-            final authorization = ref
-                .watch(offlineAuthorizationProvider(card.id))
-                .valueOrNull
-                ?.state;
-            final canToggleOffline =
-                manualOffline ||
-                authorization == OfflineAuthorizationState.active ||
-                authorization == OfflineAuthorizationState.renewalDue;
-            final stateLabel = switch (networkState) {
-              PaymentConnectionState.disconnected => '网络已断开',
-              PaymentConnectionState.apiError => '服务响应异常或响应较慢',
-              _ => '网络正常',
-            };
-            final latency = payment.requestLatency == null
-                ? '--'
-                : '${payment.requestLatency!.inMilliseconds} ms';
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                Theme.of(context).platform == TargetPlatform.iOS ? 24 : 0,
-                20,
-                28,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AppleSection(
-                    children: [
-                      AppleListRow(label: '在线状态', value: stateLabel),
-                      AppleListRow(label: '当前延迟', value: latency),
-                      AppleListRow(
-                        label: '离线付款码',
-                        verticalPadding: 4,
-                        trailing: AdaptiveSwitch(
-                          // The switch is the user's mode, not "an offline code happens
-                          // to be on screen". An unavailable grant only blocks turning
-                          // the mode on; turning it off remains available.
-                          value: manualOffline,
-                          enabled: canToggleOffline,
-                          semanticLabel: '离线付款码',
-                          onChanged: (value) =>
-                              Navigator.pop(sheetContext, value),
+    Widget buildContent(BuildContext sheetContext) =>
+        ApplePinnedHeaderLayout.sheetInsets(
+          sheetContext,
+          Consumer(
+            builder: (context, ref, _) {
+              final payment = ref.watch(paymentCodeControllerProvider);
+              final networkState =
+                  ref.watch(campusNetworkStateProvider).valueOrNull ??
+                  _networkStatus.state;
+              final manualOffline = ref.watch(manualOfflineModeProvider);
+              final authorization = ref
+                  .watch(offlineAuthorizationProvider(card.id))
+                  .valueOrNull
+                  ?.state;
+              final canToggleOffline =
+                  manualOffline ||
+                  authorization == OfflineAuthorizationState.active ||
+                  authorization == OfflineAuthorizationState.renewalDue;
+              final stateLabel = switch (networkState) {
+                PaymentConnectionState.disconnected => '网络已断开',
+                PaymentConnectionState.apiError => '服务响应异常或响应较慢',
+                _ => '网络正常',
+              };
+              final latency = payment.requestLatency == null
+                  ? '--'
+                  : '${payment.requestLatency!.inMilliseconds} ms';
+              return Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  isIos() ? 24 : 8,
+                  20,
+                  28,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AppleSection(
+                      children: [
+                        AppleListRow(label: '在线状态', value: stateLabel),
+                        AppleListRow(label: '当前延迟', value: latency),
+                        AppleListRow(
+                          label: '离线付款码',
+                          verticalPadding: 4,
+                          trailing: AdaptiveSwitch(
+                            // The switch is the user's mode, not "an offline code happens
+                            // to be on screen". An unavailable grant only blocks turning
+                            // the mode on; turning it off remains available.
+                            value: manualOffline,
+                            enabled: canToggleOffline,
+                            semanticLabel: '离线付款码',
+                            onChanged: (value) =>
+                                Navigator.pop(sheetContext, value),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    !canToggleOffline
-                        ? '没有可用的离线授权：请先开通或联网续期，之后才能使用离线码。'
-                        : manualOffline
-                        ? '离线模式：只用本机生成的付款码，本地即时刷新，不请求在线付款码。'
-                        : '开启后只用本机生成的离线码（每次刷新消耗一次授权次数）。关闭或重启 App 后会保留设置。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: context.gpColors.textSecondary),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    );
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      !canToggleOffline
+                          ? '没有可用的离线授权：请先开通或联网续期，之后才能使用离线码。'
+                          : manualOffline
+                          ? '离线模式：只用本机生成的付款码，本地即时刷新，不请求在线付款码。'
+                          : '开启后只用本机生成的离线码（每次刷新消耗一次授权次数）。关闭或重启 App 后会保留设置。',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: context.gpColors.textSecondary),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+
+    final selected = await (isIos()
+        ? CNBottomSheet.show<bool>(
+            context: context,
+            useRootNavigator: false,
+            isScrollControlled: true,
+            useSafeArea: true,
+            // A fixed-height sheet: iOS shows no grabber on one.
+            showDragHandle: false,
+            builder: buildContent,
+          )
+        : TpBottomSheet.show<bool>(
+            context: context,
+            useRootNavigator: false,
+            padding: EdgeInsets.zero,
+            builder: buildContent,
+          ));
     if (selected != null && mounted) await _setOfflineMode(card, selected);
   }
 }
@@ -995,19 +983,220 @@ final class _PaymentCardLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: 746 / 984,
-      child: DecoratedBox(
-        key: const Key('payment-card-loading'),
-        decoration: BoxDecoration(
-          color: context.gpColors.surface,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Center(
-          child: _PaymentCodeActivityIndicator(
-            color: context.gpColors.action,
+    final c = context.gpColors;
+    return Material(
+      key: const Key('payment-card-loading'),
+      color: c.surface,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: AspectRatio(
+        aspectRatio: 746 / 984,
+        child: TpSkeletonScope(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final headerHeight = width * 126 / 746;
+              final statusSize = _scaled(width, 0.128, 47, 67);
+              final qrSize = width * 0.668;
+              final qrTop = width * 0.06;
+              final metadataTop = width * 0.75;
+              final horizontalPadding = width * 0.049;
+              final detailsBottom = width * 0.055;
+              final nameSize = _scaled(width, 0.05, 20, 27);
+              final numberSize = _scaled(width, 0.034, 15, 19);
+              final balanceSize = _scaled(width, 0.061, 22, 33);
+              final metadataTitleSize = _scaled(width, 0.037, 15, 20);
+              final metadataValueSize = _scaled(width, 0.032, 13, 17);
+
+              return Column(
+                children: [
+                  SizedBox(
+                    height: headerHeight,
+                    child: ColoredBox(
+                      color: c.surfaceRaised,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned(
+                            left: horizontalPadding,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: TpSkeleton(
+                                width: width * 0.34,
+                                height: headerHeight * 0.34,
+                                borderRadius: TpTokens.radiusXs,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            right: width * 0.043,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: TpSkeleton.circle(size: statusSize * 0.72),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          top: qrTop,
+                          left: (width - qrSize) / 2,
+                          width: qrSize,
+                          height: qrSize,
+                          child: TpSkeleton(
+                            width: qrSize,
+                            height: qrSize,
+                            borderRadius: TpTokens.radiusM,
+                          ),
+                        ),
+                        Positioned(
+                          top: metadataTop,
+                          left: horizontalPadding,
+                          right: horizontalPadding,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TpSkeletonText(
+                                fontSize: metadataTitleSize,
+                                width: width * 0.26,
+                                alignment: Alignment.center,
+                              ),
+                              SizedBox(height: width * 0.004),
+                              TpSkeletonText(
+                                fontSize: metadataValueSize,
+                                width: width * 0.20,
+                                alignment: Alignment.center,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          left: horizontalPadding,
+                          right: horizontalPadding,
+                          bottom: detailsBottom,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TpSkeletonText(
+                                      fontSize: nameSize,
+                                      lineHeight: 1.1,
+                                      width: width * 0.24,
+                                    ),
+                                    SizedBox(height: width * 0.006),
+                                    TpSkeletonText(
+                                      fontSize: numberSize,
+                                      width: width * 0.34,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(width: width * 0.025),
+                              TpSkeletonText(
+                                fontSize: balanceSize,
+                                width: width * 0.22,
+                                alignment: Alignment.centerRight,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
+      ),
+    );
+  }
+}
+
+final class _RecentTransactionsSkeleton extends StatelessWidget {
+  const _RecentTransactionsSkeleton();
+
+  static const List<double> _merchantFactors = [0.66, 0.52, 0.74];
+  static const List<double> _amountWidths = [58, 52, 64];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 18, 4, 10),
+            child: TpSkeletonText(fontSize: 14, width: 88),
+          ),
+          Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < _merchantFactors.length; i++) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                    child: Row(
+                      children: [
+                        const TpSkeleton(
+                          width: 42,
+                          height: 42,
+                          borderRadius: 11,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TpSkeletonText(
+                                fontSize: 16,
+                                widthFactor: _merchantFactors[i],
+                              ),
+                              const SizedBox(height: 2),
+                              const TpSkeletonText(fontSize: 13, width: 64),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TpSkeletonText(
+                          fontSize: 15,
+                          width: _amountWidths[i],
+                          alignment: Alignment.centerRight,
+                        ),
+                        const SizedBox(width: 5),
+                        const TpSkeleton(
+                          width: 15,
+                          height: 15,
+                          borderRadius: TpTokens.radiusXs,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (i < _merchantFactors.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 72, right: 18),
+                      child: TpDivider(height: 1, color: c.border),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1017,17 +1206,24 @@ final class _PaymentCodeActivityIndicator extends StatelessWidget {
   const _PaymentCodeActivityIndicator({
     super.key,
     this.radius = 10,
-    this.color,
   });
 
   final double radius;
-  final Color? color;
 
   @override
-  Widget build(BuildContext context) => CupertinoActivityIndicator(
-        color: color ?? GpTokens.campusRed,
+  Widget build(BuildContext context) {
+    if (isIos()) {
+      return CupertinoActivityIndicator(
+        color: GpTokens.campusRed,
         radius: radius,
       );
+    }
+    return TpCircularProgress(
+      size: radius * 2,
+      strokeWidth: radius >= 14 ? 2.5 : 2,
+      color: GpTokens.campusRed,
+    );
+  }
 }
 
 final class _OfflineAuthorizationBanner extends StatelessWidget {
@@ -1041,38 +1237,27 @@ final class _OfflineAuthorizationBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      label: '开通离线付款码，以便在网络不稳定时继续支付。',
-      child: Container(
-        key: const Key('offline-authorization-banner'),
-        padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
-        decoration: BoxDecoration(
-          color: context.gpColors.warning.withValues(alpha: 0.11),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: context.gpColors.warning.withValues(alpha: 0.22),
+    return Stack(
+      children: [
+        TpBanner(
+          key: const Key('offline-authorization-banner'),
+          tone: TpBannerTone.warning,
+          message: '开通离线付款码，以便在网络不稳定时继续支付。',
+          actionLabel: '离线授权',
+          onAction: onActivate,
+          onDismiss: () => unawaited(onDismiss()),
+        ),
+        const Positioned(
+          top: 12,
+          right: 12,
+          width: 28,
+          height: 28,
+          child: Listener(
+            key: Key('offline-authorization-banner-close'),
+            behavior: HitTestBehavior.translucent,
           ),
         ),
-        child: Row(
-          children: [
-            const Expanded(
-              child: Text(
-                '开通离线付款码，以便在网络不稳定时继续支付。',
-                style: TextStyle(fontWeight: FontWeight.w500),
-              ),
-            ),
-            TextButton(onPressed: onActivate, child: const Text('立即开通')),
-            IconButton(
-              key: const Key('offline-authorization-banner-close'),
-              tooltip: '关闭',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => unawaited(onDismiss()),
-              icon: Icon(GpPlatformIcons.close(context), size: 17),
-            ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 }
@@ -1706,14 +1891,11 @@ final class _ActivationRequired extends StatelessWidget {
           style: TextStyle(color: Color(0xFF303034)),
         ),
         const SizedBox(height: 14),
-        FilledButton(
+        TpButton(
+          label: '立即开通',
+          variant: TpButtonVariant.primary,
+          pill: true,
           onPressed: onActivate,
-          style: FilledButton.styleFrom(
-            backgroundColor: GpTokens.campusRed,
-            foregroundColor: Colors.white,
-            shape: const StadiumBorder(),
-          ),
-          child: const Text('立即开通'),
         ),
       ],
     );
@@ -1736,10 +1918,12 @@ final class _CodeFailure extends StatelessWidget {
           style: const TextStyle(color: Color(0xFF303034)),
         ),
         const SizedBox(height: 8),
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: GpTokens.campusRed),
+        TpButton(
+          label: '重试',
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
+          foregroundColor: GpTokens.campusRed,
           onPressed: onRetry,
-          child: const Text('重试'),
         ),
       ],
     );

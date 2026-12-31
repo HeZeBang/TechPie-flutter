@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/ecard_bind_hijack.dart';
 import '../services/ecard_bind_service.dart';
 import '../services/service_provider.dart';
+import '../theme/theme.dart';
 import '../utils/haptics.dart';
 import '../utils/platform.dart';
 import '../widgets/blurred_app_bar.dart';
@@ -60,7 +62,7 @@ final class DeveloperLabPage extends StatelessWidget {
                 _LabTile(
                   title: waveform.id,
                   subtitle: _summary(waveform),
-                  icon: Icons.vibration,
+                  icon: TpIcons.smartphone,
                   onTap: () => unawaited(AppHaptics.play(waveform)),
                 ),
             ],
@@ -75,7 +77,7 @@ final class DeveloperLabPage extends StatelessWidget {
                   title: _fileName(entry.key),
                   subtitle: '${entry.value.soundDurationMs ?? entry.value.durationMs} ms'
                       ' · ${entry.value.id}',
-                  icon: Icons.volume_up_outlined,
+                  icon: TpIcons.bellRing,
                   onTap: () => unawaited(
                       AppHaptics.play(entry.value, sound: true, vibration: false),
                     ),
@@ -91,7 +93,7 @@ final class DeveloperLabPage extends StatelessWidget {
                 _LabTile(
                   title: waveform.id,
                   subtitle: _summary(waveform),
-                  icon: Icons.play_circle_outline,
+                  icon: TpIcons.sparkles,
                   onTap: () => unawaited(AppHaptics.play(waveform, sound: true)),
                 ),
             ],
@@ -123,7 +125,7 @@ final class _NoPlayerNotice extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.errorContainer,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(TpTokens.radiusM),
           ),
           child: Text(
             'This platform has no player, so nothing here will play. '
@@ -183,11 +185,11 @@ final class _LabTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-        leading: Icon(icon),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        trailing: const Icon(Icons.play_arrow),
+  Widget build(BuildContext context) => TpCell(
+        icon: icon,
+        title: title,
+        subtitle: subtitle,
+        showChevron: true,
         onTap: onTap,
       );
 }
@@ -236,17 +238,15 @@ final class _EcardBindProbeState extends State<_EcardBindProbe> {
       footer: 'The bind-code tunnel: its status, what the host resolves to, and '
           'whether the bind service answers.',
       children: [
-        ListTile(
-          leading: const Icon(Icons.travel_explore_outlined),
-          title: Text(_busy ? '正在自检…' : '自检'),
-          subtitle: diagnosis == null ? null : Text(_lines(diagnosis)),
+        TpCell(
+          icon: TpIcons.globe,
+          title: _busy ? '正在自检…' : '自检',
+          subtitle: diagnosis == null ? null : _lines(diagnosis),
+          subtitleMaxLines: null,
+          showChevron: !_busy,
           trailing: _busy
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.play_arrow),
+              ? const TpCircularProgress(size: 20, strokeWidth: 2)
+              : null,
           onTap: _busy ? null : () => unawaited(_check()),
         ),
       ],

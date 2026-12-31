@@ -4,14 +4,18 @@ import '../../theme/tp_colors.dart';
 import '../../theme/tp_density.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
-import 'tp_press_scale.dart';
-import 'tp_tap_surface.dart';
+import 'tp_ripple.dart';
 
 /// Unified surface-contrast card container for TechPie.
 ///
 /// Light mode relies purely on `#FFFFFF` over `#F2F2F7` canvas contrast (no
 /// border); Dark and AMOLED modes add a hairline translucent border for crisp
 /// edge definition.
+///
+/// Padding contract: rows, lists, images and grids own their internal geometry
+/// (pass `padding: EdgeInsets.zero` to keep them edge-to-edge), while a **plain
+/// text body** (`Text`/`RichText`/`SelectableText`) gets
+/// [TpDensity.cardPadding] automatically so copy never touches the border.
 class TpCard extends StatelessWidget {
   const TpCard({
     super.key,
@@ -53,6 +57,12 @@ class TpCard extends StatelessWidget {
     final resolvedBorder = borderColor ?? colors.border;
     final radius = BorderRadius.circular(borderRadius);
 
+    // A leaf text body has no internal geometry of its own: give it the card's
+    // safe margin. Structured children (rows, grids, images) keep their own.
+    final EdgeInsetsGeometry? bodyPadding =
+        padding ??
+        (_isLeafText(child) ? density.cardPadding : null);
+
     Widget content = child;
     if (title != null) {
       content = Column(
@@ -92,11 +102,14 @@ class TpCard extends StatelessWidget {
               ],
             ),
           ),
-          if (padding != null) Padding(padding: padding!, child: child) else child,
+          if (bodyPadding != null)
+            Padding(padding: bodyPadding, child: child)
+          else
+            child,
         ],
       );
-    } else if (padding != null) {
-      content = Padding(padding: padding!, child: child);
+    } else if (bodyPadding != null) {
+      content = Padding(padding: bodyPadding, child: child);
     }
 
     final shape = RoundedRectangleBorder(
@@ -107,26 +120,23 @@ class TpCard extends StatelessWidget {
     );
 
     final interactive = onTap != null || onLongPress != null;
-    final card = Material(
+    return Material(
       color: color ?? colors.surface,
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: !interactive
           ? content
-          : TpTapSurface(
-              style: TpTapFeedbackStyle.card,
-              borderRadius: radius,
+          : TpRipple(
               onTap: onTap,
               onLongPress: onLongPress,
-              enablePressScale: false,
+              borderRadius: radius,
+              pressedScale: enablePressScale ? pressedScale : 1,
+              rippleAlpha: 0.06,
               child: content,
             ),
     );
-
-    if (!interactive || !enablePressScale) return card;
-    return TpPressScale(
-      pressedScale: pressedScale,
-      child: card,
-    );
   }
 }
+
+bool _isLeafText(Widget child) =>
+    child is Text || child is RichText || child is SelectableText;

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
@@ -10,7 +11,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/adaptive_switch.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'debug_log_page.dart';
 import 'debug_webview_page.dart';
@@ -37,7 +37,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
       extra: TpTokens.space3,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -79,7 +79,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                     TpSectionCard(
                       title: '调试与环境',
                       children: [
-                        TpListRow(
+                        TpCell(
                           key: const ValueKey('settings.ids-rebind-preview'),
                           icon: TpIcons.lock,
                           iconColor: colors.textSecondary,
@@ -103,7 +103,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                             setState(() {});
                           },
                         ),
-                        TpListRow(
+                        TpCell(
                           key: const ValueKey('settings.debug-mode'),
                           icon: TpIcons.bug,
                           iconColor: colors.textSecondary,
@@ -129,7 +129,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                             );
                           },
                         ),
-                        TpListRow(
+                        TpCell(
                           key: const ValueKey('settings.use-localhost'),
                           icon: TpIcons.classroom,
                           iconColor: colors.textSecondary,
@@ -156,7 +156,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                     TpSectionCard(
                       title: '诊断与工具',
                       children: [
-                        TpListRow(
+                        TpCell(
                           icon: TpIcons.code,
                           iconColor: colors.textSecondary,
                           title: 'WebView 调试',
@@ -173,7 +173,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                             ),
                           ),
                         ),
-                        TpListRow(
+                        TpCell(
                           icon: TpIcons.activity,
                           iconColor: colors.textSecondary,
                           title: '震动与音效实验室',
@@ -188,7 +188,7 @@ class _DeveloperOptionsPageState extends State<DeveloperOptionsPage> {
                           ),
                         ),
                         if (logger.enabled)
-                          TpListRow(
+                          TpCell(
                             icon: TpIcons.document,
                             iconColor: colors.textSecondary,
                             title: '查看日志',

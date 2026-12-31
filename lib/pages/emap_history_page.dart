@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/feature.dart';
 import '../services/campus/campus_errors.dart';
 import '../services/campus/emap_account_cache.dart';
@@ -13,7 +14,6 @@ import '../widgets/adaptive_page_navigation.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
 import '../widgets/campus_prerequisite_view.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/page_refresh.dart';
 import 'generic_webview_page.dart';
@@ -29,6 +29,7 @@ class EmapHistoryPage extends StatelessWidget {
     this.primaryAction,
     required this.refresh,
     required this.content,
+    this.loadingSkeleton,
   });
 
   final EmapAccountCache service;
@@ -36,6 +37,7 @@ class EmapHistoryPage extends StatelessWidget {
   final Widget Function(Widget schoolFormButton)? primaryAction;
   final Future<void> Function() refresh;
   final Widget Function(bool loaded) content;
+  final Widget? loadingSkeleton;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -94,7 +96,8 @@ class _AccountHistoryState extends State<_AccountHistory> {
     final loaded = page.service.values.containsKey('history');
     final schoolFormButton = Align(
       alignment: AlignmentDirectional.centerStart,
-      child: FilledButton.icon(
+      child: TpButton(
+        variant: TpButtonVariant.primary,
         onPressed: () => pushAdaptivePage<void>(
           context,
           builder: (_) => GenericWebViewPage(
@@ -103,12 +106,15 @@ class _AccountHistoryState extends State<_AccountHistory> {
             cookieType: CookieType.egateApp,
           ),
         ),
-        icon: const Icon(TpIcons.externalLink),
-        label: Text(page.webLabel),
+        icon: TpIcons.externalLink,
+        label: page.webLabel,
       ),
     );
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: page.title,
@@ -147,9 +153,9 @@ class _AccountHistoryState extends State<_AccountHistory> {
               refreshing: busy,
             ),
             if (!isDesktop())
-              IconButton(
+              TpIconButton(
                 tooltip: '刷新',
-                icon: const Icon(TpIcons.refresh),
+                icon: TpIcons.refresh,
                 onPressed: busy || !ready ? null : refresh,
               ),
           ],
@@ -190,8 +196,8 @@ class _AccountHistoryState extends State<_AccountHistory> {
                         page.primaryAction?.call(schoolFormButton) ??
                             schoolFormButton,
                         const SizedBox(height: TpTokens.sectionGap),
-                        if (busy) ...[
-                          const LinearProgressIndicator(),
+                        if (busy && (loaded || page.loadingSkeleton == null)) ...[
+                          const TpProgressBar(),
                           const SizedBox(height: TpTokens.space2),
                         ],
                         if (error != null) ...[
@@ -203,7 +209,14 @@ class _AccountHistoryState extends State<_AccountHistory> {
                           ),
                           const SizedBox(height: TpTokens.space3),
                         ],
-                        page.content(loaded),
+                        if (page.loadingSkeleton != null)
+                          TpSkeletonTransition(
+                            loading: busy && !loaded,
+                            skeleton: page.loadingSkeleton!,
+                            child: page.content(loaded),
+                          )
+                        else
+                          page.content(loaded),
                       ],
                     ),
                   ),

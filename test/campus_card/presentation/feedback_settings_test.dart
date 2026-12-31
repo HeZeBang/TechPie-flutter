@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_switch.dart';
 import 'package:techpie/features/campus_card/app/app_providers.dart';
 import 'package:techpie/features/campus_card/app/demo_runtime_factory.dart';
 import 'package:techpie/features/campus_card/domain/models/feedback_models.dart';
@@ -36,8 +37,8 @@ void main() {
         await tester.scrollUntilVisible(control, 160);
         expect(
           tester
-              .widget<Switch>(
-                find.descendant(of: control, matching: find.byType(Switch)),
+              .widget<TpSwitch>(
+                find.descendant(of: control, matching: find.byType(TpSwitch)),
               )
               .value,
           isTrue,

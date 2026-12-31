@@ -3,6 +3,9 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_checkbox.dart';
+import 'package:techpie/components/tp_slider.dart';
+import 'package:techpie/components/tp_switch.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_checkbox.dart';
 import 'package:techpie/widgets/adaptive_segmented_control.dart';
@@ -198,11 +201,11 @@ void main() {
         ),
       );
 
-      expect(find.byType(Switch), findsOneWidget);
+      expect(find.byType(TpSwitch), findsOneWidget);
       expect(find.byType(TpSegmentedControl), findsOneWidget);
       expect(find.byType(SegmentedButton<int>), findsNothing);
-      expect(find.byType(Slider), findsOneWidget);
-      expect(find.byType(Checkbox), findsOneWidget);
+      expect(find.byType(TpSlider), findsOneWidget);
+      expect(find.byType(TpCheckbox), findsOneWidget);
       expect(find.byType(AppKitView), findsNothing);
       expect(find.byType(UiKitView), findsNothing);
     } finally {

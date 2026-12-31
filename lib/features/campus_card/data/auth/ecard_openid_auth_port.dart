@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:dio/dio.dart';
-import 'package:techpie/services/api_base_url.dart';
 
 import '../../core/async_mutex.dart';
 import '../../core/errors/app_failure.dart';
@@ -12,7 +11,8 @@ import '../../domain/ports/credential_store.dart';
 import '../api/decrypted_http_trace.dart';
 import '../api/ecard_api_client.dart';
 import '../api/ecard_cipher.dart';
-import 'geekpie_ecard_session_issuer.dart';
+import 'ecard_session_issuer.dart'
+    if (dart.library.ffi) 'native_ecard_session_issuer.dart';
 
 typedef AuthSecurityCleanup = Future<void> Function();
 typedef AuthPinnedIdSerialReader = Future<String?> Function();
@@ -29,9 +29,7 @@ final class EcardOpenIdAuthPort implements AuthPort, OpenIdAuthVerifier {
     AuthPinnedIdSerialReader? pinnedIdSerialReader,
     String baseUrl = 'https://ecard.shanghaitech.edu.cn',
   })  : _clock = clock ?? const Clock(),
-        _sessionIssuer = sessionIssuer ?? GeekPieEcardSessionIssuer(
-          endpoint: () => Uri.parse('$prodApiBaseUrl/auth/third-party/ecard'),
-        ),
+        _sessionIssuer = sessionIssuer ?? issueEcardSession,
         _dio = dio ??
             Dio(
               BaseOptions(
@@ -464,32 +462,60 @@ final class EcardOpenIdAuthPort implements AuthPort, OpenIdAuthVerifier {
         await _authenticateForUser(credential);
       });
 
-  Future<_VerifiedEcardSession> _replaceStoredSession(String openId) async {
-    await _clearSessionCookie();
+  /// Issues a fresh cookie for the bound account, even when its current session is valid.
+  Future<void> refreshSession() {
+    final revision = _accountRevision;
+    return _sessionMutex.protect(() async {
+      final openId = await _sessionStore.readOpenId();
+      if (revision != _accountRevision) throw _sessionChangedDuringLogin;
+      if (openId == null || openId.isEmpty) {
+        throw const AppFailure(FailureKind.authenticationUnconfigured, '请先连接校园卡。');
+      }
+      await _replaceStoredSession(openId, invalidateFirst: false);
+    });
+  }
+
+  static const _sessionChangedDuringLogin = AppFailure(
+    FailureKind.authenticationExpired,
+    '校验期间登录账户发生变化，已丢弃本次会话。',
+    code: 'AUTH_SESSION_SUBJECT_CHANGED',
+  );
+
+  Future<_VerifiedEcardSession> _replaceStoredSession(
+    String openId, {
+    bool invalidateFirst = true,
+  }) async {
+    final revision = _accountRevision;
+    if (invalidateFirst) await _clearSessionCookie();
     final operationGeneration = _generation;
-    final verified = await _authenticate(OpenIdAuthCredential(openId: openId, channel: await _sessionStore.readOpenIdChannel()));
-    if (operationGeneration != _generation || await _sessionStore.readOpenId() != openId) {
-      throw const AppFailure(
-        FailureKind.authenticationExpired,
-        '校验期间登录账户发生变化，已丢弃本次会话。',
-        code: 'AUTH_SESSION_SUBJECT_CHANGED',
-      );
+    final channel = await _sessionStore.readOpenIdChannel();
+    if (revision != _accountRevision || operationGeneration != _generation) {
+      throw _sessionChangedDuringLogin;
     }
-    _generation++;
+    final verified = await _authenticate(OpenIdAuthCredential(openId: openId, channel: channel));
+    if (await _sessionStore.readOpenId() != openId ||
+        await _sessionStore.readOpenIdChannel() != channel ||
+        operationGeneration != _generation) {
+      throw _sessionChangedDuringLogin;
+    }
+    final now = _clock.now().toUtc();
     await _sessionStore.writeSession(
       sessionCookie: verified.cookie,
-      lastActivityAt: _clock.now(),
+      lastActivityAt: now,
       openId: openId,
       orgId: verified.orgId,
       verifiedIdSerial: verified.identity.idSerial,
       verifiedCardId: verified.identity.cardId,
-        channel: await _sessionStore.readOpenIdChannel(),
+      channel: channel,
     );
+    if (operationGeneration != _generation) throw _sessionChangedDuringLogin;
+    _generation++;
     _sessionCache = null;
-    _lastActivityAt = _clock.now().toUtc();
+    _lastActivityAt = now;
+    _lastActivityWrittenAt = now;
     _verifiedSessionCookie = verified.cookie;
-    _scheduleExpiry(_clock.now());
-    _emit(await _authenticated(openId, verified.orgId));
+    _scheduleExpiry(now);
+    _emit(_authenticatedSnapshot(openId, verified.orgId, channel));
     return verified;
   }
 
@@ -523,7 +549,7 @@ final class EcardOpenIdAuthPort implements AuthPort, OpenIdAuthVerifier {
   ) async {
     credential.validate();
     final openId = credential.openId.trim();
-    final issued = await _sessionIssuer.issue(openId, channel: credential.channel);
+    final issued = await _sessionIssuer(openId, credential.channel);
     final cookie = issued.cookie;
     final orgId = issued.orgId;
     final homeIdentity = _EcardIdentity(issued.idSerial, issued.cardId);
@@ -665,30 +691,8 @@ final class EcardOpenIdAuthPort implements AuthPort, OpenIdAuthVerifier {
   Future<void> dispose() async {
     _disposed = true;
     _idleTimer?.cancel();
-    final verification = _identityVerification;
-    if (verification != null) {
-      try {
-        await verification;
-      } catch (_) {
-        // A failed identity check is already reflected in the session store.
-      }
-    }
-    final refresh = _sessionRefresh;
-    if (refresh != null) {
-      try {
-        await refresh;
-      } catch (_) {
-        // Background refresh errors are intentionally non-fatal.
-      }
-    }
-    final recovery = _sessionRecovery;
-    if (recovery != null) {
-      try {
-        await recovery;
-      } catch (_) {
-        // Runtime shutdown does not surface an already-failed recovery.
-      }
-    }
+    // Drain queued operations, then let listeners read the session while the stream closes.
+    await _sessionMutex.protect(() async {});
     await _changes.close();
   }
 
@@ -893,11 +897,23 @@ final class EcardOpenIdAuthPort implements AuthPort, OpenIdAuthVerifier {
     }
   }
 
-  Future<AuthSnapshot> _authenticated(String openId, String orgId, {AuthChangeReason? reason}) async => AuthSnapshot(
+  Future<AuthSnapshot> _authenticated(
+    String openId,
+    String orgId, {
+    AuthChangeReason? reason,
+  }) async =>
+      _authenticatedSnapshot(openId, orgId, await _sessionStore.readOpenIdChannel(), reason: reason);
+
+  AuthSnapshot _authenticatedSnapshot(
+    String openId,
+    String orgId,
+    EcardOpenIdChannel channel, {
+    AuthChangeReason? reason,
+  }) => AuthSnapshot(
         state: AuthState.authenticated,
         reason: reason,
         session: AuthSession(
-          subjectId: (await _sessionStore.readOpenIdChannel()).subjectId(openId),
+          subjectId: channel.subjectId(openId),
           orgId: orgId,
           generation: _generation,
           maskedIdentity: _maskOpenId(openId),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/course.dart';
 import '../models/course_table.dart';
 import '../models/custom_course.dart';
@@ -20,7 +21,6 @@ import '../widgets/adaptive_select.dart';
 import '../widgets/adaptive_text_field_group.dart';
 import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import '../widgets/schedule_picker_sheet.dart';
 import 'custom_course_period_picker.dart';
@@ -360,7 +360,7 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
       extra: TpTokens.space3,
     );
 
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
       extendBodyBehindAppBar:
           AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -510,10 +510,12 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
                               ],
                             ),
                           ),
-                          TextButton(
+                          TpButton(
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                            label: '清空',
                             onPressed:
                                 _weeks.isEmpty ? null : () => _setWeeks(const {}),
-                            child: const Text('清空'),
                           ),
                         ],
                       ),
@@ -539,14 +541,13 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
                     const SizedBox(height: TpTokens.space1),
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton.icon(
+                      child: TpButton(
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
                         onPressed: () =>
                             setState(() => _scheduleMode = _isOneOff ? 0 : 1),
-                        icon: Icon(
-                          _isOneOff ? TpIcons.refresh : TpIcons.calendar,
-                          size: TpTokens.iconS,
-                        ),
-                        label: Text(_isOneOff ? '按周重复' : '自定义日期'),
+                        icon: _isOneOff ? TpIcons.refresh : TpIcons.calendar,
+                        label: _isOneOff ? '按周重复' : '自定义日期',
                       ),
                     ),
                   ],
@@ -610,10 +611,12 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
         const SizedBox(height: 4),
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: TextButton.icon(
+          child: TpButton(
+            variant: TpButtonVariant.text,
+            size: TpButtonSize.small,
             onPressed: () => setState(() => _timeMode = 0),
-            icon: const Icon(TpIcons.undo, size: 18),
-            label: const Text('按节次'),
+            icon: TpIcons.undo,
+            label: '按节次',
           ),
         ),
       ];
@@ -647,7 +650,9 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
       const SizedBox(height: 4),
       Align(
         alignment: AlignmentDirectional.centerEnd,
-        child: TextButton.icon(
+        child: TpButton(
+          variant: TpButtonVariant.text,
+          size: TpButtonSize.small,
           onPressed: () => setState(() {
             // Entering custom times starts from what the periods already say.
             final parsedStart = _parseTime(_periodOf(_startPeriod)?.startTime);
@@ -656,8 +661,8 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
             if (parsedEnd != null) _endTime = parsedEnd;
             _timeMode = 1;
           }),
-          icon: const Icon(TpIcons.clock, size: 18),
-          label: const Text('自定义时间'),
+          icon: TpIcons.clock,
+          label: '自定义时间',
         ),
       ),
     ];
@@ -727,9 +732,11 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
     final week =
         date == null ? null : teachingWeekOf(date, _schedule.termBegin);
 
-    return InkWell(
+    return TpRipple(
       onTap: _pickDate,
       borderRadius: BorderRadius.circular(TpTokens.radiusS),
+      rippleAlpha: 0.08,
+      pressedScale: 1,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
@@ -818,16 +825,18 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
     final accent = option.accentColor(colors.brightness);
     final fill = option.containerColor(colorScheme);
     final checkColor = option.onContainerColor(colorScheme);
-    return Tooltip(
+    return TpTooltip(
       message: option.displayLabel,
       child: Semantics(
         button: true,
         selected: selected,
         label: '课程颜色：${option.displayLabel}',
-        child: InkResponse(
+        child: TpRipple(
           key: ValueKey('custom-course.color.${option.name}'),
           onTap: () => setState(() => _color = option),
-          radius: 18,
+          borderRadius: BorderRadius.circular(TpTokens.radiusPill),
+          pressedScale: 0.94,
+          rippleAlpha: 0.14,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
@@ -890,13 +899,11 @@ class _CustomCourseEditorPageState extends State<CustomCourseEditorPage> {
   }
 
   Widget _shortcut(String label, bool selected, VoidCallback onTap) {
-    return FilterChip(
+    return TpChip(
+      label: label,
+      variant: TpChipVariant.choice,
       selected: selected,
-      label: Text(label),
-      showCheckmark: false,
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      onSelected: (_) => onTap(),
+      onTap: onTap,
     );
   }
 }

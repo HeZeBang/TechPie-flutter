@@ -7,9 +7,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `AGENTS.md` is a pointer to this file (`@CLAUDE.md`), so these rules bind every
 agent working here, not only Claude Code.
 
-- **Read [docs/product-language.md](docs/product-language.md) at the start of every
-  session** and follow it in all tasks and in every reply: it fixes the product
-  wording (for example "Deadline", never the retired phrasing it lists).
+- **Read [docs/product-language.md](docs/product-language.md) and [DESIGN.md](DESIGN.md) at the start of every
+  session** and follow them in all tasks and in every reply: `product-language.md`
+  fixes the product wording (for example "Deadline", never the retired phrasing it
+  lists), and `DESIGN.md` defines the mandatory PieUI component, 1:1 skeleton,
+  motion, and cross-platform visual engineering rules.
 
 ## Project Overview
 

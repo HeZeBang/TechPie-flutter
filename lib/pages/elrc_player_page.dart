@@ -1,406 +1,601 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:flutter/services.dart';
+import 'package:fvp/fvp.dart' show FvpCreateCancellation;
+import 'package:video_player/video_player.dart';
 
+import '../components/components.dart';
+import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
+import '../theme/theme.dart';
 import '../utils/platform.dart';
+import '../widgets/adaptive_feedback.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
 class ElrcPlayerPage extends StatefulWidget {
-  final VoidCallback? onPlaybackError;
+  static const diagnosticHint = '如需排查，请在「设置 → 诊断日志」中开启记录，重试后回到该页查看详情。'
+      '报告问题时，可在「问题反馈 / 功能建议」中勾选「附带最近诊断日志」。';
 
   const ElrcPlayerPage({
-    this.onPlaybackError,
     super.key,
     required this.courseName,
     required this.lessonTitle,
-    required this.referer,
     required this.sources,
+    required this.logger,
+    this.takeFailureStatus,
+    this.onPlaybackError,
   });
 
   final String courseName;
   final String lessonTitle;
-  final Uri referer;
   final List<ElrcSource> sources;
+  final DebugLogger logger;
+  final int? Function(int index)? takeFailureStatus;
+  final VoidCallback? onPlaybackError;
 
   @override
   State<ElrcPlayerPage> createState() => _ElrcPlayerPageState();
 }
 
 class _ElrcPlayerPageState extends State<ElrcPlayerPage> {
-  late final WebViewController _controller;
-  var _selected = 0;
-  var _loading = true;
-  var _closing = false;
-  var _loadGeneration = 0;
-  var _readyGeneration = 0;
-  var _hasPlaybackState = false;
-  Timer? _loadTimeout;
-  Future<void>? _stopPlaybackFuture;
-  double _resumeSeconds = 0;
-  bool _resumePlaying = false;
+  late final DebugLogger _logger;
+  VideoPlayerController? _controller;
+  FvpCreateCancellation? _creation;
+  int _selected = 0;
+  String? _loadStage = '初始化';
+  bool get _loading => _loadStage != null;
+  bool _closing = false;
+  static const _window = MethodChannel('techpie/player_fullscreen');
+  static const _android = MethodChannel('techpie/platform');
+  bool _fullscreen = false;
+  bool _phone = false;
+  Orientation? _orientation;
+  // On a landscape phone a separate two-line heading can leave no room for
+  // the video after manually leaving fullscreen, especially with large text.
+  bool get _lessonInAppBar => _phone && _orientation == Orientation.landscape;
+  String get _appBarTitle => _lessonInAppBar ? widget.lessonTitle : widget.courseName;
+  bool _controlsVisible = true;
+  Timer? _hideTimer;
+  bool _controlling = false;
   String? _error;
+  double? _scrubbingMilliseconds;
+  Duration _resumePosition = Duration.zero;
+  bool _resumePlaying = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final orientation = MediaQuery.orientationOf(context);
+    final phone = isPhoneDisplay(View.of(context));
+    if (!_closing && _phone != phone) {
+      _phone = phone;
+      unawaited(_configurePlayerRotation(phone));
+    }
+    if (_phone && !_closing && _error == null && orientation != _orientation) {
+      _setFullscreen(orientation == Orientation.landscape);
+    }
+    _orientation = orientation;
+  }
+
+  Future<void> _configurePlayerRotation(bool active) async {
+    try {
+      if (isAndroid()) {
+        // MainActivity also reapplies its phone orientation policy on each
+        // configuration change, so it needs the entire player route lifetime.
+        await _android.invokeMethod<void>('setElrcPlayerActive', active);
+      } else if (isIos() || isOhos()) {
+        await SystemChrome.setPreferredOrientations([
+          if (active || isIos()) DeviceOrientation.portraitUp,
+          if (active) ...[DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+        ]);
+      }
+    } on MissingPluginException {
+      // Manual fullscreen remains available with an older host.
+    } on PlatformException {
+      _trace('屏幕旋转', '系统未能切换屏幕方向');
+    }
+  }
+
+  Future<void> _updateSystemUi(bool enabled) async {
+    try {
+      if (isDesktop()) {
+        await _window.invokeMethod<void>(enabled ? 'enter' : 'exit');
+      } else if (isIos()) {
+        await SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.manual,
+          overlays: enabled ? [] : SystemUiOverlay.values,
+        );
+      } else if (isAndroid()) {
+        await _android.invokeMethod<void>('setElrcFullscreen', enabled);
+      } else if (isOhos()) {
+        await SystemChrome.setEnabledSystemUIMode(
+          enabled ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        );
+      }
+    } on MissingPluginException {
+      // An older runner can still expand the video within the app.
+    } on PlatformException {
+      _trace('全屏', '系统未能切换全屏模式');
+    }
+  }
+
+  void _setFullscreen(bool enabled) {
+    if (_fullscreen == enabled) return;
+    setState(() {
+      _fullscreen = enabled;
+      _controlsVisible = true;
+      // Rotating during a drag removes the slider before onChangeEnd fires.
+      if (!_controlling) _scrubbingMilliseconds = null;
+    });
+    _scheduleHide();
+    unawaited(_updateSystemUi(enabled));
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    if (!_fullscreen || _controller?.value.isPlaying != true) return;
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (_scrubbingMilliseconds == null && _controller?.value.isPlaying == true) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _showControls() {
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    _scheduleHide();
+  }
+
+  Widget _fullscreenButton() => IconButton(
+        tooltip: _fullscreen ? '退出全屏' : '全屏',
+        onPressed: () => _setFullscreen(!_fullscreen),
+        icon: Icon(_fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+      );
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController();
-    unawaited(_prepare());
+    _logger = widget.logger;
+    if (isMacOs() || isLinux()) {
+      _window.setMethodCallHandler((call) async {
+        if (call.method == 'exited' && mounted) _setFullscreen(false);
+      });
+    }
+    unawaited(_load(0));
   }
 
-  Future<void> _prepare() async {
-    await _controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await _controller.addJavaScriptChannel(
-      'TechPiePlayer',
-      onMessageReceived: _playerMessage,
-    );
-    await _controller.setNavigationDelegate(
-      NavigationDelegate(
-        onNavigationRequest: (request) {
-          final uri = Uri.tryParse(request.url);
-          if (request.url == 'about:blank' ||
-              (uri?.scheme == 'https' && uri?.host == 'elrc.shanghaitech.edu.cn')) {
-            return NavigationDecision.navigate;
-          }
-          return NavigationDecision.prevent;
-        },
-        onPageFinished: _mediaDocumentReady,
-        onWebResourceError: _webResourceFailed,
-      ),
-    );
-    await _load(0, preservePlayback: false);
-  }
-
-  Future<void> _load(int index, {bool preservePlayback = true}) async {
-    if (!mounted || _closing || index < 0 || index >= widget.sources.length) return;
-    if (preservePlayback) await _rememberPlayback();
-    if (!mounted || _closing) return;
-    final generation = ++_loadGeneration;
-    _loadTimeout?.cancel();
-    _loadTimeout = Timer(
-      const Duration(seconds: 30),
-      () => _loadTimedOut(generation),
-    );
+  Future<void> _load(int index) async {
+    if (widget.sources.isEmpty) {
+      _showError('这个课次暂无视频。');
+      return;
+    }
+    final previous = _controller;
+    final switching = index != _selected;
+    final controller = VideoPlayerController.networkUrl(widget.sources[index].uri);
+    final creation = FvpCreateCancellation();
+    _creation?.cancel();
+    _creation = creation;
+    if (previous != null) previous.removeListener(_onPlaybackChanged);
+    controller.addListener(_onPlaybackChanged);
     setState(() {
+      _controller = controller;
       _selected = index;
-      _loading = true;
+      _loadStage = switching ? '切换机位' : '初始化';
       _error = null;
+      _scrubbingMilliseconds = null;
     });
-    try {
-      await _controller.loadRequest(
-        widget.sources[index].uri,
-        headers: {'Referer': widget.referer.toString()},
-      );
-    } catch (_) {
-      if (_isCurrent(generation)) {
-        _loadTimeout?.cancel();
-        _trace('request failed before WebKit accepted it');
-        setState(() {
-          _loading = false;
-          _error = '视频加载失败';
-        });
-        widget.onPlaybackError?.call();
-      }
+    if (previous != null) {
+      await _disposeController(previous);
     }
-  }
+    if (!_isCurrent(controller)) return;
 
-  Future<void> _rememberPlayback() async {
     try {
-      final result = await _controller.runJavaScriptReturningResult('''
-JSON.stringify((() => {
-  const video = document.querySelector('video');
-  if (!video) return {};
-  return {
-    seconds: Number.isFinite(video.currentTime) ? video.currentTime : 0,
-    playing: !video.paused && !video.ended,
-  };
-})())
-''');
-      var decoded = jsonDecode(result.toString());
-      if (decoded is String) decoded = jsonDecode(decoded);
-      if (decoded is! Map<String, dynamic>) return;
-      final seconds = decoded['seconds'];
-      final playing = decoded['playing'];
-      if (seconds is num && seconds.isFinite && seconds >= 0) {
-        _resumeSeconds = seconds.toDouble();
-        _hasPlaybackState = true;
-      }
-      if (playing is bool) {
-        _resumePlaying = playing;
-        _hasPlaybackState = true;
-      }
-      _trace(
-        'remembered position=${_resumeSeconds.toStringAsFixed(1)}s '
-        'playing=$_resumePlaying',
-      );
-    } catch (_) {
-      _trace('playback state was not readable');
-    }
-  }
-
-  void _mediaDocumentReady(String url) {
-    if (!_matchesCurrentMedia(url)) {
-      _trace('ignored retired media document');
+      await creation.run(controller.initialize).timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      if (_isCurrent(controller)) _showError('连接录播服务超时，请检查网络后重试。');
       return;
-    }
-    _mediaReady(_loadGeneration, 'media document ready');
-  }
-
-  void _mediaReady(int generation, String reason) {
-    if (!_isCurrent(generation) || _readyGeneration == generation) return;
-    _readyGeneration = generation;
-    _trace(reason);
-    _showPlayer(generation);
-    unawaited(_restorePlayback(generation));
-  }
-
-  void _webResourceFailed(WebResourceError failure) {
-    _trace(
-      'resource callback main=${failure.isForMainFrame} '
-      'code=${failure.errorCode} type=${failure.errorType?.name}',
-    );
-    if (failure.isForMainFrame != true || _closing || !mounted) return;
-    if (!_matchesCurrentMedia(failure.url)) {
-      _trace('ignored callback from retired media');
-      return;
-    }
-
-    // WKWebView reports direct video documents as WebKit error 204 when AVKit
-    // takes over playback. The video is usable; this callback is its success path.
-    if (isApplePlatform() && failure.errorCode == 204) {
-      _mediaReady(_loadGeneration, 'native player accepted the media document');
-      return;
-    }
-
-    // Replacing a media document can cancel the retired navigation.
-    if (failure.errorCode == -999 || (isApplePlatform() && failure.errorCode == 102)) {
-      _trace('ignored retired media navigation');
-      return;
-    }
-
-    _loadTimeout?.cancel();
-    setState(() {
-      _loading = false;
-      _error = '视频加载失败';
-    });
-    widget.onPlaybackError?.call();
-  }
-
-  bool _matchesCurrentMedia(String? url) =>
-      url == null || url == widget.sources[_selected].uri.toString();
-
-  void _loadTimedOut(int generation) {
-    if (!_isCurrent(generation) || _readyGeneration == generation) return;
-    _trace('load timed out after 30 seconds');
-    setState(() {
-      _loading = false;
-      _error = '视频加载超时';
-    });
-    widget.onPlaybackError?.call();
-  }
-
-  void _showPlayer(int generation) {
-    if (!_isCurrent(generation)) return;
-    _loadTimeout?.cancel();
-    setState(() {
-      _loading = false;
-      _error = null;
-    });
-  }
-
-  Future<void> _restorePlayback(int generation) async {
-    if (!_isCurrent(generation) || !_hasPlaybackState) return;
-    final seconds = _resumeSeconds;
-    final resumePlaying = _resumePlaying;
-    try {
-      await _controller.runJavaScript('''
-(() => {
-  let attempts = 0;
-  const restore = () => {
-    if (window.techPiePlayerClosed) return true;
-    const video = document.querySelector('video');
-    if (!video || video.readyState < 1) return false;
-    const duration = Number.isFinite(video.duration) ? video.duration : $seconds;
-    video.currentTime = Math.min($seconds, Math.max(0, duration - 0.25));
-    if ($resumePlaying) {
-      const play = video.play();
-      if (play) play.catch(() => {});
-    } else {
-      video.pause();
-    }
-    if (window.TechPiePlayer) {
-      window.TechPiePlayer.postMessage(JSON.stringify({
-        generation: $generation,
-        type: 'restored',
-        seconds: video.currentTime,
-      }));
-    }
-    return true;
-  };
-  if (restore()) return;
-  const timer = setInterval(() => {
-    attempts += 1;
-    if (restore() || attempts >= 40) clearInterval(timer);
-  }, 100);
-})();
-''');
     } catch (_) {
-      _trace('playback restore was not available');
-    }
-  }
-
-  void _playerMessage(JavaScriptMessage message) {
-    if (_closing || message.message.length > 1024) return;
-    try {
-      final decoded = jsonDecode(message.message);
-      if (decoded is! Map<String, dynamic> || decoded['generation'] != _loadGeneration) return;
-      if (decoded['type'] == 'restored' && decoded['seconds'] is num) {
-        _trace('restored position=${(decoded['seconds'] as num).toStringAsFixed(1)}s');
-      }
-    } on FormatException {
+      if (_isCurrent(controller)) _showError();
       return;
+    } finally {
+      if (identical(_creation, creation)) _creation = null;
     }
+    if (!_isCurrent(controller)) return;
+    if (_resumePosition > Duration.zero) {
+      await _runControl(controller, '恢复进度', () => controller.seekTo(_resumePosition));
+    }
+    if (!_isCurrent(controller)) return;
+    if (_resumePlaying) await _runControl(controller, '播放', controller.play);
+    if (!_isCurrent(controller)) return;
+    setState(() => _loadStage = null);
+    _showControls();
+    _onPlaybackChanged();
   }
 
-  bool _isCurrent(int generation) => mounted && !_closing && generation == _loadGeneration;
+  bool _isCurrent(VideoPlayerController controller) =>
+      mounted && !_closing && identical(_controller, controller);
 
-  void _trace(String message) {
-    if (kDebugMode) debugPrint('[ELRC player] $message');
-  }
-
-  Future<void> _stopPlayback() => _stopPlaybackFuture ??= _releaseMedia();
-
-  Future<void> _releaseMedia() async {
-    _closing = true;
-    _loadGeneration++;
-    _loadTimeout?.cancel();
-    try {
-      await _controller.runJavaScript('''
-window.techPiePlayerClosed = true;
-document.querySelectorAll('video, audio').forEach(media => {
-  media.pause();
-  media.removeAttribute('src');
-  media.querySelectorAll('source').forEach(source => source.remove());
-  media.load();
-});
-''').timeout(const Duration(seconds: 2));
-    } catch (_) {
-      // Native media documents may not expose a video element.
-    }
-    try {
-      await _controller.loadRequest(Uri.parse('about:blank'));
-    } catch (_) {
-      _trace('media document cleanup failed');
-    }
-  }
-
-  Future<void> _close() async {
+  void _onPlaybackChanged() {
     if (_closing) return;
-    await _stopPlayback();
-    if (mounted) Navigator.of(context).pop();
+    final value = _controller?.value;
+    if (value == null) return;
+    if (value.hasError) {
+      _showError();
+    } else if (!_loading && !_controlling && value.isInitialized) {
+      _resumePosition = value.position;
+      _resumePlaying = value.isPlaying;
+      if (!_controlsVisible && !value.isPlaying) _showControls();
+    }
+  }
+
+  void _showError([String? reason]) {
+    _setFullscreen(false);
+    final status = widget.takeFailureStatus?.call(_selected);
+    final message = reason ??
+        switch (status) {
+          401 => '录播登录已失效，请返回课程录播重新登录。',
+          403 => '录播服务拒绝了访问，请确认你有权限观看这门课。',
+          404 || 410 => '找不到这个机位的视频，请尝试其他机位或稍后重试。',
+          408 || 504 => '连接录播服务超时，请检查网络后重试。',
+          502 => '无法获取视频数据，请检查网络后重试。',
+          int code when code >= 500 => '录播服务暂时不可用，请稍后重试。',
+          int() => '录播服务未能提供视频，请稍后重试。',
+          null when _controller?.value.errorDescription?.contains('invalid video size') == true =>
+            '播放器无法识别视频画面，请尝试其他机位或稍后重试。',
+          null when _loading => '播放器无法读取视频，可能是网络中断或视频格式不受支持。',
+          null => '视频播放中断，请检查网络后重新加载。',
+        };
+    _trace(_loadStage ?? '播放中断', message, status: status);
+    _creation?.cancel();
+    final controller = _controller;
+    if (controller != null) controller.removeListener(_onPlaybackChanged);
+    setState(() {
+      _controller = null;
+      _loadStage = null;
+      _controlling = false;
+      _scrubbingMilliseconds = null;
+      _error = message;
+    });
+    if (controller != null) unawaited(_disposeController(controller));
+    widget.onPlaybackError?.call();
+  }
+
+  Future<void> _disposeController(VideoPlayerController controller) async {
+    try {
+      await controller.dispose();
+    } catch (_) {
+      _trace('释放播放器', '释放失败');
+    }
+  }
+
+  Future<void> _runControl(
+    VideoPlayerController controller,
+    String stage,
+    Future<void> Function() action,
+  ) async {
+    if (!_isCurrent(controller) || _controlling) return;
+    final wasPlaying = controller.value.isPlaying;
+    setState(() => _controlling = true);
+    try {
+      await action();
+    } catch (_) {
+      if (!mounted || !_isCurrent(controller)) return;
+      final message = '$stage失败，请重试。';
+      _trace(stage, message);
+      showAdaptiveFeedback(context: context, message: message, style: AdaptiveFeedbackStyle.error);
+      // video_player changes isPlaying and stops polling before the platform
+      // acknowledges pause. Restore both the button and the position timer.
+      if (_scrubbingMilliseconds == null && controller.value.isPlaying != wasPlaying) {
+        try {
+          await (wasPlaying ? controller.play() : controller.pause());
+        } catch (_) {
+          if (_isCurrent(controller)) _trace('恢复播放状态', '恢复失败');
+        }
+      }
+    } finally {
+      if (_isCurrent(controller)) {
+        setState(() {
+          _controlling = false;
+          _scrubbingMilliseconds = null;
+        });
+        _scheduleHide();
+        _onPlaybackChanged();
+      }
+    }
+  }
+
+  void _trace(String stage, String message, {int? status}) {
+    if (kDebugMode) debugPrint('[ELRC player] $stage $message');
+    _logger.log(
+      method: 'PLAYER',
+      operation: stage,
+      tag: 'ELRC',
+      error: message,
+      statusCode: status,
+    );
+  }
+
+  void _close() => Navigator.of(context).maybePop();
+
+  void _onPop(bool didPop, void _) {
+    if (!didPop) {
+      _setFullscreen(false);
+      return;
+    }
+    _closing = true;
+    _creation?.cancel();
+    final controller = _controller;
+    if (controller != null && controller.value.isPlaying) {
+      unawaited(
+        controller.pause().onError((error, _) {
+          _trace('退出播放器', '暂停失败');
+        }),
+      );
+    }
+  }
+
+  Future<void> _seek(VideoPlayerController controller, double milliseconds) async {
+    if (!_isCurrent(controller) || _controlling) return;
+    final target = Duration(milliseconds: milliseconds.round());
+    // FVP emits completion when MDK has stopped. A seek on a stopped player
+    // updates the Flutter position but leaves the last frame on screen and
+    // starts playback at zero. Reopen only for a seek away from the end.
+    if (!kIsWeb && controller.value.isCompleted && target < controller.value.duration) {
+      _resumePosition = target;
+      _resumePlaying = false;
+      await _load(_selected);
+      return;
+    }
+    _scrubbingMilliseconds = milliseconds;
+    await _runControl(controller, '拖动进度', () => controller.seekTo(target));
   }
 
   @override
   void dispose() {
-    unawaited(_stopPlayback());
+    if (isMacOs() || isLinux()) _window.setMethodCallHandler(null);
+    _hideTimer?.cancel();
+    if (_fullscreen) unawaited(_updateSystemUi(false));
+    if (_phone) unawaited(_configurePlayerRotation(false));
+    _creation?.cancel();
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) {
+      controller.removeListener(_onPlaybackChanged);
+      unawaited(_disposeController(controller));
+    }
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: isIos()
-            ? IosNativeNavigationBar(
-                title: widget.courseName,
-                leadingItems: const [
-                  IosNativeNavigationBarItem(
-                    id: 'back',
-                    sfSymbol: 'chevron.left',
-                    accessibilityLabel: '返回',
+  static String _formatTime(Duration time) {
+    final minutes = time.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = time.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return time.inHours > 0 ? '${time.inHours}:$minutes:$seconds' : '$minutes:$seconds';
+  }
+
+  Widget _playbackControls(VideoPlayerController controller) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Reserve both touch targets and a usable track even with long
+        // recordings or a large system font on a narrow phone.
+        final labelWidth =
+            ((constraints.maxWidth - 4 * kMinInteractiveDimension) / 2).clamp(0.0, double.infinity);
+        Widget timeLabel(Duration time) => ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: labelWidth),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(_formatTime(time))),
+            );
+        return ValueListenableBuilder<VideoPlayerValue>(
+          valueListenable: controller,
+          builder: (context, value, _) {
+            final duration = value.duration.inMilliseconds.toDouble();
+            final position = _scrubbingMilliseconds ?? value.position.inMilliseconds.toDouble();
+            return Row(
+              children: [
+                IconButton(
+                  tooltip: value.isPlaying ? '暂停' : '播放',
+                  onPressed: _controlling
+                      ? null
+                      : () => unawaited(
+                            _runControl(
+                              controller,
+                              value.isPlaying ? '暂停' : '播放',
+                              value.isPlaying ? controller.pause : controller.play,
+                            ),
+                          ),
+                  icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
+                ),
+                timeLabel(Duration(milliseconds: position.round())),
+                Expanded(
+                  child: Slider(
+                    value: position.clamp(0.0, duration).toDouble(),
+                    max: duration,
+                    onChanged: duration == 0 || _controlling
+                        ? null
+                        : (position) {
+                            setState(() => _scrubbingMilliseconds = position);
+                          },
+                    onChangeEnd: (position) => unawaited(_seek(controller, position)),
                   ),
-                ],
-                onItemPressed: (_) => unawaited(_close()),
-              )
-            : AppBar(
-                leading: BackButton(onPressed: _close),
-                title: Text(widget.courseName),
-              ),
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: Text(
-                  widget.lessonTitle,
-                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                timeLabel(value.duration),
+                _fullscreenButton(),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _playbackArea() {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TpCircularProgress(size: 32, strokeWidth: 3),
+            SizedBox(height: 16),
+            Text('正在加载视频'),
+          ],
+        ),
+      );
+    }
+    if (_error case final error?) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(TpIcons.alertCircle, size: 40),
+                const SizedBox(height: 12),
+                Text('视频加载失败', style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Text(error, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                TpButton(
+                  variant: TpButtonVariant.primary,
+                  onPressed: () => unawaited(_load(_selected)),
+                  label: '重新加载',
+                ),
+                const SizedBox(height: 16),
+                Text(ElrcPlayerPage.diagnosticHint, style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final controller = _controller!;
+    final video = ColoredBox(
+      color: Colors.black,
+      child: Center(
+        child: AspectRatio(
+          aspectRatio: controller.value.aspectRatio,
+          child: VideoPlayer(controller),
+        ),
+      ),
+    );
+    if (!_fullscreen) {
+      return Column(children: [Expanded(child: video), _playbackControls(controller)]);
+    }
+    return MouseRegion(
+      onHover: (_) => _showControls(),
+      child: Listener(
+        onPointerDown: (_) => _showControls(),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: () => _setFullscreen(false),
+              child: video,
+            ),
+            if (_controlsVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: ColoredBox(
+                  color: Colors.black54,
+                  child: SafeArea(top: false, child: _playbackControls(controller)),
                 ),
               ),
-              if (widget.sources.length > 1)
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Row(
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<void>(
+        canPop: !_fullscreen,
+        onPopInvokedWithResult: _onPop,
+        child: _fullscreen
+            ? CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.escape): () => _setFullscreen(false),
+                },
+                child: Focus(
+                  autofocus: true,
+                  child: Theme(
+                    data: ThemeData.dark(),
+                    child: Scaffold(
+                      backgroundColor: Colors.black,
+                      body: _loading
+                          ? SafeArea(
+                              child: Stack(
+                                children: [
+                                  _playbackArea(),
+                                  Align(alignment: Alignment.topRight, child: _fullscreenButton()),
+                                ],
+                              ),
+                            )
+                          : _playbackArea(),
+                    ),
+                  ),
+                ),
+              )
+            : Scaffold(
+                appBar: isIos()
+                    ? IosNativeNavigationBar(
+                        title: _appBarTitle,
+                        leadingItems: const [
+                          IosNativeNavigationBarItem(
+                            id: 'back',
+                            sfSymbol: 'chevron.left',
+                            accessibilityLabel: '返回',
+                          ),
+                        ],
+                        onItemPressed: (_) => _close(),
+                      )
+                    : AppBar(
+                        leading: BackButton(onPressed: _close),
+                        title: Text(_appBarTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                body: SafeArea(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (var index = 0; index < widget.sources.length; index++) ...[
-                        if (index > 0) const SizedBox(width: 8),
-                        ChoiceChip(
-                          label: Text(widget.sources[index].label),
-                          selected: index == _selected,
-                          onSelected: _loading ? null : (_) => unawaited(_load(index)),
+                      if (!_lessonInAppBar)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                          child: Text(
+                            widget.lessonTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
                         ),
-                      ],
+                      if (widget.sources.length > 1)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: Row(
+                            children: [
+                              for (var index = 0; index < widget.sources.length; index++) ...[
+                                if (index > 0) const SizedBox(width: 8),
+                                ChoiceChip(
+                                  label: Text(widget.sources[index].label),
+                                  selected: index == _selected,
+                                  onSelected: _loading || _controlling
+                                      ? null
+                                      : (selected) {
+                                          if (selected) unawaited(_load(index));
+                                        },
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      Expanded(child: _playbackArea()),
                     ],
                   ),
                 ),
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ColoredBox(
-                      color: Colors.black,
-                      child: WebViewWidget(controller: _controller),
-                    ),
-                    if (_loading)
-                      ColoredBox(
-                        color: Theme.of(context).colorScheme.surface,
-                        child: const Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              CircularProgressIndicator(),
-                              SizedBox(height: 16),
-                              Text('正在加载视频'),
-                            ],
-                          ),
-                        ),
-                      ),
-                    if (_error != null)
-                      ColoredBox(
-                        color: Theme.of(context).colorScheme.surface,
-                        child: Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.error_outline, size: 40),
-                              const SizedBox(height: 12),
-                              Text(_error!),
-                              const SizedBox(height: 16),
-                              FilledButton(
-                                onPressed: () => unawaited(_load(_selected)),
-                                child: const Text('重新加载'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
               ),
-            ],
-          ),
-        ),
       );
 }

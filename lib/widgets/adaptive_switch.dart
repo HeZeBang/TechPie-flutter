@@ -1,8 +1,9 @@
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 
+import '../components/tp_cell.dart';
+import '../components/tp_switch.dart';
 import '../utils/platform.dart';
-import 'design_system/tp_list_row.dart';
 import 'ios/ios_native_controls.dart';
 import 'macos/macos_native_controls.dart';
 
@@ -43,9 +44,11 @@ class AdaptiveSwitch extends StatelessWidget {
     }
 
     if (!isIos()) {
-      return Switch(
+      return TpSwitch(
         value: value,
-        onChanged: enabled ? onChanged : null,
+        enabled: enabled,
+        semanticLabel: semanticLabel,
+        onChanged: onChanged,
       );
     }
 
@@ -89,12 +92,13 @@ class AdaptiveSwitchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final effectiveEnabled = enabled && onChanged != null;
-    return TpListRow(
+    return TpCell(
       title: title,
       subtitle: subtitle,
       icon: icon,
       iconColor: iconColor,
       showDivider: showDivider,
+      enabled: effectiveEnabled,
       trailing: AdaptiveSwitch(
         value: value,
         enabled: effectiveEnabled,

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/tp_refresh_indicator.dart';
+import 'package:techpie/components/tp_ripple.dart';
 import 'package:techpie/features/campus_card/presentation/widgets/apple_wallet_components.dart';
 import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
@@ -45,7 +47,7 @@ void main() {
             ),
           ),
         );
-        expect(find.byType(IconButton), desktop ? findsOneWidget : findsNothing);
+        expect(find.byType(TpRefreshButton), desktop ? findsOneWidget : findsNothing);
         if (desktop) {
           final icon = tester.widget<Icon>(
             find.descendant(
@@ -95,9 +97,14 @@ void main() {
         ),
       );
 
-      final button = tester.widget<IconButton>(find.byType(IconButton));
-      button.onPressed!();
-      button.onPressed!();
+      final button = tester.widget<TpRipple>(
+        find.descendant(
+          of: find.byType(TpRefreshButton),
+          matching: find.byType(TpRipple),
+        ),
+      );
+      button.onTap!();
+      button.onTap!();
       await tester.pump();
       expect(calls, 1);
       expect(find.byTooltip('正在刷新'), findsOneWidget);

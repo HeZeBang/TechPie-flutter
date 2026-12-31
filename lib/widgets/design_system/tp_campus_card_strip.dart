@@ -2,12 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../components/tp_icon_button.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_icons.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
 import 'tp_card.dart';
 import 'tp_press_scale.dart';
+import 'tp_skeleton.dart';
 
 /// Responsive campus-card entry on Home.
 ///
@@ -695,35 +697,146 @@ class _BalanceEyeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = hidden ? '显示余额' : '隐藏余额';
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(TpTokens.radiusS),
+    return TpIconButton(
+      key: const ValueKey('home.campus-card-balance-toggle'),
+      icon: hidden ? TpIcons.eyeOff : TpIcons.eye,
+      size: hitSize,
+      iconSize: iconSize,
+      color: color,
+      tooltip: label,
+      semanticLabel: label,
+      onPressed: onTap,
     );
-    return Tooltip(
-      message: label,
-      child: Semantics(
-        button: true,
-        label: label,
-        child: Material(
-          color: Colors.transparent,
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: const ValueKey('home.campus-card-balance-toggle'),
-            onTap: onTap,
-            customBorder: shape,
-            hoverColor: color.withValues(alpha: 0.10),
-            splashColor: color.withValues(alpha: 0.16),
-            child: SizedBox.square(
-              dimension: hitSize,
-              child: Center(
-                child: Icon(
-                  hidden ? TpIcons.eyeOff : TpIcons.eye,
-                  size: iconSize,
-                  color: color,
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpCampusCardStrip] in both compact
+/// mobile strip mode and expanded `707:445` physical entity-card mode.
+class TpCampusCardStripSkeleton extends StatelessWidget {
+  const TpCampusCardStripSkeleton({super.key, this.expandedCard = false});
+
+  final bool expandedCard;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    if (expandedCard) {
+      return TpEnsureSkeletonScope(
+        child: TpCard(
+          padding: EdgeInsets.zero,
+          child: AspectRatio(
+            aspectRatio: TpCampusCardStrip.cardAspectRatio,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  flex: 27,
+                  child: Container(
+                    color: colors.surfaceSubtle,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    alignment: Alignment.centerLeft,
+                    child: const Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TpSkeleton(
+                                width: 88,
+                                height: 14,
+                                borderRadius: TpTokens.radiusXs,
+                              ),
+                              SizedBox(height: 4),
+                              TpSkeleton(
+                                width: 132,
+                                height: 9,
+                                borderRadius: TpTokens.radiusXs,
+                              ),
+                            ],
+                          ),
+                        ),
+                        TpSkeleton.pill(width: 48, height: 20),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+                const Expanded(
+                  flex: 73,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Spacer(),
+                        TpSkeleton(
+                          width: 36,
+                          height: 11,
+                          borderRadius: TpTokens.radiusXs,
+                        ),
+                        SizedBox(height: 6),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            TpSkeleton(
+                              width: 118,
+                              height: 28,
+                              borderRadius: TpTokens.radiusS,
+                            ),
+                            Spacer(),
+                            TpSkeleton.pill(width: 78, height: 32),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+        ),
+      );
+    }
+
+    return TpEnsureSkeletonScope(
+      child: TpCard(
+        padding: const EdgeInsets.fromLTRB(
+          TpTokens.cardPaddingHorizontal,
+          13,
+          TpTokens.cardPaddingHorizontal,
+          14,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Row(
+              children: [
+                TpSkeleton(width: 18, height: 12, borderRadius: 3),
+                SizedBox(width: 7),
+                TpSkeleton(
+                  width: 44,
+                  height: 12,
+                  borderRadius: TpTokens.radiusXs,
+                ),
+              ],
+            ),
+            const SizedBox(height: TpTokens.space1 + 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                TpSkeletonText(
+                  style: TpTypography.numericDisplay(colors).copyWith(
+                    fontSize: 23,
+                    height: 1.1,
+                  ),
+                  width: 112,
+                ),
+                const Spacer(),
+                const TpSkeleton.pill(width: 68, height: 28),
+              ],
+            ),
+          ],
         ),
       ),
     );

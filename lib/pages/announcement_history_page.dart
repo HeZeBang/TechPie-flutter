@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../services/announcement_service.dart';
-import '../theme/tp_icons.dart';
+import '../theme/theme.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/announcement_reader.dart';
 import '../widgets/blurred_app_bar.dart';
@@ -108,6 +109,9 @@ class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
   Widget build(BuildContext context) {
     final notices = widget.service.items.reversed.toList();
     return AdaptiveNavigationScaffold(
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: '历史公告',
@@ -123,38 +127,75 @@ class _AnnouncementHistoryPageState extends State<AnnouncementHistoryPage>
         material: () => BlurredAppBar(
           title: const Text('历史公告'),
           actions: [
-            IconButton(tooltip: '刷新公告', onPressed: _refresh, icon: const Icon(TpIcons.refresh)),
+            TpIconButton(
+              tooltip: '刷新公告',
+              onPressed: _refresh,
+              icon: TpIcons.refresh,
+            ),
           ],
         ),
       ),
       body: SafeArea(
+        top: false,
         child: Builder(
           builder: (context) {
             if (widget.service.failed) {
               return Center(
-                child: TextButton(
+                child: TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: _refresh,
-                  child: const Text('公告加载失败，点击重试'),
+                  label: '公告加载失败，点击重试',
                 ),
               );
             }
-            if (!_verified) return const Center(child: CircularProgressIndicator());
-            if (notices.isEmpty) return const Center(child: Text('暂无公告'));
-            return ListView.separated(
-              itemCount: notices.length,
-              separatorBuilder: (_, index) => const Divider(height: 1),
-              itemBuilder: (_, i) {
-                final n = notices[i];
-                final time = DateTime.fromMillisecondsSinceEpoch(n.publishedAt);
-                return ListTile(
-                  title: Text(n.title),
-                  subtitle: Text(MaterialLocalizations.of(context).formatMediumDate(time)),
-                  trailing: const Icon(TpIcons.chevronRight),
-                  onTap: () => _open(n),
-                );
-              },
+            return TpSkeletonTransition(
+              loading: !_verified,
+              semanticLabel: '正在加载公告',
+              skeleton: const _AnnouncementHistorySkeleton(),
+              child: notices.isEmpty
+                  ? const Center(child: Text('暂无公告'))
+                  : ListView.separated(
+                      itemCount: notices.length,
+                      separatorBuilder: (_, index) => const TpDivider(height: 1),
+                      itemBuilder: (_, i) {
+                        final n = notices[i];
+                        final time = DateTime.fromMillisecondsSinceEpoch(n.publishedAt);
+                        return TpCell(
+                          title: n.title,
+                          subtitle: MaterialLocalizations.of(context).formatMediumDate(time),
+                          showChevron: true,
+                          onTap: () => _open(n),
+                        );
+                      },
+                    ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _AnnouncementHistorySkeleton extends StatelessWidget {
+  const _AnnouncementHistorySkeleton();
+
+  static const _titleFactors = <double>[0.68, 0.52, 0.76, 0.60, 0.48];
+  static const _dateFactors = <double>[0.30, 0.26, 0.32, 0.28, 0.25];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: ListView.separated(
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: _titleFactors.length,
+        separatorBuilder: (_, __) => const TpDivider(height: 1),
+        itemBuilder: (_, i) => TpCellSkeleton(
+          hasLeading: false,
+          hasSubtitle: true,
+          showChevron: true,
+          titleWidthFactor: _titleFactors[i],
+          subtitleWidthFactor: _dateFactors[i],
         ),
       ),
     );

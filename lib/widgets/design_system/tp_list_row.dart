@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../components/tp_divider.dart';
 import '../../theme/tp_colors.dart';
 import '../../theme/tp_density.dart';
 import '../../theme/tp_icons.dart';
 import '../../theme/tp_tokens.dart';
 import '../../theme/tp_typography.dart';
-import 'tp_tap_surface.dart';
+import 'tp_ripple.dart';
+import 'tp_skeleton.dart';
 
 /// Unified grouped list row for settings, account hubs, and detail sheets.
 class TpListRow extends StatelessWidget {
@@ -22,6 +24,7 @@ class TpListRow extends StatelessWidget {
     this.showChevron = false,
     this.showDivider = false,
     this.destructive = false,
+    this.titleMaxLines = 1,
     this.subtitleMaxLines = 2,
   });
 
@@ -36,6 +39,7 @@ class TpListRow extends StatelessWidget {
   final bool showChevron;
   final bool showDivider;
   final bool destructive;
+  final int? titleMaxLines;
   final int? subtitleMaxLines;
 
   @override
@@ -88,8 +92,10 @@ class TpListRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                         color: effectiveTitleColor,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: titleMaxLines,
+                      overflow: titleMaxLines == null
+                          ? TextOverflow.visible
+                          : TextOverflow.ellipsis,
                     ),
                     if (subtitle != null && subtitle!.isNotEmpty) ...[
                       const SizedBox(height: 2),
@@ -151,20 +157,141 @@ class TpListRow extends StatelessWidget {
         if (onTap == null)
           row
         else
-          TpTapSurface(
-            style: TpTapFeedbackStyle.row,
+          TpRipple(
             onTap: onTap,
+            pressedScale: 1,
+            rippleAlpha: 0.08,
             child: row,
           ),
         if (showDivider)
-          Padding(
-            padding: EdgeInsets.only(
-              left: dividerIndent,
-              right: density.cardPaddingHorizontal,
-            ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+          TpDivider(
+            indent: dividerIndent,
+            endIndent: density.cardPaddingHorizontal,
           ),
       ],
+    );
+  }
+}
+
+/// 1:1 skeleton placeholder matching [TpListRow]'s exact [TpDensity] padding,
+/// leading icon slot, title/subtitle typography heights, trailing/chevron slot,
+/// and inset [TpDivider].
+class TpListRowSkeleton extends StatelessWidget {
+  const TpListRowSkeleton({
+    super.key,
+    this.hasLeading = false,
+    this.leadingIsCircle = false,
+    this.hasSubtitle = false,
+    this.subtitleLines = 1,
+    this.hasValue = false,
+    this.valueWidth = 52,
+    this.hasTrailing = false,
+    this.trailingWidth = 48,
+    this.trailingHeight = 20,
+    this.trailingIsPill = true,
+    this.showChevron = false,
+    this.showDivider = false,
+    this.titleWidthFactor = 0.54,
+    this.subtitleWidthFactor = 0.76,
+  });
+
+  final bool hasLeading;
+  final bool leadingIsCircle;
+  final bool hasSubtitle;
+  final int subtitleLines;
+  final bool hasValue;
+  final double valueWidth;
+  final bool hasTrailing;
+  final double trailingWidth;
+  final double trailingHeight;
+  final bool trailingIsPill;
+  final bool showChevron;
+  final bool showDivider;
+  final double titleWidthFactor;
+  final double subtitleWidthFactor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final density = context.tpDensity;
+    final dividerIndent = hasLeading
+        ? density.cardPaddingHorizontal + density.iconSize + TpTokens.space3
+        : density.cardPaddingHorizontal;
+
+    return TpEnsureSkeletonScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: density.rowPadding,
+            child: Row(
+              children: [
+                if (hasLeading) ...[
+                  TpSkeleton(
+                    width: density.iconSize,
+                    height: density.iconSize,
+                    isCircle: leadingIsCircle,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                  const SizedBox(width: TpTokens.space3),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TpSkeletonText(
+                        style: TpTypography.itemTitle(colors),
+                        widthFactor: titleWidthFactor,
+                      ),
+                      if (hasSubtitle) ...[
+                        const SizedBox(height: 2),
+                        TpSkeletonText(
+                          style: TpTypography.itemMeta(colors),
+                          lines: subtitleLines,
+                          widthFactor: subtitleWidthFactor,
+                          lastLineWidthFactor:
+                              (subtitleWidthFactor - 0.14).clamp(0.35, 0.9),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (hasValue) ...[
+                  const SizedBox(width: TpTokens.space2),
+                  TpSkeletonText(
+                    style: TpTypography.itemMeta(colors),
+                    width: valueWidth,
+                    alignment: Alignment.centerRight,
+                  ),
+                ],
+                if (hasTrailing) ...[
+                  const SizedBox(width: TpTokens.space2),
+                  TpSkeleton(
+                    width: trailingWidth,
+                    height: trailingHeight,
+                    borderRadius: trailingIsPill
+                        ? TpTokens.radiusPill
+                        : TpTokens.radiusS,
+                  ),
+                ] else if (showChevron) ...[
+                  const SizedBox(width: TpTokens.space1),
+                  const TpSkeleton(
+                    width: TpTokens.iconS,
+                    height: TpTokens.iconS,
+                    borderRadius: TpTokens.radiusXs,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (showDivider)
+            TpDivider(
+              indent: dividerIndent,
+              endIndent: density.cardPaddingHorizontal,
+            ),
+        ],
+      ),
     );
   }
 }

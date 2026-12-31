@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../models/course.dart';
 import '../pages/elearning_hub_page.dart';
 import '../theme/theme.dart';
@@ -11,7 +12,6 @@ import '../utils/haptics.dart';
 import '../utils/platform.dart';
 import 'adaptive_feedback.dart';
 import 'coursebench/coursebench_inline_card.dart';
-import 'design_system/design_system.dart';
 
 class CourseDetailContent extends StatelessWidget {
   final Course course;
@@ -135,38 +135,32 @@ class CourseDetailContent extends StatelessWidget {
                     children: [
                       TpBadge(label: kindLabel, tone: kindTone),
                       const SizedBox(height: TpTokens.space2),
-                      Tooltip(
+                      TpTooltip(
                         message: '点击复制课程名',
-                        child: Material(
-                          color: Colors.transparent,
+                        child: TpRipple(
+                          key: const ValueKey('course-detail.title'),
                           borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            key: const ValueKey('course-detail.title'),
-                            onTap: () => unawaited(copyText(course.name, '课程名')),
-                            hoverColor: colors.textPrimary.withValues(
-                              alpha: colors.isDark ? 0.06 : 0.04,
-                            ),
-                            splashColor: colors.brandSoft,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Text(course.name, style: titleStyle),
+                          pressedScale: 1,
+                          rippleAlpha: 0.08,
+                          onTap: () => unawaited(copyText(course.name, '课程名')),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(course.name, style: titleStyle),
+                                ),
+                                const SizedBox(width: TpTokens.space2),
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Icon(
+                                    TpIcons.copy,
+                                    size: 14,
+                                    color: colors.textMuted,
                                   ),
-                                  const SizedBox(width: TpTokens.space2),
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Icon(
-                                      TpIcons.copy,
-                                      size: 14,
-                                      color: colors.textMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -217,10 +211,12 @@ class CourseDetailContent extends StatelessWidget {
             const SizedBox(height: TpTokens.space3),
             Align(
               alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
+              child: TpButton(
+                label: '编辑',
+                icon: TpIcons.edit,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
                 onPressed: onEdit,
-                icon: const Icon(TpIcons.edit, size: TpTokens.iconS),
-                label: const Text('编辑'),
               ),
             ),
           ],
@@ -320,20 +316,15 @@ class CourseDetailRow extends StatelessWidget {
 
     Widget interactive = onTap == null
         ? rowContent
-        : Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              hoverColor: colors.textPrimary.withValues(
-                alpha: colors.isDark ? 0.06 : 0.04,
-              ),
-              splashColor: colors.brandSoft,
-              child: rowContent,
-            ),
+        : TpRipple(
+            onTap: onTap,
+            pressedScale: 1,
+            rippleAlpha: 0.08,
+            child: rowContent,
           );
 
     if (tooltip != null && onTap != null) {
-      interactive = Tooltip(message: tooltip!, child: interactive);
+      interactive = TpTooltip(message: tooltip!, child: interactive);
     }
 
     return Column(
@@ -341,12 +332,12 @@ class CourseDetailRow extends StatelessWidget {
       children: [
         interactive,
         if (showDivider)
-          Padding(
-            padding: const EdgeInsets.only(
+          const Padding(
+            padding: EdgeInsets.only(
               left: TpTokens.space3 + TpTokens.iconS + TpTokens.space3,
               right: TpTokens.space3,
             ),
-            child: Divider(height: 1, thickness: 0.5, color: colors.divider),
+            child: TpDivider(height: 1),
           ),
       ],
     );

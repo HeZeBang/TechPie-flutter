@@ -4,6 +4,10 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private let deadlineReminderBridge = DeadlineReminderBridge()
   private var windowChromeChannel: FlutterMethodChannel?
+  private var playerChannel: FlutterMethodChannel?
+  private var playerActive = false
+  private var playerOwnsFullscreen = false
+  private var transitioning = false
   private var windowObservers: [NSObjectProtocol] = []
   private let mainWindowFrameKey = "TechPie.MainWindow.v1"
   private let fullscreenPreference = "techpie.window.fullscreen.v1"
@@ -46,6 +50,20 @@ class MainFlutterWindow: NSWindow {
       }
     }
     self.windowChromeChannel = chromeChannel
+    let player = FlutterMethodChannel(
+      name: "techpie/player_fullscreen",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    player.setMethodCallHandler { [weak self] call, result in
+      guard let self, call.method == "enter" || call.method == "exit" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.playerActive = call.method == "enter"
+      self.syncPlayerFullscreen()
+      result(nil)
+    }
+    playerChannel = player
     observeWindowState()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -70,6 +88,20 @@ class MainFlutterWindow: NSWindow {
         guard let self, !self.styleMask.contains(.fullScreen) else { return }
         self.toggleFullScreen(nil)
       }
+    }
+  }
+
+  // AppKit animates transitions. Coalesce requests during the animation and
+  // leave an already fullscreen window alone when playback ends.
+  private func syncPlayerFullscreen() {
+    guard !transitioning else { return }
+    if playerActive && !styleMask.contains(.fullScreen) {
+      playerOwnsFullscreen = true
+      transitioning = true
+      toggleFullScreen(nil)
+    } else if !playerActive && playerOwnsFullscreen && styleMask.contains(.fullScreen) {
+      transitioning = true
+      toggleFullScreen(nil)
     }
   }
 
@@ -113,10 +145,20 @@ class MainFlutterWindow: NSWindow {
       windowObservers.append(center.addObserver(forName: name, object: self, queue: .main) {
         [weak self] notification in
         guard let self else { return }
-        UserDefaults.standard.set(
-          notification.name == NSWindow.didEnterFullScreenNotification,
-          forKey: self.fullscreenPreference
-        )
+        let entered = notification.name == NSWindow.didEnterFullScreenNotification
+        let requested = self.transitioning
+        self.transitioning = false
+        if !self.playerOwnsFullscreen {
+          UserDefaults.standard.set(entered, forKey: self.fullscreenPreference)
+        }
+        if !entered {
+          self.playerOwnsFullscreen = false
+          if !requested && self.playerActive {
+            self.playerActive = false
+            self.playerChannel?.invokeMethod("exited", arguments: nil)
+          }
+        }
+        DispatchQueue.main.async { [weak self] in self?.syncPlayerFullscreen() }
       })
     }
   }

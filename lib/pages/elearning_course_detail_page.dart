@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../models/assignment.dart';
 import '../models/elearning_models.dart';
 import '../models/feature.dart';
@@ -14,10 +15,8 @@ import '../theme/theme.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/adaptive_progress_indicator.dart';
 import '../widgets/adaptive_segmented_control.dart';
 import '../widgets/blurred_app_bar.dart';
-import '../widgets/design_system/design_system.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 import 'elearning_hub_page.dart';
 import 'generic_webview_page.dart';
@@ -29,7 +28,28 @@ Future<void> _web(BuildContext context, String title, Uri uri) =>
         title: title,
         url: uri.toString(),
         cookieType: CookieType.elearning,
+        allowExternalBrowser: true,
       ),
+    );
+
+bool _isBlackboardHttp400(Object? error) =>
+    error is CampusRequestException &&
+    (error.statusCode == 400 ||
+        (error.kind == CampusErrorKind.rejected &&
+            error.message.contains('HTTP 400')));
+
+Widget _buildUnsupportedFileCard(
+  BuildContext context, {
+  required String title,
+  required Uri url,
+}) =>
+    TpStateCard.error(
+      title: '不支持显示该文件（校园服务返回 400）',
+      primaryActionLabel: '在浏览器中打开',
+      primaryActionIcon: TpIcons.externalLink,
+      primaryActionSfSymbol: 'safari',
+      compact: true,
+      onPrimaryAction: () => unawaited(_web(context, title, url)),
     );
 
 class ElearningCourseDetailPage extends StatelessWidget {
@@ -91,10 +111,7 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
       _web(
         context,
         widget.course.name,
-        widget.service.web(
-          '/webapps/blackboard/execute/launcher',
-          {'type': 'Course', 'id': widget.course.id, 'url': ''},
-        ),
+        widget.service.courseUrl(widget.course.id),
       ),
     );
   }
@@ -104,8 +121,11 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
     final colors = context.tpColors;
     final course = widget.course;
     final s = widget.service;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: course.name,
@@ -137,8 +157,8 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
         material: () => BlurredAppBar(
           title: Text(course.name),
           actions: [
-            IconButton(
-              icon: const Icon(TpIcons.externalLink),
+            TpIconButton(
+              icon: TpIcons.externalLink,
               tooltip: '打开 Blackboard 网页',
               onPressed: _openWeb,
             ),
@@ -167,7 +187,12 @@ class _CourseDetailScaffoldState extends State<_CourseDetailScaffold>
             child: TabBarView(
               controller: _tabs,
               children: [
-                _Contents(service: s, course: course.id),
+                _Contents(
+                  service: s,
+                  course: course.id,
+                  browserFallbackTitle: course.name,
+                  browserFallbackUrl: s.courseUrl(course.id),
+                ),
                 _Grades(service: s, course: course.id),
                 _News(service: s, course: course.id),
               ],
@@ -220,6 +245,7 @@ class _GradesState extends State<_Grades> {
                     return page.total == 0 ? [] : [page];
                   },
                   empty: '本课程暂无提交确认',
+                  skeleton: const _SubmissionReceiptsSkeleton(),
                   buildRows: (context, pages) {
                     final page = pages.single;
                     return [
@@ -227,43 +253,65 @@ class _GradesState extends State<_Grades> {
                         Padding(
                           padding: const EdgeInsets.only(bottom: TpTokens.space2),
                           child: TpCard(
-                            child: Theme(
-                              data: Theme.of(context)
-                                  .copyWith(dividerColor: Colors.transparent),
-                              child: ExpansionTile(
-                                title: Text(receipt.assignment),
-                                subtitle: Text(receipt.date),
-                                children: [
-                                  ListTile(
-                                    title: const Text('确认编号'),
-                                    subtitle: SelectableText(receipt.number),
+                            child: TpExpansionTile(
+                              title: receipt.assignment,
+                              subtitle: receipt.date,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: TpTokens.cardPaddingHorizontal,
+                                    vertical: TpTokens.space3,
                                   ),
-                                  if (receipt.submission.isNotEmpty ||
-                                      receipt.size.isNotEmpty)
-                                    ListTile(
-                                      title: const Text('提交'),
-                                      subtitle: Text(
-                                        [
-                                          if (receipt.submission.isNotEmpty)
-                                            receipt.submission,
-                                          if (receipt.size.isNotEmpty)
-                                            receipt.size,
-                                        ].join(' · '),
-                                      ),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '确认编号',
+                                          style: TpTypography.itemMeta(
+                                            context.tpColors,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        SelectableText(
+                                          receipt.number,
+                                          style: TpTypography.itemTitle(
+                                            context.tpColors,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                ],
-                              ),
+                                  ),
+                                ),
+                                if (receipt.submission.isNotEmpty ||
+                                    receipt.size.isNotEmpty)
+                                  TpCell(
+                                    title: '提交',
+                                    subtitle: [
+                                      if (receipt.submission.isNotEmpty)
+                                        receipt.submission,
+                                      if (receipt.size.isNotEmpty)
+                                        receipt.size,
+                                    ].join(' · '),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
                       if (page.receipts.length < page.total)
                         TpCard(
-                          child: ListTile(
-                            title: Text(
-                              '已显示 ${page.receipts.length} 条，共 ${page.total} 条',
+                          child: TpCell(
+                            title:
+                                '已显示 ${page.receipts.length} 条，共 ${page.total} 条',
+                            subtitle: '前往 Blackboard 查看完整列表',
+                            trailing: Icon(
+                              TpIcons.externalLink,
+                              size: TpTokens.iconS,
+                              color: context.tpColors.textMuted,
                             ),
-                            subtitle: const Text('前往 Blackboard 查看完整列表'),
-                            trailing: const Icon(TpIcons.externalLink),
                             onTap: () =>
                                 _web(context, '我的成绩', s.myGradesUrl(widget.course)),
                           ),
@@ -274,26 +322,38 @@ class _GradesState extends State<_Grades> {
               : BlackboardList<BlackboardGrade>(
                   load: () => s.grades(widget.course),
                   empty: '暂无成绩',
+                  skeleton: const _CourseGradesSkeleton(),
                   buildRows: (context, items) => [
                     TpCard(
                       child: Column(
                         children: [
-                          for (final g in items)
-                            ListTile(
-                              title: Text(g.title),
-                              subtitle: Text(
-                                [
-                                  if (g.score.isEmpty) '暂无分数' else g.score,
-                                  if (g.possible.isNotEmpty) '满分 ${g.possible}',
-                                  if (g.status.isNotEmpty) g.status,
-                                ].join(' · '),
-                              ),
-                              trailing: g.attemptUrl == null
+                          for (var i = 0; i < items.length; i++)
+                            TpCell(
+                              title: items[i].title,
+                              subtitle: [
+                                if (items[i].score.isEmpty)
+                                  '暂无分数'
+                                else
+                                  items[i].score,
+                                if (items[i].possible.isNotEmpty)
+                                  '满分 ${items[i].possible}',
+                                if (items[i].status.isNotEmpty) items[i].status,
+                              ].join(' · '),
+                              showDivider: i < items.length - 1,
+                              trailing: items[i].attemptUrl == null
                                   ? null
-                                  : const Icon(TpIcons.externalLink),
-                              onTap: g.attemptUrl == null
+                                  : Icon(
+                                      TpIcons.externalLink,
+                                      size: TpTokens.iconS,
+                                      color: context.tpColors.textMuted,
+                                    ),
+                              onTap: items[i].attemptUrl == null
                                   ? null
-                                  : () => _web(context, '成绩尝试明细', g.attemptUrl!),
+                                  : () => _web(
+                                        context,
+                                        '成绩尝试明细',
+                                        items[i].attemptUrl!,
+                                      ),
                             ),
                         ],
                       ),
@@ -342,14 +402,19 @@ class _NewsState extends State<_News> {
                 ? BlackboardList<BlackboardGroup>(
                     load: () => widget.service.groups(widget.course),
                     empty: '暂无小组',
+                    skeleton: const _CourseGroupsSkeleton(),
                     buildRows: (c, rows) => [
                       TpCard(
                         child: Column(
                           children: [
-                            for (final group in rows)
-                              ListTile(
-                                title: Text(group.name),
-                                subtitle: Text(group.description),
+                            for (var i = 0; i < rows.length; i++)
+                              TpCell(
+                                title: rows[i].name,
+                                subtitle: rows[i].description.isEmpty
+                                    ? null
+                                    : rows[i].description,
+                                subtitleMaxLines: null,
+                                showDivider: i < rows.length - 1,
                               ),
                           ],
                         ),
@@ -359,6 +424,7 @@ class _NewsState extends State<_News> {
                 : BlackboardList<BlackboardAnnouncement>(
                     load: () => widget.service.announcements(widget.course),
                     empty: '暂无课程公告',
+                    skeleton: const BlackboardAnnouncementSkeleton(),
                     buildRows: announcementRows,
                   ),
           ),
@@ -372,12 +438,16 @@ class _Contents extends StatefulWidget {
     required this.course,
     this.parent,
     this.header = const [],
+    this.browserFallbackTitle,
+    this.browserFallbackUrl,
   });
 
   final ElearningService service;
   final String course;
   final String? parent;
   final List<Widget> header;
+  final String? browserFallbackTitle;
+  final Uri? browserFallbackUrl;
 
   @override
   State<_Contents> createState() => _ContentsState();
@@ -394,6 +464,16 @@ class _ContentsState extends State<_Contents> {
           return widget.service.contents(widget.course, widget.parent);
         },
         empty: '此目录暂无内容',
+        skeleton: const _ContentTreeSkeleton(),
+        errorBuilder: widget.browserFallbackUrl == null
+            ? null
+            : (context, error, _) => _isBlackboardHttp400(error)
+                ? _buildUnsupportedFileCard(
+                    context,
+                    title: widget.browserFallbackTitle ?? 'Blackboard',
+                    url: widget.browserFallbackUrl!,
+                  )
+                : null,
         header: [
           for (final w in widget.header)
             w is _ContentAttachmentsSection
@@ -402,6 +482,8 @@ class _ContentsState extends State<_Contents> {
                     service: w.service,
                     course: w.course,
                     content: w.content,
+                    browserFallbackTitle: w.browserFallbackTitle,
+                    browserFallbackUrl: w.browserFallbackUrl,
                   )
                 : w,
         ],
@@ -409,17 +491,13 @@ class _ContentsState extends State<_Contents> {
           TpCard(
             child: Column(
               children: [
-                for (final node in items)
-                  ListTile(
-                    leading: Icon(
-                      node.folder ? TpIcons.folder : TpIcons.document,
-                      color: context.tpColors.brandInk,
-                    ),
-                    title: Text(node.title),
-                    trailing: const Icon(
-                      TpIcons.chevronRight,
-                      size: TpTokens.iconS,
-                    ),
+                for (var i = 0; i < items.length; i++)
+                  TpCell(
+                    icon: items[i].folder ? TpIcons.folder : TpIcons.document,
+                    iconColor: context.tpColors.brandInk,
+                    title: items[i].title,
+                    showChevron: true,
+                    showDivider: i < items.length - 1,
                     onTap: () async {
                       final owner = widget.service.client.session.identity();
                       await pushAdaptivePage<void>(
@@ -429,7 +507,7 @@ class _ContentsState extends State<_Contents> {
                           builder: (context, s) => _ContentNodePage(
                             service: s,
                             course: widget.course,
-                            node: node,
+                            node: items[i],
                           ),
                         ),
                       );
@@ -464,14 +542,15 @@ class _ContentNodePage extends StatelessWidget {
         if (node.assignment) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,
-            child: OutlinedButton.icon(
-              icon: const Icon(TpIcons.externalLink),
+            child: TpButton(
+              variant: TpButtonVariant.secondary,
+              icon: TpIcons.externalLink,
               onPressed: () => _web(
                 context,
                 '作业详情与提交记录',
                 service.assignmentUrl(course, node.id),
               ),
-              label: const Text('作业详情与提交记录'),
+              label: '作业详情与提交记录',
             ),
           ),
           const SizedBox(height: TpTokens.space3),
@@ -481,8 +560,11 @@ class _ContentNodePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return Scaffold(
+    return AdaptiveNavigationScaffold(
       backgroundColor: colors.canvas,
+      extendBodyBehindAppBar:
+          AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+      insetBodyTop: true,
       appBar: AdaptiveNavigationScaffold.adaptiveBar(
         ios: () => IosNativeNavigationBar(
           title: node.title,
@@ -504,18 +586,30 @@ class _ContentNodePage extends StatelessWidget {
               service: service,
               course: course,
               parent: node.id,
+              browserFallbackTitle: node.title,
+              browserFallbackUrl: service.contentWebUrl(course, node),
               header: [
                 ..._headerWidgets(context),
                 _ContentAttachmentsSection(
                   service: service,
                   course: course,
                   content: node.id,
+                  browserFallbackTitle: node.title,
+                  browserFallbackUrl: service.contentWebUrl(course, node),
                 ),
               ],
             )
           : BlackboardList<BlackboardAttachment>(
               load: () => service.attachments(course, node.id),
               empty: '暂无附件',
+              skeleton: const _AttachmentListSkeleton(),
+              errorBuilder: (context, error, _) => _isBlackboardHttp400(error)
+                  ? _buildUnsupportedFileCard(
+                      context,
+                      title: node.title,
+                      url: service.contentWebUrl(course, node),
+                    )
+                  : null,
               header: _headerWidgets(context),
               buildRows: (context, files) => [
                 TpCard(
@@ -561,24 +655,50 @@ class _BlackboardAssignmentContentState extends State<BlackboardAssignmentConten
           FutureBuilder<BlackboardContent>(
             future: _body,
             builder: (context, snapshot) {
+              final loading = snapshot.connectionState != ConnectionState.done &&
+                  !snapshot.hasData &&
+                  !snapshot.hasError;
+              final Widget resolved;
               if (snapshot.hasError) {
                 final error = snapshot.error;
-                return TpStateCard.error(
-                  title: error is CampusRequestException ? error.message : '作业正文读取失败',
-                  compact: true,
-                  onPrimaryAction: () {
-                    setState(() => _body = widget.service.content(widget.reference));
-                  },
-                );
+                if (_isBlackboardHttp400(error)) {
+                  resolved = _buildUnsupportedFileCard(
+                    context,
+                    title: '作业详情',
+                    url: widget.service.assignmentUrl(
+                      widget.reference.courseId,
+                      widget.reference.contentId,
+                    ),
+                  );
+                } else {
+                  resolved = TpStateCard.error(
+                    title: error is CampusRequestException
+                        ? error.message
+                        : '作业正文读取失败',
+                    compact: true,
+                    onPrimaryAction: () {
+                      setState(
+                        () => _body = widget.service.content(widget.reference),
+                      );
+                    },
+                  );
+                }
+              } else {
+                final body = snapshot.data?.body;
+                if (body == null || body.isEmpty) {
+                  resolved = const SizedBox.shrink();
+                } else {
+                  resolved = TpCard(
+                    padding: const EdgeInsets.all(TpTokens.space4),
+                    child: SelectableText(body),
+                  );
+                }
               }
-              final body = snapshot.data?.body;
-              if (body == null) {
-                return const Center(child: AdaptiveActivityIndicator());
-              }
-              if (body.isEmpty) return const SizedBox.shrink();
-              return TpCard(
-                padding: const EdgeInsets.all(TpTokens.space4),
-                child: SelectableText(body),
+              return TpSkeletonTransition(
+                loading: loading,
+                semanticLabel: '正在加载作业正文',
+                skeleton: const _AssignmentBodySkeleton(),
+                child: resolved,
               );
             },
           ),
@@ -587,6 +707,11 @@ class _BlackboardAssignmentContentState extends State<BlackboardAssignmentConten
             service: widget.service,
             course: widget.reference.courseId,
             content: widget.reference.contentId,
+            browserFallbackTitle: '作业详情',
+            browserFallbackUrl: widget.service.assignmentUrl(
+              widget.reference.courseId,
+              widget.reference.contentId,
+            ),
           ),
         ],
       );
@@ -598,11 +723,15 @@ class _ContentAttachmentsSection extends StatefulWidget {
     required this.service,
     required this.course,
     required this.content,
+    this.browserFallbackTitle,
+    this.browserFallbackUrl,
   });
 
   final ElearningService service;
   final String course;
   final String content;
+  final String? browserFallbackTitle;
+  final Uri? browserFallbackUrl;
 
   @override
   State<_ContentAttachmentsSection> createState() =>
@@ -624,6 +753,17 @@ class _ContentAttachmentsSectionState extends State<_ContentAttachmentsSection> 
         future: _files,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
+            if (_isBlackboardHttp400(snapshot.error) &&
+                widget.browserFallbackUrl != null) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: TpTokens.space3),
+                child: _buildUnsupportedFileCard(
+                  context,
+                  title: widget.browserFallbackTitle ?? 'Blackboard',
+                  url: widget.browserFallbackUrl!,
+                ),
+              );
+            }
             final msg = snapshot.error is CampusRequestException
                 ? (snapshot.error! as CampusRequestException).message
                 : '附件列表加载失败';
@@ -718,19 +858,202 @@ class _AttachmentTileState extends State<_AttachmentTile> {
   }
 
   @override
-  Widget build(BuildContext context) => ListTile(
-        title: Text(widget.file.name),
-        subtitle: const Text('下载并打开'),
+  Widget build(BuildContext context) => TpCell(
+        title: widget.file.name,
+        subtitle: '下载并打开',
         onTap: busy ? null : () => open(),
         leading: busy
-            ? const AdaptiveActivityIndicator(size: 20, strokeWidth: 2)
-            : const Icon(TpIcons.download),
+            ? const TpCircularProgress(size: 18, strokeWidth: 2)
+            : null,
+        icon: busy ? null : TpIcons.download,
         trailing: _canShare
-            ? IconButton(
+            ? TpIconButton(
                 tooltip: '分享附件',
-                icon: const Icon(TpIcons.share),
+                size: 36,
+                iconSize: TpTokens.iconS + 2,
+                icon: TpIcons.share,
                 onPressed: busy ? null : () => open(share: true),
               )
             : null,
       );
+}
+
+class _ContentTreeSkeleton extends StatelessWidget {
+  const _ContentTreeSkeleton();
+
+  static const _titleFactors = <double>[0.58, 0.46, 0.66, 0.52, 0.60];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: true,
+                hasSubtitle: false,
+                showChevron: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CourseGradesSkeleton extends StatelessWidget {
+  const _CourseGradesSkeleton();
+
+  static const _titleFactors = <double>[0.56, 0.44, 0.66, 0.50];
+  static const _subtitleFactors = <double>[0.48, 0.42, 0.56, 0.46];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: false,
+                hasSubtitle: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _subtitleFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SubmissionReceiptsSkeleton extends StatelessWidget {
+  const _SubmissionReceiptsSkeleton();
+
+  static const _titleFactors = <double>[0.62, 0.50, 0.58];
+  static const _dateFactors = <double>[0.38, 0.34, 0.40];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return TpSkeletonScope(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _titleFactors.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: TpTokens.space2),
+              child: TpCard(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space4,
+                    vertical: TpTokens.space3,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TpSkeletonText(
+                              style: TpTypography.itemTitle(colors),
+                              widthFactor: _titleFactors[i],
+                            ),
+                            TpSkeletonText(
+                              style: TpTypography.itemMeta(colors),
+                              widthFactor: _dateFactors[i],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: TpTokens.space2),
+                      const TpSkeleton(
+                        width: TpTokens.iconM,
+                        height: TpTokens.iconM,
+                        borderRadius: TpTokens.radiusXs,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CourseGroupsSkeleton extends StatelessWidget {
+  const _CourseGroupsSkeleton();
+
+  static const _titleFactors = <double>[0.48, 0.58, 0.44];
+  static const _descFactors = <double>[0.72, 0.64, 0.78];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: false,
+                hasSubtitle: true,
+                showDivider: i < _titleFactors.length - 1,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: _descFactors[i],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AttachmentListSkeleton extends StatelessWidget {
+  const _AttachmentListSkeleton();
+
+  static const _titleFactors = <double>[0.62, 0.48];
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        child: Column(
+          children: [
+            for (var i = 0; i < _titleFactors.length; i++)
+              TpCellSkeleton(
+                hasLeading: true,
+                hasSubtitle: true,
+                titleWidthFactor: _titleFactors[i],
+                subtitleWidthFactor: 0.28,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AssignmentBodySkeleton extends StatelessWidget {
+  const _AssignmentBodySkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return TpSkeletonScope(
+      child: TpCard(
+        padding: const EdgeInsets.all(TpTokens.space4),
+        child: TpSkeletonText(
+          style: Theme.of(context).textTheme.bodyMedium,
+          lines: 4,
+          lastLineWidthFactor: 0.65,
+        ),
+      ),
+    );
+  }
 }

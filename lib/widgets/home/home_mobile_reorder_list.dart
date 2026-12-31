@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../utils/haptics.dart';
+import '../../utils/motion.dart';
 
 /// Purpose-built vertical reorderable column for the Home mobile dashboard.
 ///
@@ -216,15 +217,22 @@ class HomeMobileReorderListState extends State<HomeMobileReorderList>
     _dragPosition = initialPosition;
     _isDropping = false;
 
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     _proxyAnimation = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 340),
+      reverseDuration: const Duration(milliseconds: 220),
     )..addStatusListener((status) {
         if (status.isDismissed && _isDropping) {
           _dropCompleted();
         }
       });
-    unawaited(_proxyAnimation!.forward());
+    if (reduceMotion) {
+      _proxyAnimation!.value = 1.0;
+    } else {
+      unawaited(_proxyAnimation!.forward());
+    }
+    unawaited(AppHaptics.play(AppHaptics.mediumImpact));
 
     widget.onReorderStart?.call(index);
 
@@ -352,7 +360,9 @@ class HomeMobileReorderListState extends State<HomeMobileReorderList>
     widget.onReorderEnd?.call(callbackNewIndex);
 
     final anim = _proxyAnimation;
-    if (anim == null || anim.value == 0.0) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    unawaited(AppHaptics.play(AppHaptics.lightImpact));
+    if (anim == null || anim.value == 0.0 || reduceMotion) {
       _dropCompleted();
     } else {
       unawaited(anim.reverse());
@@ -505,7 +515,7 @@ class _ReorderGapSlideState extends State<_ReorderGapSlide>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 260),
     )..addListener(() => setState(() {}));
     _currentTarget = widget.active ? widget.targetOffset : 0.0;
     _startOffset = _currentTarget;
@@ -549,7 +559,7 @@ class _ReorderGapSlideState extends State<_ReorderGapSlide>
     if (!_controller.isAnimating && _startOffset == _currentTarget) {
       return _currentTarget;
     }
-    final t = Curves.easeOutCubic.transform(_controller.value);
+    final t = TgMotion.easeOutQuint.transform(_controller.value);
     return lerpDouble(_startOffset, _currentTarget, t) ?? _currentTarget;
   }
 

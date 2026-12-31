@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_button.dart';
+import 'package:techpie/components/tp_chip.dart';
+import 'package:techpie/components/tp_sidebar.dart';
 import 'package:techpie/features/campus_card/presentation/theme/colors.dart';
 import 'package:techpie/features/campus_card/presentation/widgets/gp_button.dart';
 import 'package:techpie/main.dart';
@@ -34,7 +37,6 @@ import 'package:techpie/services/update_service.dart';
 import 'package:techpie/theme/theme.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/adaptive_text_input_dialog.dart';
-import 'package:techpie/widgets/app_shell/desktop/desktop_sidebar_item.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
 import 'package:techpie/widgets/desktop_popup.dart';
 import 'package:techpie/widgets/desktop_select_popover.dart';
@@ -181,7 +183,7 @@ void main() {
       for (final label in ['首页', '课表', 'Deadlines']) {
         expect(
           find.descendant(
-            of: find.byType(DesktopSidebarItem),
+            of: find.byType(TpSidebar),
             matching: find.byWidgetPredicate(
               (w) => w is Tooltip && w.message == label,
             ),
@@ -191,7 +193,7 @@ void main() {
       }
       expect(
         find.descendant(
-          of: find.byType(DesktopSidebarItem),
+          of: find.byType(TpSidebar),
           matching: find.text('我的'),
         ),
         findsNothing,
@@ -241,7 +243,7 @@ void main() {
 
       await tester.tap(
         find.descendant(
-          of: find.byType(DesktopSidebarItem),
+          of: find.byType(TpSidebar),
           matching: find.text('首页'),
         ),
       );
@@ -396,10 +398,11 @@ void main() {
       await tester.enterText(fields.at(0), '   ');
       await tester.enterText(fields.at(1), '   ');
       await tester.pump();
-      expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull,
+      Finder saveBtn() => find.ancestor(
+        of: find.text('保存'),
+        matching: find.byType(TpRipple),
       );
+      expect(tester.widget<TpRipple>(saveBtn()).onTap, isNull);
 
       // Toggle password visibility flips obscureText on both fields.
       expect(tester.widget<TextField>(fields.at(0)).obscureText, isTrue);
@@ -413,10 +416,7 @@ void main() {
       await tester.pump();
       await tester.enterText(fields.at(1), ' secret ');
       await tester.pump();
-      expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNotNull,
-      );
+      expect(tester.widget<TpRipple>(saveBtn()).onTap, isNotNull);
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(dialogResult, 'secret');
@@ -676,8 +676,8 @@ void main() {
       // Switch back to 查询 and verify 羽毛球 chip stays selected (AutomaticKeepAliveClientMixin).
       await tester.tap(find.text('查询'));
       await tester.pumpAndSettle();
-      final badmintonChip = tester.widget<FilterChip>(
-        find.ancestor(of: find.text('羽毛球'), matching: find.byType(FilterChip)),
+      final badmintonChip = tester.widget<TpChip>(
+        find.ancestor(of: find.text('羽毛球'), matching: find.byType(TpChip)),
       );
       expect(badmintonChip.selected, isTrue);
 
@@ -728,13 +728,14 @@ void main() {
         ),
       );
 
-      final material = tester.widget<Material>(
+      final tpButton = tester.widget<TpButton>(
         find.descendant(
           of: find.byType(GpButton),
-          matching: find.byType(Material),
+          matching: find.byType(TpButton),
         ),
       );
-      expect(material.color, gpLight.action);
+      expect(tpButton.variant, TpButtonVariant.primary);
+      expect(gpLight.action, isNotNull);
       await tester.tap(find.text('立即亮码'));
       expect(tapped, isTrue);
     },

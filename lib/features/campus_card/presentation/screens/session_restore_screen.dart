@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 
 import '../../app/app_providers.dart';
 import '../app/navigation.dart';
@@ -41,9 +43,13 @@ final class SessionRestoreScreen extends ConsumerWidget {
             ),
             children: [
               if (auth.isLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 48),
-                  child: Center(child: CupertinoActivityIndicator(radius: 13)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  child: Center(
+                    child: isIos()
+                        ? const CupertinoActivityIndicator(radius: 13)
+                        : const TpCircularProgress(size: 26, strokeWidth: 2.5),
+                  ),
                 )
               else
                 GpStateView(

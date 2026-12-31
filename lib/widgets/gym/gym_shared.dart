@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../components/tp_banner.dart';
 import '../../models/oa_gym.dart';
 import '../../theme/theme.dart';
-import '../design_system/design_system.dart';
 
 class GymMessageCard extends StatelessWidget {
   const GymMessageCard({
@@ -16,34 +16,10 @@ class GymMessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final tint = isError ? colors.dangerRed : colors.infoBlue;
-    return TpCard(
-      color: tint.withValues(alpha: colors.isDark ? 0.16 : 0.08),
-      borderColor: tint.withValues(alpha: 0.25),
-      borderRadius: TpTokens.radiusS,
-      padding: const EdgeInsets.all(TpTokens.space4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            isError ? TpIcons.info : TpIcons.checkCircle,
-            size: TpTokens.iconS,
-            color: tint,
-          ),
-          const SizedBox(width: TpTokens.space2),
-          Expanded(
-            child: Text(
-              message,
-              style: TpTypography.itemMeta(colors).copyWith(
-                color: isError ? colors.dangerRed : colors.textPrimary,
-                fontWeight: FontWeight.w500,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-      ),
+    return TpBanner(
+      tone: isError ? TpBannerTone.danger : TpBannerTone.info,
+      icon: isError ? TpIcons.info : TpIcons.checkCircle,
+      message: message,
     );
   }
 }

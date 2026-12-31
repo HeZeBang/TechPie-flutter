@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/tp_popup_menu.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'macos/macos_native_controls.dart';
@@ -99,63 +100,25 @@ Future<T?> _showFlutterContextMenu<T>({
   required BuildContext context,
   required Offset globalPosition,
   required List<AdaptiveContextMenuItem<T>> items,
-}) {
-  final overlay = Overlay.maybeOf(context)?.context.findRenderObject();
-  if (overlay is! RenderBox) return Future<T?>.value(null);
-  final colors = context.tpColors;
-
-  return showMenu<T>(
+}) async {
+  T? picked;
+  await showTpContextMenu(
     context: context,
-    color: colors.surface,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(TpTokens.radiusM),
-      side: BorderSide(color: colors.divider),
-    ),
-    position: RelativeRect.fromLTRB(
-      globalPosition.dx,
-      globalPosition.dy,
-      overlay.size.width - globalPosition.dx,
-      overlay.size.height - globalPosition.dy,
-    ),
-    items: [
-      for (final item in items)
+    globalPosition: globalPosition,
+    items: <TpPopupMenuItem>[
+      for (final AdaptiveContextMenuItem<T> item in items)
         if (item.isDivider)
-          const PopupMenuDivider()
+          const TpPopupMenuItem.gap()
         else
-          PopupMenuItem<T>(
-            value: item.value,
+          TpPopupMenuItem(
+            label: item.label,
+            icon: item.icon,
+            selected: item.checked,
+            destructive: item.destructive,
             enabled: item.enabled,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (item.checked) ...[
-                  Icon(TpIcons.check, size: TpTokens.iconS, color: colors.brandInk),
-                  const SizedBox(width: TpTokens.space2),
-                ] else if (item.icon != null) ...[
-                  Icon(
-                    item.icon,
-                    size: TpTokens.iconS,
-                    color: item.destructive
-                        ? colors.dangerRed
-                        : colors.textSecondary,
-                  ),
-                  const SizedBox(width: TpTokens.space2),
-                ],
-                Flexible(
-                  child: Text(
-                    item.label,
-                    style: TpTypography.itemTitle(colors).copyWith(
-                      color: item.destructive
-                          ? colors.dangerRed
-                          : item.enabled
-                              ? colors.textPrimary
-                              : colors.textMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            onTap: () => picked = item.value,
           ),
     ],
   );
+  return picked;
 }

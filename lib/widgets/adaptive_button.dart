@@ -1,5 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:techpie/components/tp_button.dart';
+import 'package:techpie/components/tp_circular_progress.dart';
+import 'package:techpie/components/tp_icon_button.dart';
+import 'package:techpie/components/tp_ripple.dart';
+import 'package:techpie/components/tp_tooltip.dart';
 import 'package:techpie/theme/theme.dart';
 import 'package:techpie/utils/platform.dart';
 
@@ -142,117 +147,107 @@ class AdaptiveButton extends StatelessWidget {
 
   Widget _buildMaterialButton(BuildContext context) {
     final colors = context.tpColors;
-    final scheme = Theme.of(context).colorScheme;
     final buttonLabel = label;
     final callback = loading ? null : onPressed;
+    final enabled = onPressed != null && !loading;
 
     if (buttonLabel == null || buttonLabel.isEmpty) {
-      final iconWidget = loading
-          ? const SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(icon);
-      final Widget iconButton = switch (role) {
-        AdaptiveButtonRole.prominent => IconButton.filled(
-            onPressed: callback,
-            tooltip: accessibilityLabel,
-            icon: iconWidget,
+      final double boxSize = height ?? width ?? 40;
+      if (loading) {
+        final Color fg = switch (role) {
+          AdaptiveButtonRole.prominent => colors.onBrand,
+          AdaptiveButtonRole.destructive => colors.dangerRed,
+          _ => colors.brandInk,
+        };
+        final Color bg = switch (role) {
+          AdaptiveButtonRole.prominent => colors.brand,
+          AdaptiveButtonRole.standard => colors.brandSoft,
+          _ => Colors.transparent,
+        };
+        return SizedBox(
+          width: width ?? boxSize,
+          height: height ?? boxSize,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+            child: Center(
+              child: TpCircularProgress(size: 18, strokeWidth: 2, color: fg),
+            ),
           ),
-        AdaptiveButtonRole.standard => IconButton.filledTonal(
-            onPressed: callback,
-            tooltip: accessibilityLabel,
-            icon: iconWidget,
+        );
+      }
+      if (role == AdaptiveButtonRole.prominent) {
+        final Color bg = colors.brand;
+        final Color fg = colors.onBrand;
+        final BorderRadius radius = BorderRadius.circular(TpTokens.radiusPill);
+        Widget btn = TpRipple(
+          onTap: callback,
+          color: fg,
+          borderRadius: radius,
+          pressedScale: 0.97,
+          enabled: enabled,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: bg, borderRadius: radius),
+            child: SizedBox(
+              width: width ?? boxSize,
+              height: height ?? boxSize,
+              child: Center(child: Icon(icon, size: TpTokens.iconM, color: fg)),
+            ),
           ),
-        AdaptiveButtonRole.plain => IconButton(
-            onPressed: callback,
-            tooltip: accessibilityLabel,
-            icon: iconWidget,
-          ),
-        AdaptiveButtonRole.destructive => IconButton(
-            onPressed: callback,
-            tooltip: accessibilityLabel,
-            color: colors.dangerRed,
-            icon: iconWidget,
-          ),
-      };
+        );
+        if (accessibilityLabel != null && accessibilityLabel!.isNotEmpty) {
+          btn = Semantics(
+            button: true,
+            enabled: enabled,
+            label: accessibilityLabel,
+            child: TpTooltip(message: accessibilityLabel!, child: btn),
+          );
+        }
+        return Opacity(opacity: enabled ? 1 : 0.45, child: btn);
+      }
+
+      final Widget iconButton = TpIconButton(
+        icon: icon,
+        size: boxSize,
+        variant: role == AdaptiveButtonRole.standard
+            ? TpIconButtonVariant.tinted
+            : TpIconButtonVariant.standard,
+        color: role == AdaptiveButtonRole.destructive ? colors.dangerRed : null,
+        tooltip: accessibilityLabel,
+        semanticLabel: accessibilityLabel,
+        onPressed: callback,
+      );
       return width == null && height == null
           ? iconButton
           : SizedBox(width: width, height: height, child: iconButton);
     }
 
-    final child = Builder(
-      builder: (innerContext) {
-        final inheritedFg = DefaultTextStyle.of(innerContext).style.color;
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: width == null ? MainAxisSize.max : MainAxisSize.min,
-          children: [
-            if (loading)
-              SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: inheritedFg,
-                ),
-              )
-            else
-              Icon(icon),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(buttonLabel),
-                  if (subtitle != null && subtitle!.isNotEmpty)
-                    Text(
-                      subtitle!,
-                      style: Theme.of(innerContext)
-                          .textTheme
-                          .labelSmall
-                          ?.copyWith(color: inheritedFg?.withValues(alpha: 0.78)),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
-    );
-
-    final style = ButtonStyle(
-      minimumSize: WidgetStatePropertyAll(
-        width != null
-            ? Size(width!, height ?? 48)
-            : Size.fromHeight(height ?? 56),
-      ),
-      foregroundColor: role == AdaptiveButtonRole.destructive
-          ? WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.disabled)) {
-                return scheme.onSurface.withValues(alpha: 0.38);
-              }
-              return colors.dangerRed;
-            })
-          : null,
-    );
-
-    final Widget button = switch (role) {
-      AdaptiveButtonRole.prominent =>
-        FilledButton(onPressed: callback, style: style, child: child),
-      AdaptiveButtonRole.standard => FilledButton.tonal(
-          onPressed: callback,
-          style: style,
-          child: child,
-        ),
+    final TpButtonVariant variant = switch (role) {
+      AdaptiveButtonRole.prominent => TpButtonVariant.primary,
+      AdaptiveButtonRole.standard => TpButtonVariant.secondary,
       AdaptiveButtonRole.plain ||
-      AdaptiveButtonRole.destructive =>
-        TextButton(onPressed: callback, style: style, child: child),
+      AdaptiveButtonRole.destructive => TpButtonVariant.text,
     };
+    final TpButtonSize size = height != null && height! <= 40
+        ? TpButtonSize.small
+        : height != null && height! <= 46
+        ? TpButtonSize.medium
+        : TpButtonSize.large;
 
-    final sized = width == null ? button : SizedBox(width: width, child: button);
-    return accessibilityLabel == null
-        ? sized
-        : Semantics(label: accessibilityLabel, child: sized);
+    final Widget button = TpButton(
+      label: buttonLabel,
+      subtitle: subtitle,
+      icon: icon,
+      variant: variant,
+      size: size,
+      loading: loading,
+      expand: width == null,
+      foregroundColor: role == AdaptiveButtonRole.destructive
+          ? colors.dangerRed
+          : null,
+      semanticLabel: accessibilityLabel ?? buttonLabel,
+      onPressed: callback,
+    );
+
+    return width == null ? button : SizedBox(width: width, child: button);
   }
 }

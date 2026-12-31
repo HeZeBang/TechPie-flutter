@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../components/components.dart';
 import '../utils/platform.dart';
 import '../widgets/ios/ios_native_navigation_bar.dart';
 
@@ -116,14 +117,19 @@ class _UniAuthWebViewPageState extends State<UniAuthWebViewPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(_error!),
-                    TextButton(onPressed: _load, child: const Text('重试')),
+                    TpButton(
+                      variant: TpButtonVariant.text,
+                      size: TpButtonSize.small,
+                      onPressed: _load,
+                      label: '重试',
+                    ),
                   ],
                 ),
               )
             : Stack(
                 children: [
                   WebViewWidget(controller: _controller),
-                  if (_progress < 1) LinearProgressIndicator(value: _progress),
+                  if (_progress < 1) TpProgressBar(progress: _progress),
                 ],
               ),
       ),

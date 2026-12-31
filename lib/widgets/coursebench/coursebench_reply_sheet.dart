@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../components/components.dart';
 import '../../models/coursebench_models.dart';
 import '../../services/coursebench_service.dart';
 import '../../theme/theme.dart';
@@ -14,7 +15,6 @@ import '../adaptive_progress_indicator.dart';
 import '../adaptive_segmented_control.dart';
 import '../adaptive_switch.dart';
 import '../adaptive_text_input_dialog.dart';
-import '../design_system/design_system.dart';
 import 'coursebench_connect_dialog.dart';
 
 /// Opens the modal reply discussion sheet for a CourseBench review.
@@ -25,10 +25,13 @@ Future<void> showCourseBenchReplySheet(
 }) {
   return AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
-    builder: (sheetContext, padding) => _CourseBenchReplySheetBody(
+    expandable: true,
+    scrollBuilder: (sheetContext, scrollController, padding) =>
+        _CourseBenchReplySheetBody(
       service: service,
       comment: comment,
       outerPadding: padding,
+      scrollController: scrollController,
     ),
   );
 }
@@ -38,11 +41,13 @@ class _CourseBenchReplySheetBody extends StatefulWidget {
     required this.service,
     required this.comment,
     required this.outerPadding,
+    this.scrollController,
   });
 
   final CourseBenchService service;
   final CourseBenchComment comment;
   final EdgeInsets outerPadding;
+  final ScrollController? scrollController;
 
   @override
   State<_CourseBenchReplySheetBody> createState() => _CourseBenchReplySheetBodyState();
@@ -240,21 +245,17 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.85;
     final replies = _response?.replies ?? const <CourseBenchReply>[];
     final viewerId = widget.service.myUserId;
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          widget.outerPadding.left,
-          widget.outerPadding.top,
-          widget.outerPadding.right,
-          widget.outerPadding.bottom + viewInsets,
-        ),
-        child: Column(
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        widget.outerPadding.left,
+        widget.outerPadding.top,
+        widget.outerPadding.right,
+        widget.outerPadding.bottom,
+      ),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
@@ -304,26 +305,48 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             ),
             const SizedBox(height: TpTokens.space2),
             Expanded(
-              child: _loading
-                  ? const Center(child: AdaptiveActivityIndicator())
-                  : _error != null
-                      ? Center(
-                          child: TpStateCard.error(
-                            title: '加载回复失败',
-                            message: _error,
-                            compact: true,
-                            onPrimaryAction: () => unawaited(_load()),
-                          ),
+              child: _loading && _response == null
+                  ? TpSkeletonScope(
+                      child: ListView.separated(
+                        controller: widget.scrollController,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        itemCount: 4,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(height: TpTokens.space2),
+                        itemBuilder: (_, index) =>
+                            _ReplyRowSkeleton(index: index),
+                      ),
+                    )
+                  : _error != null && _response == null
+                      ? ListView(
+                          controller: widget.scrollController,
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: [
+                            const SizedBox(height: TpTokens.space4),
+                            TpStateCard.error(
+                              title: '加载回复失败',
+                              message: _error,
+                              compact: true,
+                              onPrimaryAction: () => unawaited(_load()),
+                            ),
+                          ],
                         )
                       : replies.isEmpty
-                          ? const Center(
-                              child: TpStateCard.empty(
-                                title: '暂无回复',
-                                message: '欢迎发表第一条讨论回复',
-                                compact: true,
-                              ),
+                          ? ListView(
+                              controller: widget.scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: const [
+                                SizedBox(height: TpTokens.space4),
+                                TpStateCard.empty(
+                                  title: '暂无回复',
+                                  message: '欢迎发表第一条讨论回复',
+                                  compact: true,
+                                ),
+                              ],
                             )
                           : ListView.separated(
+                              controller: widget.scrollController,
+                              physics: const AlwaysScrollableScrollPhysics(),
                               itemCount: replies.length,
                               separatorBuilder: (_, __) =>
                                   const SizedBox(height: TpTokens.space2),
@@ -334,7 +357,7 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
                               ),
                             ),
             ),
-            const Divider(height: TpTokens.space4),
+            const TpDivider(height: TpTokens.space4),
             if (_replyingTo != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: TpTokens.space2),
@@ -350,9 +373,11 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
                         style: TpTypography.itemMeta(colors).copyWith(color: colors.brandInk),
                       ),
                     ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(TpIcons.close, size: TpTokens.iconS, color: colors.textMuted),
+                    TpIconButton(
+                      size: 32,
+                      iconSize: TpTokens.iconS,
+                      icon: TpIcons.close,
+                      color: colors.textMuted,
                       onPressed: () => setState(() => _replyingTo = null),
                     ),
                   ],
@@ -361,15 +386,13 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: TpTextField(
                     controller: _composerCtrl,
                     minLines: 1,
                     maxLines: 3,
                     enabled: !_submitting,
-                    decoration: InputDecoration(
-                      hintText: _replyingTo == null ? '写下你的回复…' : '输入回复内容…',
-                      isDense: true,
-                    ),
+                    hintText: _replyingTo == null ? '写下你的回复…' : '输入回复内容…',
+                    showClearButton: false,
                   ),
                 ),
                 const SizedBox(width: TpTokens.space2),
@@ -398,8 +421,7 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildReplyItem(
@@ -449,42 +471,52 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
             spacing: TpTokens.space2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton.icon(
+              TpButton(
+                label: '${reply.like}',
+                icon: TpIcons.thumbsUp,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                foregroundColor:
+                    reply.likeStatus == 1 ? colors.brandInk : colors.textMuted,
                 onPressed: () => unawaited(_toggleReplyLike(reply, 1)),
-                icon: Icon(
-                  TpIcons.thumbsUp,
-                  size: TpTokens.iconXs,
-                  color: reply.likeStatus == 1 ? colors.brandInk : colors.textMuted,
-                ),
-                label: Text('${reply.like}'),
               ),
-              TextButton.icon(
+              TpButton(
+                label: '${reply.dislike}',
+                icon: TpIcons.thumbsDown,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                foregroundColor:
+                    reply.likeStatus == 2 ? colors.dangerRed : colors.textMuted,
                 onPressed: () => unawaited(_toggleReplyLike(reply, 2)),
-                icon: Icon(
-                  TpIcons.thumbsDown,
-                  size: TpTokens.iconXs,
-                  color: reply.likeStatus == 2 ? colors.dangerRed : colors.textMuted,
-                ),
-                label: Text('${reply.dislike}'),
               ),
-              TextButton.icon(
+              TpButton(
+                label: '回复',
+                icon: TpIcons.reply,
+                variant: TpButtonVariant.text,
+                size: TpButtonSize.small,
+                foregroundColor: colors.textSecondary,
                 onPressed: () => setState(() => _replyingTo = reply),
-                icon: Icon(TpIcons.reply, size: TpTokens.iconXs, color: colors.textSecondary),
-                label: const Text('回复'),
               ),
               if (reply.hasSubReplies || reply.parentReplyId != null)
-                TextButton(
+                TpButton(
+                  label: chain != null ? '收起上下文' : '查看回复链',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: loadingChain ? null : () => unawaited(_toggleChain(reply)),
-                  child: Text(chain != null ? '收起上下文' : '查看回复链'),
                 ),
               if (isOwn) ...[
-                TextButton(
+                TpButton(
+                  label: '编辑',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: () => unawaited(_editReply(reply)),
-                  child: const Text('编辑'),
                 ),
-                TextButton(
+                TpButton(
+                  label: '删除',
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
+                  foregroundColor: colors.dangerRed,
                   onPressed: () => unawaited(_deleteReply(reply)),
-                  child: Text('删除', style: TextStyle(color: colors.dangerRed)),
                 ),
               ],
             ],
@@ -495,7 +527,7 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
               child: AdaptiveActivityIndicator(size: 16),
             ),
           if (chain != null) ...[
-            const Divider(height: TpTokens.space2),
+            const TpDivider(height: TpTokens.space2),
             if (chain.ancestors.isNotEmpty) ...[
               Text('上文：', style: TpTypography.cardMeta(colors)),
               for (final anc in chain.ancestors)
@@ -529,6 +561,65 @@ class _CourseBenchReplySheetBodyState extends State<_CourseBenchReplySheetBody> 
               ],
             ],
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ReplyRowSkeleton extends StatelessWidget {
+  const _ReplyRowSkeleton({required this.index});
+
+  final int index;
+
+  static const List<double> _authorWidths = [64, 80, 56, 72];
+  static const List<int> _bodyLines = [2, 1, 2, 1];
+  static const List<double> _lastLineFactors = [0.68, 0.84, 0.56, 0.72];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final authorWidth = _authorWidths[index % _authorWidths.length];
+    final bodyLines = _bodyLines[index % _bodyLines.length];
+    final lastLineFactor = _lastLineFactors[index % _lastLineFactors.length];
+
+    return TpCard(
+      padding: const EdgeInsets.all(TpTokens.space3),
+      color: colors.surfaceSubtle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              TpSkeletonText(
+                style: TpTypography.itemTitle(colors).copyWith(fontSize: 13),
+                width: authorWidth,
+              ),
+              const Spacer(),
+              TpSkeletonText(
+                style: TpTypography.itemMeta(colors).copyWith(fontSize: 11),
+                width: 68,
+                alignment: Alignment.centerRight,
+              ),
+            ],
+          ),
+          const SizedBox(height: TpTokens.space1),
+          TpSkeletonText(
+            style: TpTypography.itemTitle(colors).copyWith(fontWeight: FontWeight.w400),
+            lines: bodyLines,
+            widthFactor: bodyLines == 1 ? lastLineFactor : 1.0,
+            lastLineWidthFactor: lastLineFactor,
+          ),
+          const SizedBox(height: TpTokens.space2),
+          const Row(
+            children: [
+              TpSkeleton.pill(width: 44, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 44, height: 26),
+              SizedBox(width: TpTokens.space2),
+              TpSkeleton.pill(width: 52, height: 26),
+            ],
+          ),
         ],
       ),
     );

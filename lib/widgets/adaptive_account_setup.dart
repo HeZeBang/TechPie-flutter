@@ -1,9 +1,11 @@
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 
+import '../components/components.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
 import 'adaptive_navigation_scaffold.dart';
+import 'blurred_app_bar.dart';
 import 'ios/ios_native_navigation_bar.dart';
 
 /// A single setup task, with actions that scroll into reach on small displays.
@@ -56,13 +58,13 @@ class AdaptiveAccountSetup extends StatelessWidget {
           ],
           onItemPressed: (_) => onBack(),
         ),
-        material: () => AppBar(
-          backgroundColor: colors.canvas,
-          surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            tooltip: backLabel,
-            onPressed: loading ? null : onBack,
-            icon: const Icon(TpIcons.chevronLeft),
+        material: () => BlurredAppBar(
+          leading: Center(
+            child: TpIconButton(
+              icon: TpIcons.chevronLeft,
+              tooltip: backLabel,
+              onPressed: loading ? null : onBack,
+            ),
           ),
         ),
       ),
@@ -159,7 +161,7 @@ class AdaptiveAccountSetup extends StatelessWidget {
                             if (loading && isIos())
                               const Padding(
                                 padding: EdgeInsets.only(bottom: TpTokens.space3),
-                                child: Center(child: CircularProgressIndicator()),
+                                child: Center(child: TpCircularProgress()),
                               ),
                             if (isIos())
                               SizedBox(
@@ -178,32 +180,13 @@ class AdaptiveAccountSetup extends StatelessWidget {
                                 ),
                               )
                             else
-                              FilledButton(
+                              TpButton(
+                                label: action,
+                                size: TpButtonSize.large,
+                                expand: true,
+                                pill: true,
+                                loading: loading,
                                 onPressed: loading ? null : onAction,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: colors.brand,
-                                  foregroundColor: colors.onBrand,
-                                  minimumSize: const Size.fromHeight(52),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: TpTokens.space4,
-                                    vertical: TpTokens.space3,
-                                  ),
-                                  shape: const StadiumBorder(),
-                                ),
-                                child: loading
-                                    ? SizedBox.square(
-                                        dimension: 22,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: colors.onBrand,
-                                        ),
-                                      )
-                                    : Text(
-                                        action,
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                            fontSize: 17, fontWeight: FontWeight.w600,),
-                                      ),
                               ),
                           ],
                         ),

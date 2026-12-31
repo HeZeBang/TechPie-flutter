@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 
 import '../../../../utils/adaptive_motion.dart';
 import '../../../../widgets/scanner/scan_page.dart';
@@ -243,12 +245,19 @@ final class _SubmittingPopup extends StatelessWidget {
           color: Colors.black.withValues(alpha: 0.70),
           borderRadius: BorderRadius.circular(22),
         ),
-        child: const Row(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CupertinoActivityIndicator(color: Colors.white),
-            SizedBox(width: 10),
-            Text('正在加载', style: TextStyle(color: Colors.white)),
+            if (isIos())
+              const CupertinoActivityIndicator(color: Colors.white)
+            else
+              const TpCircularProgress(
+                size: 18,
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            const SizedBox(width: 10),
+            const Text('正在加载', style: TextStyle(color: Colors.white)),
           ],
         ),
       );
@@ -346,25 +355,45 @@ final class _ScanConfirmationOverlay extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: CupertinoButton(
-                      color: context.gpColors.surface,
-                      onPressed: onCancel,
-                      child: Text(
-                        '取消',
-                        style: TextStyle(color: context.gpColors.textPrimary),
-                      ),
-                    ),
+                    child: isIos()
+                        ? CupertinoButton(
+                            color: context.gpColors.surface,
+                            onPressed: onCancel,
+                            child: Text(
+                              '取消',
+                              style: TextStyle(
+                                color: context.gpColors.textPrimary,
+                              ),
+                            ),
+                          )
+                        : TpButton(
+                            label: '取消',
+                            variant: TpButtonVariant.secondary,
+                            size: TpButtonSize.large,
+                            expand: true,
+                            onPressed: onCancel,
+                          ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: CupertinoButton(
-                      color: context.gpColors.action,
-                      onPressed: onContinue,
-                      child: Text(
-                        '继续',
-                        style: TextStyle(color: context.gpColors.onAction),
-                      ),
-                    ),
+                    child: isIos()
+                        ? CupertinoButton(
+                            color: context.gpColors.action,
+                            onPressed: onContinue,
+                            child: Text(
+                              '继续',
+                              style: TextStyle(
+                                color: context.gpColors.onAction,
+                              ),
+                            ),
+                          )
+                        : TpButton(
+                            label: '继续',
+                            variant: TpButtonVariant.primary,
+                            size: TpButtonSize.large,
+                            expand: true,
+                            onPressed: onContinue,
+                          ),
                   ),
                 ],
               ),

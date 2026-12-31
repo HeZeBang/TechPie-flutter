@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../components/components.dart';
 import '../../models/oa_gym.dart';
 import '../../services/service_provider.dart';
 import '../../theme/theme.dart';
@@ -10,7 +11,6 @@ import '../adaptive_button.dart';
 import '../adaptive_date_picker.dart';
 import '../adaptive_progress_indicator.dart';
 import '../app_shell/app_shell_metrics.dart';
-import '../design_system/design_system.dart';
 import 'gym_shared.dart';
 
 class GymBookingTab extends StatefulWidget {
@@ -328,24 +328,24 @@ class _GymBookingTabState extends State<GymBookingTab>
                       runSpacing: TpTokens.space2,
                       children: [
                         for (final sport in OaSport.values)
-                          FilterChip(
+                          TpChip(
+                            label: sport.label,
+                            variant: TpChipVariant.filter,
                             selected: _sports.contains(sport),
-                            label: Text(sport.label),
-                            avatar: Icon(gymSportIcon(sport), size: 18),
-                            onSelected:
-                                _submitting ? null : (_) => _toggleSport(sport),
+                            icon: gymSportIcon(sport),
+                            enabled: !_submitting,
+                            onTap: _submitting ? null : () => _toggleSport(sport),
                           ),
                       ],
                     ),
                     const SizedBox(height: TpTokens.space2),
-                    Divider(height: 1, thickness: 0.5, color: colors.divider),
-                    InkWell(
+                    const TpDivider(height: 1),
+                    TpRipple(
                       onTap: _submitting ? null : _pickDate,
+                      enabled: !_submitting,
                       borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                      hoverColor: colors.textPrimary.withValues(
-                        alpha: colors.isDark ? 0.06 : 0.04,
-                      ),
-                      splashColor: colors.brandSoft,
+                      pressedScale: 1,
+                      rippleAlpha: 0.08,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Row(
@@ -383,7 +383,7 @@ class _GymBookingTabState extends State<GymBookingTab>
                         ),
                       ),
                     ),
-                    Divider(height: 1, thickness: 0.5, color: colors.divider),
+                    const TpDivider(height: 1),
                     const SizedBox(height: TpTokens.space3),
                     ValueListenableBuilder<RangeValues>(
                       valueListenable: _timeRange,
@@ -601,11 +601,13 @@ class _AvailabilitySlot extends StatelessWidget {
                 runSpacing: TpTokens.space2,
                 children: [
                   for (final court in courts)
-                    ChoiceChip(
+                    TpChip(
+                      label: court.label,
+                      variant: TpChipVariant.choice,
                       selected: selectedCourts.contains(court.number),
-                      label: Text(court.label),
-                      onSelected: enabled && available.contains(court.number)
-                          ? (_) => onToggleCourt(court.number)
+                      enabled: enabled && available.contains(court.number),
+                      onTap: enabled && available.contains(court.number)
+                          ? () => onToggleCourt(court.number)
                           : null,
                     ),
                 ],
@@ -613,8 +615,7 @@ class _AvailabilitySlot extends StatelessWidget {
             ],
           ),
         ),
-        if (showDivider)
-          Divider(height: 1, thickness: 0.5, color: colors.divider),
+        if (showDivider) const TpDivider(height: 1),
       ],
     );
   }

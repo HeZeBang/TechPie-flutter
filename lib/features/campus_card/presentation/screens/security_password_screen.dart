@@ -3,13 +3,14 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:techpie/components/components.dart';
+import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_alert_dialog.dart';
 
 import '../../app/app_providers.dart';
 import '../../domain/ports/platform_ports.dart';
 import '../app/navigation.dart';
 import '../icons/platform_icons.dart';
-import '../theme/colors.dart';
 import '../widgets/apple_wallet_components.dart';
 import '../widgets/campus_card_pin_field.dart';
 import '../widgets/gp_state.dart';
@@ -135,18 +136,14 @@ class _SecurityPasswordScreenState
                         ],
                       ),
                       const SizedBox(height: 18),
-                      FilledButton(
+                      TpButton(
+                        label: '保存',
+                        variant: TpButtonVariant.primary,
+                        size: TpButtonSize.large,
+                        expand: true,
+                        pill: true,
+                        loading: _loading,
                         onPressed: _loading ? null : _submit,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: context.gpColors.action,
-                          minimumSize: const Size.fromHeight(54),
-                          shape: const StadiumBorder(),
-                        ),
-                        child: _loading
-                            ? CupertinoActivityIndicator(
-                                color: context.gpColors.action,
-                              )
-                            : const Text('保存'),
                       ),
                     ],
                   ),
@@ -158,9 +155,16 @@ class _SecurityPasswordScreenState
                     onRetry: () =>
                         ref.invalidate(spendingPasswordInitializationProvider),
                   ),
-                _ => const Padding(
-                    padding: EdgeInsets.all(42),
-                    child: CupertinoActivityIndicator(radius: 13),
+                _ => Padding(
+                    padding: const EdgeInsets.all(42),
+                    child: Center(
+                      child: isIos()
+                          ? const CupertinoActivityIndicator(radius: 13)
+                          : const TpCircularProgress(
+                              size: 26,
+                              strokeWidth: 2.5,
+                            ),
+                    ),
                   ),
               },
             ],
