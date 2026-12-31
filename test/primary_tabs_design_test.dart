@@ -239,9 +239,9 @@ void main() {
       expect(find.text('已取消'), findsOneWidget);
       expect(export, findsOneWidget);
       final destination = sharesFile
-          ? '${directory.path}/campus_files/library_calendar'
-          : directory.path;
-      final file = File('$destination/library_reservation_102.ics');
+          ? directory.uri.resolve('campus_files/library_calendar/')
+          : directory.uri;
+      final file = File.fromUri(destination.resolve('library_reservation_102.ics'));
       bool exportFinished() => switch (defaultTargetPlatform) {
         TargetPlatform.iOS => shareCall != null,
         TargetPlatform.android => openedPath != null,
