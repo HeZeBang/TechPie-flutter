@@ -13,7 +13,6 @@ extension _StudyRows on _ElrcStudyPanelState {
         children: [
           for (final key in {'both', 'source', 'en', ...labels.keys.where((k) => k != 'off')})
             _choice(
-              colors,
               labels[key] ?? key,
               key == _store.settings.captions,
               () => _store.settings.captions = key,
@@ -47,7 +46,7 @@ extension _StudyRows on _ElrcStudyPanelState {
         : (primary.isEmpty ? item.lines.values.first : primary).split('\n');
     final shifted = item.time + _captionDelay;
     final time = shifted.isNegative ? Duration.zero : shifted;
-    return InkWell(
+    return TpTapSurface(
       onTap: () => widget.seek(time),
       child: Container(
         decoration: BoxDecoration(
@@ -93,16 +92,12 @@ extension _StudyRows on _ElrcStudyPanelState {
         spacing: 8,
         children: [
           Text('共 ${_notes.length} 条时间书签', style: TpTypography.cardMeta(colors)),
-          TextButton.icon(
+          TpButton(
             onPressed: () => _bookmark(widget.position),
-            style: TextButton.styleFrom(
-              foregroundColor: colors.brandInk,
-              backgroundColor: colors.brandSoft,
-              textStyle: TpTypography.badge(colors.brandInk),
-              shape: const StadiumBorder(),
-            ),
-            icon: const Icon(TpIcons.add, size: 15),
-            label: const Text('添加当前时刻'),
+            variant: TpButtonVariant.secondary,
+            size: TpButtonSize.small,
+            icon: TpIcons.add,
+            label: '添加当前时刻',
           ),
         ],
       ),
@@ -114,17 +109,20 @@ extension _StudyRows on _ElrcStudyPanelState {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
+        TpIconButton(
           onPressed: () => _bookmark(note.time),
           tooltip: '编辑书签',
-          icon: Icon(TpIcons.edit, size: 16, color: colors.textMuted),
-          visualDensity: VisualDensity.compact,
+          icon: TpIcons.edit,
+          iconSize: 16,
+          color: colors.textMuted,
         ),
-        IconButton(
+        const SizedBox(width: 8),
+        TpIconButton(
           onPressed: () => unawaited(_store.saveBookmark(_course, _lesson, note.time, null)),
           tooltip: '删除书签',
-          icon: Icon(TpIcons.delete, size: 16, color: colors.dangerRed),
-          visualDensity: VisualDensity.compact,
+          icon: TpIcons.delete,
+          iconSize: 16,
+          color: colors.dangerRed,
         ),
       ],
     );
@@ -133,7 +131,7 @@ extension _StudyRows on _ElrcStudyPanelState {
       child: LayoutBuilder(
         builder: (context, box) {
           final small = box.maxWidth < 120 + MediaQuery.textScalerOf(context).scale(11) * 11;
-          final body = InkWell(
+          final body = TpTapSurface(
             onTap: () => widget.seek(note.time),
             child: _timeAndContent(
               time: _timeChip(colors, note.time, bookmark: true),
@@ -152,24 +150,9 @@ extension _StudyRows on _ElrcStudyPanelState {
   }
 }
 
-Widget _choice(TpColors colors, String label, bool selected, VoidCallback onTap) => Semantics(
-      selected: selected,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 5),
-        child: TextButton(
-          onPressed: onTap,
-          style: TextButton.styleFrom(
-            foregroundColor: selected ? colors.onBrand : colors.brandInk,
-            backgroundColor: selected ? colors.brand : colors.brandSoft,
-            minimumSize: const Size(0, 30),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            shape: const StadiumBorder(),
-            textStyle: TpTypography.badge(colors.brandInk),
-          ),
-          child: Text(label),
-        ),
-      ),
+Widget _choice(String label, bool selected, VoidCallback onTap) => Padding(
+      padding: const EdgeInsets.only(right: 5),
+      child: TpChip(label: label, selected: selected, onTap: onTap),
     );
 
 Widget _timeChip(TpColors colors, Duration time, {bool active = false, bool bookmark = false}) {
@@ -225,78 +208,118 @@ class _StudySkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final title = TpTypography.itemTitle(colors);
+    final meta = TpTypography.itemMeta(colors);
     return Semantics(
       label: '正在加载学习资料',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (tab == _Tab.ppt)
-            const TpCard(
-              child: AspectRatio(aspectRatio: 16 / 9, child: TpSkeleton()),
-            )
-          else if (tab == _Tab.knowledge && showSummary)
-            const TpCard(
-              padding: EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TpSkeleton(width: 100),
-                  SizedBox(height: 8),
-                  TpSkeleton(height: 12),
-                  SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
+      child: TpEnsureSkeletonScope(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (tab == _Tab.knowledge && showSummary)
+              Padding(
+                padding: const EdgeInsets.only(bottom: TpTokens.sectionGap),
+                child: TpCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      TpSkeleton(width: 58, height: 22),
-                      TpSkeleton(width: 72, height: 22),
-                      TpSkeleton(width: 58, height: 22),
+                      TpSkeletonText(style: TpTypography.cardTitle(colors), widthFactor: .4),
+                      const SizedBox(height: 8),
+                      TpSkeletonText(style: meta, lines: 2),
+                      const SizedBox(height: 10),
+                      const Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          TpSkeleton(width: 58, height: 30),
+                          TpSkeleton(width: 72, height: 30),
+                          TpSkeleton(width: 58, height: 30),
+                        ],
+                      ),
                     ],
                   ),
-                ],
+                ),
               ),
-            ),
-          if (tab == _Tab.knowledge) ...[
-            if (showSummary) const SizedBox(height: 10),
-            TpCard(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const TpSkeleton(width: 170),
-                  const SizedBox(height: 8),
-                  const TpSkeleton(height: 12),
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.only(left: 18),
-                    margin: const EdgeInsets.only(left: 8),
-                    decoration: BoxDecoration(
-                      border: Border(left: BorderSide(color: context.tpColors.divider, width: 2)),
-                    ),
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            if (tab == _Tab.speech)
+              TpCard(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < 5; i++)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(13, 10, 10, 10.5),
+                        child: _timeAndContent(
+                          time: const TpSkeleton(width: 48, height: 20),
+                          child: Column(
+                            children: [
+                              TpSkeletonText(style: title.copyWith(fontSize: 13.5, height: 1.45)),
+                              TpSkeletonText(
+                                style: meta.copyWith(fontSize: 12, height: 1.55),
+                                widthFactor: .7,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            else
+              for (var i = 0; i < 3; i++) ...[
+                if (i > 0) const SizedBox(height: TpTokens.sectionGap),
+                if (tab == _Tab.ppt)
+                  const TpCard(child: AspectRatio(aspectRatio: 16 / 9, child: TpSkeleton()))
+                else
+                  TpCard(
+                    child: Column(
                       children: [
-                        TpSkeleton(width: 140),
-                        SizedBox(height: 8),
-                        TpSkeleton(height: 12),
-                        SizedBox(height: 16),
-                        TpSkeleton(width: 120),
-                        SizedBox(height: 8),
-                        TpSkeleton(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  children: [
+                                    TpSkeletonText(style: title, widthFactor: .8),
+                                    const SizedBox(height: 4),
+                                    TpSkeletonText(
+                                      style: meta.copyWith(fontSize: 12, height: 1.55),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    TpSkeletonText(
+                                      style: TpTypography.cardMeta(colors),
+                                      widthFactor: .6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const TpSkeleton(width: 40, height: 40),
+                            ],
+                          ),
+                        ),
+                        for (var j = 0; j < 2; j++)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(38, 9, 15, 9),
+                            child: _timeAndContent(
+                              trailing: true,
+                              time: const TpSkeleton(width: 48, height: 20),
+                              child: Column(
+                                children: [
+                                  TpSkeletonText(style: title, widthFactor: .6),
+                                  const SizedBox(height: 3),
+                                  TpSkeletonText(style: meta),
+                                ],
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
+              ],
           ],
-          const SizedBox(height: 10),
-          TpSkeletonList(
-            itemCount: tab == _Tab.knowledge ? 2 : 3,
-            lineCount: tab == _Tab.knowledge ? 5 : 2,
-            showLeadingAvatar: tab == _Tab.speech,
-          ),
-        ],
+        ),
       ),
     );
   }

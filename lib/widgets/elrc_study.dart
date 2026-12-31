@@ -5,9 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../components/tp_button.dart';
+import '../components/tp_chip.dart';
+import '../components/tp_icon_button.dart';
+import '../components/tp_text_field.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_study.dart';
 import '../theme/theme.dart';
+import '../utils/motion.dart';
 import 'adaptive_feedback.dart';
 import 'adaptive_text_input_dialog.dart';
 import 'design_system/design_system.dart';
@@ -346,18 +351,12 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                IconButton(
+                TpIconButton(
                   tooltip: _searching ? '关闭搜索' : '搜索学习资料',
-                  icon: Icon(_searching ? TpIcons.close : TpIcons.search, size: 18),
-                  style: IconButton.styleFrom(
-                    backgroundColor: colors.surfaceSubtle,
-                    foregroundColor: colors.textSecondary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                    ),
-                    minimumSize: const Size.square(38),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+                  icon: _searching ? TpIcons.close : TpIcons.search,
+                  size: 38,
+                  iconSize: 18,
+                  variant: TpIconButtonVariant.tinted,
                   onPressed: () {
                     if (_searching) {
                       _select(_tab);
@@ -374,23 +373,22 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: TpTextField(
                       controller: _search,
                       autofocus: true,
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: '搜索学习资料',
-                        border: InputBorder.none,
-                      ),
+                      hintText: '搜索学习资料',
+                      showClearButton: false,
                       onChanged: _filter,
                     ),
                   ),
-                  TextButton(
+                  TpButton(
+                    label: '清除',
+                    variant: TpButtonVariant.text,
+                    size: TpButtonSize.small,
                     onPressed: () {
                       _search.clear();
                       _filter('');
                     },
-                    child: const Text('清除'),
                   ),
                 ],
               ),
@@ -546,7 +544,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
 }
 
 Duration _motion(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180);
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : TgMotion.short;
 
 // Bypass the render object entirely when motion is off. A zero-duration
 // AnimatedSize can notify its listener synchronously during sliver layout.

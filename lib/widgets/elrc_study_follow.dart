@@ -205,8 +205,8 @@ class _StudyViewportState extends State<_StudyViewport> {
       unawaited(
         pos.animateTo(
           next,
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
+          duration: TgMotion.base,
+          curve: TgMotion.easeOutQuint,
         ),
       );
     }
@@ -236,7 +236,6 @@ class _StudyViewportState extends State<_StudyViewport> {
   @override
   Widget build(BuildContext context) {
     final split = _origin.clamp(-1, widget.count - 1);
-    final colors = context.tpColors;
     final view = CustomScrollView(
       key: ValueKey(_center),
       controller: _scroll,
@@ -268,7 +267,7 @@ class _StudyViewportState extends State<_StudyViewport> {
                         key: ValueKey(_center),
                         tween: Tween(begin: _revealOffset, end: 0.0),
                         duration: _motion(context),
-                        curve: Curves.easeOutCubic,
+                        curve: TgMotion.easeOutQuint,
                         builder: (_, offset, child) =>
                             Transform.translate(offset: Offset(0, offset), child: child),
                         child: view,
@@ -290,19 +289,12 @@ class _StudyViewportState extends State<_StudyViewport> {
                       alignment: Alignment.centerRight,
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: FilledButton.icon(
+                        child: TpButton(
                           onPressed: _locate,
-                          icon: const Icon(TpIcons.refresh, size: 14),
-                          label: Text('回到当前 ${studyClock(widget.position)}'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: colors.brand,
-                            foregroundColor: colors.onBrand,
-                            elevation: 3,
-                            textStyle: TpTypography.badge(colors.onBrand),
-                            shape: const StadiumBorder(),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            minimumSize: const Size(0, 34),
-                          ),
+                          icon: TpIcons.refresh,
+                          label: '回到当前 ${studyClock(widget.position)}',
+                          size: TpButtonSize.small,
+                          pill: true,
                         ),
                       ),
                     ),

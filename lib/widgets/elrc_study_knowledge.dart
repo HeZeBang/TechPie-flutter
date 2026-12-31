@@ -14,7 +14,7 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
           children: [
             Semantics(
               expanded: summary.isEmpty ? null : open,
-              child: InkWell(
+              child: TpTapSurface(
                 onTap: summary.isEmpty
                     ? null
                     : () {
@@ -86,9 +86,9 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
                         style: TpTypography.itemMeta(colors).copyWith(fontSize: 11),
                       ),
                     ),
-                    if (_keyword != null) _choice(colors, '清除', false, () => _filter('')),
+                    if (_keyword != null) _choice('清除', false, () => _filter('')),
                     for (final word in _data.keywords)
-                      _choice(colors, word, _keyword == word, () {
+                      _choice(word, _keyword == word, () {
                         if (_searching) _select(_Tab.knowledge);
                         _filter(_keyword == word ? '' : word, keyword: true);
                       }),
@@ -134,7 +134,7 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: InkWell(
+                  child: TpTapSurface(
                     onTap: () => widget.seek(chapter.time),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -183,10 +183,12 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
                 if (children.isNotEmpty && !_filtering)
                   Semantics(
                     expanded: open,
-                    child: IconButton(
+                    child: TpIconButton(
                       tooltip: open ? '收起子要点' : '展开子要点',
                       onPressed: () => _toggleChapter(chapter),
-                      icon: _chevron(colors, open),
+                      icon: open ? TpIcons.expandLess : TpIcons.expandMore,
+                      iconSize: 16,
+                      variant: TpIconButtonVariant.tinted,
                     ),
                   ),
               ],
@@ -245,7 +247,7 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
       child: Material(
         color: current ? colors.brandSoft : Colors.transparent,
         borderRadius: BorderRadius.circular(TpTokens.radiusS),
-        child: InkWell(
+        child: TpTapSurface(
           onTap: () => widget.seek(point.time),
           child: Stack(
             children: [
@@ -340,12 +342,8 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
   }
 }
 
-Widget _chevron(TpColors colors, bool open) => CircleAvatar(
-      radius: 13,
-      backgroundColor: colors.surfaceSubtle,
-      child:
-          Icon(open ? TpIcons.expandLess : TpIcons.expandMore, size: 16, color: colors.textMuted),
-    );
+Widget _chevron(TpColors colors, bool open) =>
+    Icon(open ? TpIcons.expandLess : TpIcons.expandMore, size: 16, color: colors.textMuted);
 
 /// Drive the bars from playback time so pausing video also stops the motion.
 class _Equalizer extends StatelessWidget {
@@ -363,7 +361,7 @@ class _Equalizer extends StatelessWidget {
         children: [
           for (var i = 0; i < 3; i++)
             AnimatedContainer(
-              duration: reduced ? Duration.zero : const Duration(milliseconds: 150),
+              duration: reduced ? Duration.zero : TgMotion.fast,
               width: 2,
               height: reduced
                   ? (i == 1 ? 10 : 5)

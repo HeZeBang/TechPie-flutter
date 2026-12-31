@@ -497,12 +497,12 @@ void main() {
       final loading = delayed.load(_course, first);
       await start.future;
       await tester.pumpWidget(view(delayed));
-      expect(find.byType(TpSkeletonList), findsOneWidget);
+      expect(find.bySemanticsLabel('正在加载学习资料'), findsOneWidget);
       expect(find.byType(TpStateCard), findsNothing);
       response.complete(null);
       await loading;
       await tester.pump();
-      expect(find.byType(TpSkeletonList), findsNothing);
+      expect(find.bySemanticsLabel('正在加载学习资料'), findsNothing);
       expect(find.text('添加时间书签'), findsOneWidget);
       published = true;
       await tester.tap(find.text('刷新检查'));

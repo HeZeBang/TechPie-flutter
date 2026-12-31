@@ -64,7 +64,7 @@ extension _StudySlides on _ElrcStudyPanelState {
             ),
           ),
           if (slide.description.isNotEmpty)
-            InkWell(
+            TpTapSurface(
               onTap: () => widget.seek(slide.time),
               child: Padding(
                 padding: const EdgeInsets.all(12),
@@ -114,14 +114,12 @@ extension _StudySlides on _ElrcStudyPanelState {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text('系统识别文字', style: TpTypography.badge(colors.textSecondary)),
-                              TextButton.icon(
+                              TpButton(
                                 onPressed: () => unawaited(_copy(context, slide.ocr)),
-                                icon: const Icon(TpIcons.copy, size: 14),
-                                label: const Text('复制文字'),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: colors.brandInk,
-                                  textStyle: TpTypography.badge(colors.brandInk),
-                                ),
+                                icon: TpIcons.copy,
+                                label: '复制文字',
+                                variant: TpButtonVariant.text,
+                                size: TpButtonSize.small,
                               ),
                             ],
                           ),
@@ -163,7 +161,7 @@ Widget _overlayLabel(String label, String semantics, VoidCallback onTap, {bool? 
       child: Material(
         color: Colors.black.withValues(alpha: .68),
         borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-        child: InkWell(
+        child: TpTapSurface(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
@@ -230,11 +228,11 @@ class _SlideImageState extends State<_SlideImage> {
                 Positioned(
                   right: 8,
                   top: 8,
-                  child: IconButton(
+                  child: TpIconButton(
                     tooltip: '关闭预览',
                     color: Colors.white,
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(TpIcons.close),
+                    icon: TpIcons.close,
                   ),
                 ),
               ],
@@ -250,9 +248,11 @@ class _SlideImageState extends State<_SlideImage> {
     Widget retry() => Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
-            child: TextButton(
+            child: TpButton(
               onPressed: widget.retry,
-              child: Text(widget.login ? '重新登录' : '重新加载图片'),
+              label: widget.login ? '重新登录' : '重新加载图片',
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
             ),
           ),
         );
@@ -269,7 +269,7 @@ class _SlideImageState extends State<_SlideImage> {
           if (bytes == null) return retry();
           return Tooltip(
             message: '放大查看',
-            child: InkWell(
+            child: TpTapSurface(
               onTap: () => _preview(bytes),
               child: Image.memory(
                 bytes,
