@@ -570,6 +570,26 @@ class _TpSidebarState extends State<TpSidebar>
     for (final TpSidebarItem item in widget.items) {
       if (item.section != null && item.section != lastSection) {
         final bool hasPrevSection = lastSection != null;
+        if (hasPrevSection) {
+          navChildren.add(
+            ClipRect(
+              child: Align(
+                alignment: Alignment.center,
+                heightFactor: 1.0 - t,
+                child: Opacity(
+                  opacity: (1.0 - t).clamp(0.0, 1.0),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: TpTokens.space2,
+                      vertical: TpTokens.space2,
+                    ),
+                    child: TpDivider(),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
         navChildren.add(
           ClipRect(
             child: Align(

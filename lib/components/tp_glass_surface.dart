@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../theme/tp_colors.dart';
@@ -138,10 +139,10 @@ class TpGlassSurface extends StatelessWidget {
     );
 
     if (elevated) {
-      glass = DecoratedBox(
-        decoration: BoxDecoration(
+      glass = CustomPaint(
+        painter: _TpGlassShadowPainter(
+          shadows: _shadows(brightness),
           borderRadius: borderRadius,
-          boxShadow: _shadows(brightness),
         ),
         child: glass,
       );
@@ -165,6 +166,52 @@ class TpGlassSurface extends StatelessWidget {
       ),
     ];
   }
+}
+
+/// Paints elevation shadows strictly *outside* the glass silhouette so no dark
+/// shadow fill is ever rasterized behind a translucent [BackdropFilter].
+class _TpGlassShadowPainter extends CustomPainter {
+  const _TpGlassShadowPainter({
+    required this.shadows,
+    required this.borderRadius,
+  });
+
+  final List<BoxShadow> shadows;
+  final BorderRadius borderRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || shadows.isEmpty) return;
+    final Rect rect = Offset.zero & size;
+    final RRect rrect = borderRadius.toRRect(rect);
+    double maxExtent = 0;
+    for (final BoxShadow shadow in shadows) {
+      final double extent =
+          shadow.blurRadius * 2 +
+          shadow.spreadRadius.abs() +
+          shadow.offset.distance +
+          8;
+      if (extent > maxExtent) maxExtent = extent;
+    }
+    final Path outsideClip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(maxExtent))
+      ..addRRect(rrect);
+    canvas.save();
+    canvas.clipPath(outsideClip);
+    for (final BoxShadow shadow in shadows) {
+      final RRect shadowRRect = rrect
+          .shift(shadow.offset)
+          .inflate(shadow.spreadRadius);
+      canvas.drawRRect(shadowRRect, shadow.toPaint());
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TpGlassShadowPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      !listEquals(oldDelegate.shadows, shadows);
 }
 
 class _TpGlassBevelPainter extends CustomPainter {

@@ -250,9 +250,6 @@ class ThemeService extends ChangeNotifier {
 
   /// Snackbars float as rounded cards above the glass bottom nav (which is a
   /// 56dp capsule with 8dp margins) instead of a full-width strip glued to it.
-  static const _snackBarShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(TpTokens.radiusM)),
-  );
   static const _snackBarInsets = EdgeInsets.fromLTRB(12, 0, 12, 12);
 
   ({Color? accent, Color? onAccent}) _resolveAccent(Brightness brightness) {
@@ -450,13 +447,15 @@ class ThemeService extends ChangeNotifier {
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: isDark ? tp.surfacePressed : scheme.inverseSurface,
-        contentTextStyle: TextStyle(
-          color: isDark ? tp.textPrimary : scheme.onInverseSurface,
-        ),
-        actionTextColor: isDark ? tp.brandInk : scheme.inversePrimary,
+        backgroundColor: tp.surface,
+        contentTextStyle: TextStyle(color: tp.textPrimary),
+        actionTextColor: tp.brandInk,
+        elevation: isDark ? 0 : 3,
         behavior: SnackBarBehavior.floating,
-        shape: _snackBarShape,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(TpTokens.radiusM)),
+          side: BorderSide(color: isDark ? tp.border : tp.divider, width: 0.75),
+        ),
         insetPadding: _snackBarInsets,
       ),
       chipTheme: ChipThemeData(

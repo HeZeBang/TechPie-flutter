@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../components/tp_divider.dart';
 import '../../../components/tp_icon_button.dart';
+import '../../../models/feature.dart';
 import '../../../theme/theme.dart';
 import '../app_destination.dart';
 import 'desktop_sidebar.dart';
@@ -90,6 +91,8 @@ class DesktopShell extends StatefulWidget {
   final DesktopSidebarAccountSummary? accountSummary;
   final int? accountDestinationIndex;
   final VoidCallback? onOpenAccount;
+  final List<Feature> pinnedFeatures;
+  final ValueChanged<Feature>? onPinnedFeatureSelected;
   final Widget child;
 
   const DesktopShell({
@@ -106,6 +109,8 @@ class DesktopShell extends StatefulWidget {
     this.accountSummary,
     this.accountDestinationIndex,
     this.onOpenAccount,
+    this.pinnedFeatures = const <Feature>[],
+    this.onPinnedFeatureSelected,
     required this.child,
   });
 
@@ -159,6 +164,8 @@ class _DesktopShellState extends State<DesktopShell> {
                   accountSummary: widget.accountSummary,
                   accountDestinationIndex: widget.accountDestinationIndex,
                   onOpenAccount: widget.onOpenAccount,
+                  pinnedFeatures: widget.pinnedFeatures,
+                  onPinnedFeatureSelected: widget.onPinnedFeatureSelected,
                 ),
               ),
               VerticalDivider(width: 1, thickness: 0.5, color: colors.divider),

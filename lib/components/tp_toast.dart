@@ -6,6 +6,7 @@ import '../theme/tp_colors.dart';
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
+import '../utils/adaptive_layout.dart';
 import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
 import 'tp_glass_surface.dart';
@@ -171,11 +172,12 @@ class _TpToastBubbleState extends State<_TpToastBubble>
     final double bottomSafe =
         baseBottom + MediaQuery.viewInsetsOf(context).bottom;
 
-    final Widget bubble = Material(
+    Widget buildBubble({required bool glassEnabled}) => Material(
       type: MaterialType.transparency,
       child: TpGlassSurface(
         borderRadius: BorderRadius.circular(TpTokens.radiusM),
         alpha: colors.isDark ? 0.84 : 0.88,
+        enabled: glassEnabled,
         padding: EdgeInsets.fromLTRB(
           TpTokens.space4,
           TpTokens.space3,
@@ -231,18 +233,23 @@ class _TpToastBubbleState extends State<_TpToastBubble>
       ),
     );
 
+    final bool wideLayout = usesDesktopSidebarShell(context);
+    final double horizontalInset =
+        wideLayout ? TpTokens.space5 : TpTokens.space4;
     return Positioned(
-      left: TpTokens.space4,
-      right: TpTokens.space4,
+      left: horizontalInset,
+      right: horizontalInset,
       bottom: TpTokens.space5 + bottomSafe,
       child: IgnorePointer(
         ignoring: !hasAction,
-        child: Center(
+        child: Align(
+          alignment:
+              wideLayout ? Alignment.bottomRight : Alignment.bottomCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
             child: AnimatedBuilder(
               animation: _reveal,
-              builder: (BuildContext context, Widget? child) {
+              builder: (BuildContext context, Widget? _) {
                 final double t = TgMotion.easeOutQuint.transform(_reveal.value);
                 return Opacity(
                   opacity: t,
@@ -250,12 +257,14 @@ class _TpToastBubbleState extends State<_TpToastBubble>
                     offset: Offset(0, (1 - t) * 10),
                     child: Transform.scale(
                       scale: 0.95 + 0.05 * t,
-                      child: child,
+                      alignment: wideLayout
+                          ? Alignment.bottomRight
+                          : Alignment.bottomCenter,
+                      child: buildBubble(glassEnabled: t >= 0.99),
                     ),
                   ),
                 );
               },
-              child: bubble,
             ),
           ),
         ),

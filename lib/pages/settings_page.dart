@@ -906,40 +906,38 @@ class _SettingsBodyState extends State<_SettingsBody> {
     required SyncService syncService,
     required int boundCount,
   }) {
-    return TpCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return TpSectionCard(
+      title: '账号与同步',
+      children: [
+        TpCell(
+          icon: TpIcons.linkedAccounts,
+          iconColor: colors.textSecondary,
+          title: '第三方账号',
+          subtitle: '已绑定 $boundCount / 4 项 · IDS / eCard / Gradescope / Hydro',
+          showChevron: true,
+          showDivider: auth.isLoggedIn,
+          onTap: () => unawaited(
+            pushAdaptivePage<void>(
+              context,
+              builder: (_) => const ThirdPartyAccountsPage(),
+            ),
+          ),
+        ),
+        if (auth.isLoggedIn)
           TpCell(
-            icon: TpIcons.linkedAccounts,
+            icon: TpIcons.sync,
             iconColor: colors.textSecondary,
-            title: '第三方账号',
-            subtitle: '已绑定 $boundCount / 4 项 · IDS / eCard / Gradescope / Hydro',
+            title: '云同步',
+            subtitle: _cloudSyncSubtitle(syncService),
             showChevron: true,
-            showDivider: auth.isLoggedIn,
             onTap: () => unawaited(
               pushAdaptivePage<void>(
                 context,
-                builder: (_) => const ThirdPartyAccountsPage(),
+                builder: (_) => const SyncSettingsPage(),
               ),
             ),
           ),
-          if (auth.isLoggedIn)
-            TpCell(
-              icon: TpIcons.sync,
-              iconColor: colors.textSecondary,
-              title: '云同步',
-              subtitle: _cloudSyncSubtitle(syncService),
-              showChevron: true,
-              onTap: () => unawaited(
-                pushAdaptivePage<void>(
-                  context,
-                  builder: (_) => const SyncSettingsPage(),
-                ),
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 

@@ -198,31 +198,48 @@ class AdaptiveFeedbackHostState extends State<AdaptiveFeedbackHost>
               valueListenable: _pageRouteDepth,
               builder: (context, depth, banner) {
                 final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+                final wideLayout = usesDesktopSidebarShell(context);
                 // Only clear the bottom nav bar when MobileShell is showing it
                 // (not covered by a pushed page and not replaced by DesktopShell).
-                final navVisible =
-                    depth <= 1 && !usesDesktopSidebarShell(context);
+                final navVisible = depth <= 1 && !wideLayout;
                 final navClearance = isIos()
                     ? 52.0 + 12
                     : TgBottomNavBar.barHeight + 2 * TgBottomNavBar.margin;
-                final bottom = safeBottom + (navVisible ? navClearance : 12);
+                final bottom = safeBottom +
+                    (navVisible
+                        ? navClearance
+                        : wideLayout
+                            ? TpTokens.space5
+                            : 12);
+                final horizontalPad = wideLayout ? TpTokens.space5 : 12.0;
                 return IgnorePointer(
                   ignoring: _entry!.actionLabel == null,
                   child: AnimatedPadding(
                     duration: _repositionDuration,
                     curve: _repositionCurve,
-                    padding: EdgeInsets.fromLTRB(12, 0, 12, bottom),
+                    padding: EdgeInsets.fromLTRB(
+                      horizontalPad,
+                      0,
+                      horizontalPad,
+                      bottom,
+                    ),
                     child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: FadeTransition(
-                        opacity: _fade,
-                        child: SlideTransition(
-                          position: _slide,
-                          child: _FeedbackBanner(
-                            entry: _entry!,
-                            rounded: navVisible,
-                            repositionDuration: _repositionDuration,
-                            repositionCurve: _repositionCurve,
+                      alignment: wideLayout
+                          ? Alignment.bottomRight
+                          : Alignment.bottomCenter,
+                      child: AnimatedBuilder(
+                        animation: _fade,
+                        builder: (context, _) => FadeTransition(
+                          opacity: _fade,
+                          child: SlideTransition(
+                            position: _slide,
+                            child: _FeedbackBanner(
+                              entry: _entry!,
+                              rounded: navVisible,
+                              glassEnabled: _fade.value >= 0.99,
+                              repositionDuration: _repositionDuration,
+                              repositionCurve: _repositionCurve,
+                            ),
                           ),
                         ),
                       ),
@@ -255,12 +272,14 @@ class _FeedbackBanner extends StatelessWidget {
   const _FeedbackBanner({
     required this.entry,
     required this.rounded,
+    required this.glassEnabled,
     required this.repositionDuration,
     required this.repositionCurve,
   });
 
   final _FeedbackEntry entry;
   final bool rounded;
+  final bool glassEnabled;
   final Duration repositionDuration;
   final Curve repositionCurve;
 
@@ -279,6 +298,7 @@ class _FeedbackBanner extends StatelessWidget {
         borderRadius: radius,
         tintColor: style.tintColor,
         alpha: colors.isDark ? 0.88 : 0.92,
+        enabled: glassEnabled,
         child: Material(
           type: MaterialType.transparency,
           child: AnimatedContainer(

@@ -801,6 +801,35 @@ void main() {
     final Rect toastRect = tester.getRect(find.text('位于底栏上方'));
     final Rect navRect = tester.getRect(find.byType(TpBottomNavBar));
     expect(toastRect.bottom, lessThanOrEqualTo(navRect.top));
+    expect(toastRect.center.dx, closeTo(210, 32));
+    TpToast.dismiss();
+  });
+
+  testWidgets('TpToast aligns bottom-right when landscape sidebar layout is active', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await pumpComponent(
+      tester,
+      Builder(
+        builder: (BuildContext context) => TpButton(
+          label: '宽屏提示',
+          onPressed: () => TpToast.show(context, '右下对齐提示'),
+        ),
+      ),
+      surface: const Size(1100, 700),
+    );
+
+    await tester.tap(find.text('宽屏提示'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final Rect toastRect = tester.getRect(find.text('右下对齐提示'));
+    expect(toastRect.center.dx, greaterThan(800));
     TpToast.dismiss();
   });
 }

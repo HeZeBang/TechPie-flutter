@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../components/tp_sidebar.dart';
+import '../../../models/feature.dart';
+import '../../../theme/tp_icons.dart';
 import '../../design_system/tp_brand_mark.dart';
 import '../app_destination.dart';
 import 'desktop_sidebar_tokens.dart';
@@ -21,6 +23,8 @@ class DesktopSidebar extends StatelessWidget {
   final DesktopSidebarAccountSummary? accountSummary;
   final int? accountDestinationIndex;
   final VoidCallback? onOpenAccount;
+  final List<Feature> pinnedFeatures;
+  final ValueChanged<Feature>? onPinnedFeatureSelected;
 
   const DesktopSidebar({
     super.key,
@@ -37,7 +41,11 @@ class DesktopSidebar extends StatelessWidget {
     this.accountSummary,
     this.accountDestinationIndex,
     this.onOpenAccount,
+    this.pinnedFeatures = const <Feature>[],
+    this.onPinnedFeatureSelected,
   });
+
+  static const String _featureIdPrefix = 'feature:';
 
   @override
   Widget build(BuildContext context) {
@@ -66,6 +74,47 @@ class DesktopSidebar extends StatelessWidget {
               ? '已绑定 ${resolvedSummary.boundPlatformCount} 项服务'
               : '已登录校园账号')
         : '登录校园账号';
+
+    final List<TpSidebarItem> primaryNavItems = <TpSidebarItem>[];
+    final List<TpSidebarItem> campusServiceItems = <TpSidebarItem>[];
+    for (int index = 0; index < destinations.length; index++) {
+      if (index == accountDestinationIndex) continue;
+      final AppDestination destination = destinations[index];
+      final bool isCampusServices = destination.label == '校园服务';
+      final TpSidebarItem item = TpSidebarItem(
+        id: '$index',
+        label: isCampusServices ? '全部服务' : destination.label,
+        shortLabel: isCampusServices ? null : destination.shortLabel,
+        icon: destination.icon,
+        activeIcon: destination.selectedIcon,
+        badgeCount: badges[index]?.count,
+        badgeUrgent: badges[index]?.urgent ?? false,
+        collapsedDot: true,
+        section: isCampusServices ? '校园服务' : '导航',
+        itemKey: isCampusServices
+            ? const ValueKey('desktop.sidebar-campus-services')
+            : ValueKey('desktop.sidebar-nav-$index'),
+        badgeKey: ValueKey('sidebar-badge-${destination.label}'),
+        badgeDotKey: ValueKey('sidebar-badge-dot-${destination.label}'),
+      );
+      if (isCampusServices) {
+        campusServiceItems.add(item);
+      } else {
+        primaryNavItems.add(item);
+      }
+    }
+    for (final Feature feature in pinnedFeatures) {
+      campusServiceItems.add(
+        TpSidebarItem(
+          id: '$_featureIdPrefix${feature.id}',
+          label: feature.description,
+          icon: feature.icon.icon ?? TpIcons.activities,
+          activeIcon: feature.icon.icon ?? TpIcons.activities,
+          section: '校园服务',
+          itemKey: ValueKey('desktop.sidebar-feature-${feature.id}'),
+        ),
+      );
+    }
 
     return TpSidebar(
       collapsed: collapsed,
@@ -97,29 +146,22 @@ class DesktopSidebar extends StatelessWidget {
       toggleWidgetKey: const ValueKey('desktop.sidebar-toggle'),
       selectedId: '$selectedIndex',
       onSelected: (String id) {
+        if (id.startsWith(_featureIdPrefix)) {
+          final String featureId = id.substring(_featureIdPrefix.length);
+          for (final Feature feature in pinnedFeatures) {
+            if (feature.id == featureId) {
+              onPinnedFeatureSelected?.call(feature);
+              return;
+            }
+          }
+          return;
+        }
         final int? parsed = int.tryParse(id);
         if (parsed != null) onSelected(parsed);
       },
       items: <TpSidebarItem>[
-        for (int index = 0; index < destinations.length; index++)
-          if (index != accountDestinationIndex)
-            TpSidebarItem(
-              id: '$index',
-              label: destinations[index].label,
-              shortLabel: destinations[index].shortLabel,
-              icon: destinations[index].icon,
-              activeIcon: destinations[index].selectedIcon,
-              badgeCount: badges[index]?.count,
-              badgeUrgent: badges[index]?.urgent ?? false,
-              collapsedDot: true,
-              itemKey: destinations[index].label == '校园服务'
-                  ? const ValueKey('desktop.sidebar-campus-services')
-                  : ValueKey('desktop.sidebar-nav-$index'),
-              badgeKey: ValueKey('sidebar-badge-${destinations[index].label}'),
-              badgeDotKey: ValueKey(
-                'sidebar-badge-dot-${destinations[index].label}',
-              ),
-            ),
+        ...primaryNavItems,
+        ...campusServiceItems,
       ],
       account: !showAccountFooter
           ? null

@@ -562,6 +562,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         final items = _deadlineItems(assignmentService);
         final visible = items.filtered;
         return AdaptiveNavigationScaffold(
+          backgroundColor: context.tpColors.canvas,
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
           insetBodyTop: true,
@@ -2294,21 +2295,19 @@ class _PlatformErrorsBannerState extends State<_PlatformErrorsBanner> {
                 child: () {
                   final retrying = _retrying.contains(entry.key);
                   final canRefresh = widget.service.canRefreshPlatform(entry.key);
-                  final retryTooltip =
+                  final retryLabel =
                       '重试 ${entry.key == 'ecourse' ? 'E 云课堂' : entry.key}';
-                  final banner = TpBanner(
+                  return TpBanner(
                     tone: TpBannerTone.danger,
                     icon: TpIcons.info,
                     message:
                         '${_formatPlatformLabel(entry.key)}：${entry.value}'
                         '${widget.service.hasCachedItemsFor(entry.key) ? '。正在显示上次同步的事项' : ''}',
-                    actionLabel: retrying ? '正在重试…' : retryTooltip,
-                    onAction: canRefresh
+                    actionLabel: retrying ? '正在重试…' : retryLabel,
+                    onAction: canRefresh && !retrying
                         ? () => unawaited(_retryPlatform(entry.key))
                         : null,
                   );
-                  if (retrying || !canRefresh) return banner;
-                  return TpTooltip(message: retryTooltip, child: banner);
                 }(),
               ),
           ],

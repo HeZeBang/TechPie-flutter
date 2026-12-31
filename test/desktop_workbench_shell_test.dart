@@ -767,4 +767,76 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  testWidgets(
+    'DesktopSidebar groups 导航 and 校园服务 (全部服务 + pinned shortcuts) and reacts to pin changes',
+    (tester) async {
+      final built = await _pumpWorkbenchApp(tester);
+      final sidebar = find.byType(DesktopSidebar);
+
+      // Section headers and default items.
+      expect(find.descendant(of: sidebar, matching: find.text('导航')), findsOneWidget);
+      expect(find.descendant(of: sidebar, matching: find.text('校园服务')), findsOneWidget);
+      expect(find.descendant(of: sidebar, matching: find.text('全部服务')), findsOneWidget);
+
+      // Default pinned feature (课程录播) sits under 校园服务 below 全部服务.
+      final navHeaderY = tester.getTopLeft(
+        find.descendant(of: sidebar, matching: find.text('导航')),
+      ).dy;
+      final servicesHeaderY = tester.getTopLeft(
+        find.descendant(of: sidebar, matching: find.text('校园服务')),
+      ).dy;
+      final allServicesY = tester.getTopLeft(
+        find.byKey(const ValueKey('desktop.sidebar-campus-services')),
+      ).dy;
+      final elrcPin = find.byKey(const ValueKey('desktop.sidebar-feature-elrc_recordings'));
+      expect(elrcPin, findsOneWidget);
+      expect(navHeaderY, lessThan(servicesHeaderY));
+      expect(servicesHeaderY, lessThan(allServicesY));
+      expect(allServicesY, lessThan(tester.getTopLeft(elrcPin).dy));
+
+      // Updating pinned shortcuts updates sidebar reactively and tapping launches the feature.
+      await built.storage.setPinnedQuickFeatureIds(const ['grades', 'elrc_recordings']);
+      await tester.pumpAndSettle();
+      final gradesPin = find.byKey(const ValueKey('desktop.sidebar-feature-grades'));
+      expect(gradesPin, findsOneWidget);
+      expect(
+        tester.getTopLeft(gradesPin).dy,
+        lessThan(tester.getTopLeft(elrcPin).dy),
+      );
+
+      await tester.tap(gradesPin);
+      await tester.pumpAndSettle();
+      expect(find.byType(GradesPage), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets(
+    'AdaptiveFeedbackHost aligns toasts bottom-right in landscape sidebar UI and bottom-center in compact UI',
+    (tester) async {
+      await _pumpWorkbenchApp(tester, windowSize: const Size(1280, 800));
+
+      showAdaptiveFeedback(message: '刷新失败', style: AdaptiveFeedbackStyle.error);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final wideRect = tester.getRect(find.text('刷新失败'));
+      // Positioned on the right half of the 1280dp window.
+      expect(wideRect.center.dx, greaterThan(900));
+      adaptiveFeedbackHostKey.currentState?.dismiss();
+      await tester.pumpAndSettle();
+
+      // Compact mobile width (<600dp) aligns toast horizontally centered.
+      tester.view.physicalSize = const Size(420, 800);
+      await tester.pumpAndSettle();
+      showAdaptiveFeedback(message: '已刷新', style: AdaptiveFeedbackStyle.success);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final compactRect = tester.getRect(find.text('已刷新'));
+      expect(compactRect.center.dx, closeTo(210, 32));
+      adaptiveFeedbackHostKey.currentState?.dismiss();
+      await tester.pumpAndSettle();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 }

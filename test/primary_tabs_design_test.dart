@@ -1397,8 +1397,13 @@ void main() {
       expect(find.text('Huawei Watch'), findsNothing);
       expect(find.text('设备与提醒'), findsNothing);
       expect(find.text('在线'), findsOneWidget);
+      expect(find.text('账号与同步'), findsOneWidget);
       expect(find.text('第三方账号'), findsOneWidget);
       expect(find.text('云同步'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('账号与同步')).dy,
+        lessThan(tester.getTopLeft(find.text('第三方账号')).dy),
+      );
       expect(find.text('外观'), findsOneWidget);
       expect(find.text('网络'), findsOneWidget);
       expect(find.byKey(const ValueKey('settings.app-proxy-address')), findsOneWidget);
