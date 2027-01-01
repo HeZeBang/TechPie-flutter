@@ -612,6 +612,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (identical(_creation, creation)) _creation = null;
     }
     if (!_isCurrent(controller)) return;
+    ElrcPreviewBank.applyBufferRange(controller, minMs: 1000, maxMs: 15000);
     // Apply mute/volume before the first play, including on a camera switch.
     if (controller.value.volume != _volume) {
       await _runControl(controller, '恢复音量', () => controller.setVolume(_volume));
@@ -1036,6 +1037,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   void _hold(bool value) {
     if (value == _temporary || _closing || (value && _controller?.value.isPlaying != true)) return;
     setState(() => _temporary = value);
+    if (value && _settings.gestures && _settings.haptics) {
+      unawaited(
+        AppHaptics.play(
+          AppHaptics.tabHold,
+          fallback: HapticFeedback.mediumImpact,
+        ),
+      );
+    }
     unawaited(_speed());
   }
 

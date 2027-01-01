@@ -1557,4 +1557,54 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
+
+  testWidgets(
+    'long press triggers temporary hold speed at 360ms with tabHold haptic feedback',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.display.size = tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.display.resetSize);
+      addTearDown(tester.view.reset);
+
+      const feedback = MethodChannel('techpie/feedback');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final haptics = <String>[];
+      messenger.setMockMethodCallHandler(feedback, (call) async {
+        if (call.method == 'play') {
+          haptics.add((call.arguments as Map<Object?, Object?>)['id'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(feedback, null));
+
+      final settings = ElrcSettings()..holdSpeed = 3;
+      final video = await _open(tester, settings);
+      final center = tester.getCenter(find.byType(ElrcVideoGestures));
+
+      final hold = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(video.speeds[0], isNot(3));
+      expect(haptics, isEmpty);
+
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.pump();
+      expect(video.speeds[0], 3);
+      expect(haptics, ['tabHold']);
+
+      await hold.up();
+      await tester.pump();
+      expect(video.speeds[0], 1);
+      expect(haptics, ['tabHold']);
+
+      settings.haptics = false;
+      final quietHold = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 370));
+      await tester.pump();
+      expect(video.speeds[0], 3);
+      expect(haptics, ['tabHold']);
+      await quietHold.up();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
 }

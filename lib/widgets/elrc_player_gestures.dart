@@ -406,6 +406,7 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
               LongPressGestureRecognizer:
                   GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
                 () => LongPressGestureRecognizer(
+                  duration: const Duration(milliseconds: 360),
                   supportedDevices: dragDevices,
                   debugOwner: this,
                 ),

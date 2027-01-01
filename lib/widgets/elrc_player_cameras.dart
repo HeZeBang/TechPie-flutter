@@ -49,6 +49,20 @@ class ElrcPreviewBank {
     return true;
   }
 
+  /// Keep startup/seek snappy while giving weak networks and fast playback
+  /// enough headroom. Safe on non-MDK backends and test mocks.
+  static void applyBufferRange(
+    VideoPlayerController controller, {
+    int minMs = 1000,
+    int maxMs = 15000,
+  }) {
+    try {
+      controller.setBufferRange(min: minMs, max: maxMs);
+    } catch (_) {
+      // Non-MDK backends and test mocks do not implement buffer tuning.
+    }
+  }
+
   static VideoPlayerController create(Uri source) => VideoPlayerController.networkUrl(
         source,
         // The owner handles lifecycle so PiP isn't paused by the system transition.
@@ -139,7 +153,8 @@ class ElrcPreviewBank {
       await video.setVolume(0);
       if (_slots[i] != slot) return;
       await slot.creation.run(video.initialize).timeout(const Duration(seconds: 30));
-      if (_slots[i] != slot || slot.failed) return;
+      if (_disposed || _slots[i] != slot || slot.failed) return;
+      applyBufferRange(video, minMs: 1000, maxMs: 12000);
       if (!hasAudio(video)) _silent.add(i);
       slot.ready = true;
       _route();

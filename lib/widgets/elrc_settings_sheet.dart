@@ -255,7 +255,7 @@ class _SettingsView extends StatelessWidget {
                         '播放器触觉反馈',
                         s.haptics,
                         (v) => s.haptics = v,
-                        help: '划过子要点时轻震，跨章节时稍强，连续点按和调整倍速时也有触感。',
+                        help: '划过子要点时轻震，跨章节时稍强，连续点按、长按倍速和调整倍速时也有触感。',
                         enabled: s.gestures,
                       ),
                       step(),
