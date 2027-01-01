@@ -15,7 +15,7 @@ String playerTime(Duration time) {
 
 String prettyRate(double rate) => '${rate.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}×';
 
-PlayerMark? markAt(List<PlayerMark> marks, Duration position) {
+int _firstMarkAfter(List<PlayerMark> marks, Duration position) {
   var low = 0;
   var high = marks.length;
   while (low < high) {
@@ -26,7 +26,24 @@ PlayerMark? markAt(List<PlayerMark> marks, Duration position) {
       high = middle;
     }
   }
-  return low == 0 ? null : marks[low - 1];
+  return low;
+}
+
+PlayerMark? markAt(List<PlayerMark> marks, Duration position) {
+  final end = _firstMarkAfter(marks, position);
+  return end == 0 ? null : marks[end - 1];
+}
+
+/// A single drag sample may cross several points, including a chapter and
+/// its first subpoint at the same time. Give the chapter priority either way.
+PlayerMark? crossedMark(List<PlayerMark> marks, Duration from, Duration to) {
+  final start = _firstMarkAfter(marks, from < to ? from : to);
+  final end = _firstMarkAfter(marks, from < to ? to : from);
+  if (start == end) return null;
+  for (var i = start; i < end; i++) {
+    if (!marks[i].subpoint) return marks[i];
+  }
+  return marks[start];
 }
 
 /// Shared by the slider and the fast half of the video surface.
@@ -143,7 +160,6 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
           geometry.right,
           widget.bookmarks,
           widget.emphasized,
-          context.tpColors.successGreen,
         );
         final hover = _hoverX == null ? null : track.nearest(_hoverX!, length);
         final cardWidth = math.min(276.0, width);
@@ -215,7 +231,8 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
                       overlayColor: Colors.white24,
                       trackHeight: 5,
-                      activeTrackColor: context.tpColors.brandInk,
+                      activeTrackColor: Colors.white70,
+                      inactiveTrackColor: Colors.white24,
                       padding: EdgeInsets.zero,
                     ),
                     child: Slider(
@@ -320,11 +337,9 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
     this.right,
     this.bookmarks,
     this.emphasized,
-    this.watchedColor,
   );
   final List<Duration> bookmarks;
   final bool emphasized;
-  final Color watchedColor;
   final double duration;
   final List<(int, int)> ranges;
   final List<PlayerMark> marks;
@@ -396,7 +411,6 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
     // exactly flush with the segment, including when the track expands.
     final outline = Path();
     double activeStart = 0, activeEnd = duration;
-    Rect? activeRect;
     for (var i = 1; i < boundaries.length; i++) {
       final start = boundaries[i - 1], end = boundaries[i];
       final active = thumbCenter.dx >= x(start) && (thumbCenter.dx < x(end) || end == duration);
@@ -410,7 +424,6 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
       if (active) {
         activeStart = start;
         activeEnd = end;
-        activeRect = segment;
       }
       if (segment.isEmpty) continue;
       final round = Radius.circular(height / 2);
@@ -428,20 +441,15 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
     canvas.save();
     canvas.clipPath(outline);
     final track = Rect.fromLTRB(rect.left, y - 4.5, rect.right, y + 4.5);
-    canvas.drawRect(track, paint..color = Colors.white.withValues(alpha: .30));
+    canvas.drawRect(track, paint..color = sliderTheme.inactiveTrackColor!);
     canvas.drawRect(
       Rect.fromLTRB(track.left, track.top, thumbCenter.dx, track.bottom),
-      paint..color = Colors.white70,
+      paint..color = sliderTheme.activeTrackColor!,
     );
-    paint.color = watchedColor.withValues(alpha: .65);
+    // A fine white trace preserves watch history without recoloring chapters.
+    paint.color = Colors.white.withValues(alpha: .58);
     for (final (start, end) in ranges) {
-      canvas.drawRect(Rect.fromLTRB(x(start), track.top, x(end), track.bottom), paint);
-    }
-    if (activeRect != null && thumbCenter.dx > activeRect.left && !activeRect.isEmpty) {
-      canvas.drawRect(
-        Rect.fromLTRB(activeRect.left, activeRect.top, thumbCenter.dx, activeRect.bottom),
-        paint..color = sliderTheme.activeTrackColor!,
-      );
+      canvas.drawRect(Rect.fromLTRB(x(start), y - .75, x(end), y + .75), paint);
     }
 
     void tick(Duration time, double width, Color color) {
@@ -462,7 +470,10 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
       if (!point.subpoint) continue;
       final ms = point.time.inMilliseconds;
       final highlighted = ms >= activeStart && (ms < activeEnd || activeEnd == duration);
-      tick(point.time, 1.5, Colors.white.withValues(alpha: highlighted ? .92 : .32));
+      final color = x(ms) < thumbCenter.dx
+          ? Colors.black.withValues(alpha: highlighted ? .46 : .28)
+          : Colors.white.withValues(alpha: highlighted ? .92 : .32);
+      tick(point.time, 1.5, color);
     }
     for (final time in bookmarks) {
       tick(time, 2.5, TpTokens.bookmarkGold);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -214,8 +215,11 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
       (size.width - MediaQuery.paddingOf(context).horizontal).clamp(1.0, double.infinity),
       MediaQuery.systemGestureInsetsOf(context),
     );
-    final fine = 45000 * widget.settings.sensitivity / size.width;
     final fast = widget.duration.inMilliseconds / track.length;
+    // Standard sensitivity moves 20 seconds per quarter of the video width.
+    // Scale all three presets down together on short clips to keep fine < fast.
+    final span = math.min(80000.0, widget.duration.inMilliseconds / 1.5);
+    final fine = math.min(span * widget.settings.sensitivity / size.width, fast * .95);
     final dx = position.dx.clamp(0.0, size.width) - last.dx.clamp(0.0, size.width);
     _milliseconds += dx * (fine * fraction + fast * (1 - fraction));
     final cancel = position.dx < edge || position.dx >= size.width - edge;

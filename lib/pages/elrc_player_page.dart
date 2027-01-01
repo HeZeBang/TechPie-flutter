@@ -1048,11 +1048,18 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         _tickTimer?.isActive == true) {
       return;
     }
-    final before = markAt(_marks, Duration(milliseconds: from.round()));
-    final after = markAt(_marks, Duration(milliseconds: to.round()));
-    if (before == after) return;
-    // A single pointer sample may cross many marks during a fast sweep.
-    unawaited(AppHaptics.play(AppHaptics.selection, fallback: HapticFeedback.selectionClick));
+    final mark = crossedMark(
+      _marks,
+      Duration(milliseconds: from.round()),
+      Duration(milliseconds: to.round()),
+    );
+    if (mark == null) return;
+    unawaited(
+      AppHaptics.play(
+        mark.subpoint ? AppHaptics.selection : AppHaptics.lightImpact,
+        fallback: mark.subpoint ? HapticFeedback.selectionClick : HapticFeedback.lightImpact,
+      ),
+    );
     _tickTimer = Timer(const Duration(milliseconds: 45), () {});
   }
 

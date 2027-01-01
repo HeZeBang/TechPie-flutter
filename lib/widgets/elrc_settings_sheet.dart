@@ -99,10 +99,12 @@ class _SettingsView extends StatelessWidget {
       T value,
       Map<T, String> choices,
       ValueChanged<T> changed, {
+      String? help,
       bool enabled = true,
     }) =>
         setting(
           label,
+          help: help,
           enabled: enabled,
           (stacked) => AdaptiveSelect(
             enabled: enabled,
@@ -134,6 +136,14 @@ class _SettingsView extends StatelessWidget {
           value: value,
           enabled: enabled,
           onChanged: onChanged,
+        );
+    Widget sensitivity(bool enabled) => option(
+          '滑动灵敏度',
+          s.sensitivity,
+          <double, String>{.5: '低', 1: '标准', 1.5: '高'},
+          (v) => s.sensitivity = v,
+          help: '仅调整画面上半区横滑的跳转距离，标准档滑动四分之一屏约跳转 20 秒。',
+          enabled: enabled,
         );
     Widget step() => option(
           isDesktop() ? '快进和快退' : '双击快进 / 后退步长',
@@ -245,18 +255,12 @@ class _SettingsView extends StatelessWidget {
                         '播放器触觉反馈',
                         s.haptics,
                         (v) => s.haptics = v,
-                        help: '经过要点、连续点按和调整倍速时轻震',
+                        help: '划过子要点时轻震，跨章节时稍强，连续点按和调整倍速时也有触感。',
                         enabled: s.gestures,
                       ),
                       step(),
                       hold(),
-                      option(
-                        '滑动灵敏度',
-                        s.sensitivity,
-                        <double, String>{.5: '低', 1: '标准', 1.5: '高'},
-                        (v) => s.sensitivity = v,
-                        enabled: s.gestures,
-                      ),
+                      sensitivity(s.gestures),
                     ])
                   else
                     ValueListenableBuilder<bool>(
@@ -285,13 +289,7 @@ class _SettingsView extends StatelessWidget {
                             help: '横滑时用虚线分隔慢速和快速区域',
                             enabled: active,
                           ),
-                          option(
-                            '滑动灵敏度',
-                            s.sensitivity,
-                            <double, String>{.5: '低', 1: '标准', 1.5: '高'},
-                            (v) => s.sensitivity = v,
-                            enabled: active,
-                          ),
+                          sensitivity(active),
                         ]);
                       },
                     ),

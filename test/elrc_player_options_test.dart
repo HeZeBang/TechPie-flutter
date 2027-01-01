@@ -172,6 +172,7 @@ void main() {
       await tester.tap(master);
       await tester.pumpAndSettle();
       expect(settings.gestures, isFalse);
+      expect(find.textContaining('标准档滑动四分之一屏约跳转 20 秒'), findsOneWidget);
       for (final label in ['横滑分区虚线', '播放器触觉反馈']) {
         final tile = find.ancestor(of: find.text(label), matching: find.byType(TpCell));
         expect(tester.widget<TpCell>(tile).enabled, isFalse);
@@ -218,6 +219,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('启用触屏手势'), findsNothing);
+      expect(find.textContaining('标准档滑动四分之一屏约跳转 20 秒'), findsOneWidget);
       expect(settings.forceTouchGestures, isFalse);
       final dividerTile = find.ancestor(of: find.text('横滑分区虚线'), matching: find.byType(TpCell));
       expect(tester.widget<TpCell>(dividerTile).enabled, isFalse);

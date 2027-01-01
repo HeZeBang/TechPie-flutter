@@ -213,7 +213,7 @@ void main() {
                     (time: Duration(seconds: 75), title: '第二点', text: '', subpoint: true),
                   ],
                   bookmarks: const [Duration(seconds: 35), Duration(seconds: 85)],
-                  ranges: const [],
+                  ranges: const [(60000, 70000)],
                   onChanged: changes.add,
                   onSeek: seeks.add,
                 ),
@@ -237,6 +237,16 @@ void main() {
     int alpha(int x, int y) => pixel(x, y) & 255;
     // Four device pixels per logical unit make 1.5, 2.5 and 3.5 dp exact.
     const row = 24 * 4;
+    // The current and previous chapters use the same neutral palette.
+    // Watched intervals add a narrow trace instead of a full-height fill.
+    for (final x in [30, 80, 276, 300]) {
+      final rgba = pixel(x * 4, row);
+      expect(rgba >> 24, (rgba >> 16) & 255);
+      expect(rgba >> 24, (rgba >> 8) & 255);
+    }
+    expect(alpha(30 * 4, row), greaterThan(alpha(276 * 4, row)));
+    expect(alpha(276 * 4, row), greaterThan(alpha(300 * 4, row)));
+    expect(pixel(276 * 4, row - 6), pixel(300 * 4, row - 6));
     expect(
       [
         for (var x = 210 * 4; x < 222 * 4; x++)

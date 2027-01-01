@@ -9,7 +9,7 @@ void main() {
   final changes = <(int, bool)>[];
   final finishes = <bool>[];
 
-  Future<TestGesture> start(WidgetTester tester, {double width = 400}) async {
+  Future<TestGesture> start(WidgetTester tester, {double width = 400, int seconds = 368}) async {
     changes.clear();
     finishes.clear();
     await tester.pumpWidget(
@@ -25,7 +25,7 @@ void main() {
                 locked: false,
                 settings: settings,
                 volume: .5,
-                duration: const Duration(seconds: 368),
+                duration: Duration(seconds: seconds),
                 tap: () => fail('unexpected tap'),
                 doubleTap: (_) => fail('unexpected double tap'),
                 menu: (_) {},
@@ -48,19 +48,44 @@ void main() {
     return drag;
   }
 
+  testWidgets('a quarter width scrubs 10, 20 or 30 seconds in the upper half', (tester) async {
+    for (final (sensitivity, ms) in const [(.5, 10000), (1.0, 20000), (1.5, 30000)]) {
+      settings = ElrcSettings()..sensitivity = sensitivity;
+      final drag = await start(tester);
+      final before = changes.last.$1;
+      await drag.moveBy(const Offset(100, 0));
+      expect(changes.last.$1, before + ms);
+      await drag.moveBy(const Offset(-100, 0));
+      expect(changes.last.$1, before);
+      await drag.cancel();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  });
+
+  testWidgets('fine scrubbing stays slower than fast scrubbing on short clips', (tester) async {
+    settings = ElrcSettings()..sensitivity = 1.5;
+    final drag = await start(tester, seconds: 60);
+    final fine = changes.last.$1;
+    await drag.moveBy(const Offset(0, 65));
+    await drag.moveBy(const Offset(40, 0));
+    expect(changes.last.$1 - fine, greaterThan(fine));
+    await drag.cancel();
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
   testWidgets('changing bands integrates only new travel and edges can be left', (tester) async {
     settings = ElrcSettings()..sensitivity = .5;
     final drag = await start(tester);
-    expect(changes.last, (2250, false));
+    expect(changes.last, (4000, false));
     await drag.moveBy(const Offset(0, 65));
-    expect(changes.last, (2250, false));
+    expect(changes.last, (4000, false));
     await drag.moveBy(const Offset(40, 0));
-    expect(changes.last, (42250, false));
+    expect(changes.last, (44000, false));
     for (final x in [2.0, 398.0, 410.0]) {
       await drag.moveTo(Offset(x, 95));
       expect(changes.last.$2, isTrue);
       await drag.moveTo(const Offset(170, 95));
-      expect(changes.last, (42250, false));
+      expect(changes.last, (44000, false));
     }
     await drag.up();
     await tester.pump(const Duration(milliseconds: 100));
@@ -110,7 +135,7 @@ void main() {
     expect(changes.last, (before + 80000, false));
     await drag.moveTo(const Offset(210, -50));
     await drag.moveBy(const Offset(40, 0));
-    expect(changes.last, (before + 84500, false));
+    expect(changes.last, (before + 88000, false));
     await drag.up();
     await tester.pump(const Duration(milliseconds: 100));
     expect(finishes, [false]);

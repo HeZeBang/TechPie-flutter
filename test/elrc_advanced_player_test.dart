@@ -1052,6 +1052,14 @@ void main() {
                         {'title': '要点 ${second}s', 'inPoint': second * 10000000},
                     ],
                   },
+                  {
+                    'chapterTitle': '第二章',
+                    'inPoint': 400000000,
+                    'knowledgePoints': [
+                      {'title': '章首要点', 'inPoint': 400000000},
+                      {'title': '下一要点', 'inPoint': 500000000},
+                    ],
+                  },
                 ]
               : null,
         );
@@ -1093,13 +1101,20 @@ void main() {
       expect(pulses, hasLength(1));
       await drag.moveTo(at(17));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(pulses, hasLength(2));
+      expect(pulses, ['selection', 'selection']);
+      // A chapter beats a co-located subpoint and other points crossed in
+      // the same sample, including when dragging backwards.
+      await drag.moveTo(at(55));
+      await tester.pump(const Duration(milliseconds: 50));
+      await drag.moveTo(at(17));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(pulses, ['selection', 'selection', 'lightImpact', 'lightImpact']);
       store.settings.haptics = false;
       await tester.pump();
       await drag.moveTo(at(37));
       await tester.pump();
       expect(tester.widget<ElrcTimeline>(timeline).position, closeTo(37000, 1));
-      expect(pulses, hasLength(2));
+      expect(pulses, hasLength(4));
       await drag.cancel();
       await tester.pump();
       expect(video.seeks, isEmpty);
@@ -1112,7 +1127,7 @@ void main() {
       await next.up();
       await tester.pumpAndSettle();
       expect(video.seeks.single.inMilliseconds, closeTo(40000, 1));
-      expect(pulses, hasLength(2));
+      expect(pulses, hasLength(4));
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
