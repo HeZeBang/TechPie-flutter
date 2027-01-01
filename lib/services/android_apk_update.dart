@@ -115,6 +115,9 @@ class AndroidApk {
           url,
           partial.path,
           cancelToken: downloadCancel,
+          // The entire staging directory is removed below. Dio's asynchronous
+          // deletion on cancellation would race that cleanup on Windows.
+          deleteOnError: false,
           onReceiveProgress: (received, total) {
             if (received > size) {
               sizeExceeded = true;
