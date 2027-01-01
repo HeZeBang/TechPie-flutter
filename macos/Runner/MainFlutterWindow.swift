@@ -1,4 +1,6 @@
+import AudioToolbox
 import Cocoa
+import CoreAudio
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
@@ -60,13 +62,33 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     player.setMethodCallHandler { [weak self] call, result in
-      guard let self, call.method == "enter" || call.method == "exit" else {
+      guard let self else {
         result(FlutterMethodNotImplemented)
         return
       }
-      self.playerActive = call.method == "enter"
-      self.syncPlayerFullscreen()
-      result(nil)
+      switch call.method {
+      case "enter", "exit":
+        self.playerActive = call.method == "enter"
+        self.syncPlayerFullscreen()
+        result(nil)
+      case "hasTouchScreen":
+        result(false)
+      case "mediaVolume":
+        if let volume = self.systemMediaVolume(target: nil) {
+          result(volume)
+        } else {
+          result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+        }
+      case "setMediaVolume":
+        guard let target = call.arguments as? NSNumber,
+              let volume = self.systemMediaVolume(target: target.doubleValue) else {
+          result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+          return
+        }
+        result(volume)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
     playerChannel = player
     let pip = FlutterMethodChannel(
@@ -119,6 +141,98 @@ class MainFlutterWindow: NSWindow {
         self.toggleFullScreen(nil)
       }
     }
+  }
+
+  private func systemMediaVolume(target: Double?) -> Double? {
+    var deviceId = AudioDeviceID(kAudioObjectUnknown)
+    var deviceSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var deviceAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: 0
+    )
+    guard AudioObjectGetPropertyData(
+      AudioObjectID(kAudioObjectSystemObject),
+      &deviceAddress,
+      0,
+      nil,
+      &deviceSize,
+      &deviceId
+    ) == noErr, deviceId != kAudioObjectUnknown else {
+      return nil
+    }
+
+    var volumeAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+      mScope: kAudioDevicePropertyScopeOutput,
+      mElement: 0
+    )
+    guard AudioObjectHasProperty(deviceId, &volumeAddress) else {
+      return nil
+    }
+
+    var muteAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyMute,
+      mScope: kAudioDevicePropertyScopeOutput,
+      mElement: 0
+    )
+
+    if let target {
+      guard target.isFinite else { return nil }
+      var settable: DarwinBoolean = false
+      guard AudioObjectIsPropertySettable(deviceId, &volumeAddress, &settable) == noErr,
+            settable.boolValue else {
+        return nil
+      }
+      var nextVolume = Float32(max(0.0, min(1.0, target)))
+      let volumeSize = UInt32(MemoryLayout<Float32>.size)
+      guard AudioObjectSetPropertyData(
+        deviceId,
+        &volumeAddress,
+        0,
+        nil,
+        volumeSize,
+        &nextVolume
+      ) == noErr else {
+        return nil
+      }
+      if nextVolume > 0, AudioObjectHasProperty(deviceId, &muteAddress) {
+        var muteSettable: DarwinBoolean = false
+        if AudioObjectIsPropertySettable(deviceId, &muteAddress, &muteSettable) == noErr,
+           muteSettable.boolValue {
+          var muted: UInt32 = 0
+          AudioObjectSetPropertyData(
+            deviceId,
+            &muteAddress,
+            0,
+            nil,
+            UInt32(MemoryLayout<UInt32>.size),
+            &muted
+          )
+        }
+      }
+    } else if AudioObjectHasProperty(deviceId, &muteAddress) {
+      var muted: UInt32 = 0
+      var muteSize = UInt32(MemoryLayout<UInt32>.size)
+      if AudioObjectGetPropertyData(deviceId, &muteAddress, 0, nil, &muteSize, &muted) == noErr,
+         muted != 0 {
+        return 0.0
+      }
+    }
+
+    var current: Float32 = 0
+    var currentSize = UInt32(MemoryLayout<Float32>.size)
+    guard AudioObjectGetPropertyData(
+      deviceId,
+      &volumeAddress,
+      0,
+      nil,
+      &currentSize,
+      &current
+    ) == noErr else {
+      return nil
+    }
+    return Double(max(0.0, min(1.0, current)))
   }
 
   // Keep the existing Flutter view and its video textures. Suspend autosaving

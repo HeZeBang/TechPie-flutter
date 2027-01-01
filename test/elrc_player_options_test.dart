@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/components/tp_cell.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_settings.dart';
+import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/adaptive_select.dart';
 import 'package:techpie/widgets/elrc_player_menus.dart';
 import 'package:techpie/widgets/elrc_settings_sheet.dart';
@@ -186,5 +187,54 @@ void main() {
       expect(settings.haptics, isTrue);
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'desktop help lists fullscreen wheel volume and settings adapt to touchscreen capability',
+    (tester) async {
+      addTearDown(() => debugDesktopTouchScreen = null);
+      SharedPreferences.setMockInitialValues({});
+      final storage = await SharedPreferences.getInstance();
+      final context = await _host(tester, width: 720);
+      final settings = ElrcSettings(storage: storage);
+
+      debugDesktopTouchScreen = false;
+      unawaited(showElrcHelp(context, settings, mobile: false));
+      await tester.pumpAndSettle();
+      expect(find.text('全屏滚轮'), findsOneWidget);
+      expect(find.text('上下滚动调节音量'), findsOneWidget);
+      expect(find.text('画面滑动'), findsNothing);
+      await tester.tap(find.text('知道了'));
+      await tester.pumpAndSettle();
+
+      unawaited(showElrcSettings(context, settings));
+      await tester.pumpAndSettle();
+      final forceToggle = find.text('强制启用触屏手势');
+      await tester.scrollUntilVisible(
+        forceToggle,
+        200,
+        scrollable:
+            find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('启用触屏手势'), findsNothing);
+      expect(settings.forceTouchGestures, isFalse);
+      final dividerTile = find.ancestor(of: find.text('横滑分区虚线'), matching: find.byType(TpCell));
+      expect(tester.widget<TpCell>(dividerTile).enabled, isFalse);
+      await tester.tap(forceToggle);
+      await tester.pumpAndSettle();
+      expect(settings.forceTouchGestures, isTrue);
+      expect(ElrcSettings(storage: storage).forceTouchGestures, isTrue);
+      expect(tester.widget<TpCell>(dividerTile).enabled, isTrue);
+
+      // On a touchscreen desktop, touch gestures are shown and enabled by default.
+      settings.forceTouchGestures = false;
+      debugDesktopTouchScreen = true;
+      await tester.pumpAndSettle();
+      expect(find.text('启用触屏手势'), findsOneWidget);
+      expect(settings.gestures, isTrue);
+      expect(tester.widget<TpCell>(dividerTile).enabled, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 }

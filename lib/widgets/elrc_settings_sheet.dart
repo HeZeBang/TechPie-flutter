@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -12,13 +13,15 @@ import 'adaptive_navigation_scaffold.dart';
 import 'adaptive_select.dart';
 import 'elrc_speed_sheet.dart';
 
-Future<void> showElrcSettings(BuildContext context, ElrcSettings settings) =>
-    AdaptiveNavigationScaffold.showSheet<void>(
-      context: context,
-      title: '课程录播设置',
-      showCloseButton: true,
-      scrollBuilder: (context, controller, padding) => _SettingsView(settings, controller, padding),
-    );
+Future<void> showElrcSettings(BuildContext context, ElrcSettings settings) {
+  if (isDesktop()) unawaited(probeDesktopTouchScreen());
+  return AdaptiveNavigationScaffold.showSheet<void>(
+    context: context,
+    title: '课程录播设置',
+    showCloseButton: true,
+    scrollBuilder: (context, controller, padding) => _SettingsView(settings, controller, padding),
+  );
+}
 
 class _SettingsView extends StatelessWidget {
   const _SettingsView(this.s, this.controller, this.padding);
@@ -254,7 +257,44 @@ class _SettingsView extends StatelessWidget {
                         (v) => s.sensitivity = v,
                         enabled: s.gestures,
                       ),
-                    ]),
+                    ])
+                  else
+                    ValueListenableBuilder<bool>(
+                      valueListenable: desktopTouchAvailable,
+                      builder: (context, hasTouch, _) {
+                        final active = s.forceTouchGestures || (hasTouch && s.gestures);
+                        return group('手势与滚轮', [
+                          if (hasTouch)
+                            toggle(
+                              '启用触屏手势',
+                              s.forceTouchGestures || s.gestures,
+                              (v) => s.gestures = v,
+                              help: '已检测到触屏并默认开启：左右滑调进度，左侧上下滑调亮度，右侧上下滑调音量',
+                              enabled: !s.forceTouchGestures,
+                            ),
+                          toggle(
+                            '强制启用触屏手势',
+                            s.forceTouchGestures,
+                            (v) => s.forceTouchGestures = v,
+                            help: '开启后鼠标按住画面拖动也能调进度、亮度和音量（触屏设备默认已自动启用手势）',
+                          ),
+                          toggle(
+                            '横滑分区虚线',
+                            s.scrubHints,
+                            (v) => s.scrubHints = v,
+                            help: '横滑时用虚线分隔慢速和快速区域',
+                            enabled: active,
+                          ),
+                          option(
+                            '滑动灵敏度',
+                            s.sensitivity,
+                            <double, String>{.5: '低', 1: '标准', 1.5: '高'},
+                            (v) => s.sensitivity = v,
+                            enabled: active,
+                          ),
+                        ]);
+                      },
+                    ),
                   group('字幕与资料', [
                     option(
                       '字幕',
@@ -352,10 +392,13 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
             ('空格', '播放 / 暂停'),
             ('← / →', '前后 $step 秒'),
             ('↑ / ↓', '调节音量'),
+            ('全屏滚轮', '上下滚动调节音量'),
             ('F / Enter', '切换全屏'),
             ('M', '静音'),
             ('S', '开关字幕'),
             ('长按 →', '临时 $rate×，松开恢复原速'),
+            if (desktopHasTouchScreen() || settings.forceTouchGestures)
+              ('画面滑动', '左右滑调进度，左竖滑调亮度，右竖滑调音量'),
           ])
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),

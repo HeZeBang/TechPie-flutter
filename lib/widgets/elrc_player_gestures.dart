@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
+import '../utils/platform.dart';
 import 'elrc_player_timeline.dart';
 
 /// Key repeats from the OS must not also skip while the right arrow is held.
@@ -156,13 +158,42 @@ class ElrcVideoGestures extends StatefulWidget {
 }
 
 class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindingObserver {
+  static const _touchPointerKinds = <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+  };
+
   Offset? _last;
   double _milliseconds = 0;
   int? _candidatePointer;
+  PointerDeviceKind? _candidateKind;
+  PointerDeviceKind? _lastPointerKind;
   int? _dragPointer;
+  PointerDeviceKind? _dragPointerKind;
   Size? _dragViewSize;
   Size? _dragBoxSize;
   bool _resizeCancelScheduled = false;
+
+  bool get _allowTouchDrag =>
+      !widget.locked &&
+      (widget.mobile
+          ? widget.settings.gestures
+          : (widget.settings.gestures || widget.settings.forceTouchGestures));
+
+  bool get _allowMouseDrag =>
+      !widget.locked &&
+      (widget.mobile ? widget.settings.gestures : widget.settings.forceTouchGestures);
+
+  Set<PointerDeviceKind>? get _dragDevices {
+    if (!_allowTouchDrag) return const <PointerDeviceKind>{};
+    if (_allowMouseDrag) return null;
+    return _touchPointerKinds;
+  }
+
+  bool _isTouchKind(PointerDeviceKind kind) => _touchPointerKinds.contains(kind);
+
+  bool _canDragKind(PointerDeviceKind kind) =>
+      _allowMouseDrag || (_allowTouchDrag && _isTouchKind(kind));
 
   double _edge(Size size) => (size.width * .06).clamp(18.0, 48.0);
 
@@ -198,6 +229,7 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   void _clearDragState() {
     _last = null;
     _dragPointer = null;
+    _dragPointerKind = null;
     _dragViewSize = null;
     _dragBoxSize = null;
     _resizeCancelScheduled = false;
@@ -212,7 +244,12 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   @override
   void didUpdateWidget(ElrcVideoGestures oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.mobile || widget.locked || !widget.settings.gestures) {
+    if (!_allowTouchDrag) {
+      _clearDragState();
+      widget.levels?.cancel();
+    } else if (!_allowMouseDrag &&
+        _dragPointerKind != null &&
+        !_isTouchKind(_dragPointerKind!)) {
       _clearDragState();
       widget.levels?.cancel();
     }
@@ -250,16 +287,28 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   bool _left = false;
   int _region = 1;
   double _initialVolume = 1;
+  bool _fallbackVolume = false;
+  double _latestVerticalOffset = 0;
 
   void _beginVertical(DragStartDetails details, Size size) {
     _start = details.localPosition;
     _left = _start.dx < size.width / 2;
     _initialVolume = widget.volume;
+    _fallbackVolume = false;
+    _latestVerticalOffset = 0;
     final levels = widget.levels;
-    if (levels == null || (!_left && !levels.systemVolume)) return;
+    if (levels == null) {
+      if (!_left) _fallbackVolume = true;
+      return;
+    }
     levels.begin(_left ? ElrcLevel.brightness : ElrcLevel.volume, (level, value) {
       if (!mounted) return;
       if (value == null) {
+        if (level == ElrcLevel.volume && usesPlayerVolumeFallback()) {
+          _fallbackVolume = true;
+          widget.setVolume((_initialVolume + _latestVerticalOffset).clamp(0.0, 1.0));
+          return;
+        }
         widget.info(level == ElrcLevel.brightness ? '当前设备不支持调节亮度' : '请使用设备音量键调节');
       } else if (widget.onLevel != null) {
         widget.onLevel!(level, value);
@@ -273,7 +322,8 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   void _adjust(DragUpdateDetails details, Size size) {
     if (size.height <= 0) return;
     final offset = (_start.dy - details.localPosition.dy) / size.height;
-    if (!_left && widget.levels?.systemVolume != true) {
+    _latestVerticalOffset = offset;
+    if (!_left && (_fallbackVolume || widget.levels == null)) {
       widget.setVolume((_initialVolume + offset).clamp(0.0, 1.0));
     } else {
       widget.levels?.update(offset);
@@ -291,8 +341,11 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, constraints) {
           final size = constraints.biggest;
-          final touch = widget.mobile && !widget.locked && widget.settings.gestures;
-          final continuing = touch && widget.skipping;
+          final allowTouch = _allowTouchDrag;
+          final allowMouse = _allowMouseDrag;
+          final dragDevices = _dragDevices;
+          final continuing = allowTouch && widget.skipping;
+          final deviceSettings = MediaQuery.maybeGestureSettingsOf(context);
           int region(Offset point) => (point.dx * 3 / size.width).floor().clamp(0, 2);
           if (_last != null &&
               _dragBoxSize != null &&
@@ -305,67 +358,128 @@ class _ElrcVideoGesturesState extends State<ElrcVideoGestures> with WidgetsBindi
               if (mounted) _finish(true);
             });
           }
+          final enableDoubleTap = (!continuing && allowTouch && widget.mobile) || !widget.mobile;
+          final gestures = <Type, GestureRecognizerFactory>{
+            TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              () => TapGestureRecognizer(debugOwner: this),
+              (instance) {
+                instance.gestureSettings = deviceSettings;
+                instance.onTapDown =
+                    continuing ? (details) => _region = region(details.localPosition) : null;
+                instance.onTap = () {
+                  if (continuing && _region != 1) {
+                    widget.doubleTap(_region);
+                  } else {
+                    widget.tap();
+                  }
+                };
+                instance.onSecondaryTapUp =
+                    widget.mobile ? null : (details) => widget.menu(details.globalPosition);
+              },
+            ),
+            if (enableDoubleTap)
+              DoubleTapGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<DoubleTapGestureRecognizer>(
+                () => DoubleTapGestureRecognizer(debugOwner: this),
+                (instance) {
+                  instance.gestureSettings = deviceSettings;
+                  instance.onDoubleTapDown = allowTouch && !continuing
+                      ? (details) => _region = region(details.localPosition)
+                      : null;
+                  instance.onDoubleTap = () {
+                    if (!widget.mobile) {
+                      final touchTap = _lastPointerKind != null &&
+                          _isTouchKind(_lastPointerKind!) &&
+                          allowTouch;
+                      widget.doubleTap(touchTap ? _region : 1);
+                    } else {
+                      widget.doubleTap(_region);
+                    }
+                  };
+                },
+              ),
+            if (allowTouch) ...{
+              LongPressGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                () => LongPressGestureRecognizer(
+                  supportedDevices: dragDevices,
+                  debugOwner: this,
+                ),
+                (instance) {
+                  instance.gestureSettings = deviceSettings;
+                  instance.onLongPressStart = (_) => widget.hold(true);
+                  instance.onLongPressEnd = (_) => widget.hold(false);
+                  instance.onLongPressCancel = () => widget.hold(false);
+                },
+              ),
+              HorizontalDragGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<HorizontalDragGestureRecognizer>(
+                () => HorizontalDragGestureRecognizer(
+                  supportedDevices: dragDevices,
+                  debugOwner: this,
+                ),
+                (instance) {
+                  instance.gestureSettings = deviceSettings;
+                  instance.onStart = (details) {
+                    _milliseconds = 0;
+                    _cancel = false;
+                    _dragPointer = _candidatePointer;
+                    _dragPointerKind = _candidateKind;
+                    _dragBoxSize = size;
+                    final view = View.maybeOf(context);
+                    _dragViewSize =
+                        view == null ? null : view.physicalSize / view.devicePixelRatio;
+                    _resizeCancelScheduled = false;
+                    setState(() => _last = details.localPosition);
+                  };
+                  instance.onUpdate = (details) => _move(details.localPosition, size);
+                  instance.onEnd = (_) => _finish(_cancel);
+                  instance.onCancel = () => _finish(true);
+                },
+              ),
+              VerticalDragGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<VerticalDragGestureRecognizer>(
+                () => VerticalDragGestureRecognizer(
+                  supportedDevices: dragDevices,
+                  debugOwner: this,
+                ),
+                (instance) {
+                  instance.gestureSettings = deviceSettings;
+                  instance.onStart = (details) => _beginVertical(details, size);
+                  instance.onUpdate = (details) => _adjust(details, size);
+                  instance.onEnd = (_) => unawaited(widget.levels?.finish());
+                  instance.onCancel = () => widget.levels?.cancel();
+                },
+              ),
+            },
+          };
           // An accepted drag can receive onHorizontalDragEnd even when the
           // system cancelled the pointer (for example, the back gesture).
           return Stack(
             fit: StackFit.passthrough,
             children: [
               Listener(
-                onPointerDown: touch
-                    ? (event) {
-                        if (_last == null) _candidatePointer = event.pointer;
-                      }
-                    : null,
-                onPointerCancel: touch
+                onPointerDown: (event) {
+                  _lastPointerKind = event.kind;
+                  if (!widget.mobile && _isTouchKind(event.kind)) {
+                    noteDesktopTouchInput();
+                  }
+                  if (_canDragKind(event.kind) && _last == null) {
+                    _candidatePointer = event.pointer;
+                    _candidateKind = event.kind;
+                  }
+                },
+                onPointerCancel: allowTouch
                     ? (event) {
                         if (_dragPointer == null || event.pointer == _dragPointer) {
                           _finish(true);
                         }
                       }
                     : null,
-                child: GestureDetector(
+                child: RawGestureDetector(
+                  key: ValueKey((allowTouch, allowMouse)),
                   behavior: HitTestBehavior.opaque,
-                  onTapDown:
-                      continuing ? (details) => _region = region(details.localPosition) : null,
-                  onTap: () {
-                    if (continuing && _region != 1) {
-                      widget.doubleTap(_region);
-                    } else {
-                      widget.tap();
-                    }
-                  },
-                  onSecondaryTapUp:
-                      widget.mobile ? null : (details) => widget.menu(details.globalPosition),
-                  onDoubleTapDown: touch && !continuing
-                      ? (details) => _region = region(details.localPosition)
-                      : null,
-                  onDoubleTap: (!continuing && touch) || !widget.mobile
-                      ? () => widget.doubleTap(_region)
-                      : null,
-                  onLongPressStart: touch ? (_) => widget.hold(true) : null,
-                  onLongPressEnd: touch ? (_) => widget.hold(false) : null,
-                  onLongPressCancel: touch ? () => widget.hold(false) : null,
-                  onHorizontalDragStart: touch
-                      ? (details) {
-                          _milliseconds = 0;
-                          _cancel = false;
-                          _dragPointer = _candidatePointer;
-                          _dragBoxSize = size;
-                          final view = View.maybeOf(context);
-                          _dragViewSize =
-                              view == null ? null : view.physicalSize / view.devicePixelRatio;
-                          _resizeCancelScheduled = false;
-                          setState(() => _last = details.localPosition);
-                        }
-                      : null,
-                  onHorizontalDragUpdate:
-                      touch ? (details) => _move(details.localPosition, size) : null,
-                  onHorizontalDragEnd: touch ? (_) => _finish(_cancel) : null,
-                  onHorizontalDragCancel: touch ? () => _finish(true) : null,
-                  onVerticalDragStart: touch ? (details) => _beginVertical(details, size) : null,
-                  onVerticalDragUpdate: touch ? (details) => _adjust(details, size) : null,
-                  onVerticalDragEnd: touch ? (_) => unawaited(widget.levels?.finish()) : null,
-                  onVerticalDragCancel: touch ? () => widget.levels?.cancel() : null,
+                  gestures: gestures,
                   child: widget.child,
                 ),
               ),

@@ -160,4 +160,62 @@ void main() {
     expect(actual, [1.0]);
     await levels.close();
   });
+
+  testWidgets('stepVolume coalesces wheel ticks, clamps without overshoot and falls back cleanly',
+      (tester) async {
+    final levels = ElrcPlayerLevels();
+    volume = .05;
+    final reported = <double?>[];
+    levels.stepVolume(-.05, onLevel: (_, value) => reported.add(value));
+    levels.stepVolume(-.05, onLevel: (_, value) => reported.add(value));
+    levels.stepVolume(-.05, onLevel: (_, value) => reported.add(value));
+    await tester.pump();
+    expect(volume, closeTo(0.0, .001));
+    // First upward tick after hitting 0% must lift immediately without overshoot dead-zone.
+    levels.stepVolume(.1, onLevel: (_, value) => reported.add(value));
+    await tester.pump();
+    expect(volume, closeTo(.1, .001));
+    expect(reported.last, closeTo(.1, .001));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // When native mediaVolume is unavailable, onFallback receives exact unapplied steps.
+    messenger.setMockMethodCallHandler(media, (call) => throw MissingPluginException());
+    final fallbackSteps = <double>[];
+    levels.stepVolume(-.05, onLevel: (_, __) {}, onFallback: fallbackSteps.add);
+    levels.stepVolume(-.05, onLevel: (_, __) {}, onFallback: fallbackSteps.add);
+    await tester.pump();
+    levels.stepVolume(.05, onLevel: (_, __) {}, onFallback: fallbackSteps.add);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(fallbackSteps, [closeTo(-.1, .001), closeTo(.05, .001)]);
+    await levels.close();
+  });
+
+  testWidgets('falls back to platform channel brightness when screen_brightness is unimplemented',
+      (tester) async {
+    messenger.setMockMethodCallHandler(screen, (call) => throw MissingPluginException());
+    var channelBrightness = .6;
+    var resetCalled = false;
+    messenger.setMockMethodCallHandler(media, (call) async {
+      switch (call.method) {
+        case 'screenBrightness':
+          return channelBrightness;
+        case 'setScreenBrightness':
+          channelBrightness = (call.arguments as double).clamp(0.0, 1.0);
+          return channelBrightness;
+        case 'resetScreenBrightness':
+          resetCalled = true;
+          return null;
+      }
+      return volume;
+    });
+    final levels = ElrcPlayerLevels();
+    final reported = <double?>[];
+    levels.begin(ElrcLevel.brightness, (_, value) => reported.add(value));
+    levels.update(.2);
+    await levels.finish();
+    expect(reported.single, closeTo(.8, .001));
+    expect(channelBrightness, closeTo(.8, .001));
+    await levels.close();
+    expect(resetCalled, isTrue);
+  });
 }

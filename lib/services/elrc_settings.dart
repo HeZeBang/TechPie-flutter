@@ -85,6 +85,9 @@ class ElrcSettings extends ChangeNotifier {
   set fitCover(bool value) => _set('fitCover', value);
   bool get gestures => _data['gestures'] is bool ? (_data['gestures'] as bool) : true;
   set gestures(bool value) => _set('gestures', value);
+  bool get forceTouchGestures =>
+      _data['forceTouchGestures'] is bool ? (_data['forceTouchGestures'] as bool) : false;
+  set forceTouchGestures(bool value) => _set('forceTouchGestures', value);
   bool get scrubHints => _data['scrubDividers'] == true;
   set scrubHints(bool value) => _set('scrubDividers', value);
   bool get haptics => _data['haptics'] != false;

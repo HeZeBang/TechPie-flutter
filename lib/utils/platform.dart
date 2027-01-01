@@ -65,6 +65,65 @@ bool debugForceDirectIosUiKitViews = false;
 @visibleForTesting
 bool debugForceMacosNativeUiModals = false;
 
+bool? _debugDesktopTouchScreen;
+
+/// Observable desktop touchscreen availability, updated by the native
+/// `hasTouchScreen` probe and live `PointerDeviceKind.touch` / `stylus` input.
+final ValueNotifier<bool> desktopTouchAvailable = ValueNotifier<bool>(false);
+
+/// Overrides desktop touchscreen detection in widget tests.
+@visibleForTesting
+bool? get debugDesktopTouchScreen => _debugDesktopTouchScreen;
+
+@visibleForTesting
+set debugDesktopTouchScreen(bool? value) {
+  _debugDesktopTouchScreen = value;
+  desktopTouchAvailable.value = value ?? false;
+}
+
+/// Whether the current desktop host has reported a touchscreen or received
+/// touch/stylus pointer input.
+bool desktopHasTouchScreen() =>
+    isDesktop() && (_debugDesktopTouchScreen ?? desktopTouchAvailable.value);
+
+/// Records live touch/stylus pointer input on desktop so touch gestures and
+/// settings reflect an attached touchscreen immediately.
+void noteDesktopTouchInput() {
+  if (isDesktop() && _debugDesktopTouchScreen == null && !desktopTouchAvailable.value) {
+    desktopTouchAvailable.value = true;
+  }
+}
+
+/// Probes the native runner for a hardware touchscreen on desktop platforms.
+Future<bool> probeDesktopTouchScreen() async {
+  if (!isDesktop()) return false;
+  if (_debugDesktopTouchScreen != null) {
+    desktopTouchAvailable.value = _debugDesktopTouchScreen!;
+    return _debugDesktopTouchScreen!;
+  }
+  try {
+    final supported =
+        await const MethodChannel('techpie/player_fullscreen').invokeMethod<bool>('hasTouchScreen');
+    if (supported == true && !desktopTouchAvailable.value) {
+      desktopTouchAvailable.value = true;
+    }
+  } on MissingPluginException {
+    // Older runners or headless tests do not expose hardware touch probes.
+  } on PlatformException {
+    // Keep current detected state on platform error.
+  }
+  return desktopTouchAvailable.value;
+}
+
+/// Whether the platform mounts a transient native volume view/panel that must
+/// be released via `endMediaVolume` when the player closes.
+bool usesTransientVolumeHost() => isIos() || isOhos();
+
+/// Whether unavailable or fixed-volume system audio routes should fall back to
+/// the player's own decoder gain (desktop has an in-app volume bar and may use
+/// fixed-volume external monitors).
+bool usesPlayerVolumeFallback() => isDesktop();
+
 /// Check if the current platform is iOS and not web.
 bool isIos() => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 

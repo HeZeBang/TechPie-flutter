@@ -97,42 +97,124 @@ private final class ElrcPlayerRotation: NSObject {
 }
 
 /// The Flutter HUD mirrors the standard media slider during a vertical pan.
-/// Attach it only while adjusting so hardware volume keys keep their system HUD.
+/// Attach it only while adjusting so hardware volume keys keep their system HUD,
+/// and wait briefly on cold mount so MPVolumeSlider finishes its async XPC bind.
 private final class ElrcMediaVolume {
   private var view: MPVolumeView?
+  private var ready = false
+  private var pendingTarget: Double?
+  private var pendingResults: [(Double?) -> Void] = []
+  private var settleWork: DispatchWorkItem?
   private var removal: DispatchWorkItem?
 
-  func adjust(_ volume: Double, in host: UIView) -> Double? {
-    guard volume.isFinite, host.window != nil else { return nil }
+  func currentVolume() -> Double {
+    if ready, let view, let slider = findSlider(in: view), slider.isEnabled {
+      return Double(slider.value)
+    }
+    return Double(AVAudioSession.sharedInstance().outputVolume)
+  }
+
+  func adjust(_ volume: Double, in host: UIView, completion: @escaping (Double?) -> Void) {
+    guard volume.isFinite, host.window != nil else {
+      completion(nil)
+      return
+    }
+    let clamped = max(0.0, min(1.0, volume))
     let control: MPVolumeView
     if let view, view.superview === host {
       control = view
     } else {
       detach()
-      control = MPVolumeView(frame: CGRect(x: -240, y: 0, width: 200, height: 44))
+      control = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 200, height: 44))
+      control.alpha = 0.01
+      control.isUserInteractionEnabled = false
       control.accessibilityElementsHidden = true
       host.addSubview(control)
       control.layoutIfNeeded()
       view = control
+      ready = false
     }
+    scheduleRemoval()
+    if ready {
+      guard let slider = findSlider(in: control), slider.isEnabled else {
+        completion(nil)
+        return
+      }
+      slider.setValue(Float(clamped), animated: false)
+      slider.sendActions(for: .valueChanged)
+      completion(clamped)
+      return
+    }
+    pendingTarget = clamped
+    pendingResults.append(completion)
+    if settleWork == nil {
+      scheduleSettle(attempt: 0, delay: 0.04)
+    }
+  }
+
+  private func scheduleSettle(attempt: Int, delay: TimeInterval) {
+    settleWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.settleWork = nil
+      guard let control = self.view, control.window != nil else {
+        self.flushPending(with: nil)
+        return
+      }
+      if let slider = self.findSlider(in: control), slider.isEnabled {
+        self.ready = true
+        let target = self.pendingTarget
+        self.pendingTarget = nil
+        if let target {
+          slider.setValue(Float(target), animated: false)
+          slider.sendActions(for: .valueChanged)
+        }
+        self.flushPending(with: target)
+      } else if attempt < 2 {
+        self.scheduleSettle(attempt: attempt + 1, delay: 0.03)
+      } else {
+        self.pendingTarget = nil
+        self.flushPending(with: nil)
+      }
+    }
+    settleWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  private func scheduleRemoval() {
     removal?.cancel()
     let cleanup = DispatchWorkItem { [weak self] in self?.detach() }
     removal = cleanup
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: cleanup)
-    // Fixed-volume routes may omit or disable the slider. There is no
-    // writable AVAudioSession.outputVolume and no player-gain fallback.
-    guard let slider = control.subviews.compactMap({ $0 as? UISlider }).first,
-      slider.isEnabled
-    else { return nil }
-    slider.setValue(Float(max(0, min(1, volume))), animated: false)
-    slider.sendActions(for: .valueChanged)
-    slider.sendActions(for: .touchUpInside)
-    return Double(slider.value)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: cleanup)
+  }
+
+  private func findSlider(in root: UIView) -> UISlider? {
+    for subview in root.subviews {
+      if let slider = subview as? UISlider { return slider }
+      if let nested = findSlider(in: subview) { return nested }
+    }
+    return nil
+  }
+
+  private func flushPending(with value: Double?) {
+    let callbacks = pendingResults
+    pendingResults.removeAll()
+    for callback in callbacks {
+      callback(value)
+    }
   }
 
   func detach() {
     removal?.cancel()
     removal = nil
+    settleWork?.cancel()
+    settleWork = nil
+    if ready, let view, let slider = findSlider(in: view) {
+      slider.sendActions(for: .touchUpInside)
+    }
+    ready = false
+    pendingTarget = nil
+    flushPending(with: nil)
     view?.removeFromSuperview()
     view = nil
   }
@@ -470,15 +552,20 @@ final class ClassReminderBridge {
       [weak flutterViewController] call, result in
       switch call.method {
       case "mediaVolume":
-        result(Double(AVAudioSession.sharedInstance().outputVolume))
+        result(mediaVolume.currentVolume())
       case "setMediaVolume":
-        guard let target = call.arguments as? NSNumber, let host = flutterViewController?.view,
-          let actual = mediaVolume.adjust(target.doubleValue, in: host)
+        guard let target = call.arguments as? NSNumber, let host = flutterViewController?.view
         else {
           result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
           return
         }
-        result(actual)
+        mediaVolume.adjust(target.doubleValue, in: host) { actual in
+          guard let actual else {
+            result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+            return
+          }
+          result(actual)
+        }
       case "endMediaVolume":
         mediaVolume.detach()
         result(nil)

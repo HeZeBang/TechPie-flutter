@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fvp/fvp.dart' show FvpCreateCancellation;
@@ -522,7 +523,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   void initState() {
     super.initState();
     _logger = widget.logger;
-    if (_mobile) unawaited(_levels.refresh());
+    unawaited(_levels.refresh());
+    if (isDesktop()) unawaited(probeDesktopTouchScreen());
     _resumePosition = widget.session?.initialPosition ?? Duration.zero;
     _settings = widget.settings ?? widget.study?.settings ?? ElrcSettings();
     _cameraPreference = _settings.camera;
@@ -964,6 +966,41 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _info(_volume == 0 ? '静音' : '音量  ${(_volume * 100).round()}%');
   }
 
+  void _unmuteDecoderIfMuted() {
+    if (_volume > 0) return;
+    setState(() {
+      _volume = _lastVolume > 0 ? _lastVolume : 1.0;
+    });
+    _configurePreviews();
+  }
+
+  void _wheelVolume(double scrollDy) {
+    if (!mounted || _closing || !_fullscreen || _locked || _windowPip) return;
+    final abs = scrollDy.abs();
+    final double delta;
+    if (abs >= 18 && abs <= 160) {
+      delta = scrollDy < 0 ? 0.05 : -0.05;
+    } else if (abs > 160) {
+      delta = (-scrollDy / 120 * 0.05).clamp(-0.25, 0.25);
+    } else {
+      delta = -scrollDy / 360.0;
+    }
+    _levels.stepVolume(
+      delta,
+      onLevel: (kind, amount) {
+        if (!mounted || _closing || amount == null) return;
+        if (kind == ElrcLevel.volume && amount > 0) _unmuteDecoderIfMuted();
+        _showNotice(level: (kind, amount));
+      },
+      onFallback: usesPlayerVolumeFallback()
+          ? (step) {
+              if (!mounted || _closing) return;
+              _changeVolume(_volume + step);
+            }
+          : null,
+    );
+  }
+
   void _info(String value) => _showNotice(message: value);
 
   void _showNotice({String? message, (ElrcLevel, double)? level}) {
@@ -1074,7 +1111,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       _hold(false);
     }
     if (!_mobile) {
-      if (state == AppLifecycleState.resumed) _scheduleViewport(restore: true);
+      if (state == AppLifecycleState.resumed) {
+        unawaited(_levels.refresh());
+        _scheduleViewport(restore: true);
+      }
       return;
     }
     if (state == AppLifecycleState.resumed) {
@@ -1817,26 +1857,39 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       locked: _locked,
     );
     final bottom = _fullscreen && !pip ? MediaQuery.paddingOf(context).bottom : 0.0;
-    return MouseRegion(
-      onHover: isDesktop() ? (_) => _showControls() : null,
-      child: ColoredBox(
-        key: _videoKey,
-        color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (pip)
-              feed
-            else
-              ElrcVideoGestures(
-                mobile: _mobile,
-                locked: _locked,
-                settings: _settings,
-                volume: _volume,
-                levels: _levels,
-                skipping: skip != null,
-                onLevel: (kind, amount) => _showNotice(level: (kind, amount)),
-                duration: controller.value.duration,
+    return Listener(
+      onPointerSignal: (isDesktop() && _fullscreen && !_locked && !pip)
+          ? (signal) {
+              if (signal is PointerScrollEvent && signal.scrollDelta.dy != 0) {
+                GestureBinding.instance.pointerSignalResolver.register(signal, (event) {
+                  _wheelVolume((event as PointerScrollEvent).scrollDelta.dy);
+                });
+              }
+            }
+          : null,
+      child: MouseRegion(
+        onHover: isDesktop() ? (_) => _showControls() : null,
+        child: ColoredBox(
+          key: _videoKey,
+          color: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (pip)
+                feed
+              else
+                ElrcVideoGestures(
+                  mobile: _mobile,
+                  locked: _locked,
+                  settings: _settings,
+                  volume: _volume,
+                  levels: _levels,
+                  skipping: skip != null,
+                  onLevel: (kind, amount) {
+                    if (kind == ElrcLevel.volume && amount > 0) _unmuteDecoderIfMuted();
+                    _showNotice(level: (kind, amount));
+                  },
+                  duration: controller.value.duration,
                 tap: () {
                   if (_skip != null) setState(_stopSkipping);
                   if (_mobile) {
@@ -1856,7 +1909,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 },
                 doubleTap: (region) {
                   if (!_mobile) {
-                    _setFullscreen(!_fullscreen);
+                    if (region != 1) {
+                      _step(region - 1, gesture: true);
+                    } else {
+                      _setFullscreen(!_fullscreen);
+                    }
                   } else if (region == 1) {
                     _toggle();
                   } else {
@@ -2018,6 +2075,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               ),
           ],
         ),
+      ),
       ),
     );
   }

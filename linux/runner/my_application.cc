@@ -475,6 +475,17 @@ static void my_application_activate(GApplication* application) {
           app->player_active = FALSE;
           if (host && app->player_owns_fullscreen) gtk_window_unfullscreen(host);
           app->player_owns_fullscreen = FALSE;
+        } else if (g_str_equal(method, "hasTouchScreen")) {
+          GdkDisplay* display =
+              host ? gtk_widget_get_display(GTK_WIDGET(host)) : gdk_display_get_default();
+          GdkSeat* seat = display ? gdk_display_get_default_seat(display) : nullptr;
+          GList* touches =
+              seat ? gdk_seat_get_slaves(seat, GDK_SEAT_CAPABILITY_TOUCH) : nullptr;
+          const gboolean has_touch = touches != nullptr;
+          g_list_free(touches);
+          g_autoptr(FlValue) value = fl_value_new_bool(has_touch);
+          fl_method_call_respond_success(call, value, nullptr);
+          return;
         } else {
           fl_method_call_respond_not_implemented(call, nullptr);
           return;

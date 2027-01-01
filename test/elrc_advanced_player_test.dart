@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/cupertino.dart' show CupertinoActionSheet, CupertinoIcons;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1361,5 +1362,153 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'desktop mouse wheel adjusts volume only in fullscreen and supports player-volume fallback',
+    (tester) async {
+      addTearDown(() => debugDesktopTouchScreen = null);
+      debugDesktopTouchScreen = false;
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(1280, 720);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+
+      const channel = MethodChannel('techpie/player_fullscreen');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var nativeVolume = .4;
+      final writes = <double>[];
+      var nativeAvailable = true;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'hasTouchScreen':
+            return false;
+          case 'mediaVolume':
+            if (!nativeAvailable) throw MissingPluginException();
+            return nativeVolume;
+          case 'setMediaVolume':
+            if (!nativeAvailable) throw MissingPluginException();
+            nativeVolume = (call.arguments as double).clamp(0.0, 1.0);
+            writes.add(nativeVolume);
+            return nativeVolume;
+          case 'enter':
+          case 'exit':
+            return null;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final video = await _open(tester, ElrcSettings()..layout = 'single');
+      final inlineArea = tester.getRect(find.byType(ElrcVideoGestures));
+      final wheel = TestPointer(7, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(wheel.hover(inlineArea.center, view: tester.view));
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, -120), view: tester.view));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(writes, isEmpty);
+
+      await tester.tap(find.byTooltip('全屏'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      final fullArea = tester.getRect(find.byType(ElrcVideoGestures));
+      await tester.sendEventToBinding(wheel.hover(fullArea.center, view: tester.view));
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, -120), view: tester.view));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(writes, [closeTo(.45, .001)]);
+      expect(find.text('45%'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // When native system volume is unavailable on desktop, wheel falls back to decoder gain.
+      nativeAvailable = false;
+      await tester.sendEventToBinding(wheel.scroll(const Offset(0, 120), view: tester.view));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(video.volumes[0], closeTo(.95, .001));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'desktop enables touch gestures automatically for touch input and allows mouse only when forced',
+    (tester) async {
+      addTearDown(() {
+        debugDesktopTouchScreen = null;
+        desktopTouchAvailable.value = false;
+      });
+      debugDesktopTouchScreen = null;
+      desktopTouchAvailable.value = false;
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(1280, 720);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+
+      const channel = MethodChannel('techpie/player_fullscreen');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var nativeVolume = .32;
+      final writes = <double>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'hasTouchScreen':
+            return false;
+          case 'mediaVolume':
+            return nativeVolume;
+          case 'setMediaVolume':
+            nativeVolume = (call.arguments as double).clamp(0.0, 1.0);
+            writes.add(nativeVolume);
+            return nativeVolume;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final settings = ElrcSettings()..layout = 'single';
+      final video = await _open(tester, settings);
+      final area = tester.getRect(find.byType(ElrcVideoGestures));
+
+      // Mouse vertical drag is ignored by default on desktop.
+      final mouseDrag = await tester.startGesture(
+        area.centerRight - const Offset(48, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouseDrag.moveBy(const Offset(0, -30));
+      await mouseDrag.moveBy(Offset(0, -area.height * .2));
+      await mouseDrag.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(writes, isEmpty);
+      expect(desktopTouchAvailable.value, isFalse);
+
+      // Touch vertical drag works immediately without enabling extra settings.
+      final touchDrag = await tester.startGesture(
+        area.centerRight - const Offset(48, 0),
+        kind: PointerDeviceKind.touch,
+      );
+      await touchDrag.moveBy(const Offset(0, -30));
+      await touchDrag.moveBy(Offset(0, -area.height * .2));
+      await touchDrag.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(writes.last, closeTo(.52, .01));
+      expect(desktopTouchAvailable.value, isTrue);
+
+      // Enabling forceTouchGestures allows mouse dragging to adjust volume and scrub.
+      settings.forceTouchGestures = true;
+      await tester.pump();
+      final beforeCount = writes.length;
+      final forcedMouseDrag = await tester.startGesture(
+        area.centerRight - const Offset(48, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await forcedMouseDrag.moveBy(const Offset(0, -30));
+      await forcedMouseDrag.moveBy(Offset(0, -area.height * .15));
+      await forcedMouseDrag.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(writes.length, greaterThan(beforeCount));
+      expect(writes.last, closeTo(.67, .02));
+      expect(video.volumes[0], isNot(0));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 }

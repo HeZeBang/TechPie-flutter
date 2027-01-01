@@ -13,11 +13,11 @@ class ElrcPlayerLevels {
   static const _channel = MethodChannel('techpie/player_fullscreen');
   final _screen = ScreenBrightness.instance;
   final bool _ios = isIos();
-  final bool systemVolume = isIos() || isAndroid();
 
   bool _closed = false;
   bool _restoreAnimation = false;
   bool _changedBrightness = false;
+  bool _channelBrightness = false;
   bool _priorOverride = false;
   double? _original;
   double? brightness;
@@ -30,11 +30,32 @@ class ElrcPlayerLevels {
   ElrcLevel? _level;
   void Function(ElrcLevel level, double? value)? _onLevel;
 
+  bool _stepping = false;
+  bool _stepUsingFallback = false;
+  double _stepDelta = 0;
+  double _stepFallbackApplied = 0;
+  Timer? _stepTimer;
+  void Function(double delta)? _onStepFallback;
+
+  bool get isStepping => _stepping;
+
   Future<double?> _read(ElrcLevel level) async {
     try {
-      final value = level == ElrcLevel.brightness
-          ? await _screen.application
-          : await _channel.invokeMethod<double>('mediaVolume');
+      double? value;
+      if (level == ElrcLevel.brightness) {
+        if (_channelBrightness) {
+          value = await _channel.invokeMethod<double>('screenBrightness');
+        } else {
+          try {
+            value = await _screen.application;
+          } on MissingPluginException {
+            _channelBrightness = true;
+            value = await _channel.invokeMethod<double>('screenBrightness');
+          }
+        }
+      } else {
+        value = await _channel.invokeMethod<double>('mediaVolume');
+      }
       if (value != null && value.isFinite) return value.clamp(0.0, 1.0);
     } catch (_) {
       // A disconnected or fixed-volume output must not change player gain.
@@ -49,11 +70,11 @@ class ElrcPlayerLevels {
     final generation = _generation;
     final values = await Future.wait([
       _read(ElrcLevel.brightness),
-      if (systemVolume) _read(ElrcLevel.volume),
+      _read(ElrcLevel.volume),
     ]);
     if (!_closed && generation == _generation) {
       brightness = values.first;
-      if (systemVolume) volume = values.last;
+      volume = values.last;
     }
   }
 
@@ -64,6 +85,73 @@ class ElrcPlayerLevels {
     _onLevel = onLevel;
     _initial = null;
     _starting = _start(level, _generation);
+  }
+
+  /// Coalesces incremental volume steps (such as desktop fullscreen mouse wheel
+  /// ticks) across a short burst so rapid ticks accumulate cleanly from a
+  /// single native read and clamp at the ends without overshoot.
+  void stepVolume(
+    double delta, {
+    required void Function(ElrcLevel level, double? value) onLevel,
+    void Function(double delta)? onFallback,
+  }) {
+    if (_closed || !delta.isFinite || delta == 0) return;
+    _stepTimer?.cancel();
+    if (!_stepping || _level != ElrcLevel.volume) {
+      cancel();
+      _stepping = true;
+      _stepUsingFallback = false;
+      _stepDelta = delta;
+      _stepFallbackApplied = 0;
+      _level = ElrcLevel.volume;
+      _onLevel = onLevel;
+      _onStepFallback = onFallback;
+      _offset = delta;
+      _initial = null;
+      _starting = _startStep(_generation);
+    } else {
+      _onLevel = onLevel;
+      _onStepFallback = onFallback;
+      _stepDelta += delta;
+      if (_stepUsingFallback) {
+        final unapplied = _stepDelta - _stepFallbackApplied;
+        _stepFallbackApplied = _stepDelta;
+        _onStepFallback?.call(unapplied);
+      } else {
+        if (_initial != null) {
+          _stepDelta = (_initial! + _stepDelta).clamp(0.0, 1.0) - _initial!;
+        }
+        _offset = _stepDelta;
+        _flush();
+      }
+    }
+    _stepTimer = Timer(const Duration(milliseconds: 350), () {
+      if (_stepping) unawaited(finish());
+    });
+  }
+
+  Future<void> _startStep(int generation) async {
+    await _pending;
+    if (generation != _generation) return;
+    final value = await _read(ElrcLevel.volume);
+    if (generation != _generation) return;
+    if (value == null) {
+      final fallback = _onStepFallback;
+      if (fallback != null) {
+        _stepUsingFallback = true;
+        final unapplied = _stepDelta - _stepFallbackApplied;
+        _stepFallbackApplied = _stepDelta;
+        fallback(unapplied);
+      } else {
+        _onLevel?.call(ElrcLevel.volume, null);
+        cancel();
+      }
+      return;
+    }
+    _initial = value;
+    _stepDelta = (value + _stepDelta).clamp(0.0, 1.0) - value;
+    _offset = _stepDelta;
+    _flush();
   }
 
   Future<void> _start(ElrcLevel level, int generation) async {
@@ -103,18 +191,25 @@ class ElrcPlayerLevels {
         _offset = null;
         final double actual;
         if (level == ElrcLevel.brightness) {
-          if (!_changedBrightness) {
-            _original = _initial;
-            _priorOverride = await _screen.hasApplicationScreenBrightnessChanged;
-            if (_ios && await _screen.isAnimate) {
-              await _screen.setAnimate(false);
-              _restoreAnimation = true;
+          if (_channelBrightness) {
+            final value = await _channel.invokeMethod<double>('setScreenBrightness', target);
+            if (value == null || !value.isFinite) throw StateError('Brightness unavailable');
+            _changedBrightness = true;
+            brightness = actual = value.clamp(0.0, 1.0);
+          } else {
+            if (!_changedBrightness) {
+              _original = _initial;
+              _priorOverride = await _screen.hasApplicationScreenBrightnessChanged;
+              if (_ios && await _screen.isAnimate) {
+                await _screen.setAnimate(false);
+                _restoreAnimation = true;
+              }
+              if (generation != _generation) return;
             }
-            if (generation != _generation) return;
+            await _screen.setApplicationScreenBrightness(target);
+            _changedBrightness = true;
+            brightness = actual = target;
           }
-          await _screen.setApplicationScreenBrightness(target);
-          _changedBrightness = true;
-          brightness = actual = target;
         } else {
           final value = await _channel.invokeMethod<double>('setMediaVolume', target);
           if (value == null || !value.isFinite) throw StateError('Media volume unavailable');
@@ -124,8 +219,17 @@ class ElrcPlayerLevels {
       }
     } catch (_) {
       if (generation == _generation) {
-        _onLevel?.call(level, null);
-        cancel();
+        final fallback = _stepping && level == ElrcLevel.volume ? _onStepFallback : null;
+        if (fallback != null) {
+          _stepUsingFallback = true;
+          _offset = null;
+          final unapplied = _stepDelta - _stepFallbackApplied;
+          _stepFallbackApplied = _stepDelta;
+          fallback(unapplied);
+        } else {
+          _onLevel?.call(level, null);
+          cancel();
+        }
       }
     }
   }
@@ -139,6 +243,13 @@ class ElrcPlayerLevels {
   }
 
   void cancel() {
+    _stepTimer?.cancel();
+    _stepTimer = null;
+    _stepping = false;
+    _stepUsingFallback = false;
+    _stepDelta = 0;
+    _stepFallbackApplied = 0;
+    _onStepFallback = null;
     _generation++;
     _level = null;
     _offset = null;
@@ -151,7 +262,7 @@ class ElrcPlayerLevels {
     _closed = true;
     cancel();
     await _pending;
-    if (_ios) {
+    if (usesTransientVolumeHost()) {
       try {
         await _channel.invokeMethod<void>('endMediaVolume');
       } catch (_) {
@@ -160,7 +271,9 @@ class ElrcPlayerLevels {
     }
     try {
       if (_changedBrightness) {
-        if (_priorOverride && _original != null) {
+        if (_channelBrightness) {
+          await _channel.invokeMethod<void>('resetScreenBrightness');
+        } else if (_priorOverride && _original != null) {
           await _screen.setApplicationScreenBrightness(_original!);
         } else {
           await _screen.resetApplicationScreenBrightness();
