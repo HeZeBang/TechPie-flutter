@@ -135,9 +135,39 @@ class ThirdPartyAccount {
         'deviceId': deviceId,
       };
 
+  /// True when [raw] carries IDS software-Passkey fields that must never live
+  /// on a non-IDS binding (e.g. records coerced by pre-#301 fallback parsing).
+  static bool hasIdsPasskeyMaterial(Map<String, dynamic> raw) =>
+      raw['authMethod'] == 'passkey' ||
+      raw.containsKey('idsCredentialId') ||
+      raw.containsKey('credential');
+
+  /// True when a raw JSON account entry was coerced onto a non-IDS platform by
+  /// an older build's `fromJson` fallback while still holding an IDS Passkey.
+  static bool isCoercedIdsPasskeyJson(Map<String, dynamic> json) {
+    final platform =
+        ThirdPartyPlatform.fromId(json['platform'] as String? ?? '');
+    if (platform == null || platform == ThirdPartyPlatform.ids) return false;
+    final raw = json['raw'];
+    return raw is Map &&
+        raw['authMethod'] == 'passkey' &&
+        raw['credential'] is Map;
+  }
+
   static ThirdPartyAccount? tryFromJson(Map<String, dynamic> json) {
     final platform = ThirdPartyPlatform.fromId(json['platform'] as String? ?? '');
     if (platform == null) return null;
+    final token = json['token'] as String? ?? '';
+    final raw = (json['raw'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final autoRenew = json['autoRenew'] as bool? ?? false;
+    final password = json['password'] as String?;
+    if (platform != ThirdPartyPlatform.ids) {
+      if (hasIdsPasskeyMaterial(raw)) return null;
+      if (token.trim().isEmpty &&
+          !(autoRenew && (password?.isNotEmpty ?? false))) {
+        return null;
+      }
+    }
     final boundAt =
         DateTime.tryParse(json['boundAt'] as String? ?? '') ?? DateTime.now();
     return ThirdPartyAccount(
@@ -146,15 +176,15 @@ class ThirdPartyAccount {
       sid: json['sid'] as String?,
       name: json['name'] as String?,
       email: json['email'] as String?,
-      token: json['token'] as String? ?? '',
+      token: token,
       expire: (json['expire'] as num?)?.toInt(),
-      raw: (json['raw'] as Map?)?.cast<String, dynamic>() ?? const {},
+      raw: raw,
       hydroOrigin: json['hydroOrigin'] as String?,
       hydroDomains:
           (json['hydroDomains'] as List?)?.map((e) => e as String).toList(),
       boundAt: boundAt,
-      autoRenew: json['autoRenew'] as bool? ?? false,
-      password: json['password'] as String?,
+      autoRenew: autoRenew,
+      password: password,
       // Back-compat: pre-v2 blobs had no updatedAt/deviceId. Fall back to
       // boundAt / empty so they merge as "older than any real write".
       updatedAt:

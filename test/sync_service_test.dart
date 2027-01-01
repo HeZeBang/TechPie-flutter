@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:techpie/features/campus_card/domain/models/auth_models.dart';
 import 'package:techpie/models/ecard_sync_binding.dart';
 import 'package:techpie/models/ids_passkey.dart';
+import 'package:techpie/models/renew_status.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/services/auth_service.dart';
@@ -526,6 +527,7 @@ void main() {
 
     final restore = await fx2.sync.restoreWithMasterPassword('pw');
     expect(restore.ok, isTrue, reason: restore.message);
+    expect(restore.message, contains('Gradescope'));
     expect(
       fx2.tpAuth.account(ThirdPartyPlatform.gradescope)?.token,
       'gs-token-123',
@@ -1118,6 +1120,88 @@ void main() {
       expect(fx.sync.lastSyncAt, isNull);
       expect(fx.storage.syncLastAt ?? '', isEmpty);
       expect(fx.storage.loadThirdPartyTombstones(), isEmpty);
+    });
+
+    test('pull heals a Passkey-poisoned gradescope cloud entry and re-uploads a clean backup', () async {
+      final fx = await _Fixture.withSession();
+      expect((await fx.sync.setupWithMasterPassword('synthetic-password')).ok, isTrue);
+      final writesBefore = fx.server.backupWriteCount;
+
+      final idsBinding = IdsSyncBinding(
+        credential: FakeIdsClient.key('synthetic-student'),
+        updatedAt: DateTime.utc(2026, 11, 23, 11, 16, 46),
+        deviceId: 'legacy-dev',
+      );
+      final idsJson = idsBinding.toAccount().toJson();
+      final poisonedGradescopeJson = {
+        ...idsJson,
+        'platform': 'gradescope',
+      };
+      final rawPlaintext = jsonEncode({
+        'v': SyncSchema.current,
+        'accounts': [poisonedGradescopeJson, idsJson],
+        'tombstones': <Object>[],
+      });
+      final cachedKey = await CachedSyncKey.fromStorageString(
+        await fx.storage.loadSyncMasterKey(),
+      );
+      final encryptedInner = await SyncCrypto.encrypt(rawPlaintext, cachedKey!.key);
+      fx.server.properties['techpie_sync'] =
+          '${base64.encode(cachedKey.salt)}.$encryptedInner';
+
+      final outcome = await fx.sync.pull();
+
+      expect(outcome.ok, isTrue);
+      expect(fx.tpAuth.account(ThirdPartyPlatform.gradescope), isNull);
+      expect(outcome.message, contains('IDS'));
+      expect(outcome.message, isNot(contains('Gradescope')));
+      expect(fx.tpAuth.hasIdsBinding, isTrue);
+      expect(fx.server.backupWriteCount, writesBefore + 1);
+
+      // Re-decrypt the uploaded Casdoor blob to verify the poisoned gradescope slot is gone.
+      final updatedBlob = fx.server.properties['techpie_sync']!;
+      final decrypted = await SyncCrypto.decrypt(
+        updatedBlob.substring(updatedBlob.indexOf('.') + 1),
+        cachedKey.key,
+      );
+      final uploadedJson = jsonDecode(decrypted!) as Map<String, dynamic>;
+      final uploadedAccounts = (uploadedJson['accounts'] as List).cast<Map<String, dynamic>>();
+      expect(uploadedAccounts.map((a) => a['platform']), ['ids']);
+      final fresh = await _Fixture.withSession(server: fx.server);
+      final restored = await fresh.sync.restoreWithMasterPassword('synthetic-password');
+      expect(restored.ok, isTrue);
+      expect(restored.message, contains('IDS'));
+      expect(restored.message, isNot(contains('Gradescope')));
+    });
+
+    test('loadThirdPartyAccount purges a Passkey-poisoned gradescope slot and its stale renew state', () async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({
+        'third_party_gradescope': jsonEncode({
+          ...IdsSyncBinding(
+            credential: FakeIdsClient.key('synthetic-student'),
+            updatedAt: DateTime.utc(2026, 11, 23, 11, 16, 46),
+            deviceId: 'legacy-dev',
+          ).toAccount().toJson(),
+          'platform': 'gradescope',
+        }),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final storage = StorageService(prefs);
+      await storage.saveNextRenewTimestamp('gradescope', DateTime.utc(2027, 10, 24));
+      await storage.saveRenewStatus(
+        'gradescope',
+        RenewStatus(at: DateTime.utc(2026, 11, 23), success: true),
+      );
+
+      final loaded = await storage.loadThirdPartyAccount(ThirdPartyPlatform.gradescope);
+      expect(loaded, isNull);
+      expect(storage.loadNextRenewTimestamp('gradescope'), isNull);
+      expect(storage.loadRenewStatus('gradescope'), isNull);
+      expect(
+        await const FlutterSecureStorage().read(key: 'third_party_gradescope'),
+        isNull,
+      );
     });
   });
 }

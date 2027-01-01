@@ -46,6 +46,53 @@ class SyncSchema {
 
   SyncSchema._();
 
+  static ({List<ThirdPartyAccount> accounts, bool sanitized}) _migrateAccounts(
+    List<dynamic> rawAccounts,
+  ) {
+    final byPlatform = <ThirdPartyPlatform, ThirdPartyAccount>{};
+    var sanitized = false;
+    void addCandidate(ThirdPartyAccount candidate) {
+      final existing = byPlatform[candidate.platform];
+      if (existing != null) {
+        sanitized = true;
+        if (candidate.compareVersionTo(existing) <= 0) return;
+      }
+      byPlatform[candidate.platform] = candidate;
+    }
+
+    for (final rawEntry in rawAccounts.whereType<Map<dynamic, dynamic>>()) {
+      final entry = rawEntry.cast<String, dynamic>();
+      if (ThirdPartyAccount.isCoercedIdsPasskeyJson(entry)) {
+        sanitized = true;
+        final recovered = ThirdPartyAccount.tryFromJson({
+          ...entry,
+          'platform': ThirdPartyPlatform.ids.id,
+        });
+        if (recovered != null) {
+          try {
+            if (IdsSyncBinding.fromAccount(recovered) != null) {
+              addCandidate(recovered);
+            }
+          } on FormatException {
+            // Drop malformed Passkey payloads while still removing the poisoned slot.
+          } on TypeError {
+            // Drop malformed Passkey payloads while still removing the poisoned slot.
+          }
+        }
+        continue;
+      }
+      final knownPlatform =
+          ThirdPartyPlatform.fromId(entry['platform'] as String? ?? '');
+      final parsed = ThirdPartyAccount.tryFromJson(entry);
+      if (parsed == null) {
+        if (knownPlatform != null) sanitized = true;
+        continue;
+      }
+      addCandidate(parsed);
+    }
+    return (accounts: byPlatform.values.toList(), sanitized: sanitized);
+  }
+
   /// Migrate a decoded plaintext JSON value to [current] and return the
   /// normalized envelope. Accepts any historical shape:
   ///   - a [List] (v0 bare array) → wrapped as v1 then migrated
@@ -54,15 +101,12 @@ class SyncSchema {
   static SyncEnvelope? migrate(dynamic decoded) {
     // v0: bare array of account objects.
     if (decoded is List) {
-      final accounts = decoded
-          .whereType<Map<dynamic, dynamic>>()
-          .map((e) => ThirdPartyAccount.tryFromJson(e.cast<String, dynamic>()))
-          .whereType<ThirdPartyAccount>()
-          .toList();
+      final migrated = _migrateAccounts(decoded);
       return SyncEnvelope(
         v: current,
-        accounts: accounts,
+        accounts: migrated.accounts,
         tombstones: const [],
+        sanitized: migrated.sanitized,
       );
     }
     if (decoded is! Map) return null;
@@ -77,11 +121,7 @@ class SyncSchema {
     }
     final rawAccounts =
         m['accounts'] is List ? m['accounts'] as List : const <dynamic>[];
-    final accounts = rawAccounts
-        .whereType<Map<dynamic, dynamic>>()
-        .map((e) => ThirdPartyAccount.tryFromJson(e.cast<String, dynamic>()))
-        .whereType<ThirdPartyAccount>()
-        .toList();
+    final migrated = _migrateAccounts(rawAccounts);
     final rawTombs =
         m['tombstones'] is List ? m['tombstones'] as List : const <dynamic>[];
     final tombstones = rawTombs
@@ -91,7 +131,7 @@ class SyncSchema {
         .toList();
     return SyncEnvelope(
       v: current,
-      accounts: accounts,
+      accounts: migrated.accounts,
       tombstones: tombstones,
       ecard: EcardSyncBinding.fromJson(m['ecard']),
       // Anything this build does not interpret belongs to a newer build. Keep
@@ -100,6 +140,7 @@ class SyncSchema {
         for (final entry in m.entries)
           if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
       },
+      sanitized: migrated.sanitized,
     );
   }
 }
@@ -180,12 +221,17 @@ class SyncEnvelope {
   /// the ones it does not.
   final Map<String, dynamic> unknown;
 
+  /// True when [SyncSchema.migrate] repaired or dropped a corrupted account
+  /// entry (in-memory decode flag only; never serialized).
+  final bool sanitized;
+
   const SyncEnvelope({
     required this.v,
     required this.accounts,
     required this.tombstones,
     this.ecard,
     this.unknown = const {},
+    this.sanitized = false,
   });
 
   String encode() => jsonEncode({

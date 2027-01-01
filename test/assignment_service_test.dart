@@ -312,6 +312,183 @@ void main() {
     expect(await partial.service.fetchAssignments(), AssignmentRefreshOutcome.partiallySucceeded);
   });
 
+  for (final duringFetch in [false, true]) {
+    test('boot fetches restored bindings once (during first fetch: $duringFetch)', () async {
+      final pending = Completer<http.Response>();
+      final requested = Completer<void>();
+      final tokens = <String>[];
+      final fixture = await _identityFixture(
+        (_, body) {
+          final token = body['token'] as String;
+          tokens.add(token);
+          if (token == 'old-token') {
+            requested.complete();
+            return pending.future;
+          }
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                _assignmentJson(id: 'restored', platform: 'gradescope', due: DateTime.utc(2027)),
+              ],
+            }),
+            200,
+          );
+        },
+        bound: duringFetch,
+        cached: const [],
+      );
+
+      final service = fixture.service;
+      final first = service.fetchAssignments();
+      if (duringFetch) {
+        await requested.future;
+      } else {
+        expect(await first, AssignmentRefreshOutcome.noSources);
+      }
+      await fixture.thirdParty.applySyncMerge([_gradescopeAccount('new', 'new-token')], {});
+      if (duringFetch) {
+        pending.complete(http.Response('{"success":true,"data":[]}', 200));
+        await first;
+      }
+      service.enableAutoRefetch();
+      await Future<void>.delayed(Duration.zero);
+      expect(tokens, [if (duringFetch) 'old-token', 'new-token']);
+      expect(service.visibleAssignments.single.id, 'restored');
+      expect(fixture.storage.loadCachedAssignments().single['id'], 'restored');
+    });
+  }
+
+  test('boot does not repeat a refresh that already covered restored bindings', () async {
+    var requests = 0;
+    final fixture = await _identityFixture(
+      (_, __) {
+        requests++;
+        return http.Response('{"success":true,"data":[]}', 200);
+      },
+      bound: false,
+    );
+    await fixture.thirdParty.applySyncMerge([_gradescopeAccount('new', 'new-token')], {});
+    await fixture.service.fetchAssignments();
+    fixture.service.enableAutoRefetch();
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, 1);
+  });
+
+  test('boot does not fetch restored bindings after logout', () async {
+    var requests = 0;
+    final fixture = await _identityFixture(
+      (_, __) {
+        requests++;
+        return http.Response('{"success":true,"data":[]}', 200);
+      },
+      bound: false,
+    );
+    await fixture.thirdParty.applySyncMerge([_gradescopeAccount('new', 'new-token')], {});
+    await fixture.auth.logout();
+    fixture.service.enableAutoRefetch();
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, 0);
+    expect(fixture.service.visibleAssignments, isEmpty);
+  });
+
+  test('Gradescope 401 without auto-renew records a platform error instead of failing silently', () async {
+    final fixture = await _identityFixture(
+      (url, _) {
+        expect(url.path, endsWith('/deadlines/gradescope'));
+        return http.Response('{"success":false,"error":"unauthorized"}', 401);
+      },
+      cached: const [],
+    );
+
+    final outcome = await fixture.service.fetchAssignments();
+
+    expect(outcome, AssignmentRefreshOutcome.failed);
+    expect(fixture.service.platformErrors['gradescope'], 'token 已失效，请重新绑定');
+  });
+
+  test('empty-token non-renewable Gradescope and Hydro bindings report platform errors', () async {
+    final gsFixture = await _identityFixture(
+      (_, __) => throw StateError('No network call expected for non-renewable empty token'),
+      bound: false,
+      cached: const [],
+    );
+    gsFixture.thirdParty.sessionTree.setAccount(
+      ThirdPartyPlatform.gradescope,
+      _gradescopeAccount('synthetic@example.edu', ''),
+    );
+
+    expect(await gsFixture.service.fetchAssignments(), AssignmentRefreshOutcome.failed);
+    expect(gsFixture.service.platformErrors['gradescope'], 'token 已失效，请重新绑定');
+
+    final hydroFixture = await _identityFixture(
+      (_, __) => throw StateError('No network call expected for non-renewable empty token'),
+      bound: false,
+      cached: const [],
+    );
+    hydroFixture.thirdParty.sessionTree.setAccount(
+      ThirdPartyPlatform.hydro,
+      ThirdPartyAccount(
+        platform: ThirdPartyPlatform.hydro,
+        account: 'synthetic-hydro',
+        token: '',
+        hydroDomains: const ['demo'],
+        boundAt: DateTime.utc(2026),
+      ),
+    );
+
+    expect(await hydroFixture.service.fetchAssignments(), AssignmentRefreshOutcome.failed);
+    expect(hydroFixture.service.platformErrors['hydro'], 'token 已失效，请重新绑定');
+  });
+
+  test('empty-token Gradescope binding with auto-renew renews and loads Deadlines', () async {
+    final paths = <String>[];
+    final fixture = await _identityFixture(
+      (url, body) {
+        paths.add(url.path);
+        if (url.path.endsWith('/auth/third-party/gradescope')) {
+          expect(body['account'], 'synthetic@example.edu');
+          expect(body['password'], 'synthetic-password');
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'token': 'renewed-token'},
+            }),
+            200,
+          );
+        }
+        expect(url.path, endsWith('/deadlines/gradescope'));
+        expect(body['token'], 'renewed-token');
+        return _deadlineResponse([
+          _assignmentJson(
+            id: 'renewed-gs',
+            platform: 'gradescope',
+            due: DateTime.utc(2027),
+          ),
+        ]);
+      },
+      account: ThirdPartyAccount(
+        platform: ThirdPartyPlatform.gradescope,
+        account: 'synthetic@example.edu',
+        token: '',
+        autoRenew: true,
+        password: 'synthetic-password',
+        boundAt: DateTime.utc(2026),
+      ),
+      cached: const [],
+    );
+
+    final outcome = await fixture.service.fetchAssignments();
+
+    expect(outcome, AssignmentRefreshOutcome.succeeded);
+    expect(fixture.service.platformErrors, isEmpty);
+    expect(fixture.service.visibleAssignments.map((a) => a.id), ['renewed-gs']);
+    expect(paths, [
+      endsWith('/auth/third-party/gradescope'),
+      endsWith('/deadlines/gradescope'),
+    ]);
+  });
+
   test('a second full refresh shares the pending result', () async {
     final response = Completer<http.Response>();
     final requested = Completer<void>();
@@ -416,6 +593,71 @@ void main() {
     await current;
     expect(newRequests, 1);
     expect(service.platformErrors, isEmpty);
+  });
+
+  test('empty successful Gradescope proxy response recovers two courses and unpublished work', () async {
+    final reads = <String>[];
+    var failFirst = false;
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse([]),
+      cached: [],
+      inner: MockClient((request) async {
+        expect(request.url.host, 'www.gradescope.com');
+        expect(request.method, 'GET');
+        expect(request.followRedirects, isFalse);
+        expect(request.headers['access-token'], 'old-token');
+        reads.add(request.url.path);
+        if (request.url.path == '/api/mobile/v1/courses') {
+          return http.Response('[{"id":17,"name":"A"},{"id":18,"name":"B"}]', 200);
+        }
+        final course = int.parse(request.url.pathSegments[4]);
+        if (failFirst && course == 17) return http.Response('', 502);
+        final rows = [
+          for (var i = 1; i <= 6; i++)
+            {
+              'course_id': course, 'id': course * 10 + i, 'title': 'HW $i',
+              'due_date': '2027-01-02T19:00:00.000000-07:00',
+              'final_due_date': '2027-01-09T19:00:00.000000-07:00',
+              'student_submission': true,
+              'published': course == 18 && i < 6,
+              'total_points': 20,
+              'submission': course == 18 && i == 6
+                  ? null
+                  : {'assignment_id': course * 10 + i, 'graded': true, 'score': '0.0'},
+            },
+        ];
+        return http.Response(jsonEncode(rows), 200);
+      }),
+    );
+    final service = fixture.service;
+    expect(await service.fetchPlatform('gradescope'), AssignmentRefreshOutcome.succeeded);
+    expect(reads, hasLength(3));
+    expect(service.assignments, hasLength(12));
+    final pending = service.assignments.singleWhere((a) => !a.submitted);
+    expect(pending.due.toUtc(), DateTime.utc(2027, 1, 3, 2));
+    expect(pending.lateDue!.toUtc(), DateTime.utc(2027, 1, 10, 2));
+    expect(pending.url, 'https://www.gradescope.com/courses/18/assignments/186');
+    expect(service.assignments.where((a) => a.graded), hasLength(5));
+    expect(service.assignments.where((a) => a.score != null), hasLength(5));
+    expect(fixture.storage.loadCachedAssignments(), hasLength(12));
+    failFirst = true;
+    expect(await service.fetchPlatform('gradescope'), AssignmentRefreshOutcome.partiallySucceeded);
+    expect(service.assignments, hasLength(12));
+    expect(service.platformErrors, contains('gradescope'));
+  });
+
+  test('failed Gradescope verification preserves cache, confirmed empty list clears it', () async {
+    var response = http.Response('<html>login</html>', 200);
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse([]),
+      inner: MockClient((_) async => response),
+    );
+    final service = fixture.service;
+    expect(await service.fetchPlatform('gradescope'), AssignmentRefreshOutcome.failed);
+    expect(service.assignments.map((a) => a.id), contains('old-cache'));
+    response = http.Response('[]', 200);
+    expect(await service.fetchPlatform('gradescope'), AssignmentRefreshOutcome.succeeded);
+    expect(service.assignments.map((a) => a.id), isNot(contains('old-cache')));
   });
 
   test('publishes all deadlines before the Gradescope score lookup finishes', () async {
@@ -1618,7 +1860,13 @@ Future<
       ),
     ],
   );
-  final client = _AssignmentHttpClient(handler, inner: inner);
+  final client = _AssignmentHttpClient(
+    handler,
+    inner: inner ?? MockClient((request) async {
+      if (request.url.path == '/api/mobile/v1/courses') return http.Response('[]', 200);
+      return http.Response('', 404);
+    }),
+  );
   final auth = AuthService(storage, client, UniAuthService());
   final thirdParty = ThirdPartyAuthService(storage, client, idsClient: idsClient);
   await auth.loadSession();
