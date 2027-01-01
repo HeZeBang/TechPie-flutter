@@ -1047,4 +1047,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getCenter(cue).dy, lessThan(before.dy));
   });
+
+  testWidgets('PPT switches to side-by-side layout on wide containers and expands OCR cleanly',
+      (tester) async {
+    await tester.runAsync(() async {
+      await store.load(_course, first);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 820,
+            height: 520,
+            child: ElrcStudyPanel(
+              store: store,
+              course: _course,
+              lesson: first,
+              position: const Duration(seconds: 6),
+              seek: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('PPT'));
+    await tester.pumpAndSettle();
+    final frameRect = tester.getRect(find.byType(AspectRatio));
+    final summaryRect = tester.getRect(find.text('PPT 摘要'));
+    expect(frameRect.width, inInclusiveRange(220, 300));
+    expect(frameRect.size.aspectRatio, closeTo(16 / 9, .01));
+    expect(summaryRect.left, greaterThan(frameRect.right));
+    expect(summaryRect.top, lessThan(frameRect.bottom));
+    await tester.tap(find.text('页面文字'));
+    await tester.pumpAndSettle();
+    expect(find.text('系统识别文字'), findsOneWidget);
+    expect(find.text('复制文字'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

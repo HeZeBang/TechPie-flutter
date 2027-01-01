@@ -14,129 +14,235 @@ extension _StudySlides on _ElrcStudyPanelState {
         ? widget.onRelogin
         : () => unawaited(_store.refreshSlides(_course, _lesson, force: true));
     final label = 'P.${page.toString().padLeft(2, '0')} · $time';
+    Widget ocrPanel() => _fold(
+          context,
+          child: !showText
+              ? const SizedBox.shrink()
+              : Container(
+                  margin: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                  ),
+                  width: double.infinity,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('系统识别文字', style: TpTypography.badge(colors.textSecondary)),
+                          TpButton(
+                            onPressed: () => unawaited(_copy(context, slide.ocr)),
+                            icon: TpIcons.copy,
+                            label: '复制文字',
+                            variant: TpButtonVariant.text,
+                            size: TpButtonSize.small,
+                          ),
+                        ],
+                      ),
+                      ElrcStudyText(
+                        slide.ocr,
+                        query: _query,
+                        style: TpTypography.itemMeta(colors).copyWith(
+                          fontSize: 11.5,
+                          color: colors.textSecondary,
+                          height: 1.6,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        );
+
+    Widget thumbnail({required bool showOcrOverlay}) => AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _SlideImage(
+                key: ObjectKey(slide),
+                image: link == null ? null : () => _store.slideImage(link),
+                retry: retry,
+                loading: _waiting,
+                login: blocked,
+              ),
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 6,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: _overlayLabel(
+                        label,
+                        '第 $page 页，跳转到 $time',
+                        () => widget.seek(slide.time),
+                      ),
+                    ),
+                    if (showOcrOverlay && slide.ocr.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: _overlayLabel(
+                          '页面文字',
+                          showText ? '收起页面文字' : '展开页面文字',
+                          () => _toggleSlide(slide),
+                          expanded: showText,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+
     return TpCard(
       borderColor: active ? colors.brand : null,
       borderWidth: active ? 1.5 : .75,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Stack(
-              fit: StackFit.expand,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth >= 560) {
+            final thumbWidth = (box.maxWidth * 0.36).clamp(220.0, 300.0);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _SlideImage(
-                  key: ObjectKey(slide),
-                  image: link == null ? null : () => _store.slideImage(link),
-                  retry: retry,
-                  loading: _waiting,
-                  login: blocked,
+                SizedBox(
+                  width: thumbWidth,
+                  child: Padding(
+                    padding: const EdgeInsets.all(TpTokens.space3),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                      child: thumbnail(showOcrOverlay: false),
+                    ),
+                  ),
                 ),
-                Positioned(
-                  left: 8,
-                  right: 8,
-                  bottom: 6,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Flexible(
-                        child: _overlayLabel(
-                          label,
-                          '第 $page 页，跳转到 $time',
-                          () => widget.seek(slide.time),
-                        ),
-                      ),
-                      if (slide.ocr.isNotEmpty) ...[
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: _overlayLabel(
-                            '页面文字',
-                            showText ? '收起页面文字' : '展开页面文字',
-                            () => _toggleSlide(slide),
-                            expanded: showText,
+                      TpTapSurface(
+                        onTap: () => widget.seek(slide.time),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            0,
+                            TpTokens.space3,
+                            TpTokens.space3,
+                            TpTokens.space2,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: TpTokens.space2,
+                                runSpacing: TpTokens.space1,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        label,
+                                        style: TpTypography.itemMeta(colors).copyWith(
+                                          fontWeight: FontWeight.w600,
+                                          color: active ? colors.brandInk : colors.textPrimary,
+                                          fontFeatures: TpTypography.tabularFigures,
+                                        ),
+                                      ),
+                                      if (slide.description.isNotEmpty) ...[
+                                        const SizedBox(width: TpTokens.space2),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: colors.surfaceSubtle,
+                                            borderRadius: BorderRadius.circular(TpTokens.radiusXs),
+                                          ),
+                                          child: Text(
+                                            'PPT 摘要',
+                                            style: TpTypography.badge(colors.textMuted)
+                                                .copyWith(fontSize: 10.5),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (slide.ocr.isNotEmpty)
+                                    TpButton(
+                                      onPressed: () => _toggleSlide(slide),
+                                      icon: showText ? TpIcons.expandLess : TpIcons.expandMore,
+                                      label: showText ? '收起页面文字' : '页面文字',
+                                      variant: TpButtonVariant.text,
+                                      size: TpButtonSize.small,
+                                    ),
+                                ],
+                              ),
+                              if (slide.description.isNotEmpty) ...[
+                                const SizedBox(height: TpTokens.space2),
+                                ElrcStudyText(
+                                  slide.description,
+                                  query: _query,
+                                  style: TpTypography.itemMeta(colors)
+                                      .copyWith(color: colors.textSecondary, height: 1.6),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ],
+                      ),
+                      if (slide.ocr.isNotEmpty) ocrPanel(),
                     ],
                   ),
                 ),
               ],
-            ),
-          ),
-          if (slide.description.isNotEmpty)
-            TpTapSurface(
-              onTap: () => widget.seek(slide.time),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-                      ),
-                      child: Text(
-                        'PPT 摘要',
-                        style: TpTypography.badge(colors.textMuted).copyWith(fontSize: 10.5),
-                      ),
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              thumbnail(showOcrOverlay: true),
+              if (slide.description.isNotEmpty)
+                TpTapSurface(
+                  onTap: () => widget.seek(slide.time),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(TpTokens.radiusXs),
+                          ),
+                          child: Text(
+                            'PPT 摘要',
+                            style: TpTypography.badge(colors.textMuted).copyWith(fontSize: 10.5),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        ElrcStudyText(
+                          slide.description,
+                          query: _query,
+                          style: TpTypography.itemMeta(colors)
+                              .copyWith(color: colors.textSecondary, height: 1.6),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    ElrcStudyText(
-                      slide.description,
-                      query: _query,
-                      style: TpTypography.itemMeta(colors)
-                          .copyWith(color: colors.textSecondary, height: 1.6),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          if (slide.ocr.isNotEmpty)
-            _fold(
-              context,
-              child: !showText
-                  ? const SizedBox.shrink()
-                  : Container(
-                      margin: const EdgeInsets.all(10),
-                      padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                      ),
-                      width: double.infinity,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text('系统识别文字', style: TpTypography.badge(colors.textSecondary)),
-                              TpButton(
-                                onPressed: () => unawaited(_copy(context, slide.ocr)),
-                                icon: TpIcons.copy,
-                                label: '复制文字',
-                                variant: TpButtonVariant.text,
-                                size: TpButtonSize.small,
-                              ),
-                            ],
-                          ),
-                          ElrcStudyText(
-                            slide.ocr,
-                            query: _query,
-                            style: TpTypography.itemMeta(colors).copyWith(
-                              fontSize: 11.5,
-                              color: colors.textSecondary,
-                              height: 1.6,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-            ),
-        ],
+              if (slide.ocr.isNotEmpty) ocrPanel(),
+            ],
+          );
+        },
       ),
     );
   }
