@@ -542,9 +542,19 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     _scheduleHide();
   }
 
-  Widget _fullscreenButton() => IconButton(
+  Widget _fullscreenButton({bool compact = false}) => IconButton(
         tooltip: _fullscreen ? '退出全屏' : '全屏',
         onPressed: () => _setFullscreen(!_fullscreen),
+        visualDensity: compact ? VisualDensity.standard : VisualDensity.compact,
+        iconSize: _controlIconSize,
+        style: compact
+            ? IconButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size.square(_controlButtonSize),
+                maximumSize: const Size.square(_controlButtonSize),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )
+            : null,
         icon: Icon(_fullscreen ? TpIcons.fullscreenExit : TpIcons.fullscreen),
       );
 
@@ -1741,23 +1751,22 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         ),
       );
 
-  // Keep the rail against the safe edge on phones with a full 44dp touch
-  // target while visually tucking the action/time row 6-8dp from the bar.
-  static const _actionsHeight = 36.0;
-  static const _desktopSliderOffset = 23.0;
-  double get _timelineHeight => _mobile ? 44.0 : (_landscapeControls ? 28.0 : 32.0);
-  double get _actionsOffset => _mobile ? 25.0 : 18.0;
-  double get _controlsHeight => _landscapeControls && isDesktop()
-      ? _desktopSliderOffset + _timelineHeight
-      : _actionsOffset + _actionsHeight;
-  double get _seekHintBottom => _landscapeControls && isDesktop()
-      ? _desktopSliderOffset + _timelineHeight - 2.0
-      : _timelineHeight / 2 + 12.0;
+  // Keep the progress bar above the time/actions row on every platform and
+  // state with a clear non-overlapping visual gap while preserving a 44dp
+  // touch target on phones.
+  static const _actionsHeight = 34.0;
+  static const _controlButtonSize = 32.0;
+  static const _controlIconSize = 22.0;
+  double get _actionsBottom => _mobile ? 4.0 : 6.0;
+  double get _timelineHeight => _mobile ? 44.0 : 28.0;
+  double get _railCenter => _mobile ? 48.0 : 51.0;
+  double get _sliderBottom => _railCenter - _timelineHeight / 2;
+  double get _controlsHeight => _sliderBottom + _timelineHeight;
+  double get _seekHintBottom => _railCenter + 14.0;
 
   Widget _controls(VideoPlayerController controller) {
     final desktop = isDesktop();
     final landscape = _landscapeControls;
-    final timelineFirst = desktop && landscape;
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: controller,
       builder: (context, value, _) {
@@ -1783,13 +1792,35 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         Widget icon(IconData icon, String tooltip, VoidCallback? action) => IconButton(
               onPressed: action,
               tooltip: tooltip,
+              iconSize: _controlIconSize,
+              visualDensity: VisualDensity.standard,
+              style: IconButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size.square(_controlButtonSize),
+                maximumSize: const Size.square(_controlButtonSize),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
               icon: Icon(icon),
-              visualDensity: VisualDensity.compact,
             );
         final actions = LayoutBuilder(
           builder: (context, box) {
+            final geometry = ElrcTrackGeometry(
+              box.maxWidth,
+              MediaQuery.systemGestureInsetsOf(context),
+            );
             final wide = box.maxWidth >= 640;
             final mark = markAt(_marks, Duration(milliseconds: position.round()));
+            final hasTextExit =
+                landscape && wide && MediaQuery.textScalerOf(context).scale(14) < 19;
+            final leftSkipFirst = landscape && desktop && box.maxWidth >= 380;
+            final leftPlayFirst = !landscape;
+            // Align the visual edges of the first/last control glyphs directly
+            // with the progress bar's track start and end (16dp + gesture insets).
+            final leftGlyphMargin = leftPlayFirst ? 5.0 : (leftSkipFirst ? 4.0 : 0.0);
+            const rightGlyphMargin = 5.0;
+            final leftPad = math.max(0.0, geometry.left - leftGlyphMargin);
+            final rightPad = math.max(0.0, geometry.right - rightGlyphMargin);
+            final showMark = (landscape || desktop) && mark != null && box.maxWidth >= 500;
             final tools = [
               if (_study.available && _fullscreen && !landscape)
                 icon(TpIcons.course, '资料', () => setState(() => _panel = !_panel)),
@@ -1797,7 +1828,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 builder: (btnCtx) => TextButton(
                   style: TextButton.styleFrom(
                     foregroundColor: Colors.white,
-                    minimumSize: const Size(44, 40),
+                    minimumSize: const Size(40, _controlButtonSize),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   onPressed: () => _chooseSpeed(anchorContext: btnCtx),
                   child: Text(
@@ -1812,7 +1845,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   Builder(
                     builder: (btnCtx) => TextButton.icon(
                       onPressed: () => _chooseCameras(anchorContext: btnCtx),
-                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(40, _controlButtonSize),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       icon: const Icon(TpIcons.recordings, size: 17),
                       label: const Text('机位'),
                     ),
@@ -1853,6 +1891,10 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               if (_pip.supported && desktop && wide && !landscape)
                 icon(TpIcons.pictureInPicture, '画中画', _enterPip),
             ];
+            final toolsStrip = SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(mainAxisSize: MainAxisSize.min, children: tools),
+            );
             final indicator = SizedBox(
               width: box.maxWidth < 400 ? 78 : 110,
               child: FittedBox(
@@ -1866,56 +1908,75 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 ),
               ),
             );
-            return Row(
-              children: [
-                if (landscape) const SizedBox(width: 16),
-                if (!landscape)
-                  icon(
-                    value.isPlaying ? TpIcons.pause : TpIcons.play,
-                    value.isPlaying ? '暂停' : '播放',
-                    _controlling ? null : _toggle,
-                  ),
-                if (desktop && box.maxWidth >= 380) ...[
-                  ElrcSkipButton(seconds: _settings.step, forward: false, action: () => _step(-1)),
-                  ElrcSkipButton(seconds: _settings.step, forward: true, action: () => _step(1)),
-                ],
-                if (box.maxWidth >= 230) indicator,
-                if (landscape && mark != null && box.maxWidth >= 480)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Text(
-                        '·  ${mark.title}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white70),
+            return Padding(
+              padding: EdgeInsets.fromLTRB(leftPad, 0, rightPad, 0),
+              child: Row(
+                children: [
+                  if (leftPlayFirst)
+                    icon(
+                      value.isPlaying ? TpIcons.pause : TpIcons.play,
+                      value.isPlaying ? '暂停' : '播放',
+                      _controlling ? null : _toggle,
+                    ),
+                  if (desktop && box.maxWidth >= 380) ...[
+                    ElrcSkipButton(
+                      seconds: _settings.step,
+                      forward: false,
+                      action: () => _step(-1),
+                    ),
+                    ElrcSkipButton(
+                      seconds: _settings.step,
+                      forward: true,
+                      action: () => _step(1),
+                    ),
+                  ],
+                  if (box.maxWidth >= 230) indicator,
+                  if (showMark) ...[
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(
+                          '·  ${mark.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70),
+                        ),
                       ),
                     ),
-                  ),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(mainAxisSize: MainAxisSize.min, children: tools),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: box.maxWidth * (box.maxWidth < 640 ? 0.42 : 0.52),
+                      ),
+                      child: toolsStrip,
                     ),
-                  ),
-                ),
-                if (_fullscreen && !landscape && box.maxWidth >= 200)
-                  icon(TpIcons.more, '更多', _menu),
-                if (landscape && wide && MediaQuery.textScalerOf(context).scale(14) < 19)
-                  Tooltip(
-                    message: '退出全屏',
-                    child: TextButton.icon(
-                      style: TextButton.styleFrom(foregroundColor: Colors.white),
-                      onPressed: () => _setFullscreen(false),
-                      icon: const Icon(TpIcons.fullscreenExit, size: 18),
-                      label: const Text('退出全屏'),
+                  ] else
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: toolsStrip,
+                      ),
                     ),
-                  )
-                else
-                  _fullscreenButton(),
-              ],
+                  if (_fullscreen && !landscape && box.maxWidth >= 200)
+                    icon(TpIcons.more, '更多', _menu),
+                  if (hasTextExit)
+                    Tooltip(
+                      message: '退出全屏',
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(40, _controlButtonSize),
+                          padding: const EdgeInsets.only(left: 8, right: rightGlyphMargin),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => _setFullscreen(false),
+                        icon: const Icon(TpIcons.fullscreenExit, size: 18),
+                        label: const Text('退出全屏'),
+                      ),
+                    )
+                  else
+                    _fullscreenButton(compact: true),
+                ],
+              ),
             );
           },
         );
@@ -1937,14 +1998,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                     Positioned(
                       left: 0,
                       right: 0,
-                      bottom: timelineFirst ? _desktopSliderOffset : 0,
+                      bottom: _sliderBottom,
                       child: ExcludeFocus(excluding: desktop, child: slider),
                     ),
                     if (_scrubbingMilliseconds == null)
                       Positioned(
                         left: 0,
                         right: 0,
-                        bottom: timelineFirst ? 0 : _actionsOffset,
+                        bottom: _actionsBottom,
                         height: _actionsHeight,
                         child: actions,
                       ),
@@ -2169,45 +2230,53 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      // The mobile actions now sit at the top of the fade.
-                      // Keep their white labels legible over bright slides.
-                      stops: _mobile && visible ? const [0, .18, 1] : null,
-                      colors: const [Colors.transparent, Colors.black54, Colors.black87],
+                      stops: const [0.0, 0.22, 0.48, 0.75, 1.0],
+                      colors: [
+                        Colors.black.withValues(alpha: 0.0),
+                        Colors.black.withValues(alpha: 0.12),
+                        Colors.black.withValues(alpha: 0.34),
+                        Colors.black.withValues(alpha: 0.58),
+                        Colors.black.withValues(alpha: 0.76),
+                      ],
                     ),
                   ),
-                  child: SafeArea(
-                    top: false,
-                    bottom: _fullscreen,
-                    child: visible
-                        ? _controls(controller)
-                        : IgnorePointer(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                                  child: _seekHint(controller, scrub!),
-                                ),
-                                if (!_cancelScrub)
-                                  SizedBox(
-                                    height: 30,
-                                    child: ElrcTimeline(
-                                      duration: controller.value.duration.inMilliseconds.toDouble(),
-                                      position: scrub,
-                                      marks: _marks,
-                                      bookmarks: _bookmarkTimes,
-                                      ranges: widget.session?.ranges ?? const [],
-                                      buffered: controller.value.buffered,
-                                      emphasized: true,
-                                      onChanged: (_) {},
-                                      onSeek: (_) {},
-                                    ),
-                                  )
-                                else
-                                  const SizedBox(height: 14),
-                              ],
+                  child: Padding(
+                    padding: EdgeInsets.only(top: visible ? 26.0 : 12.0),
+                    child: SafeArea(
+                      top: false,
+                      bottom: _fullscreen,
+                      child: visible
+                          ? _controls(controller)
+                          : IgnorePointer(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                    child: _seekHint(controller, scrub!),
+                                  ),
+                                  if (!_cancelScrub)
+                                    SizedBox(
+                                      height: 30,
+                                      child: ElrcTimeline(
+                                        duration:
+                                            controller.value.duration.inMilliseconds.toDouble(),
+                                        position: scrub,
+                                        marks: _marks,
+                                        bookmarks: _bookmarkTimes,
+                                        ranges: widget.session?.ranges ?? const [],
+                                        buffered: controller.value.buffered,
+                                        emphasized: true,
+                                        onChanged: (_) {},
+                                        onSeek: (_) {},
+                                      ),
+                                    )
+                                  else
+                                    const SizedBox(height: 14),
+                                ],
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
               ),

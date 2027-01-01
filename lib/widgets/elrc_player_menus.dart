@@ -472,23 +472,29 @@ class ElrcSkipButton extends StatelessWidget {
   Widget build(BuildContext context) => IconButton(
         tooltip: '${forward ? '前进' : '后退'} $seconds 秒',
         onPressed: action,
-        visualDensity: VisualDensity.compact,
+        visualDensity: VisualDensity.standard,
+        style: IconButton.styleFrom(
+          padding: EdgeInsets.zero,
+          minimumSize: const Size.square(32),
+          maximumSize: const Size.square(32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         icon: SizedBox.square(
-          dimension: 26,
+          dimension: 24,
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Transform.flip(flipX: forward, child: const Icon(TpIcons.reset, size: 26)),
+              Transform.flip(flipX: forward, child: const Icon(TpIcons.reset, size: 24)),
               Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: 3),
                 child: SizedBox(
-                  width: 14,
+                  width: 13,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
                       '$seconds',
                       style: const TextStyle(
-                        fontSize: 10,
+                        fontSize: 9.5,
                         fontFeatures: TpTypography.tabularFigures,
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
@@ -527,7 +533,7 @@ class ElrcVolumeControl extends StatelessWidget {
                 onTapDown: (d) => adjust(d.localPosition),
                 onHorizontalDragUpdate: (d) => adjust(d.localPosition),
                 child: SizedBox(
-                  height: 36,
+                  height: 32,
                   child: Center(
                     child: LinearProgressIndicator(
                       value: volume,

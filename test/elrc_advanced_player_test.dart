@@ -386,11 +386,11 @@ void main() {
       checkFeeds(2, Axis.vertical);
       expect(tester.getRect(find.byType(ElrcVideoGestures)), const Rect.fromLTWH(0, 0, 390, 844));
       final rail = tester.getRect(find.byType(ElrcTimeline));
+      final exitButton = tester.getRect(find.byTooltip('退出全屏'));
       expect(rail.height, greaterThanOrEqualTo(44));
-      expect(810 - rail.center.dy, inInclusiveRange(20, 24));
-      // Actions sit tightly above the visible 5dp rail while keeping the full 44dp hit box.
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.center.dy - 2.5));
-      expect(rail.center.dy - tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(8));
+      // Progress bar sits above the time/actions row with a clear visual gap.
+      expect(exitButton.top - (rail.center.dy + 2.5), inInclusiveRange(8, 10));
+      expect(810 - exitButton.bottom, inInclusiveRange(4, 7));
       settings.layout = 'grid';
       await tester.pumpAndSettle();
       checkFeeds(3, Axis.vertical);
@@ -706,11 +706,15 @@ void main() {
       expect(tester.getTopLeft(find.byTooltip('返回')).dx, greaterThanOrEqualTo(54));
       expect(tester.getTopLeft(find.byTooltip('锁定屏幕')).dx, greaterThanOrEqualTo(54));
       final rail = tester.getRect(find.byType(ElrcTimeline));
+      final exitButton = tester.getRect(find.byTooltip('退出全屏'));
       expect(rail.height, greaterThanOrEqualTo(44));
-      expect(369 - rail.center.dy, inInclusiveRange(20, 24));
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.center.dy - 2.5));
-      expect(rail.center.dy - tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(8));
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, lessThanOrEqualTo(790));
+      expect(exitButton.top - (rail.center.dy + 2.5), inInclusiveRange(8, 10));
+      expect(369 - exitButton.bottom, inInclusiveRange(4, 7));
+      expect(exitButton.right, closeTo(779, 1));
+      final gradient = tester
+          .widget<DecoratedBox>(find.byKey(const ValueKey('elrc-bottom-gradient')))
+          .decoration as BoxDecoration;
+      expect((gradient.gradient! as LinearGradient).stops, [0.0, 0.22, 0.48, 0.75, 1.0]);
       for (var i = 0; i < 3; i++) {
         final surface = tester.getRect(find.byType(VideoPlayer).at(i));
         final tag = box('elrc-feed-label-$i');
@@ -1083,7 +1087,7 @@ void main() {
         store.settings,
         study: PlayerStudy(store, course, lesson, store.settings),
       );
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, closeTo(790, 1));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, closeTo(779, 1));
       final timeline = find.byType(ElrcTimeline);
       expect(tester.widget<ElrcTimeline>(timeline).bookmarks, [const Duration(seconds: 15)]);
       final rect = tester.getRect(timeline);
@@ -1773,6 +1777,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('课程目录'), findsOneWidget);
       expect(find.byType(VideoPlayer), findsNWidgets(3));
+      // Desktop inline places the timeline above actions, aligns edges to 16dp,
+      // and shows the current mark title next to the timestamp.
+      final inlineTimeline = tester.getRect(find.byType(ElrcTimeline));
+      final inlinePlay = tester.getRect(find.byTooltip('暂停'));
+      final inlineFull = tester.getRect(find.byTooltip('全屏'));
+      expect(inlinePlay.height, 32);
+      expect(inlineFull.height, 32);
+      expect(inlinePlay.top - (inlineTimeline.center.dy + 2.5), inInclusiveRange(8, 10));
+      expect(inlinePlay.left + 5, closeTo(inlineTimeline.left + 16, 0.5));
+      expect(inlineFull.right - 5, closeTo(inlineTimeline.right - 16, 0.5));
+      expect(find.text('·  第一章'), findsOneWidget);
 
       // Sub-second playback ticks should not rebuild ElrcStudyPanel until a new second begins.
       final panelFinder = find.byType(ElrcStudyPanel);
@@ -1798,6 +1813,12 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(VideoPlayer), findsNWidgets(3));
       expect(video.events, hasLength(3));
+      final fullTimeline = tester.getRect(find.byType(ElrcTimeline));
+      final fullSkip = tester.getRect(find.byTooltip('后退 10 秒'));
+      final fullExit = tester.getRect(find.text('退出全屏'));
+      expect(fullSkip.top - (fullTimeline.center.dy + 2.5), inInclusiveRange(8, 10));
+      expect(fullSkip.left + 4, closeTo(fullTimeline.left + 16, 0.5));
+      expect(fullExit.right, closeTo(fullTimeline.right - 16, 0.5));
 
       await tester.tap(find.text('资料'));
       await tester.pumpAndSettle();
