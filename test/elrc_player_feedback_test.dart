@@ -97,6 +97,13 @@ void main() {
                   fit: StackFit.expand,
                   children: [
                     const ColoredBox(color: Colors.white),
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 36,
+                      height: 4,
+                      child: ColoredBox(color: Colors.black),
+                    ),
                     for (final x in [13.0, 213.0])
                       Positioned(
                         left: x,
@@ -136,6 +143,15 @@ void main() {
     expect(red(170, 10), greaterThan(red(130, 10)));
     expect(red(215, 10), 0);
     expect(red(220, 10), 255);
+    // Normalize the line against the white field to measure blur independently
+    // of the dark tint. Disjoint filters leave jumps at their shared edges.
+    double softness(int x) => red(x, 38) / red(x, 10);
+    expect(softness(45), greaterThan(softness(100)));
+    expect(softness(100), greaterThan(softness(140)));
+    expect(softness(175), lessThan(.02));
+    for (var x = 45; x < 176; x++) {
+      expect((softness(x) - softness(x + 1)).abs(), lessThan(.04), reason: 'x = $x');
+    }
     final origin = tester.getTopLeft(find.byKey(const ValueKey('elrc-rewind'))) -
         tester.getTopLeft(find.byKey(key));
     // At the top of a left-facing triangle the wide end is on the right.

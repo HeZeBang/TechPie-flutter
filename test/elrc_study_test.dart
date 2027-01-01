@@ -626,6 +626,7 @@ void main() {
     await tester.pumpWidget(view(false));
     await tester.pumpAndSettle();
     expect(find.text('本节概要'), findsOneWidget);
+    expect(find.text('关键词'), findsOneWidget);
     expect(store.settings.summaryExpanded, isFalse);
     expect(find.text('图论'), findsOneWidget);
     expect(find.text('遍历与算法'), findsOneWidget);

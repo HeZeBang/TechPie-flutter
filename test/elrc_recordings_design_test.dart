@@ -418,6 +418,15 @@ void main() {
       final history = await ElrcHistory.open(account);
       if (action != '正常退出') {
         expect(find.text('继续观看 · 示例课程'), findsOneWidget);
+        final swipe = find.byType(TpDismissible);
+        final card = tester.widget<TpCard>(
+          find.descendant(of: swipe, matching: find.byType(TpCard)),
+        );
+        expect(card.borderRadius, greaterThan(0));
+        expect(
+          tester.widget<TpDismissible>(swipe).borderRadius,
+          BorderRadius.circular(card.borderRadius),
+        );
         expect(find.textContaining('第3周 星期一 · 1-2节  ·  停在 12:05'), findsOneWidget);
       }
       switch (action) {
@@ -1040,6 +1049,8 @@ void main() {
       final calls = <String>[];
       const channel = MethodChannel('techpie/player_fullscreen');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        // Read-only probes share the fullscreen channel with the transition commands.
+        if (call.method == 'mediaVolume' || call.method == 'hasTouchScreen') return null;
         calls.add(call.method);
         return null;
       });

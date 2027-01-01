@@ -6,6 +6,28 @@ import UIKit
 import UserNotifications
 import WidgetKit
 
+/// Native material behind the chapter rail on iOS versions before Liquid Glass.
+private final class ElrcTimelineBlurFactory: NSObject, FlutterPlatformViewFactory {
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?)
+    -> FlutterPlatformView
+  {
+    let material = ElrcTimelineBlur(effect: UIBlurEffect(style: .systemThinMaterialDark))
+    material.frame = frame
+    material.clipsToBounds = true
+    material.isUserInteractionEnabled = false
+    return material
+  }
+}
+
+private final class ElrcTimelineBlur: UIVisualEffectView, FlutterPlatformView {
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layer.cornerRadius = bounds.height / 2
+  }
+
+  func view() -> UIView { self }
+}
+
 /// A geometry request selects an initial viewing direction. Keep both
 /// landscape orientations available and re-evaluate only on a physical turn.
 private final class ElrcPlayerRotation: NSObject {
@@ -467,6 +489,7 @@ final class ClassReminderBridge {
     }
 
     IcsFilePresenterPlugin.register(with: registrar)
+    registrar.register(ElrcTimelineBlurFactory(), withId: "techpie/elrc_timeline_blur")
     recordingPip = ElrcPictureInPicture(
       messenger: registrar.messenger(), host: flutterViewController
     )

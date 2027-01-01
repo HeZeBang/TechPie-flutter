@@ -1567,9 +1567,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         ),
       );
 
+  // Keep the rail against the safe edge on phones, with a full touch target.
+  static const _actionsHeight = 44.0;
+  double get _timelineHeight => _mobile ? 44 : 48;
+
   Widget _controls(VideoPlayerController controller) {
     final desktop = isDesktop();
     final landscape = _landscapeControls;
+    final timelineFirst = desktop && landscape;
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: controller,
       builder: (context, value, _) {
@@ -1577,7 +1582,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         final position = _scrubbingMilliseconds ??
             (_pendingSeek ?? _seekTarget ?? value.position).inMilliseconds.toDouble();
         final slider = SizedBox(
-          height: 48,
+          height: _timelineHeight,
           child: ElrcTimeline(
             duration: duration,
             position: position,
@@ -1734,16 +1739,20 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (!desktop || landscape) slider,
-                      SizedBox(height: 44, child: _scrubbingMilliseconds == null ? actions : null),
-                      if (desktop && !landscape) slider,
+                      if (timelineFirst) slider,
+                      SizedBox(
+                        height: _actionsHeight,
+                        child: _scrubbingMilliseconds == null ? actions : null,
+                      ),
+                      if (!timelineFirst) slider,
                     ],
                   ),
                   if (_scrubbingMilliseconds case final scrub?)
                     Positioned(
                       left: 16,
                       right: 16,
-                      bottom: desktop && !landscape ? 40 : 84,
+                      bottom:
+                          _timelineHeight - TpTokens.space2 + (timelineFirst ? _actionsHeight : 0),
                       child: IgnorePointer(child: _seekHint(controller, scrub)),
                     ),
                 ],
@@ -1834,18 +1843,19 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final skip = !pip && scrub == null && !overlayOpen && !_locked ? _skip : null;
     final visible =
         _controlsVisible && !_locked && !pip && !overlayOpen && !swiping && skip == null;
+    final cameras = _visible;
     final feed = ElrcCameraGrid(
-      indices: _visible,
+      indices: cameras,
       label: _label,
       controller: (i) => i == _selected ? controller : _previews[i],
       error: _previews.failed,
       retry: _previews.retry,
       select: _select,
-      grid: _layout == 'grid' || (_mobile && _portrait && !_wide),
+      grid: _layout == 'grid' || (cameras.length == 2 && _mobile && _portrait && !_wide),
       gridDirection: _mobile && _portrait && _fullscreen ? Axis.vertical : Axis.horizontal,
       showLabels: scrub == null && skip == null,
       topControlsExtent: _landscapeControls && visible ? 50 : 0,
-      cover: _settings.fitCover && _visible.length == 1,
+      cover: _settings.fitCover && cameras.length == 1,
       zoomable: _mobile && !_wide,
       mainRatio: _settings.mainRatio,
       topRatio: _settings.topRatio,
@@ -1931,7 +1941,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             if (_study.available && _settings.captions != 'off' && !swiping)
               Positioned.fill(
                 right: overlayOpen ? _mobilePanelWidth(MediaQuery.sizeOf(context).width) : 0,
-                bottom: visible ? 92 + bottom : 0,
+                bottom: visible ? _actionsHeight + _timelineHeight + bottom : 0,
                 child: IgnorePointer(
                   ignoring: _locked || pip,
                   child: ValueListenableBuilder<VideoPlayerValue>(
@@ -1954,11 +1964,14 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 bottom: 0,
                 child: DecoratedBox(
                   key: const ValueKey('elrc-bottom-gradient'),
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Colors.black54, Colors.black87],
+                      // The mobile actions now sit at the top of the fade.
+                      // Keep their white labels legible over bright slides.
+                      stops: _mobile && visible ? const [0, .18, 1] : null,
+                      colors: const [Colors.transparent, Colors.black54, Colors.black87],
                     ),
                   ),
                   child: SafeArea(

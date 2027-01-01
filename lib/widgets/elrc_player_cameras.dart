@@ -515,6 +515,37 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
     final top = ((_top ?? widget.topRatio) * 1000).round().clamp(1, 999);
     return LayoutBuilder(
       builder: (context, box) {
+        // On a tall phone keep the three videos together. The same fullscreen
+        // route can have a short video area when the study panel is open.
+        if (ids.length == 3 &&
+            widget.gridDirection == Axis.vertical &&
+            box.maxHeight > box.maxWidth) {
+          final aspect = widget.controller(ids.first)?.value.aspectRatio ?? 16 / 9;
+          return SafeArea(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: aspect * 2 / 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 2, child: _feed(ids.first)),
+                    const SizedBox(height: 2),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _feed(ids[1])),
+                          const SizedBox(width: 2),
+                          Expanded(child: _feed(ids[2])),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

@@ -41,6 +41,7 @@ class ElrcContinueBanner extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: TpTokens.space3),
                   child: TpDismissible(
                     itemKey: w.id,
+                    borderRadius: BorderRadius.circular(TpTokens.radiusM),
                     label: '关闭续播提醒',
                     startAction: const TpSwipeAction(icon: TpIcons.close, label: '关闭续播提醒'),
                     endAction: const TpSwipeAction(icon: TpIcons.close, label: '关闭续播提醒'),

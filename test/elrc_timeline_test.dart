@@ -1,9 +1,11 @@
 import 'dart:ui' as ui;
 
+import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/elrc_player_timeline.dart';
 
 void main() {
@@ -45,6 +47,31 @@ void main() {
     );
     return tester.getRect(find.byType(Slider));
   }
+
+  testWidgets(
+    'iOS keeps chapter taps on the same rail with either system material',
+    (tester) async {
+      debugForceDirectIosUiKitViews = true;
+      addTearDown(() {
+        debugForceDirectIosUiKitViews = false;
+        debugUsesIosLiquidGlass = false;
+      });
+      for (final glass in [false, true]) {
+        debugUsesIosLiquidGlass = glass;
+        final rect = await mount(tester);
+        // Let the plugin's first-frame platform view guard finish.
+        if (glass) await tester.pump(const Duration(milliseconds: 600));
+        final material = glass ? find.byType(LiquidGlassContainer) : find.byType(UiKitView);
+        if (!glass) {
+          expect(tester.widget<UiKitView>(material).viewType, 'techpie/elrc_timeline_blur');
+        }
+        expect(tester.getRect(material).center, rect.center);
+        await tester.tapAt(rect.centerLeft + const Offset(49, 0));
+        expect(seeks, [2000]);
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 
   testWidgets('hover follows dense subpoints, stays inside and leaves taps alone', (tester) async {
     final rect = await mount(tester);

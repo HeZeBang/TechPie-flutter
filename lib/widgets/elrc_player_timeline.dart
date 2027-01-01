@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/theme.dart';
+import '../utils/platform.dart';
 import 'elrc_player_study.dart';
 
 String playerTime(Duration time) {
@@ -149,6 +151,20 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
           clipBehavior: Clip.none,
           alignment: Alignment.center,
           children: [
+            if (usesIosLiquidGlass() || usesDirectIosUiKitViews())
+              Positioned(
+                left: math.max(0, geometry.left - TpTokens.space2),
+                right: math.max(0, geometry.right - TpTokens.space2),
+                height: TpTokens.space5,
+                child: IgnorePointer(
+                  child: usesIosLiquidGlass()
+                      ? const LiquidGlassContainer(
+                          config: LiquidGlassConfig(effect: CNGlassEffect.clear),
+                          child: SizedBox.expand(),
+                        )
+                      : const UiKitView(viewType: 'techpie/elrc_timeline_blur'),
+                ),
+              ),
             MouseRegion(
               onHover: enabled
                   ? (event) {

@@ -82,7 +82,7 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: Text(
-                        '系统关键词',
+                        '关键词',
                         style: TpTypography.itemMeta(colors).copyWith(fontSize: 11),
                       ),
                     ),

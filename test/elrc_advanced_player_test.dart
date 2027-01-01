@@ -361,16 +361,44 @@ void main() {
         }
       }
 
+      void checkFocus({required bool stacked}) {
+        final feeds = find.byType(VideoPlayer);
+        expect(feeds, findsNWidgets(3));
+        final main = tester.getCenter(feeds.at(0));
+        final first = tester.getCenter(feeds.at(1));
+        final second = tester.getCenter(feeds.at(2));
+        if (stacked) {
+          expect(main.dy, lessThan(first.dy));
+          expect(first.dy, closeTo(second.dy, 1));
+          expect(main.dx, inExclusiveRange(first.dx, second.dx));
+          final previewTop = tester.getTopLeft(feeds.at(1)).dy;
+          expect(previewTop - tester.getBottomLeft(feeds.first).dy, inInclusiveRange(1, 4));
+        } else {
+          expect(main.dx, lessThan(first.dx));
+          expect(first.dx, closeTo(second.dx, 1));
+          expect(main.dy, inExclusiveRange(first.dy, second.dy));
+        }
+      }
+
       checkFeeds(2, Axis.horizontal);
       await tester.tap(find.byTooltip('全屏'));
       await tester.pumpAndSettle();
       checkFeeds(2, Axis.vertical);
       expect(tester.getRect(find.byType(ElrcVideoGestures)), const Rect.fromLTWH(0, 0, 390, 844));
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(810));
+      final rail = tester.getRect(find.byType(ElrcTimeline));
+      expect(rail.height, greaterThanOrEqualTo(44));
+      expect(810 - rail.center.dy, inInclusiveRange(20, 24));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.top));
       settings.layout = 'grid';
       await tester.pumpAndSettle();
       checkFeeds(3, Axis.vertical);
+      settings.layout = 'focus';
+      await tester.pumpAndSettle();
+      checkFocus(stacked: true);
       await tester.tap(find.byTooltip('退出全屏'));
+      await tester.pumpAndSettle();
+      checkFocus(stacked: false);
+      settings.layout = 'grid';
       await tester.pumpAndSettle();
       checkFeeds(3, Axis.horizontal);
       tester.view.display.size = tester.view.physicalSize = const Size(844, 390);
@@ -675,7 +703,10 @@ void main() {
       expect(box('elrc-center-play').center, const Offset(422, 195));
       expect(tester.getTopLeft(find.byTooltip('返回')).dx, greaterThanOrEqualTo(54));
       expect(tester.getTopLeft(find.byTooltip('锁定屏幕')).dx, greaterThanOrEqualTo(54));
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(369));
+      final rail = tester.getRect(find.byType(ElrcTimeline));
+      expect(rail.height, greaterThanOrEqualTo(44));
+      expect(369 - rail.center.dy, inInclusiveRange(20, 24));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.top));
       expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, lessThanOrEqualTo(790));
       for (var i = 0; i < 3; i++) {
         final surface = tester.getRect(find.byType(VideoPlayer).at(i));

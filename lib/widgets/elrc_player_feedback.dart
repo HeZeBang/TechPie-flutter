@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../services/elrc_player_levels.dart';
 import '../theme/theme.dart';
+import '../utils/glass.dart';
 import 'elrc_player_timeline.dart';
 
 /// A burst keeps its own target while the native decoder is still seeking.
@@ -146,65 +147,53 @@ class ElrcSkipOverlay extends StatelessWidget {
   }
 }
 
-/// A ShaderMask around a BackdropFilter creates an empty save-layer, which
-/// leaves video pixels sharp on Skia. Clip each blur directly to the backdrop.
-/// Progressively narrower, lighter strips meet a continuous tint at the tail.
+/// Mask *inside* each filter's backdrop layer. An outer ShaderMask would
+/// isolate the filter from the video. Overlapping fades keep detail continuous
+/// as the small, medium and broad Gaussian passes accumulate toward the edge.
 class _FeatheredEdge extends StatelessWidget {
   const _FeatheredEdge({required this.side, required this.opacity});
 
   final Alignment side;
   final double opacity;
-  static const _bands = [
-    (0.0, .43, 9.0),
-    (.43, .56, 7.0),
-    (.56, .66, 5.0),
-    (.66, .75, 3.6),
-    (.75, .82, 2.4),
-    (.82, .89, 1.4),
-    (.89, .95, .72),
-    (.95, 1.0, .28),
-  ];
 
   @override
   Widget build(BuildContext context) {
-    final paintFromLeft = side == Alignment.centerLeft;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final width = box.maxWidth;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            if (opacity > 0)
-              for (final (start, end, sigma) in _bands)
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  left: paintFromLeft ? width * start : width * (1 - end),
-                  width: width * (end - start),
-                  child: ClipRect(
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: sigma * opacity, sigmaY: sigma * opacity),
-                      child: const SizedBox.expand(),
-                    ),
+    if (opacity == 0) return const SizedBox.expand();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final (sigma, start, end) in const [
+          (1.6, .50, 1.0),
+          (3.6, .24, .84),
+          (8.0, 0.0, .68),
+        ])
+          ClipRect(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  backgroundBlendMode: BlendMode.dstIn,
+                  gradient: TgGlass.edgeFadeGradient(
+                    Colors.white,
+                    maxAlpha: opacity,
+                    begin: Alignment.lerp(side, -side, start)!,
+                    end: Alignment.lerp(side, -side, end)!,
                   ),
-                ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: side,
-                  end: -side,
-                  colors: [
-                    Colors.black.withValues(alpha: .61 * opacity),
-                    Colors.black.withValues(alpha: .53 * opacity),
-                    Colors.transparent,
-                  ],
-                  stops: const [0, .44, 1],
                 ),
               ),
             ),
-          ],
-        );
-      },
+          ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: TgGlass.edgeFadeGradient(
+              Colors.black,
+              maxAlpha: .60 * opacity,
+              begin: side * .6,
+              end: -side,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
