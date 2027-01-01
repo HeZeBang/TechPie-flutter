@@ -4,21 +4,151 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/components.dart';
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
 import '../utils/haptics.dart';
+import '../utils/platform.dart';
+import 'elrc_desktop_popover.dart';
 
-Future<void> showElrcSpeed(BuildContext context, ElrcSettings settings) =>
-    showModalBottomSheet<void>(
+Future<void> showElrcSpeed(
+  BuildContext context,
+  ElrcSettings settings, {
+  BuildContext? anchorContext,
+}) {
+  if (isDesktop()) {
+    return showElrcAnchoredPopover<void>(
       context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 560),
-      sheetAnimationStyle:
-          MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
-      builder: (_) => _SpeedSheet(settings),
+      anchorContext: anchorContext,
+      width: 288,
+      barrierLabel: '关闭播放倍速',
+      builder: (_, __) => _DesktopSpeedPopover(settings),
     );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: 560),
+    sheetAnimationStyle:
+        MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
+    builder: (_) => _SpeedSheet(settings),
+  );
+}
+
+class _DesktopSpeedPopover extends StatelessWidget {
+  const _DesktopSpeedPopover(this.settings);
+  final ElrcSettings settings;
+
+  static const _figures = TextStyle(fontFeatures: TpTypography.tabularFigures);
+  static const _presets = <double>[.75, 1, 1.25, 1.5, 2, 2.5, 3];
+
+  String _format(double rate) => '${rate.toStringAsFixed(rate % 1 == 0 ? 1 : 2)}×';
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final current = settings.speed;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '播放倍速',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Text(
+                  _format(current),
+                  style: _figures.copyWith(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: colors.brandInk,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: TpTokens.space2),
+            Row(
+              spacing: TpTokens.space1,
+              children: [
+                TpIconButton(
+                  tooltip: '减速 0.05×',
+                  size: 32,
+                  iconSize: 16,
+                  icon: TpIcons.minus,
+                  onPressed: current <= 0.5
+                      ? null
+                      : () => settings.speed = (current - 0.05).clamp(0.5, 3.0),
+                ),
+                Expanded(
+                  child: TpSlider(
+                    value: current,
+                    min: 0.5,
+                    max: 3.0,
+                    divisions: 50,
+                    semanticLabel: '播放倍速',
+                    onChanged: (value) => settings.speed = value,
+                  ),
+                ),
+                TpIconButton(
+                  tooltip: '加速 0.05×',
+                  size: 32,
+                  iconSize: 16,
+                  icon: TpIcons.add,
+                  onPressed: current >= 3.0
+                      ? null
+                      : () => settings.speed = (current + 0.05).clamp(0.5, 3.0),
+                ),
+              ],
+            ),
+            const SizedBox(height: TpTokens.space2),
+            Wrap(
+              spacing: TpTokens.space1,
+              runSpacing: TpTokens.space1,
+              children: [
+                for (final rate in _presets)
+                  Semantics(
+                    selected: (current - rate).abs() < 0.001,
+                    child: SizedBox(
+                      width: 60,
+                      child: TextButton(
+                        onPressed: () => settings.speed = rate,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          backgroundColor: (current - rate).abs() < 0.001
+                              ? colors.brand
+                              : colors.surfaceSubtle,
+                          foregroundColor: (current - rate).abs() < 0.001
+                              ? colors.onBrand
+                              : colors.textSecondary,
+                        ),
+                        child: Text(
+                          '${rate == rate.roundToDouble() ? rate.toInt() : rate}×',
+                          style: _figures.copyWith(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
 class _SpeedSheet extends StatefulWidget {
   const _SpeedSheet(this.settings);

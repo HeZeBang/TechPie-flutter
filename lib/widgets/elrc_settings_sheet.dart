@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../components/components.dart';
 import '../services/elrc_settings.dart';
@@ -14,13 +15,125 @@ import 'adaptive_select.dart';
 import 'elrc_speed_sheet.dart';
 
 Future<void> showElrcSettings(BuildContext context, ElrcSettings settings) {
-  if (isDesktop()) unawaited(probeDesktopTouchScreen());
+  if (isDesktop()) {
+    unawaited(probeDesktopTouchScreen());
+    final colors = context.tpColors;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭录播设置',
+      barrierColor: Colors.black.withValues(alpha: colors.isDark ? 0.28 : 0.16),
+      transitionDuration: reduced ? Duration.zero : TgMotion.base,
+      pageBuilder: (dialogContext, _, __) => _DesktopSettingsDrawer(settings),
+      transitionBuilder: (_, animation, __, child) {
+        if (reduced) return child;
+        final slide = Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(
+          CurvedAnimation(parent: animation, curve: TgMotion.easeOutQuint),
+        );
+        return SlideTransition(position: slide, child: child);
+      },
+    );
+  }
   return AdaptiveNavigationScaffold.showSheet<void>(
     context: context,
     title: '课程录播设置',
     showCloseButton: true,
     scrollBuilder: (context, controller, padding) => _SettingsView(settings, controller, padding),
   );
+}
+
+class _DesktopSettingsDrawer extends StatefulWidget {
+  const _DesktopSettingsDrawer(this.settings);
+  final ElrcSettings settings;
+
+  @override
+  State<_DesktopSettingsDrawer> createState() => _DesktopSettingsDrawerState();
+}
+
+class _DesktopSettingsDrawerState extends State<_DesktopSettingsDrawer> {
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.tpColors;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final drawerWidth = (screenWidth * 0.34).clamp(360.0, 440.0).clamp(0.0, screenWidth);
+    void close() => Navigator.of(context).pop();
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): close,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: SizedBox(
+            key: const ValueKey('elrc-settings-drawer'),
+            width: drawerWidth,
+            height: double.infinity,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.canvas,
+                border: Border(left: BorderSide(color: colors.border, width: 0.75)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: colors.isDark ? 0.42 : 0.14),
+                    blurRadius: 28,
+                    offset: const Offset(-6, 0),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: colors.canvas,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '课程录播设置',
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          TpIconButton(
+                            tooltip: '关闭',
+                            onPressed: close,
+                            icon: TpIcons.close,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: colors.divider),
+                    Expanded(
+                      child: _SettingsView(
+                        widget.settings,
+                        _scrollController,
+                        const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _SettingsView extends StatelessWidget {

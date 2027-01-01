@@ -5,7 +5,9 @@ import 'package:video_player/video_player.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
+import '../utils/platform.dart';
 import 'design_system/design_system.dart';
+import 'elrc_desktop_popover.dart';
 import 'elrc_player_timeline.dart';
 
 export 'elrc_speed_sheet.dart' show showElrcSpeed;
@@ -16,8 +18,10 @@ Future<CameraSelection?> showElrcCameras(
   BuildContext context,
   List<ElrcSource> sources,
   List<int> visible,
-  ElrcSettings settings,
-) {
+  ElrcSettings settings, {
+  BuildContext? anchorContext,
+  ValueChanged<CameraSelection>? onChanged,
+}) {
   // Keep the complete order while previewing smaller layouts, so switching
   // back before applying restores the user's camera combinations.
   final order = {...visible, for (var i = 0; i < sources.length; i++) i}.toList();
@@ -39,6 +43,187 @@ Future<CameraSelection?> showElrcCameras(
     'grid': '同步平铺',
   };
 
+  CameraSelection currentSelection() => (
+        indices: order.take(getCount()).toList(),
+        layout: layout == 'focus' && getCount() == 2 ? 'dual' : layout,
+        audio: audio,
+      );
+
+  Widget buildContent(
+    BuildContext context,
+    StateSetter update, {
+    required bool compact,
+    required VoidCallback close,
+  }) {
+    final colors = context.tpColors;
+    final live = compact && onChanged != null;
+    void applyLive() {
+      if (live) onChanged(currentSelection());
+    }
+
+    Widget pill(String label, bool selected, VoidCallback onPressed) => Semantics(
+          selected: selected,
+          child: TextButton(
+            onPressed: onPressed,
+            style: TextButton.styleFrom(
+              minimumSize: Size(compact ? 40 : 48, compact ? 32 : 36),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+              backgroundColor: selected ? colors.brand : colors.surfaceSubtle,
+              foregroundColor: selected ? colors.onBrand : colors.textSecondary,
+            ),
+            child: Text(label, style: TextStyle(fontSize: compact ? 12.5 : 14)),
+          ),
+        );
+    Widget title(String label) => Padding(
+          padding: EdgeInsets.only(top: compact ? 10 : 12, bottom: compact ? 5 : 6),
+          child: Text(
+            label,
+            style: compact
+                ? TpTypography.badge(colors.textSecondary).copyWith(fontSize: 12)
+                : Theme.of(context).textTheme.titleMedium,
+          ),
+        );
+    Widget cameraChoice(int slot, int index) => pill(
+          sources[index].label,
+          order[slot] == index,
+          () {
+            update(() {
+              final previous = order.indexOf(index);
+              order[previous] = order[slot];
+              order[slot] = index;
+            });
+            applyLive();
+          },
+        );
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (compact)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '机位与音源',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (live)
+                TextButton(
+                  onPressed: close,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: const Text('完成'),
+                ),
+            ],
+          ),
+        if (sources.length >= 2) ...[
+          title('画面布局'),
+          LayoutBuilder(
+            builder: (context, box) {
+              final stacked =
+                  !compact && box.maxWidth < MediaQuery.textScalerOf(context).scale(13) * 21;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in layouts.entries)
+                    SizedBox(
+                      width: stacked ? box.maxWidth : (box.maxWidth - 16) / 3,
+                      child: _LayoutButton(
+                        layout: entry.key,
+                        label: entry.value,
+                        selected: layout == entry.key,
+                        dual: sources.length == 2 || (entry.key == 'focus' && dual),
+                        onTap: () {
+                          update(() => layout = entry.key);
+                          applyLive();
+                        },
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          if (layout == 'focus' && sources.length > 2) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                pill('双画面', dual, () {
+                  update(() => dual = true);
+                  applyLive();
+                }),
+                pill('三画面', !dual, () {
+                  update(() => dual = false);
+                  applyLive();
+                }),
+              ],
+            ),
+          ],
+        ],
+        for (int slot = 0; slot < getCount(); slot++) ...[
+          title(slot == 0 ? '主画面' : '画面 ${slot + 1}'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < sources.length; i++) cameraChoice(slot, i),
+            ],
+          ),
+        ],
+        title('音源'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final label in {'', ...sources.map((s) => s.label)})
+              pill(
+                label.isEmpty ? '自动' : label,
+                label == audio,
+                () {
+                  update(() => audio = label);
+                  applyLive();
+                },
+              ),
+          ],
+        ),
+        if (!live) ...[
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: () => Navigator.pop<CameraSelection>(context, currentSelection()),
+            child: const Text('应用'),
+          ),
+        ],
+      ],
+    );
+    return body;
+  }
+
+  if (isDesktop()) {
+    return showElrcAnchoredPopover<CameraSelection>(
+      context: context,
+      anchorContext: anchorContext,
+      width: 340,
+      maxHeight: 520,
+      barrierLabel: '关闭机位与音源',
+      builder: (popoverContext, close) => StatefulBuilder(
+        builder: (context, update) => buildContent(
+          context,
+          update,
+          compact: true,
+          close: close,
+        ),
+      ),
+    );
+  }
+
   return showModalBottomSheet<CameraSelection>(
     context: context,
     showDragHandle: true,
@@ -48,107 +233,17 @@ Future<CameraSelection?> showElrcCameras(
     isScrollControlled: true,
     constraints: BoxConstraints(maxWidth: 600, maxHeight: MediaQuery.sizeOf(context).height * .9),
     builder: (context) => StatefulBuilder(
-      builder: (context, update) {
-        final colors = context.tpColors;
-        Widget pill(String label, bool selected, VoidCallback onPressed) => Semantics(
-              selected: selected,
-              child: TextButton(
-                onPressed: onPressed,
-                style: TextButton.styleFrom(
-                  backgroundColor: selected ? colors.brand : colors.surfaceSubtle,
-                  foregroundColor: selected ? colors.onBrand : colors.textSecondary,
-                ),
-                child: Text(label),
-              ),
-            );
-        Widget title(String label) => Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 6),
-              child: Text(label, style: Theme.of(context).textTheme.titleMedium),
-            );
-        Widget cameraChoice(int slot, int index) => pill(
-              sources[index].label,
-              order[slot] == index,
-              () => update(() {
-                final previous = order.indexOf(index);
-                order[previous] = order[slot];
-                order[slot] = index;
-              }),
-            );
-        return SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-            children: [
-              if (sources.length >= 2) ...[
-                title('画面布局'),
-                LayoutBuilder(
-                  builder: (context, box) {
-                    final stacked = box.maxWidth < MediaQuery.textScalerOf(context).scale(13) * 21;
-                    return Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final entry in layouts.entries)
-                          SizedBox(
-                            width: stacked ? box.maxWidth : (box.maxWidth - 16) / 3,
-                            child: _LayoutButton(
-                              layout: entry.key,
-                              label: entry.value,
-                              selected: layout == entry.key,
-                              dual: sources.length == 2 || (entry.key == 'focus' && dual),
-                              onTap: () => update(() => layout = entry.key),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-                if (layout == 'focus' && sources.length > 2)
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      pill('双画面', dual, () => update(() => dual = true)),
-                      pill('三画面', !dual, () => update(() => dual = false)),
-                    ],
-                  ),
-              ],
-              for (int slot = 0; slot < getCount(); slot++) ...[
-                title(slot == 0 ? '主画面' : '画面 ${slot + 1}'),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (var i = 0; i < sources.length; i++) cameraChoice(slot, i),
-                  ],
-                ),
-              ],
-              title('音源'),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final label in {'', ...sources.map((s) => s.label)})
-                    pill(
-                      label.isEmpty ? '自动' : label,
-                      label == audio,
-                      () => update(() => audio = label),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () => Navigator.pop<CameraSelection>(
-                  context,
-                  (
-                    indices: order.take(getCount()).toList(),
-                    layout: layout == 'focus' && getCount() == 2 ? 'dual' : layout,
-                    audio: audio
-                  ),
-                ),
-                child: const Text('应用'),
-              ),
-            ],
+      builder: (context, update) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+          child: buildContent(
+            context,
+            update,
+            compact: false,
+            close: () => Navigator.pop(context),
           ),
-        );
-      },
+        ),
+      ),
     ),
   );
 }

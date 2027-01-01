@@ -1675,6 +1675,21 @@ void main() {
       await tester.tap(splitter);
       await tester.pumpAndSettle();
       expect(ElrcSettings(storage: storage).playerHeightRatio, isNull);
+
+      await tester.tap(find.byTooltip('字幕'));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('字幕语言'), findsOneWidget);
+      await tester.tap(find.text('英文'));
+      await tester.pumpAndSettle();
+      expect(settings.captions, 'en');
+      final beforeSize = settings.subtitleSize;
+      await tester.tap(find.byTooltip('增大字号'));
+      await tester.pumpAndSettle();
+      expect(settings.subtitleSize, beforeSize + 2);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('字幕语言'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),

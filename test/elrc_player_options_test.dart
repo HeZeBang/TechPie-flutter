@@ -239,4 +239,55 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
+
+  testWidgets(
+    'desktop speed, cameras and settings use popovers and right-side drawer instead of bottom sheets',
+    (tester) async {
+      final context = await _host(tester, width: 1200);
+      final settings = ElrcSettings();
+
+      unawaited(showElrcSpeed(context, settings));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.tap(find.text('2×'));
+      await tester.pumpAndSettle();
+      expect(settings.speed, 2.0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('播放倍速'), findsNothing);
+
+      final sources = [
+        for (final name in ['屏幕', '全景', '教师']) ElrcSource(name, Uri.https('example.org', name)),
+      ];
+      CameraSelection? live;
+      unawaited(
+        showElrcCameras(
+          context,
+          sources,
+          [0, 1],
+          settings,
+          onChanged: (selection) => live = selection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.tap(find.text('同步平铺'));
+      await tester.pumpAndSettle();
+      expect(live?.layout, 'grid');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('机位与音源'), findsNothing);
+
+      unawaited(showElrcSettings(context, settings));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      final drawer = tester.getRect(find.byKey(const ValueKey('elrc-settings-drawer')));
+      expect(drawer.right, closeTo(1200, 1));
+      expect(drawer.width, inInclusiveRange(360, 440));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('elrc-settings-drawer')), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 }

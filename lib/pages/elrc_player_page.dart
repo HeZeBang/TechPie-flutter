@@ -22,6 +22,7 @@ import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/blurred_app_bar.dart';
+import '../widgets/elrc_desktop_popover.dart';
 import '../widgets/elrc_directory_split.dart';
 import '../widgets/elrc_player_cameras.dart';
 import '../widgets/elrc_player_feedback.dart';
@@ -1311,23 +1312,29 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (_isCurrent(c) && !_background && _nativePlaying != c.value.isPlaying) _toggle();
   }
 
-  Future<void> _chooseCameras() async {
-    final selection = await showElrcCameras(
-      context,
-      widget.sources,
-      _visible,
-      _settings,
-    );
-    if (selection == null || !mounted || _closing) return;
+  void _applyCameraSelection(CameraSelection selection) {
+    if (!mounted || _closing) return;
     setState(() => _picked = selection.indices);
     _settings.layout = selection.layout;
     _settings.audio = selection.audio;
     _settings.camera = _label(selection.indices.first);
     if (_selected != selection.indices.first && !_loading) {
-      await _load(selection.indices.first);
+      unawaited(_load(selection.indices.first));
     } else {
       _configurePreviews();
     }
+  }
+
+  Future<void> _chooseCameras({BuildContext? anchorContext}) async {
+    final selection = await showElrcCameras(
+      context,
+      widget.sources,
+      _visible,
+      _settings,
+      anchorContext: anchorContext,
+      onChanged: isDesktop() ? _applyCameraSelection : null,
+    );
+    if (selection != null) _applyCameraSelection(selection);
   }
 
   void _select(int index) {
@@ -1440,16 +1447,134 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (result != null && mounted && !_closing) apply(result);
   }
 
-  void _chooseSpeed() => unawaited(showElrcSpeed(context, _settings));
+  void _chooseSpeed({BuildContext? anchorContext}) =>
+      unawaited(showElrcSpeed(context, _settings, anchorContext: anchorContext));
 
-  void _chooseCaptions() => unawaited(
+  void _chooseCaptions({BuildContext? anchorContext}) {
+    final options = {
+      'off': '关闭',
+      'source': '原文',
+      'en': '英文',
+      'both': '双语',
+      ..._study.languages,
+    };
+    if (!isDesktop()) {
+      unawaited(
         _choose<String>(
           '字幕语言',
-          {'off': '关闭', 'source': '原文', 'en': '英文', 'both': '双语', ..._study.languages},
+          options,
           _settings.captions,
           (language) => _settings.captions = language,
         ),
       );
+      return;
+    }
+    unawaited(
+      showElrcAnchoredPopover<void>(
+        context: context,
+        anchorContext: anchorContext,
+        width: 248,
+        barrierLabel: '关闭字幕设置',
+        builder: (popoverContext, _) => ListenableBuilder(
+          listenable: _settings,
+          builder: (context, _) {
+            final colors = context.tpColors;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '字幕语言',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: TpTokens.space1),
+                for (final entry in options.entries)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(TpTokens.radiusS),
+                    onTap: () => _settings.captions = entry.key,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              entry.value,
+                              style: TextStyle(
+                                color: entry.key == _settings.captions
+                                    ? colors.brandInk
+                                    : colors.textPrimary,
+                                fontWeight: entry.key == _settings.captions
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                          if (entry.key == _settings.captions)
+                            Icon(TpIcons.check, size: 16, color: colors.brandInk),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: TpTokens.space2),
+                Divider(height: 1, color: colors.divider),
+                const SizedBox(height: TpTokens.space2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '字号',
+                        style: TpTypography.itemMeta(colors),
+                      ),
+                    ),
+                    Row(
+                      spacing: TpTokens.space1,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TpIconButton(
+                          tooltip: '减小字号',
+                          size: 30,
+                          iconSize: 15,
+                          icon: TpIcons.minus,
+                          onPressed: _settings.subtitleSize <= 12
+                              ? null
+                              : () => _settings.subtitleSize =
+                                  (_settings.subtitleSize - 2).clamp(12.0, 32.0),
+                        ),
+                        SizedBox(
+                          width: 28,
+                          child: Text(
+                            '${_settings.subtitleSize.toInt()}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontFeatures: TpTypography.tabularFigures,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TpIconButton(
+                          tooltip: '增大字号',
+                          size: 30,
+                          iconSize: 15,
+                          icon: TpIcons.add,
+                          onPressed: _settings.subtitleSize >= 32
+                              ? null
+                              : () => _settings.subtitleSize =
+                                  (_settings.subtitleSize + 2).clamp(12.0, 32.0),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 
   bool get _landscapeControls => _fullscreen && !_portrait && !_pip.active;
 
@@ -1533,18 +1658,22 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                           child: Row(
                             children: [
                               if (widget.sources.length > 1)
-                                action(
-                                  TpIcons.recordings,
-                                  '机位 · ${_label(_selected)}',
-                                  _chooseCameras,
+                                Builder(
+                                  builder: (btnCtx) => action(
+                                    TpIcons.recordings,
+                                    '机位 · ${_label(_selected)}',
+                                    () => _chooseCameras(anchorContext: btnCtx),
+                                  ),
                                 ),
                               if (_study.available)
-                                action(
-                                  _settings.captions == 'off'
-                                      ? TpIcons.captionsOff
-                                      : TpIcons.captions,
-                                  '字幕',
-                                  _chooseCaptions,
+                                Builder(
+                                  builder: (btnCtx) => action(
+                                    _settings.captions == 'off'
+                                        ? TpIcons.captionsOff
+                                        : TpIcons.captions,
+                                    '字幕',
+                                    () => _chooseCaptions(anchorContext: btnCtx),
+                                  ),
                                 ),
                               if (_pip.supported)
                                 action(TpIcons.pictureInPicture, '画中画', _enterPip),
@@ -1636,33 +1765,45 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             final tools = [
               if (_study.available && _fullscreen && !landscape)
                 icon(TpIcons.course, '资料', () => setState(() => _panel = !_panel)),
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(44, 40),
-                ),
-                onPressed: _chooseSpeed,
-                child: Text(
-                  prettyRate(_settings.speed),
-                  style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+              Builder(
+                builder: (btnCtx) => TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(44, 40),
+                  ),
+                  onPressed: () => _chooseSpeed(anchorContext: btnCtx),
+                  child: Text(
+                    prettyRate(_settings.speed),
+                    style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                  ),
                 ),
               ),
               if (widget.sources.length > 1 &&
                   (_fullscreen || desktop || _wide || _study.available || isIos()))
                 if (landscape && wide)
-                  TextButton.icon(
-                    onPressed: _chooseCameras,
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
-                    icon: const Icon(TpIcons.recordings, size: 17),
-                    label: const Text('机位'),
+                  Builder(
+                    builder: (btnCtx) => TextButton.icon(
+                      onPressed: () => _chooseCameras(anchorContext: btnCtx),
+                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      icon: const Icon(TpIcons.recordings, size: 17),
+                      label: const Text('机位'),
+                    ),
                   )
                 else
-                  icon(TpIcons.recordings, '选择画面', _loading ? null : _chooseCameras),
+                  Builder(
+                    builder: (btnCtx) => icon(
+                      TpIcons.recordings,
+                      '选择画面',
+                      _loading ? null : () => _chooseCameras(anchorContext: btnCtx),
+                    ),
+                  ),
               if (_study.available && !landscape)
-                icon(
-                  _settings.captions == 'off' ? TpIcons.captionsOff : TpIcons.captions,
-                  '字幕',
-                  _chooseCaptions,
+                Builder(
+                  builder: (btnCtx) => icon(
+                    _settings.captions == 'off' ? TpIcons.captionsOff : TpIcons.captions,
+                    '字幕',
+                    () => _chooseCaptions(anchorContext: btnCtx),
+                  ),
                 ),
               if (desktop)
                 icon(
