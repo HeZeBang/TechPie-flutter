@@ -156,7 +156,8 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   final _data = <String, ElrcCourseLessons>{};
   final _errors = <String, ElrcException>{};
   final _fetching = <String>{};
-  final _pending = <String, ElrcCourse>{};
+  final _visible = <String>{};
+  final _pending = <String>{};
   int _background = 0;
   late Map<String, ElrcCourse> _courses = _index();
   Map<String, ElrcCourse> _index() => {for (final c in widget.courses) courseKey(c): c};
@@ -171,17 +172,19 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
     _courses = _index();
     _selected = selected == null ? null : _courses[courseKey(selected)];
     _expanded.removeWhere((key) => !_courses.containsKey(key));
-    _pending.removeWhere((key, _) => !_courses.containsKey(key));
-    _pending.updateAll((key, _) => _courses[key]!);
+    _visible.removeWhere((key) => !_courses.containsKey(key));
+    _pending
+      ..clear()
+      ..addAll(_visible);
     _data.clear();
     _fetching.clear();
     _errors.clear();
     // Retain search, scroll and expansion. Resolve selections only against
     // the new list, so a removed course cannot trigger a stale request.
     if (widget.connected) {
-      for (final id in _expanded) {
-        unawaited(_expand(_courses[id]!));
-      }
+      // Wide layouts retain every previously visited heading. Only the
+      // current selection should jump ahead of the bounded visible queue.
+      if (_selected case final course?) unawaited(_expand(course));
       _drain();
     }
   }
@@ -206,8 +209,10 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   // that remain on screen, never fetch synopses until their rows are built.
   void _drain() {
     while (mounted && widget.connected && _pending.isNotEmpty && _background < 2) {
-      final id = _pending.keys.first;
-      final c = _pending.remove(id)!;
+      final id = _pending.first;
+      _pending.remove(id);
+      final c = _courses[id];
+      if (c == null) continue;
       if (_errors.containsKey(id) || _fetching.contains(id) || _data.containsKey(id)) continue;
       _background++;
       unawaited(
@@ -518,10 +523,14 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
                   onVisible: widget.compact
                       ? null
                       : () {
-                          _pending[id] = course;
+                          _visible.add(id);
+                          _pending.add(id);
                           _drain();
                         },
-                  onHidden: () => _pending.remove(id),
+                  onHidden: () {
+                    _visible.remove(id);
+                    _pending.remove(id);
+                  },
                 ),
                 if (MediaQuery.disableAnimationsOf(context))
                   body

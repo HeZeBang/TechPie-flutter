@@ -238,6 +238,57 @@ void main() {
     expect((summaries, counts), (1, 1));
   });
 
+  testWidgets('revalidation prioritizes the selected course and bounds background requests',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1080));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final history = ElrcHistory('reconnect', prefs);
+    final connected = ValueNotifier(false);
+    addTearDown(connected.dispose);
+    final requests = <String, Completer<List<ElrcLesson>>>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: connected,
+            builder: (_, online, __) => ElrcDirectory(
+              connected: online,
+              courses: [
+                for (var i = 0; i < 6; i++)
+                  ElrcCourse('Course $i', '$i', courseNo: online ? 'N' : 'O'),
+              ],
+              history: history,
+              lessons: (c) {
+                final result = Completer<List<ElrcLesson>>();
+                requests['${c.courseNo}${c.courseId}'] = result;
+                return result.future;
+              },
+              open: (_, __, ___) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.text('Course $i').first);
+      await tester.pump();
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect(requests, isEmpty);
+    connected.value = true;
+    await tester.pump();
+    expect(requests.keys, ['N4', 'N0', 'N1']);
+    requests['N0']!.complete([]);
+    await tester.pump();
+    expect(requests.keys, ['N4', 'N0', 'N1', 'N2']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    for (final request in requests.values) {
+      if (!request.isCompleted) request.complete([]);
+    }
+    await tester.pump();
+    expect(requests.length, 4);
+  });
+
   testWidgets('lesson errors offer retry and login and recover to an empty state', (tester) async {
     var attempts = 0, logins = 0;
     const course = ElrcCourse('Alpha', 'a');
