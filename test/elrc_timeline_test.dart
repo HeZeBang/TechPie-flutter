@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/elrc_player_timeline.dart';
+import 'package:video_player/video_player.dart' show DurationRange;
 
 void main() {
   final seeks = <double>[];
@@ -213,7 +214,8 @@ void main() {
                     (time: Duration(seconds: 75), title: '第二点', text: '', subpoint: true),
                   ],
                   bookmarks: const [Duration(seconds: 35), Duration(seconds: 85)],
-                  ranges: const [(60000, 70000)],
+                  buffered: [DurationRange(const Duration(seconds: 20), const Duration(seconds: 62))],
+                  ranges: const [(64000, 70000)],
                   onChanged: changes.add,
                   onSeek: seeks.add,
                 ),
@@ -237,16 +239,19 @@ void main() {
     int alpha(int x, int y) => pixel(x, y) & 255;
     // Four device pixels per logical unit make 1.5, 2.5 and 3.5 dp exact.
     const row = 24 * 4;
-    // The current and previous chapters use the same neutral palette.
-    // Watched intervals add a narrow trace instead of a full-height fill.
-    for (final x in [30, 80, 276, 300]) {
-      final rgba = pixel(x * 4, row);
-      expect(rgba >> 24, (rgba >> 16) & 255);
-      expect(rgba >> 24, (rgba >> 8) & 255);
-    }
-    expect(alpha(30 * 4, row), greaterThan(alpha(276 * 4, row)));
-    expect(alpha(276 * 4, row), greaterThan(alpha(300 * 4, row)));
-    expect(pixel(276 * 4, row - 6), pixel(300 * 4, row - 6));
+    // Played segment uses dark TechRed brand color; unplayed buffered region
+    // is brighter than unbuffered; watched history sits cleanly below the rail.
+    final played = pixel(30 * 4, row);
+    expect((played >> 24) & 255, greaterThan((played >> 16) & 255));
+    expect((played >> 24) & 255, greaterThan((played >> 8) & 255));
+    expect(alpha(240 * 4, row), greaterThan(alpha(300 * 4, row)));
+    expect(pixel(276 * 4, row), pixel(300 * 4, row));
+    final trace = [
+      for (var y = 27 * 4; y < 34 * 4; y++)
+        if (alpha(276 * 4, y) > 0) y,
+    ];
+    expect(trace, hasLength(6));
+    expect(alpha(300 * 4, trace.first), 0);
     expect(
       [
         for (var x = 210 * 4; x < 222 * 4; x++)

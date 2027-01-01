@@ -1583,9 +1583,18 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         ),
       );
 
-  // Keep the rail against the safe edge on phones, with a full touch target.
-  static const _actionsHeight = 44.0;
-  double get _timelineHeight => _mobile ? 44 : 48;
+  // Keep the rail against the safe edge on phones with a full 44dp touch
+  // target while visually tucking the action/time row 6-8dp from the bar.
+  static const _actionsHeight = 36.0;
+  static const _desktopSliderOffset = 23.0;
+  double get _timelineHeight => _mobile ? 44.0 : (_landscapeControls ? 28.0 : 32.0);
+  double get _actionsOffset => _mobile ? 25.0 : 18.0;
+  double get _controlsHeight => _landscapeControls && isDesktop()
+      ? _desktopSliderOffset + _timelineHeight
+      : _actionsOffset + _actionsHeight;
+  double get _seekHintBottom => _landscapeControls && isDesktop()
+      ? _desktopSliderOffset + _timelineHeight - 2.0
+      : _timelineHeight / 2 + 12.0;
 
   Widget _controls(VideoPlayerController controller) {
     final desktop = isDesktop();
@@ -1603,6 +1612,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             duration: duration,
             position: position,
             ranges: widget.session?.ranges ?? const [],
+            buffered: value.buffered,
             marks: _marks,
             bookmarks: _bookmarkTimes,
             emphasized: _scrubbingMilliseconds != null,
@@ -1749,29 +1759,34 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                     fontSize: 13,
                     fontFeatures: TpTypography.tabularFigures,
                   ),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (timelineFirst) slider,
-                      SizedBox(
-                        height: _actionsHeight,
-                        child: _scrubbingMilliseconds == null ? actions : null,
-                      ),
-                      if (!timelineFirst) slider,
-                    ],
-                  ),
-                  if (_scrubbingMilliseconds case final scrub?)
+              child: SizedBox(
+                height: _controlsHeight,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
                     Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom:
-                          _timelineHeight - TpTokens.space2 + (timelineFirst ? _actionsHeight : 0),
-                      child: IgnorePointer(child: _seekHint(controller, scrub)),
+                      left: 0,
+                      right: 0,
+                      bottom: timelineFirst ? _desktopSliderOffset : 0,
+                      child: ExcludeFocus(excluding: desktop, child: slider),
                     ),
-                ],
+                    if (_scrubbingMilliseconds == null)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: timelineFirst ? 0 : _actionsOffset,
+                        height: _actionsHeight,
+                        child: actions,
+                      ),
+                    if (_scrubbingMilliseconds case final scrub?)
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        bottom: _seekHintBottom,
+                        child: IgnorePointer(child: _seekHint(controller, scrub)),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1957,7 +1972,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             if (_study.available && _settings.captions != 'off' && !swiping)
               Positioned.fill(
                 right: overlayOpen ? _mobilePanelWidth(MediaQuery.sizeOf(context).width) : 0,
-                bottom: visible ? _actionsHeight + _timelineHeight + bottom : 0,
+                bottom: visible ? _controlsHeight + bottom : 0,
                 child: IgnorePointer(
                   ignoring: _locked || pip,
                   child: ValueListenableBuilder<VideoPlayerValue>(
@@ -2012,6 +2027,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                                       marks: _marks,
                                       bookmarks: _bookmarkTimes,
                                       ranges: widget.session?.ranges ?? const [],
+                                      buffered: controller.value.buffered,
                                       emphasized: true,
                                       onChanged: (_) {},
                                       onSeek: (_) {},

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_native_better/cupertino_native_better.dart';
 import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart' show DurationRange;
 
 import '../theme/theme.dart';
 import '../utils/platform.dart';
@@ -73,6 +74,7 @@ class ElrcTimeline extends StatefulWidget {
     this.enabled = true,
     this.emphasized = false,
     this.bookmarks = const [],
+    this.buffered = const [],
   });
 
   final double duration;
@@ -85,6 +87,7 @@ class ElrcTimeline extends StatefulWidget {
   final bool enabled;
   final bool emphasized;
   final List<Duration> bookmarks;
+  final List<DurationRange> buffered;
 
   @override
   State<ElrcTimeline> createState() => _ElrcTimelineState();
@@ -147,6 +150,13 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     final enabled = widget.enabled && widget.duration > 0;
     final insets = MediaQuery.systemGestureInsetsOf(context);
+    final currentColors = context.tpColors;
+    final standard = currentColors.brand == TpTokens.techRedLight ||
+        currentColors.brand == TpTokens.techRedDark;
+    final videoColors = currentColors.isDark
+        ? currentColors
+        : TpColors.dark(accent: standard ? null : currentColors.brand);
+    final activeColor = videoColors.brand;
     return LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
@@ -155,6 +165,7 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
         final track = _WatchTrack(
           widget.duration,
           widget.ranges,
+          widget.buffered,
           widget.marks,
           geometry.left,
           geometry.right,
@@ -226,13 +237,15 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       trackShape: track,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      thumbShape: _HaloThumbShape(
+                        enabledThumbRadius: widget.emphasized ? 6.5 : 5.5,
+                      ),
                       thumbColor: Colors.white,
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
                       overlayColor: Colors.white24,
                       trackHeight: 5,
-                      activeTrackColor: Colors.white70,
-                      inactiveTrackColor: Colors.white24,
+                      activeTrackColor: activeColor,
+                      inactiveTrackColor: Colors.white.withValues(alpha: .20),
                       padding: EdgeInsets.zero,
                     ),
                     child: Slider(
@@ -328,10 +341,55 @@ class _MarkCard extends StatelessWidget {
       );
 }
 
+class _HaloThumbShape extends SliderComponentShape {
+  const _HaloThumbShape({required this.enabledThumbRadius});
+
+  final double enabledThumbRadius;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      Size.fromRadius(enabledThumbRadius + 3);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    final haloRadius = enabledThumbRadius + 2.5 + activationAnimation.value * 1.5;
+    canvas.drawCircle(
+      center,
+      haloRadius,
+      Paint()..color = Colors.white.withValues(alpha: .22),
+    );
+    canvas.drawCircle(
+      center.translate(0, 1),
+      enabledThumbRadius,
+      Paint()..color = Colors.black.withValues(alpha: .35),
+    );
+    canvas.drawCircle(
+      center,
+      enabledThumbRadius,
+      Paint()..color = sliderTheme.thumbColor ?? Colors.white,
+    );
+  }
+}
+
 class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
   const _WatchTrack(
     this.duration,
     this.ranges,
+    this.buffered,
     this.marks,
     this.left,
     this.right,
@@ -342,6 +400,7 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
   final bool emphasized;
   final double duration;
   final List<(int, int)> ranges;
+  final List<DurationRange> buffered;
   final List<PlayerMark> marks;
 
   final double left;
@@ -407,9 +466,10 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
       duration,
     }.toList()
       ..sort();
-    // A shared clipping path keeps watched ranges and both kinds of ticks
+    // A shared clipping path keeps buffered fills and both kinds of ticks
     // exactly flush with the segment, including when the track expands.
     final outline = Path();
+    final segments = <RRect>[];
     double activeStart = 0, activeEnd = duration;
     for (var i = 1; i < boundaries.length; i++) {
       final start = boundaries[i - 1], end = boundaries[i];
@@ -428,29 +488,31 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
       if (segment.isEmpty) continue;
       final round = Radius.circular(height / 2);
       const inner = Radius.circular(1);
-      outline.addRRect(
-        RRect.fromRectAndCorners(
-          segment,
-          topLeft: start == 0 ? round : inner,
-          bottomLeft: start == 0 ? round : inner,
-          topRight: end == duration ? round : inner,
-          bottomRight: end == duration ? round : inner,
-        ),
+      final rrect = RRect.fromRectAndCorners(
+        segment,
+        topLeft: start == 0 ? round : inner,
+        bottomLeft: start == 0 ? round : inner,
+        topRight: end == duration ? round : inner,
+        bottomRight: end == duration ? round : inner,
       );
+      segments.add(rrect);
+      outline.addRRect(rrect);
     }
     canvas.save();
     canvas.clipPath(outline);
     final track = Rect.fromLTRB(rect.left, y - 4.5, rect.right, y + 4.5);
     canvas.drawRect(track, paint..color = sliderTheme.inactiveTrackColor!);
+    paint.color = Colors.white.withValues(alpha: .36);
+    for (final range in buffered) {
+      final startMs = range.start.inMilliseconds;
+      final endMs = range.end.inMilliseconds;
+      if (endMs <= startMs) continue;
+      canvas.drawRect(Rect.fromLTRB(x(startMs), track.top, x(endMs), track.bottom), paint);
+    }
     canvas.drawRect(
       Rect.fromLTRB(track.left, track.top, thumbCenter.dx, track.bottom),
       paint..color = sliderTheme.activeTrackColor!,
     );
-    // A fine white trace preserves watch history without recoloring chapters.
-    paint.color = Colors.white.withValues(alpha: .58);
-    for (final (start, end) in ranges) {
-      canvas.drawRect(Rect.fromLTRB(x(start), y - .75, x(end), y + .75), paint);
-    }
 
     void tick(Duration time, double width, Color color) {
       final ms = time.inMilliseconds;
@@ -471,14 +533,32 @@ class _WatchTrack extends SliderTrackShape with BaseSliderTrackShape {
       final ms = point.time.inMilliseconds;
       final highlighted = ms >= activeStart && (ms < activeEnd || activeEnd == duration);
       final color = x(ms) < thumbCenter.dx
-          ? Colors.black.withValues(alpha: highlighted ? .46 : .28)
-          : Colors.white.withValues(alpha: highlighted ? .92 : .32);
+          ? Colors.white.withValues(alpha: highlighted ? .40 : .22)
+          : Colors.white.withValues(alpha: highlighted ? .58 : .24);
       tick(point.time, 1.5, color);
     }
     for (final time in bookmarks) {
       tick(time, 2.5, TpTokens.bookmarkGold);
     }
     canvas.restore();
+
+    // Draw watch history beneath each segment as a subtle 1.5dp trace so it
+    // never muddies the main rail or fills the transparent chapter gaps.
+    if (ranges.isNotEmpty) {
+      paint.color = Colors.white.withValues(alpha: .32);
+      for (final (start, end) in ranges) {
+        final leftX = x(start);
+        final rightX = x(end);
+        if (rightX <= leftX) continue;
+        for (final segment in segments) {
+          final clampedLeft = math.max(leftX, segment.left);
+          final clampedRight = math.min(rightX, segment.right);
+          if (clampedRight <= clampedLeft) continue;
+          final top = segment.bottom + 1.5;
+          canvas.drawRect(Rect.fromLTRB(clampedLeft, top, clampedRight, top + 1.5), paint);
+        }
+      }
+    }
   }
 }
 

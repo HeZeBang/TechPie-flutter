@@ -388,7 +388,9 @@ void main() {
       final rail = tester.getRect(find.byType(ElrcTimeline));
       expect(rail.height, greaterThanOrEqualTo(44));
       expect(810 - rail.center.dy, inInclusiveRange(20, 24));
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.top));
+      // Actions sit tightly above the visible 5dp rail while keeping the full 44dp hit box.
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.center.dy - 2.5));
+      expect(rail.center.dy - tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(8));
       settings.layout = 'grid';
       await tester.pumpAndSettle();
       checkFeeds(3, Axis.vertical);
@@ -706,7 +708,8 @@ void main() {
       final rail = tester.getRect(find.byType(ElrcTimeline));
       expect(rail.height, greaterThanOrEqualTo(44));
       expect(369 - rail.center.dy, inInclusiveRange(20, 24));
-      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.top));
+      expect(tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(rail.center.dy - 2.5));
+      expect(rail.center.dy - tester.getBottomRight(find.byTooltip('退出全屏')).dy, lessThanOrEqualTo(8));
       expect(tester.getBottomRight(find.byTooltip('退出全屏')).dx, lessThanOrEqualTo(790));
       for (var i = 0; i < 3; i++) {
         final surface = tester.getRect(find.byType(VideoPlayer).at(i));
