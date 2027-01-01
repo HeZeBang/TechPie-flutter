@@ -2,10 +2,11 @@ name: iOS TestFlight test build
 
 # Contributors without write access cannot push tags or dispatch workflows.
 # They open a pull request against `master` and comment `/tf-test`. The comment
-# is only honoured when its author's `author_association` is a repository
-# contributor (CONTRIBUTOR, COLLABORATOR, MEMBER or OWNER): any existing
-# contributor can approve a TestFlight test build without holding a repository
-# role, and no allowlist is hardcoded in this file.
+# is only honoured on a pull request carrying the `allow-ios-testflight` label
+# (the maintainer opt-in for that PR) and when its author's `author_association`
+# is a repository contributor (CONTRIBUTOR, COLLABORATOR, MEMBER or OWNER): any
+# existing contributor can approve a TestFlight test build without holding a
+# repository role, and no allowlist is hardcoded in this file.
 #
 # After that gate the job (trusted code from the default branch only, never the
 # PR's files) points `ios-tf` at the PR head, creates a test tag and dispatches
@@ -40,6 +41,7 @@ jobs:
     if: >
       github.event.issue.pull_request != null &&
       github.event.comment.body == '/tf-test' &&
+      contains(github.event.issue.labels.*.name, 'allow-ios-testflight') &&
       contains(fromJson('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 5
