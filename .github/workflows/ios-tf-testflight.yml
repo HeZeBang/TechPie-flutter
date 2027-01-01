@@ -1,13 +1,13 @@
 name: iOS TestFlight test build
 
 # Contributors without write access cannot push tags or dispatch workflows.
-# They open a pull request against `master` and comment `/tf-test`; the
-# `testflight` job below declares the `ios-tf` environment, so the run stops and
-# waits for an approval from the reviewers configured in
-# Settings -> Environments -> ios-tf. Who may approve is repository
-# configuration, never a list in this file.
+# They open a pull request against `master` and comment `/tf-test`. The comment
+# is only honoured when its author's `author_association` is a repository
+# contributor (CONTRIBUTOR, COLLABORATOR, MEMBER or OWNER): any existing
+# contributor can approve a TestFlight test build without holding a repository
+# role, and no allowlist is hardcoded in this file.
 #
-# After approval the job (trusted code from the default branch only, never the
+# After that gate the job (trusted code from the default branch only, never the
 # PR's files) points `ios-tf` at the PR head, creates a test tag and dispatches
 # the signed build:
 #
@@ -39,7 +39,8 @@ jobs:
     name: Resolve the pull request
     if: >
       github.event.issue.pull_request != null &&
-      github.event.comment.body == '/tf-test'
+      github.event.comment.body == '/tf-test' &&
+      contains(fromJson('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -95,8 +96,6 @@ jobs:
             echo "- PR: $pr_url"
             echo "- Head: \`$head_repo:$head_ref\` @ \`$head_sha\`"
             echo "- Draft: $draft"
-            echo ""
-            echo "Waiting for an \`ios-tf\` environment approval."
           } >> "$GITHUB_STEP_SUMMARY"
 
   testflight:
@@ -104,7 +103,6 @@ jobs:
     needs: resolve
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ios-tf
     permissions:
       contents: write
       pull-requests: read
@@ -125,7 +123,7 @@ jobs:
           head_sha="$(jq -r .head.sha <<< "$pr")"
 
           if [[ "$state" != "open" || "$base" != "master" || "$head_sha" != "$EXPECTED_SHA" ]]; then
-            echo "::error::PR #$PR_NUMBER changed while waiting for approval (state=$state base=$base head=$head_sha, expected $EXPECTED_SHA). Comment /tf-test again."
+            echo "::error::PR #$PR_NUMBER changed before the build started (state=$state base=$base head=$head_sha, expected $EXPECTED_SHA). Comment /tf-test again."
             exit 1
           fi
 
