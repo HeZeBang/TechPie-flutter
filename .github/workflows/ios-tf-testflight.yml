@@ -1,0 +1,223 @@
+name: iOS TestFlight test build
+
+# Contributors without write access cannot push tags or dispatch workflows.
+# They open a pull request against `ios-tf` and comment `/tf-test`; the
+# `testflight` job below declares the `ios-tf` environment, so the run stops and
+# waits for an approval from the reviewers configured in
+# Settings -> Environments -> ios-tf. Who may approve is repository
+# configuration, never a list in this file.
+#
+# After approval the job (trusted code from the default branch only, never the
+# PR's files) points `ios-tf` at the PR head, creates a test tag and dispatches
+# the signed build:
+#
+#   ios-tf-pr<number>-<sha7>-r<run_number>
+#
+# The tag deliberately avoids the `ios-vX.Y.Z+B` namespace: release-plan.mjs
+# reads that namespace as shipped builds, so a test tag there would consume
+# build numbers and shift the release ledger.
+#
+# The private signing workflow validates `ios-vX.Y.Z+B` today (see
+# dispatch-ios-release.yml). For this dispatch to build, it must also accept an
+# `ios-tf-*` test tag (or a commit/ref input); otherwise the signing side
+# rejects it.
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ios-tf-testflight-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve the pull request
+    if: >
+      github.event.issue.pull_request != null &&
+      github.event.comment.body == '/tf-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      sha: ${{ steps.pr.outputs.sha }}
+      short: ${{ steps.pr.outputs.short }}
+      author: ${{ steps.pr.outputs.author }}
+    steps:
+      - name: Validate the pull request
+        id: pr
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+
+          pr="$(gh api "repos/$REPO/pulls/$PR_NUMBER")"
+          state="$(jq -r .state <<< "$pr")"
+          draft="$(jq -r .draft <<< "$pr")"
+          base="$(jq -r .base.ref <<< "$pr")"
+          head_sha="$(jq -r .head.sha <<< "$pr")"
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<< "$pr")"
+          head_ref="$(jq -r .head.ref <<< "$pr")"
+          author="$(jq -r .user.login <<< "$pr")"
+          pr_url="$(jq -r .html_url <<< "$pr")"
+
+          if [[ "$state" != "open" ]]; then
+            echo "::error::PR #$PR_NUMBER is $state; only an open PR can be built."
+            exit 1
+          fi
+          if [[ "$base" != "ios-tf" ]]; then
+            echo "::error::PR #$PR_NUMBER targets $base; /tf-test builds PRs targeting ios-tf."
+            exit 1
+          fi
+          if [[ -z "$head_repo" ]]; then
+            echo "::error::PR #$PR_NUMBER has no head repository (fork deleted?)."
+            exit 1
+          fi
+
+          echo "PR #$PR_NUMBER by $author: $head_repo:$head_ref @ $head_sha -> $base (draft=$draft)"
+          {
+            echo "number=$PR_NUMBER"
+            echo "sha=$head_sha"
+            echo "short=${head_sha:0:7}"
+            echo "author=$author"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### TestFlight request for PR #$PR_NUMBER"
+            echo ""
+            echo "- Author: @$author"
+            echo "- PR: $pr_url"
+            echo "- Head: \`$head_repo:$head_ref\` @ \`$head_sha\`"
+            echo "- Draft: $draft"
+            echo ""
+            echo "Waiting for an \`ios-tf\` environment approval."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  testflight:
+    name: TestFlight build
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ios-tf
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Confirm the pull request has not moved
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          pr="$(gh api "repos/$REPO/pulls/$PR_NUMBER")"
+          state="$(jq -r .state <<< "$pr")"
+          base="$(jq -r .base.ref <<< "$pr")"
+          head_sha="$(jq -r .head.sha <<< "$pr")"
+
+          if [[ "$state" != "open" || "$base" != "ios-tf" || "$head_sha" != "$EXPECTED_SHA" ]]; then
+            echo "::error::PR #$PR_NUMBER changed while waiting for approval (state=$state base=$base head=$head_sha, expected $EXPECTED_SHA). Comment /tf-test again."
+            exit 1
+          fi
+
+      - name: Point ios-tf at the approved commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          if gh api "repos/$REPO/git/ref/heads/ios-tf" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/heads/ios-tf" \
+              -f sha="$SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$REPO/git/refs" \
+              -f ref="refs/heads/ios-tf" -f sha="$SHA" >/dev/null
+          fi
+          echo "ios-tf -> $SHA"
+
+      - name: Create the test tag
+        id: tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          SHORT: ${{ needs.resolve.outputs.short }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+
+          tag="ios-tf-pr${PR_NUMBER}-${SHORT}-r${RUN_NUMBER}"
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            existing="$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha)"
+            if [[ "$existing" != "$SHA" ]]; then
+              echo "::error::Tag $tag already points at $existing, not $SHA."
+              exit 1
+            fi
+          else
+            gh api -X POST "repos/$REPO/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$SHA" >/dev/null
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub App installation token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: CNDY1390
+          repositories: TechPie-release
+          permission-actions: write
+
+      - name: Dispatch the signed TestFlight build
+        id: dispatch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+
+          payload="$(
+            jq -n \
+              --arg ref "main" \
+              --arg tag "$TAG_NAME" \
+              '{
+                ref: $ref,
+                return_run_details: true,
+                inputs: {
+                  tag: $tag,
+                  upload_to_testflight: "true"
+                }
+              }'
+          )"
+
+          run_id="$(gh api -X POST \
+            repos/CNDY1390/TechPie-release/actions/workflows/ios-signed-release.yml/dispatches \
+            --input - <<< "$payload" | jq -er '.workflow_run_id | numbers')"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### TestFlight build dispatched"
+            echo ""
+            echo "- PR: #$PR_NUMBER"
+            echo "- Commit: \`$SHA\`"
+            echo "- Test tag: \`$TAG_NAME\`"
+            echo "- Signed build: https://github.com/CNDY1390/TechPie-release/actions/runs/$run_id"
+          } >> "$GITHUB_STEP_SUMMARY"
