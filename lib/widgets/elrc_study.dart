@@ -319,12 +319,11 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
 
   Widget _tools() {
     final tabs = _compact ? const [_Tab.knowledge, _Tab.ppt] : _Tab.values;
-    final colors = context.tpColors;
     final font = MediaQuery.textScalerOf(context).scale(13);
-    return Material(
-      color: colors.surface,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: TpCard(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -375,7 +374,8 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
                 ),
               ],
             ),
-            if (_searching)
+            if (_searching) ...[
+              const SizedBox(height: 6),
               Row(
                 children: [
                   Expanded(
@@ -398,6 +398,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
                   ),
                 ],
               ),
+            ],
           ],
         ),
       ),

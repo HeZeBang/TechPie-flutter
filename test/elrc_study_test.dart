@@ -1084,4 +1084,55 @@ void main() {
     expect(find.text('复制文字'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('study toolbar uses a rounded TpCard aligned with list cards at 2.2x text scale',
+      (tester) async {
+    await tester.runAsync(() async {
+      await store.load(_course, first);
+    });
+    for (final (width, scale) in [(420.0, 1.0), (280.0, 2.2)]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: SizedBox(
+                width: width,
+                height: 520,
+                child: ElrcStudyPanel(
+                  store: store,
+                  course: _course,
+                  lesson: first,
+                  position: Duration.zero,
+                  seek: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toolbarCard = find.ancestor(
+        of: find.byType(TpSegmentedControl),
+        matching: find.byType(TpCard),
+      );
+      expect(toolbarCard, findsOneWidget);
+      final summaryCard = find.ancestor(
+        of: find.text('本节概要'),
+        matching: find.byType(TpCard),
+      );
+      expect(summaryCard, findsOneWidget);
+      final topRect = tester.getRect(toolbarCard);
+      final listRect = tester.getRect(summaryCard);
+      expect(topRect.left, closeTo(12, 0.5));
+      expect(topRect.right, closeTo(width - 12, 0.5));
+      expect(topRect.left, closeTo(listRect.left, 0.5));
+      expect(topRect.right, closeTo(listRect.right, 0.5));
+      await tester.tap(find.byTooltip('搜索学习资料'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('关闭搜索'));
+      await tester.pumpAndSettle();
+    }
+  });
 }
