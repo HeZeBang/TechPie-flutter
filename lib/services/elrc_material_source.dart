@@ -1,5 +1,4 @@
 import 'elrc_client.dart';
-import 'elrc_history.dart';
 import 'elrc_study.dart';
 
 class ElrcMaterialSource {
@@ -12,12 +11,12 @@ class ElrcMaterialSource {
   static const _speechType = 'model_sobey_smart_voice_';
 
   final ElrcClient client;
-  final _ids = <String, Map<String, String>>{};
 
   Future<Object?> fetch(ElrcCourse c, ElrcLesson l, ElrcStudyKind kind, String source) async {
     if (c.courseId != l.courseId) throw const ElrcException('课次与课程不匹配');
-    final key = lessonKey(c, l);
-    final cameras = _ids[key] ??= await client.studyCameras(c, l);
+    // Let the client's bounded, session-scoped lookup serve both material
+    // and video requests. A second ID map here would outlive a page refresh.
+    final cameras = await client.studyCameras(c, l);
     final preferred = kind == ElrcStudyKind.ppt ? '屏幕画面' : '全景画面';
     final candidates = source.isEmpty
         ? [
@@ -26,7 +25,7 @@ class ElrcMaterialSource {
           ]
         : cameras.keys.where((id) => cameras[id] == source);
     if (candidates.isEmpty) {
-      _ids.remove(key);
+      client.invalidateStudyCameras(c, l, cameras);
       throw const ElrcException('本节没有所选资料机位，请在录播设置中改为自动');
     }
     Object? failure;
@@ -36,7 +35,7 @@ class ElrcMaterialSource {
         if (ElrcStudyData.empty.withResource(kind, item).hasMaterial) return item;
       } on ElrcException catch (e) {
         if (e.needsLogin || e.issue != null) {
-          _ids.remove(key);
+          client.invalidateStudyCameras(c, l, cameras);
           rethrow;
         }
         failure = e;
@@ -46,7 +45,7 @@ class ElrcMaterialSource {
       }
     }
     if (failure != null) {
-      _ids.remove(key);
+      client.invalidateStudyCameras(c, l, cameras);
       throw failure;
     }
     return null;

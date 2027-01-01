@@ -115,6 +115,7 @@ class _CameraLookup {
   _CameraLookup(this.result, this.created);
   final Future<Map<String, _Camera>> result;
   final Duration created;
+  Map<String, String>? labels;
 }
 
 class ElrcClient {
@@ -321,7 +322,10 @@ class ElrcClient {
 
   /// The visible-row synopsis and the player need the same catalogue. Share
   /// the in-flight lookup too. Only IDs and display labels outlive the request.
-  Future<Map<String, _Camera>> _videos(ElrcCourse course, ElrcLesson lesson) async {
+  Future<(_CameraLookup, Map<String, _Camera>)> _videos(
+    ElrcCourse course,
+    ElrcLesson lesson,
+  ) async {
     final key = _cameraKey(course, lesson);
     final previous = _cameraLookups.remove(key);
     final now = _elapsed();
@@ -331,7 +335,7 @@ class ElrcClient {
     _cameraLookups[key] = lookup;
     if (_cameraLookups.length > 32) _cameraLookups.remove(_cameraLookups.keys.first);
     try {
-      return await lookup.result;
+      return (lookup, await lookup.result);
     } catch (_) {
       if (identical(_cameraLookups[key], lookup)) _cameraLookups.remove(key);
       rethrow;
@@ -371,13 +375,24 @@ class ElrcClient {
   }
 
   Future<Map<String, String>> studyCameras(ElrcCourse course, ElrcLesson lesson) async {
-    final videos = await _videos(course, lesson);
+    final (lookup, videos) = await _videos(course, lesson);
+    if (lookup.labels case final labels?) return labels;
     final result = <String, String>{};
     for (final entry in videos.entries) {
       final v = entry.value;
       result[entry.key] = _sourceLabel(_first([v.seat, v.name]), result.length);
     }
-    return result;
+    return lookup.labels = Map<String, String>.unmodifiable(result);
+  }
+
+  /// A late material failure must not discard a newer page's camera list.
+  void invalidateStudyCameras(
+    ElrcCourse course,
+    ElrcLesson lesson,
+    Map<String, String> previous,
+  ) {
+    final key = _cameraKey(course, lesson);
+    if (identical(_cameraLookups[key]?.labels, previous)) _cameraLookups.remove(key);
   }
 
   Future<Object?> readMaterial(
@@ -411,10 +426,9 @@ class ElrcClient {
     ElrcLesson lesson, {
     bool Function()? isActive,
   }) async {
-    final videos = await _videos(course, lesson);
+    final (lookup, videos) = await _videos(course, lesson);
     if (isActive?.call() == false) throw const ElrcException('已取消加载');
     final key = _cameraKey(course, lesson);
-    final lookup = _cameraLookups[key];
     try {
       // Always resolve and validate file addresses for this playback.
       return await _resolveFiles(course, videos);

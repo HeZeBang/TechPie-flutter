@@ -70,13 +70,21 @@ Object? _sample(ElrcStudyKind kind) => switch (kind) {
 
 class _FakeCampus implements ElrcClient {
   final requests = <String>[];
-  int lookups = 0;
+  int invalidations = 0;
   bool expired = false;
   bool malformed = false;
   @override
   Future<Map<String, String>> studyCameras(ElrcCourse course, ElrcLesson lesson) async {
-    lookups++;
     return {'s': '屏幕画面', 'p': '全景画面'};
+  }
+
+  @override
+  void invalidateStudyCameras(
+    ElrcCourse course,
+    ElrcLesson lesson,
+    Map<String, String> previous,
+  ) {
+    invalidations++;
   }
 
   @override
@@ -136,7 +144,7 @@ void main() {
       expect(data.hasMaterial, isTrue);
       if (kind == ElrcStudyKind.ppt) expect(data.slides, hasLength(2));
     }
-    expect(campus.lookups, 1);
+    expect(campus.invalidations, 0);
     expect(campus.requests.where((r) => r.startsWith('overview')), ['overview/p', 'overview/s']);
     expect(campus.requests, containsAll(['chapters/p', 'speech/p']));
     expect(campus.requests.where((r) => r.startsWith('slides')), ['slides/s', 'slides/s']);
@@ -159,6 +167,7 @@ void main() {
       throwsA(isA<ElrcException>()),
     );
     expect(campus.requests, hasLength(2));
+    expect(campus.invalidations, 1);
   });
 
   test('expired sessions are distinct from empty materials', () async {

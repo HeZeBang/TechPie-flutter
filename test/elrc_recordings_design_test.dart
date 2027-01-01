@@ -20,6 +20,7 @@ import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_history.dart';
+import 'package:techpie/services/elrc_material_source.dart';
 import 'package:techpie/services/elrc_study.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/oa_gym_service.dart';
@@ -277,6 +278,69 @@ void main() {
     expect(cameraRequests, 39);
     client.dispose();
     await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+  });
+
+  test('material camera IDs follow client expiry, failed selections and page changes', () async {
+    final previous = WebViewPlatform.instance;
+    var now = Duration.zero;
+    var lookups = 0;
+    final requests = <String>[];
+    final browser = _Browser(
+      responseData: (uri) {
+        if (uri.path.endsWith('/relation/videos')) {
+          lookups++;
+          return {
+            'data': [
+              {'contentId_': 'id-$lookups', 'seat': lookups == 4 ? 'teacher' : 'screen'},
+            ],
+          };
+        }
+        if (uri.path.endsWith('/keywordAndAbstract')) {
+          requests.add(uri.queryParameters['videoId']!);
+          return {'description': '模拟摘要'};
+        }
+        throw StateError('Unexpected request');
+      },
+    );
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController(), elapsed: () => now);
+    addTearDown(client.dispose);
+    await client.initialize();
+    final source = ElrcMaterialSource(client);
+    const course = ElrcCourse('示例', 'c');
+    final lesson = ElrcLesson(
+      courseId: 'c',
+      courseNo: '01',
+      week: '1',
+      weekDay: '1',
+      weekDate: '',
+      section: '1',
+      scheduleIds: ['a'],
+    );
+    Future<Object?> fetch([String selected = '']) =>
+        source.fetch(course, lesson, ElrcStudyKind.summary, selected);
+    await fetch();
+    await fetch('屏幕画面');
+    expect(requests, ['id-1', 'id-1']);
+    expect(lookups, 1);
+    final stale = await client.studyCameras(course, lesson);
+    client.pageReady();
+    await fetch();
+    expect(requests.last, 'id-2');
+    client.invalidateStudyCameras(course, lesson, stale);
+    await fetch();
+    expect(requests.last, 'id-2');
+    expect(lookups, 2);
+    now = const Duration(minutes: 2);
+    await fetch();
+    expect(requests.last, 'id-3');
+    await expectLater(fetch('教师画面'), throwsA(isA<ElrcException>()));
+    await fetch('教师画面');
+    expect(requests.last, 'id-4');
+    expect(lookups, 4);
   });
 
   test('the web bridge separates text from images and blocks off-site requests', () async {
