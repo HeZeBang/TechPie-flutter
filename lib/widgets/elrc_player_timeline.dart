@@ -97,7 +97,7 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
   int? _pointer;
   Size? _viewSize;
   double? _start;
-  double? _hoverX;
+  PlayerMark? _hoverMark;
   bool _drag = false;
   bool _cancelled = false;
 
@@ -125,7 +125,7 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
   }
 
   void _reset() {
-    if (_hoverX != null) setState(() => _hoverX = null);
+    if (_hoverMark != null) setState(() => _hoverMark = null);
     if (_pointer == null || _cancelled) return;
     _cancelled = true;
     widget.onCancel?.call();
@@ -134,8 +134,12 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
   @override
   void didUpdateWidget(ElrcTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled ||
+        oldWidget.duration != widget.duration ||
+        oldWidget.marks != widget.marks) {
+      _hoverMark = null;
+    }
     if (!widget.enabled || oldWidget.duration != widget.duration) {
-      _hoverX = null;
       if (_pointer != null && !_cancelled) {
         _cancelled = true;
         final pointer = _pointer;
@@ -172,7 +176,7 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
           widget.bookmarks,
           widget.emphasized,
         );
-        final hover = _hoverX == null ? null : track.nearest(_hoverX!, length);
+        final hover = enabled ? _hoverMark : null;
         final cardWidth = math.min(276.0, width);
         return Stack(
           clipBehavior: Clip.none,
@@ -196,18 +200,20 @@ class _ElrcTimelineState extends State<ElrcTimeline> with WidgetsBindingObserver
               onHover: enabled
                   ? (event) {
                       final offset = event.localPosition;
-                      final dx = (offset.dy - box.maxHeight / 2).abs() <= 12 ? offset.dx : null;
-                      if (_hoverX != dx) setState(() => _hoverX = dx);
+                      final next = (offset.dy - box.maxHeight / 2).abs() <= 12
+                          ? track.nearest(offset.dx, length)
+                          : null;
+                      if (_hoverMark != next) setState(() => _hoverMark = next);
                     }
                   : null,
               onExit: (_) {
-                if (_hoverX != null) setState(() => _hoverX = null);
+                if (_hoverMark != null) setState(() => _hoverMark = null);
               },
               child: Listener(
                 onPointerDown: enabled
                     ? (event) {
                         if (_pointer != null) return;
-                        if (_hoverX != null) setState(() => _hoverX = null);
+                        if (_hoverMark != null) setState(() => _hoverMark = null);
                         _pointer = event.pointer;
                         final view = View.of(context);
                         _viewSize = view.physicalSize / view.devicePixelRatio;

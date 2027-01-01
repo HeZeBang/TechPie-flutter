@@ -81,8 +81,12 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   late final PlayerStudy _study;
   final _pip = ElrcPip();
   final _levels = ElrcPlayerLevels();
-  final _videoKey = GlobalKey();
+  final _inlineVideoKey = GlobalKey();
+  final _fullVideoKey = GlobalKey();
+  final _fullPanelVideoKey = GlobalKey();
   final _unavailable = <int>{};
+  int? _appliedPrimaryBufferMs;
+  VideoPlayerController? _appliedPrimaryBufferController;
   bool _pipTransition = false;
   bool _pipActive = false;
   bool _resumeAfterBackground = false;
@@ -154,9 +158,20 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     return panorama ?? _selected;
   }
 
+  int get _primaryMaxBufferMs => _visible.length > 1 ? 12000 : 15000;
+
+  void _syncPrimaryBuffer(VideoPlayerController c) {
+    final target = _primaryMaxBufferMs;
+    if (identical(_appliedPrimaryBufferController, c) && _appliedPrimaryBufferMs == target) return;
+    _appliedPrimaryBufferController = c;
+    _appliedPrimaryBufferMs = target;
+    ElrcPreviewBank.applyBufferRange(c, minMs: 1000, maxMs: target);
+  }
+
   void _configurePreviews({bool restoreAudio = false}) {
     final c = _controller;
     if (_closing || c == null || !c.value.isInitialized || _loading) return;
+    _syncPrimaryBuffer(c);
     _previews.configure(
       primary: c,
       index: _selected,
@@ -256,14 +271,26 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   bool _appliedFullscreen = false;
   Size? _metricsSize;
   Timer? _orientationReleaseTimer;
-  final _materialsKey = GlobalKey();
-  final _materialsFocus = FocusScopeNode(debugLabel: 'Recording materials');
+  final _inlineMaterialsFocus = FocusScopeNode(debugLabel: 'Recording materials');
+  final _fullMaterialsFocus = FocusScopeNode(debugLabel: 'Recording fullscreen materials');
   double? _dragPlayerRatio;
+
+  bool get _anyMaterialsHasFocus =>
+      _inlineMaterialsFocus.hasFocus || _fullMaterialsFocus.hasFocus;
+
+  GlobalKey get _activeVideoKey {
+    if (!_fullscreen && !_windowPip) return _inlineVideoKey;
+    if (!_loading && _study.available && _panel && !_pip.active) {
+      final media = MediaQuery.sizeOf(context);
+      if (media.height >= media.width) return _fullPanelVideoKey;
+    }
+    return _fullVideoKey;
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    registerElrcVideoBounds(context, _videoKey);
+    registerElrcVideoBounds(context, _activeVideoKey);
     // This hook runs before the element is rebuilt. Do not notify the video
     // controller, cross a platform channel or request another build here.
     final size = MediaQuery.sizeOf(context);
@@ -287,7 +314,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         _rotationLock == null &&
         _orientation != orientation) {
       final enter = !_portrait;
-      final editing = _materialsFocus.hasFocus &&
+      final editing = _anyMaterialsHasFocus &&
           FocusManager.instance.primaryFocus?.context
                   ?.findAncestorWidgetOfExactType<EditableText>() !=
               null;
@@ -614,7 +641,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       if (identical(_creation, creation)) _creation = null;
     }
     if (!_isCurrent(controller)) return;
-    ElrcPreviewBank.applyBufferRange(controller, minMs: 1000, maxMs: 15000);
+    _syncPrimaryBuffer(controller);
     // Apply mute/volume before the first play, including on a camera switch.
     if (controller.value.volume != _volume) {
       await _runControl(controller, '恢复音量', () => controller.setVolume(_volume));
@@ -823,7 +850,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (widget.settings == null && widget.study == null) _settings.dispose();
     widget.study?.removeListener(_refreshStudy);
     WidgetsBinding.instance.removeObserver(this);
-    _materialsFocus.dispose();
+    _inlineMaterialsFocus.dispose();
+    _fullMaterialsFocus.dispose();
     _previews.dispose();
     _pip.dispose();
     _nativeTime.dispose();
@@ -1205,7 +1233,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       }
       final c = _controller;
       if (!mounted || _closing || c == null || _loading) return;
-      final box = _videoKey.currentContext?.findRenderObject() as RenderBox?;
+      final box = _activeVideoKey.currentContext?.findRenderObject() as RenderBox?;
       final rect = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
       final audio = _previews.audio;
       _nativeTime.value = c.value.position;
@@ -1266,7 +1294,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         } else if (_pip.usesNativePlayer) {
           final restore = _nativeFullscreen != null && _nativeFullscreen == _orientation;
           // Keep the search panel visible if the keyboard is still open.
-          if ((restore || (_phone && !_portrait)) && !_materialsFocus.hasFocus) {
+          if ((restore || (_phone && !_portrait)) && !_anyMaterialsHasFocus) {
             _changeFullscreen(true);
           }
           _nativeFullscreen = null;
@@ -1939,7 +1967,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
   double _mobilePanelWidth(double width) => (width * .5).clamp(math.min(250.0, width), width);
 
-  Widget _playbackArea() {
+  Widget _playbackArea({required GlobalKey videoKey}) {
     if (_loading) {
       return const Center(
         child: Column(
@@ -1985,7 +2013,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
 
     if (_nativePip) {
       return Material(
-        key: _videoKey,
+        key: videoKey,
         color: Colors.black,
         child: Center(
           child: FittedBox(
@@ -2053,7 +2081,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       child: MouseRegion(
         onHover: isDesktop() ? (_) => _showControls() : null,
         child: ColoredBox(
-          key: _videoKey,
+          key: videoKey,
           color: Colors.black,
           child: Stack(
             fit: StackFit.expand,
@@ -2267,45 +2295,48 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     );
   }
 
-  Widget _materials({bool compact = false}) {
+  Widget _materials({bool compact = false, bool fullscreen = false}) {
     final c = _controller;
     if (c == null || !_study.available) return const SizedBox.shrink();
-    Widget panel(Duration position) => _study.panel(
+    return FocusScope(
+      key: ValueKey(fullscreen ? 'elrc-materials-full' : 'elrc-materials-inline'),
+      node: fullscreen ? _fullMaterialsFocus : _inlineMaterialsFocus,
+      child: _ThrottledStudyPosition(
+        listenable: _nativePip ? _nativeTime : c,
+        readPosition: () => _nativePip ? _nativeTime.value : c.value.position,
+        readDuration: () => c.value.duration,
+        builder: (context, position, duration) => _study.panel(
           position,
           (target) {
             if (compact) setState(() => _panel = false);
             _jump(target);
           },
           compact: compact,
-          duration: c.value.duration,
+          duration: duration,
           onRelogin: widget.onRelogin,
-        );
-    return FocusScope(
-      key: _materialsKey,
-      node: _materialsFocus,
-      child: ListenableBuilder(
-        listenable: _nativePip ? _nativeTime : c,
-        builder: (context, _) => panel(_nativePip ? _nativeTime.value : c.value.position),
+        ),
       ),
     );
   }
 
   Widget _fullBody() {
-    final video = _playbackArea();
     if (_loading) {
       return SafeArea(
         child: Stack(
           fit: StackFit.expand,
           children: [
-            video,
+            _playbackArea(videoKey: _fullVideoKey),
             Align(alignment: Alignment.topRight, child: _fullscreenButton()),
           ],
         ),
       );
     }
-    if (!_study.available || !_panel || _pip.active) return video;
+    if (!_study.available || !_panel || _pip.active) {
+      return _playbackArea(videoKey: _fullVideoKey);
+    }
     final media = MediaQuery.sizeOf(context);
     final vertical = media.height >= media.width;
+    final video = _playbackArea(videoKey: vertical ? _fullPanelVideoKey : _fullVideoKey);
     final compact = !vertical && _mobile && !_wide;
     final width = vertical
         ? media.width
@@ -2336,7 +2367,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   ),
                 ],
               ),
-              Expanded(child: _materials(compact: compact)),
+              Expanded(child: _materials(compact: compact, fullscreen: true)),
             ],
           ),
         ),
@@ -2432,7 +2463,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             Expanded(
               child: LayoutBuilder(
                 builder: (context, box) {
-                  final video = _playbackArea();
+                  final video = _playbackArea(videoKey: _inlineVideoKey);
                   if (_nativePip && !_study.available) {
                     return Align(
                       alignment: Alignment.topCenter,
@@ -2633,7 +2664,9 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       );
 
   @override
-  Widget build(BuildContext context) => PopScope<void>(
+  Widget build(BuildContext context) {
+    registerElrcVideoBounds(context, _activeVideoKey);
+    return PopScope<void>(
         canPop: !_fullscreen && !_windowPip,
         onPopInvokedWithResult: _onPop,
         child: ElrcPlaybackKeys(
@@ -2663,4 +2696,68 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 ),
         ),
       );
+  }
+}
+
+/// Rebuilds the study panel only when playback crosses a second boundary or
+/// when duration changes, avoiding full-panel rebuilds on every video tick.
+class _ThrottledStudyPosition extends StatefulWidget {
+  const _ThrottledStudyPosition({
+    required this.listenable,
+    required this.readPosition,
+    required this.readDuration,
+    required this.builder,
+  });
+
+  final Listenable listenable;
+  final Duration Function() readPosition;
+  final Duration Function() readDuration;
+  final Widget Function(BuildContext context, Duration position, Duration duration) builder;
+
+  @override
+  State<_ThrottledStudyPosition> createState() => _ThrottledStudyPositionState();
+}
+
+class _ThrottledStudyPositionState extends State<_ThrottledStudyPosition> {
+  late Duration _position;
+  late Duration _duration;
+
+  @override
+  void initState() {
+    super.initState();
+    _position = widget.readPosition();
+    _duration = widget.readDuration();
+    widget.listenable.addListener(_handleTick);
+  }
+
+  @override
+  void didUpdateWidget(_ThrottledStudyPosition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_handleTick);
+      widget.listenable.addListener(_handleTick);
+      _position = widget.readPosition();
+      _duration = widget.readDuration();
+    }
+  }
+
+  void _handleTick() {
+    final nextPosition = widget.readPosition();
+    final nextDuration = widget.readDuration();
+    if (nextPosition.inSeconds != _position.inSeconds || nextDuration != _duration) {
+      setState(() {
+        _position = nextPosition;
+        _duration = nextDuration;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_handleTick);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _position, _duration);
 }

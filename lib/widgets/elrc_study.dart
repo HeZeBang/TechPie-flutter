@@ -212,11 +212,15 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     }
   }
 
-  @override
-  void dispose() {
+  void _saveSession() {
     _session._tab = _tab;
     _session._search = _searching ? _search.value : null;
     _session._keyword = _keyword;
+  }
+
+  @override
+  void dispose() {
+    _saveSession();
     _unlisten(_store);
     _search.dispose();
     super.dispose();
@@ -236,6 +240,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
     setState(() {
       _tab = tab;
       _resetSearch();
+      _saveSession();
     });
     if (tab == _Tab.ppt) _requestSlides();
   }
@@ -248,6 +253,7 @@ class _ElrcStudyPanelState extends State<ElrcStudyPanel> {
       _matches = null;
       _searchSummaryOpen = true;
       _revision++;
+      _saveSession();
     });
   }
 

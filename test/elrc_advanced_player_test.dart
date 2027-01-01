@@ -1694,4 +1694,133 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
+
+  testWidgets(
+    'Windows fullscreen enter, study panel toggle, resize exit and pop cause no framework errors',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(1280, 800);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+
+      final folder =
+          (await tester.runAsync(() => Directory.systemTemp.createTemp('elrc-full-exit-')))!;
+      addTearDown(() => folder.delete(recursive: true));
+      const course = ElrcCourse('课程', 'exit');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: 'A',
+        week: '1',
+        weekDay: '1',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['exit'],
+      );
+      final settings = ElrcSettings()..desktopHelpSeen = true;
+      late ElrcStudyStore store;
+      await tester.runAsync(() async {
+        store = ElrcStudyStore(
+          account: 'exit',
+          root: folder,
+          image: (_) async => null,
+          fetch: (_, __, kind, ___) async => switch (kind) {
+            ElrcStudyKind.knowledge => [
+                {'chapterTitle': '第一章', 'inPoint': 0},
+              ],
+            ElrcStudyKind.ppt => [
+                {'keyFrameNo': 25, 'ocr': '幻灯片内容', 'description': '第一页'},
+              ],
+            _ => null,
+          },
+        )..settings = settings;
+        await store.load(course, lesson);
+      });
+      addTearDown(store.dispose);
+
+      final original = VideoPlayerPlatform.instance;
+      final video = _Video();
+      VideoPlayerPlatform.instance = video;
+      addTearDown(() => VideoPlayerPlatform.instance = original);
+
+      final nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          home: const Scaffold(body: Center(child: Text('主菜单'))),
+        ),
+      );
+      unawaited(
+        nav.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ElrcPlayerPage(
+              logger: DebugLogger(),
+              courseName: course.name,
+              lessonTitle: lesson.title,
+              study: store,
+              course: course,
+              lesson: lesson,
+              settings: settings,
+              directory: const ColoredBox(color: Colors.transparent, child: Text('课程目录')),
+              sources: [
+                for (final label in ['屏幕画面', '全景画面', '教师画面'])
+                  ElrcSource(label, Uri.https('example.org', '/$label')),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('课程目录'), findsOneWidget);
+      expect(find.byType(VideoPlayer), findsNWidgets(3));
+
+      // Sub-second playback ticks should not rebuild ElrcStudyPanel until a new second begins.
+      final panelFinder = find.byType(ElrcStudyPanel);
+      final initialPanel = tester.widget<ElrcStudyPanel>(panelFinder);
+      final primaryController = tester.widget<VideoPlayer>(find.byType(VideoPlayer).first).controller;
+      primaryController.value =
+          primaryController.value.copyWith(position: const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(tester.widget<ElrcStudyPanel>(panelFinder), same(initialPanel));
+      primaryController.value =
+          primaryController.value.copyWith(position: const Duration(milliseconds: 850));
+      await tester.pump();
+      expect(tester.widget<ElrcStudyPanel>(panelFinder), same(initialPanel));
+      primaryController.value =
+          primaryController.value.copyWith(position: const Duration(milliseconds: 1100));
+      await tester.pump();
+      expect(tester.widget<ElrcStudyPanel>(panelFinder).position.inSeconds, 1);
+
+      // Enter fullscreen, open materials, switch tab, resize window, exit fullscreen, then pop.
+      await tester.tap(find.byTooltip('全屏'));
+      view.display.size = view.physicalSize = const Size(1440, 900);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(VideoPlayer), findsNWidgets(3));
+      expect(video.events, hasLength(3));
+
+      await tester.tap(find.text('资料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PPT'));
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+      expect(find.text('第一页'), findsOneWidget);
+
+      await tester.tap(find.text('退出全屏'));
+      view.display.size = view.physicalSize = const Size(1280, 800);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('课程目录'), findsOneWidget);
+      expect(find.text('第一页'), findsOneWidget);
+      expect(video.events, hasLength(3));
+
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('主菜单'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 }

@@ -154,7 +154,7 @@ class ElrcPreviewBank {
       if (_slots[i] != slot) return;
       await slot.creation.run(video.initialize).timeout(const Duration(seconds: 30));
       if (_disposed || _slots[i] != slot || slot.failed) return;
-      applyBufferRange(video, minMs: 1000, maxMs: 12000);
+      applyBufferRange(video, minMs: 1000, maxMs: 3500);
       if (!hasAudio(video)) _silent.add(i);
       slot.ready = true;
       _route();

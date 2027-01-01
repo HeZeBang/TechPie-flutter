@@ -87,6 +87,22 @@ void main() {
     expect(find.text('说明'), findsOneWidget);
     expect(find.textContaining('00:02  ·  附近 2'), findsOneWidget);
     expect(tester.getRect(card).left, rect.left);
+    // Moving 1px while staying on the same hovered mark must not rebuild Slider.
+    final sliderOnMark = tester.widget<Slider>(find.byType(Slider));
+    await mouse.moveTo(point + const Offset(1, 0));
+    await tester.pump();
+    expect(tester.widget<Slider>(find.byType(Slider)), same(sliderOnMark));
+    // Moving across empty space must not rebuild Slider on each pixel.
+    await mouse.moveTo(rect.center);
+    await tester.pump();
+    expect(card, findsNothing);
+    final sliderEmpty = tester.widget<Slider>(find.byType(Slider));
+    await mouse.moveTo(rect.center + const Offset(1, 0));
+    await tester.pump();
+    expect(tester.widget<Slider>(find.byType(Slider)), same(sliderEmpty));
+    await mouse.moveTo(rect.center + const Offset(12, 0));
+    await tester.pump();
+    expect(tester.widget<Slider>(find.byType(Slider)), same(sliderEmpty));
     await mouse.moveTo(rect.centerRight - const Offset(44, 0));
     await tester.pump();
     expect(find.text('结尾'), findsOneWidget);
