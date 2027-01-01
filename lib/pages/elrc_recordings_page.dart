@@ -16,6 +16,7 @@ import '../services/elrc_media_relay.dart';
 import '../services/elrc_study.dart';
 import '../services/elrc_timing.dart';
 import '../services/service_provider.dart';
+import '../services/storage_service.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/usage_telemetry.dart';
 import '../theme/theme.dart';
@@ -57,6 +58,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   );
 
   ElrcDirectoryCache? _directoryCache;
+  StorageService? _storage;
+  String? _snapshotOwner;
   bool _showingSnapshot = false;
   ElrcHistory? _history;
   ElrcStudyStore? _study;
@@ -149,6 +152,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _webVisible = false;
   bool _reviewFinished = false;
   Timer? _pageDeadline;
+  Timer? _loginRevealTimer;
   bool _sessionReloadRequired = false;
   bool _loginPresented = false;
   bool _linuxLoginOpen = false;
@@ -167,12 +171,16 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
 
   bool get _supportsEmbeddedPlayback => isDesktop() || isApplePlatform() || isAndroid() || isOhos();
 
+  bool get _hasBoundCampusAccount => (_tpAuth?.idsAccount?.account.trim() ?? '').isNotEmpty;
+  bool get _expectSilentSso => _hasBoundCampusAccount && !_loginPresented;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final services = ServiceProvider.of(context);
     _logger = services.debugLogger;
     _telemetry = services.telemetry;
+    _storage = services.storageService;
     _routeVisible =
         (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
     _updateVisit();
@@ -196,20 +204,27 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
 
   void _startSession() {
     final binding = _tpAuth!.idsAccount;
-    // A manually logged-in browser without a bound campus identity can
-    // belong to a different student on the next visit. Never persist it.
-    if (_tpAuth!.usesIdsPasskey && binding != null && binding.account.trim().isNotEmpty) {
-      final cache = _directoryCache = ElrcDirectoryCache(
-        ServiceProvider.of(context).storageService,
-        elrcAccount(_primaryUserId!, _currentBinding),
-      );
-      unawaited(_restoreDirectory(cache, elrcAccount(_primaryUserId!, binding.account)));
+    final boundAccount = binding?.account.trim() ?? '';
+    final primaryUserId = _primaryUserId;
+    final storage = _storage;
+    // Cache snapshots for any determined bound campus identity, strictly
+    // isolated by (primaryUserId, bindingAccount). Never cache unbound browsers.
+    if (storage != null && primaryUserId != null && boundAccount.isNotEmpty) {
+      final account = elrcAccount(primaryUserId, boundAccount);
+      _snapshotOwner = account;
+      final cache = _directoryCache = ElrcDirectoryCache(storage, account);
+      final memory = ElrcSessionMemoryCache.read(storage, account);
+      unawaited(_restoreDirectory(cache, account, memoryCourses: memory?.courses));
     }
     unawaited(_prepare());
   }
 
-  Future<void> _restoreDirectory(ElrcDirectoryCache cache, String account) async {
-    final courses = cache.read();
+  Future<void> _restoreDirectory(
+    ElrcDirectoryCache cache,
+    String account, {
+    List<ElrcCourse>? memoryCourses,
+  }) async {
+    final courses = memoryCourses ?? cache.read();
     if (courses == null) return;
     try {
       final history = await ElrcHistory.open(account);
@@ -233,6 +248,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
 
   void _primaryAccountChanged() {
     if (_authorized || !mounted) return;
+    if (_storage case final storage?) ElrcSessionMemoryCache.clear(storage);
     _request++;
     _releaseWebView();
     setState(() {
@@ -249,6 +265,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final generation = _currentBinding;
     if (generation == _bindingOwner || !mounted) return;
     if (!_authorized) return;
+    if (_storage case final storage?) ElrcSessionMemoryCache.clear(storage);
     _bindingOwner = generation;
     _request++;
     _campusAttempted = false;
@@ -268,6 +285,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
 
   void _releaseWebView() {
     _pageDeadline?.cancel();
+    _loginRevealTimer?.cancel();
+    _loginRevealTimer = null;
     if (_linuxLoginOpen) unawaited(dismissLinuxElrcLogin());
     // These pages sit above the tab navigator. A campus account change must
     // close them along with any transient dialog sitting on top of them.
@@ -294,6 +313,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     closePage(_auxiliary);
     _auxiliary = null;
     _directoryCache = null;
+    _snapshotOwner = null;
     _showingSnapshot = false;
     _activeUri = null;
     _reviewFinished = false;
@@ -499,6 +519,23 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     });
   }
 
+  void _revealInteractiveLogin() {
+    _loginRevealTimer?.cancel();
+    _loginRevealTimer = null;
+    if (!mounted || !_isLogin(_activeUri) || isLinux()) return;
+    setState(() {
+      _webVisible = true;
+      _loginPresented = true;
+      _starting = false;
+      _busy = false;
+    });
+  }
+
+  void _scheduleInteractiveLoginReveal(Duration delay) {
+    _loginRevealTimer?.cancel();
+    _loginRevealTimer = Timer(delay, _revealInteractiveLogin);
+  }
+
   void _activate(String? url, {bool pageStarted = false}) {
     final uri = Uri.tryParse(url ?? '');
     if (uri == null) return;
@@ -513,8 +550,20 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (login) {
       // The user may need time to complete interactive sign-in.
       _pageDeadline?.cancel();
-    } else if (pageStarted && _isSessionPage(uri) && _controller != null) {
-      _watchPage(_controller!);
+      if (_expectSilentSso) {
+        // Keep the snapshot/skeleton visible during silent SSO redirects so
+        // users do not see an IDS login flash. Reveal only if SSO stalls.
+        _scheduleInteractiveLoginReveal(const Duration(seconds: 6));
+        return;
+      }
+      _loginRevealTimer?.cancel();
+      _loginRevealTimer = null;
+    } else {
+      _loginRevealTimer?.cancel();
+      _loginRevealTimer = null;
+      if (pageStarted && _isSessionPage(uri) && _controller != null) {
+        _watchPage(_controller!);
+      }
     }
     setState(() {
       _webVisible = login;
@@ -538,6 +587,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       if (_reviewFinished) return;
       _reviewFinished = true;
       _pageDeadline?.cancel();
+      _loginRevealTimer?.cancel();
+      _loginRevealTimer = null;
       _expectedMainFrameCancellations = 0;
       _sessionTiming?.finish();
       _client?.pageReady();
@@ -566,10 +617,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         }
         return;
       }
-      setState(() {
-        _starting = false;
-        _webVisible = true;
-      });
+      if (_expectSilentSso) {
+        // Give JS-based SSO redirects a brief grace window before exposing IDS.
+        _scheduleInteractiveLoginReveal(const Duration(milliseconds: 900));
+        return;
+      }
+      _revealInteractiveLogin();
     }
   }
 
@@ -701,7 +754,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
   }
 
-  Future<void> _loadCourses() async {
+  Future<void> _loadCourses({bool freshLessons = false}) async {
     final client = _client;
     if (client == null || _busy || !_isSessionPage(_activeUri)) return;
     final request = ++_request;
@@ -720,10 +773,15 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         _linuxSso = _LinuxElrcSso.unavailable;
         _loginPresented = true;
       }
+      final storage = _storage;
+      final snapshotOwner = _snapshotOwner;
       if (courses.isEmpty) {
         // An empty result can be a signed-out response. Never leave the
         // previous directory visible behind a sign-in challenge.
         unawaited(_directoryCache?.replace(const []));
+        if (storage != null && snapshotOwner != null) {
+          ElrcSessionMemoryCache.remove(storage, snapshotOwner);
+        }
         if (_showingSnapshot) {
           setState(() {
             _courses = null;
@@ -741,11 +799,29 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           await ElrcHistory.open(elrcAccount(_primaryUserId!, _tpAuth!.idsAccount?.account));
       if (!mounted || request != _request) return;
       _connectStudy(history, client);
-      if (courses.isNotEmpty) unawaited(_directoryCache?.replace(courses));
+      if (courses.isNotEmpty) {
+        unawaited(_directoryCache?.replace(courses));
+        if (storage != null && snapshotOwner != null) {
+          ElrcSessionMemoryCache.saveCourses(
+            storage,
+            snapshotOwner,
+            courses,
+            keepLessons: !freshLessons,
+          );
+        }
+      }
+      final cachedLessons = !freshLessons && storage != null && snapshotOwner != null
+          ? ElrcSessionMemoryCache.read(storage, snapshotOwner)?.lessons
+          : null;
       final selected = _selectedCourse;
       setState(() {
         _showingSnapshot = false;
         _lessonCache.clear();
+        if (cachedLessons != null) {
+          for (final entry in cachedLessons.entries) {
+            _lessonCache[entry.key] = Future<ElrcCourseLessons>.value(entry.value);
+          }
+        }
         _history = history;
         _courses = courses;
         if (courses.isNotEmpty) _visit?.recordingReady();
@@ -781,6 +857,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final client = _client;
     final history = _history;
     final courses = _courses;
+    final storage = _storage;
+    final snapshotOwner = _snapshotOwner;
     if (_showingSnapshot || client == null || history == null || courses == null) {
       return Future.error(const ElrcException('请重新登录课程录播', needsLogin: true));
     }
@@ -790,7 +868,11 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         if (!mounted || !identical(client, _client) || !identical(courses, _courses)) {
           throw const ElrcException('录播会话已结束');
         }
-        return history.catalogue(course, rows);
+        final catalogue = history.catalogue(course, rows);
+        if (storage != null && snapshotOwner != null) {
+          ElrcSessionMemoryCache.saveLesson(storage, snapshotOwner, key, catalogue);
+        }
+        return catalogue;
       } catch (_) {
         if (identical(client, _client) && identical(courses, _courses)) {
           unawaited(_lessonCache.remove(key));
@@ -1095,7 +1177,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (_busy || _starting || !_authorized) return;
     if (_sessionReloadRequired) return _openLogin();
     if (_courses == null) return _reloadReview();
-    if (_reviewFinished) await _loadCourses();
+    if (_reviewFinished) await _loadCourses(freshLessons: true);
   }
 
   void _retryCourses() => unawaited(_refreshCourses());

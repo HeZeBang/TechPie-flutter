@@ -1779,6 +1779,83 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets(
+    'silent SSO suppresses IDS flash for bound accounts and reveals login only if stalled',
+    (tester) async {
+      final oldBrowser = WebViewPlatform.instance;
+      addTearDown(() {
+        if (oldBrowser != null) WebViewPlatform.instance = oldBrowser;
+      });
+      final browser = _Browser(
+        responseData: (uri) => {
+          'page': 1,
+          'size': 50,
+          'total': 1,
+          'results': [
+            {'courseId': 'sso-course', 'courseName': 'SSO Course'},
+          ],
+        },
+      );
+      WebViewPlatform.instance = browser;
+      await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'bound-non-passkey',
+          token: 'legacy-token',
+          raw: const {},
+          boundAt: DateTime(2026),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const ElrcRecordingsPage()),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      Future<void> open() async {
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+      }
+
+      // First visit passes through IDS silently and never flashes the webview.
+      await open();
+      browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
+      await tester.pump();
+      expect(find.text('登录课程录播'), findsNothing);
+      browser.delegate.pageStarted!(_portal);
+      browser.delegate.pageFinished!(_portal);
+      await tester.pumpAndSettle();
+      expect(find.text('SSO Course'), findsOneWidget);
+      expect(find.text('登录课程录播'), findsNothing);
+
+      // Re-opening restores snapshot immediately even for a non-passkey bound account.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await open();
+      expect(find.text('SSO Course'), findsOneWidget);
+      expect(find.text('上次同步的课程'), findsOneWidget);
+
+      // If IDS actually finishes loading without redirecting back, reveal login after grace window.
+      browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
+      browser.delegate.pageFinished!('https://ids.shanghaitech.edu.cn/authserver/login');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('登录课程录播'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.text('登录课程录播'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 }
 
 Future<ThirdPartyAuthService> _pumpRecordingsPage(

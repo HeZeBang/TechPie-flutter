@@ -179,7 +179,11 @@ class StorageService {
       key.startsWith('cached_course_table') ||
       key.startsWith('cached_term_begin');
 
+  int _campusCacheEpoch = 0;
+  int get campusCacheEpoch => _campusCacheEpoch;
+
   Future<void> clearCampusCaches({bool includeSchedule = true}) async {
+    _campusCacheEpoch++;
     final keys = _prefs
         .getKeys()
         .where(

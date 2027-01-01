@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'elrc_client.dart';
+import 'elrc_history.dart';
 import 'storage_service.dart';
 
 /// A display-only snapshot. It never substitutes for the authenticated
@@ -81,4 +82,97 @@ class ElrcDirectoryCache {
       // Best effort only. A storage error must not hide a successful response.
     }
   }
+}
+
+/// Process-local short-TTL snapshot of authenticated course and lesson metadata,
+/// scoped to a [StorageService] instance and isolated by `(primaryUserId, binding)`.
+class ElrcMemorySnapshot {
+  const ElrcMemorySnapshot({
+    required this.courses,
+    required this.lessons,
+    required this.savedAt,
+  });
+
+  final List<ElrcCourse> courses;
+  final Map<String, ElrcCourseLessons> lessons;
+  final DateTime savedAt;
+}
+
+class ElrcSessionMemoryCache {
+  static final _stores = Expando<({int epoch, Map<String, ElrcMemorySnapshot> entries})>(
+    'elrcMemory',
+  );
+  static const maxAge = Duration(minutes: 10);
+
+  static Map<String, ElrcMemorySnapshot> _mapFor(StorageService storage) {
+    final epoch = storage.campusCacheEpoch;
+    final current = _stores[storage];
+    if (current != null && current.epoch == epoch) return current.entries;
+    final fresh = <String, ElrcMemorySnapshot>{};
+    _stores[storage] = (epoch: epoch, entries: fresh);
+    return fresh;
+  }
+
+  static ElrcMemorySnapshot? read(
+    StorageService storage,
+    String owner, {
+    DateTime Function()? clock,
+  }) {
+    final map = _mapFor(storage);
+    final entry = map[owner];
+    if (entry == null) return null;
+    final age = (clock ?? DateTime.now)().difference(entry.savedAt);
+    if (age.isNegative || age >= maxAge) {
+      map.remove(owner);
+      return null;
+    }
+    return entry;
+  }
+
+  static void saveCourses(
+    StorageService storage,
+    String owner,
+    List<ElrcCourse> courses, {
+    bool keepLessons = true,
+    DateTime Function()? clock,
+  }) {
+    if (courses.isEmpty) {
+      remove(storage, owner);
+      return;
+    }
+    final map = _mapFor(storage);
+    final existing = keepLessons ? map[owner] : null;
+    final validKeys = courses.map(courseKey).toSet();
+    final keptLessons = existing == null
+        ? const <String, ElrcCourseLessons>{}
+        : Map<String, ElrcCourseLessons>.unmodifiable({
+            for (final entry in existing.lessons.entries)
+              if (validKeys.contains(entry.key)) entry.key: entry.value,
+          });
+    map[owner] = ElrcMemorySnapshot(
+      courses: List.unmodifiable(courses),
+      lessons: keptLessons,
+      savedAt: (clock ?? DateTime.now)(),
+    );
+  }
+
+  static void saveLesson(
+    StorageService storage,
+    String owner,
+    String courseId,
+    ElrcCourseLessons lessons, {
+    DateTime Function()? clock,
+  }) {
+    final existing = read(storage, owner, clock: clock);
+    if (existing == null) return;
+    _mapFor(storage)[owner] = ElrcMemorySnapshot(
+      courses: existing.courses,
+      lessons: Map.unmodifiable({...existing.lessons, courseId: lessons}),
+      savedAt: existing.savedAt,
+    );
+  }
+
+  static void remove(StorageService storage, String owner) => _mapFor(storage).remove(owner);
+
+  static void clear(StorageService storage) => _mapFor(storage).clear();
 }

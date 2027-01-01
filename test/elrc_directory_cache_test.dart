@@ -86,4 +86,49 @@ void main() {
     await cache.replace(const []);
     expect(storage.elrcDirectory, isNull);
   });
+
+  test('in-process memory cache keeps bounded lessons, expires and isolates owners', () async {
+    final otherOwner = elrcAccount('sso-user', 'other');
+    expect(ElrcSessionMemoryCache.read(storage, account, clock: () => clock), isNull);
+    ElrcSessionMemoryCache.saveCourses(storage, account, const [course], clock: () => clock);
+    final history = ElrcHistory(account, await SharedPreferences.getInstance());
+    final lessons = history.catalogue(course, [
+      ElrcLesson(
+        courseId: 'id',
+        courseNo: 'EX101',
+        week: '1',
+        weekDay: '1',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['s1'],
+      ),
+    ]);
+    final id = courseKey(course);
+    ElrcSessionMemoryCache.saveLesson(storage, account, id, lessons, clock: () => clock);
+
+    final hit = ElrcSessionMemoryCache.read(storage, account, clock: () => clock)!;
+    expect(hit.courses.single.courseId, 'id');
+    expect(hit.lessons[id]?.length, 1);
+    expect(ElrcSessionMemoryCache.read(storage, otherOwner, clock: () => clock), isNull);
+
+    ElrcSessionMemoryCache.saveCourses(
+      storage,
+      account,
+      const [course],
+      keepLessons: false,
+      clock: () => clock,
+    );
+    expect(ElrcSessionMemoryCache.read(storage, account, clock: () => clock)!.lessons, isEmpty);
+
+    clock = clock.add(ElrcSessionMemoryCache.maxAge);
+    expect(ElrcSessionMemoryCache.read(storage, account, clock: () => clock), isNull);
+
+    ElrcSessionMemoryCache.saveCourses(storage, account, const [course], clock: () => clock);
+    await storage.clearCampusCaches(includeSchedule: false);
+    expect(ElrcSessionMemoryCache.read(storage, account, clock: () => clock), isNull);
+
+    ElrcSessionMemoryCache.saveCourses(storage, account, const [course], clock: () => clock);
+    ElrcSessionMemoryCache.clear(storage);
+    expect(ElrcSessionMemoryCache.read(storage, account, clock: () => clock), isNull);
+  });
 }
