@@ -237,6 +237,7 @@ class _SettingsView extends StatelessWidget {
                       onPressed: () {
                         s.mainRatio = 2 / 3;
                         s.topRatio = .5;
+                        s.playerHeightRatio = null;
                       },
                       label: '重置画面比例',
                     ),

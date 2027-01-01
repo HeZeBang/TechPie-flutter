@@ -351,4 +351,28 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  testWidgets('course search stays sticky at the top when scrolling the directory', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final courses = [for (var i = 0; i < 30; i++) ElrcCourse('Course $i', '$i')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ElrcDirectory(
+            courses: courses,
+            history: ElrcHistory('sticky', prefs),
+            lessons: (_) async => const [],
+            open: (_, __, ___) {},
+          ),
+        ),
+      ),
+    );
+    final field = find.byType(TpTextField);
+    final before = tester.getTopLeft(field);
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(field, findsOneWidget);
+    expect(tester.getTopLeft(field), before);
+  });
 }

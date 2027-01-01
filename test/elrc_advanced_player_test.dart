@@ -1610,4 +1610,73 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}),
   );
+
+  testWidgets(
+    'desktop player avoids double top inset and persists draggable video/study height split',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await SharedPreferences.getInstance();
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(1280, 800);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.reset);
+
+      final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('elrc-split-')))!;
+      addTearDown(() => folder.delete(recursive: true));
+      const course = ElrcCourse('课程', 'split');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: 'A',
+        week: '1',
+        weekDay: '1',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['split'],
+      );
+      final settings = ElrcSettings(storage: storage)..desktopHelpSeen = true;
+      late ElrcStudyStore store;
+      await tester.runAsync(() async {
+        store = ElrcStudyStore(
+          account: 'split',
+          root: folder,
+          image: (_) async => null,
+          fetch: (_, __, kind, ___) async => kind == ElrcStudyKind.knowledge
+              ? [
+                  {'chapterTitle': '示例章节', 'inPoint': 0},
+                ]
+              : null,
+        )..settings = settings;
+        await store.load(course, lesson);
+      });
+      addTearDown(store.dispose);
+
+      await _open(
+        tester,
+        settings,
+        study: PlayerStudy(store, course, lesson, settings),
+      );
+      final backBottom = tester.getBottomLeft(find.byTooltip('返回')).dy;
+      final gestureRect = tester.getRect(find.byType(ElrcVideoGestures));
+      // Verify the video starts directly beneath the top bar without a second ~56dp gap.
+      expect(gestureRect.top, lessThanOrEqualTo(backBottom + 16));
+
+      final splitter = find.byKey(const ValueKey('elrc-player-height-splitter'));
+      expect(splitter, findsOneWidget);
+      final initialHeight = gestureRect.height;
+      await tester.drag(splitter, const Offset(0, -120));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(ElrcVideoGestures)).height, lessThan(initialHeight - 80));
+      final persisted = ElrcSettings(storage: storage).playerHeightRatio;
+      expect(persisted, isNotNull);
+
+      await tester.tap(splitter);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(splitter);
+      await tester.pumpAndSettle();
+      expect(ElrcSettings(storage: storage).playerHeightRatio, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 }

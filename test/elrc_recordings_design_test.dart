@@ -1773,7 +1773,7 @@ void main() {
       await tester.scrollUntilVisible(
         lastLesson,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)),
       );
       expect(lastLesson, findsOneWidget);
     },

@@ -53,6 +53,19 @@ class ElrcSettings extends ChangeNotifier {
       ? (_data['directoryWidth'] as num).toDouble()
       : defaultDirectoryWidth;
   set directoryWidth(double value) => _set('directoryWidth', value);
+  static const defaultPlayerHeightRatio = 0.62;
+  double? get playerHeightRatio => _data['playerHeightRatio'] is num
+      ? (_data['playerHeightRatio'] as num).clamp(0.25, 0.80).toDouble()
+      : null;
+  set playerHeightRatio(double? value) {
+    if (value == null) {
+      if (!_data.containsKey('playerHeightRatio')) return;
+      _data.remove('playerHeightRatio');
+      _save();
+      return;
+    }
+    _set('playerHeightRatio', value.clamp(0.25, 0.80).toDouble());
+  }
   double get mainRatio =>
       _data['mainRatio'] is num ? (_data['mainRatio'] as num).clamp(0.2, 0.85).toDouble() : 2 / 3;
   set mainRatio(double value) => _set('mainRatio', value);

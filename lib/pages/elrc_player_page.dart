@@ -257,6 +257,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
   Timer? _orientationReleaseTimer;
   final _materialsKey = GlobalKey();
   final _materialsFocus = FocusScopeNode(debugLabel: 'Recording materials');
+  double? _dragPlayerRatio;
 
   @override
   void didChangeDependencies() {
@@ -2247,6 +2248,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     final showDirectory = _wide && _directory && widget.directory != null;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return SafeArea(
+      top: false,
       child: ElrcDirectorySplit(
         settings: _settings,
         directory: showDirectory ? widget.directory : null,
@@ -2299,9 +2301,26 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                   if (!_study.available || _error != null) return video;
                   final short = box.maxHeight < 260;
                   if (short && !keyboardOpen && !_nativePip) return video;
-                  final max = math.max(140.0, box.maxHeight - 130);
-                  final desired =
-                      math.min(box.maxWidth * 9 / 16, box.maxHeight * (_wide ? .62 : .53));
+                  const handle = 12.0;
+                  final showSplitter =
+                      (_wide || isDesktop()) && !short && !keyboardOpen && !_nativePip;
+                  final available = showSplitter ? box.maxHeight - handle : box.maxHeight;
+                  final max = math.max(140.0, available - 130.0);
+                  final defaultRatio = _wide ? ElrcSettings.defaultPlayerHeightRatio : .53;
+                  final savedRatio = _dragPlayerRatio ?? _settings.playerHeightRatio;
+                  final desired = savedRatio != null
+                      ? available * savedRatio
+                      : math.min(box.maxWidth * 9 / 16, available * defaultRatio);
+                  final videoHeight = _nativePip && box.maxHeight < 360
+                      ? math.min(64.0, box.maxHeight * .3)
+                      : desired.clamp(130.0, max).toDouble();
+                  double boundRatio(double ratio) {
+                    if (available <= 0) return defaultRatio;
+                    final minRatio = (130.0 / available).clamp(0.25, 0.80);
+                    final maxRatio = (max / available).clamp(minRatio, 0.80);
+                    return ratio.clamp(minRatio, maxRatio).toDouble();
+                  }
+
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -2310,12 +2329,51 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                       Offstage(
                         offstage: short && (keyboardOpen || box.maxHeight < 170),
                         child: SizedBox(
-                          height: _nativePip && box.maxHeight < 360
-                              ? math.min(64.0, box.maxHeight * .3)
-                              : desired.clamp(130.0, max),
+                          height: videoHeight,
                           child: video,
                         ),
                       ),
+                      if (showSplitter)
+                        MouseRegion(
+                          cursor: SystemMouseCursors.resizeRow,
+                          child: GestureDetector(
+                            key: const ValueKey('elrc-player-height-splitter'),
+                            behavior: HitTestBehavior.opaque,
+                            onDoubleTap: () {
+                              _settings.playerHeightRatio = null;
+                              setState(() => _dragPlayerRatio = null);
+                            },
+                            onVerticalDragUpdate: (event) {
+                              if (available <= 0) return;
+                              final current = _dragPlayerRatio ?? (videoHeight / available);
+                              setState(
+                                () => _dragPlayerRatio =
+                                    boundRatio(current + event.delta.dy / available),
+                              );
+                            },
+                            onVerticalDragCancel: () => setState(() => _dragPlayerRatio = null),
+                            onVerticalDragEnd: (_) {
+                              if (_dragPlayerRatio case final value?) {
+                                _settings.playerHeightRatio = boundRatio(value);
+                              }
+                              setState(() => _dragPlayerRatio = null);
+                            },
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Divider(height: handle, color: context.tpColors.divider),
+                                Container(
+                                  width: 36,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: context.tpColors.textMuted,
+                                    borderRadius: BorderRadius.circular(TpTokens.radiusBar),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       Expanded(child: _materials()),
                     ],
                   );
