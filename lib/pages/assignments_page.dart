@@ -61,7 +61,8 @@ typedef _DeadlineItems = ({
   List<Assignment> completed,
 });
 
-class _AssignmentsPageState extends State<AssignmentsPage> {
+class _AssignmentsPageState extends State<AssignmentsPage>
+    with WidgetsBindingObserver {
   static const _ecourseWebLabel = '打开 E 云课堂网页';
   static final _searchWhitespace = RegExp(r'\s+');
 
@@ -109,6 +110,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    WidgetsBinding.instance.addObserver(this);
     _windowActivity.isActive.addListener(_syncCountdownTimer);
   }
 
@@ -158,6 +160,18 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       return true;
     }
     return false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final service = _assignmentService;
+    if (state == AppLifecycleState.resumed &&
+        _pageVisible &&
+        (widget.platformFilter ?? 'gradescope') == 'gradescope' &&
+        service != null &&
+        service.canRefreshPlatform('gradescope')) {
+      unawaited(service.fetchPlatform('gradescope'));
+    }
   }
 
   void _syncCountdownTimer() {
@@ -226,6 +240,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _assignmentService?.removeListener(_onAssignmentServiceChanged);
+    WidgetsBinding.instance.removeObserver(this);
     _windowActivity.isActive.removeListener(_syncCountdownTimer);
     _countdownTimer?.cancel();
     _searchController.dispose();
