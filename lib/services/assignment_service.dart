@@ -1623,6 +1623,7 @@ class AssignmentService extends ChangeNotifier {
         final verified = await fetchGradescopeDeadlines(
           _http,
           result.token,
+          now: _now(),
           cached: _remoteAssignments.where((a) => a.platform.toLowerCase() == 'gradescope'),
           isCurrent: isCurrent,
         );

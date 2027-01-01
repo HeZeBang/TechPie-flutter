@@ -595,6 +595,30 @@ void main() {
     expect(service.platformErrors, isEmpty);
   });
 
+  test('Gradescope uses the Shanghai academic year across January and August', () async {
+    var now = DateTime.utc(2026, 12, 31, 15, 59);
+    final reads = <Uri>[];
+    final fixture = await _identityFixture(
+      (_, __) => _deadlineResponse([]),
+      now: () => now,
+      inner: MockClient((request) async {
+        reads.add(request.url);
+        return http.Response('[]', 200);
+      }),
+    );
+    for (final (instant, year) in [
+      (now, 2026),
+      (DateTime.utc(2026, 12, 31, 16), 2026),
+      (DateTime.utc(2027, 7, 31, 15, 59), 2026),
+      (DateTime.utc(2027, 7, 31, 16), 2027),
+    ]) {
+      now = instant;
+      await fixture.service.fetchPlatform('gradescope');
+      expect(reads.single.toString(), 'https://www.gradescope.com/api/mobile/v1/courses/?min_year=$year');
+      reads.clear();
+    }
+  });
+
   test('empty successful Gradescope proxy response recovers two courses and unpublished work', () async {
     final reads = <String>[];
     var failFirst = false;
@@ -607,7 +631,7 @@ void main() {
         expect(request.followRedirects, isFalse);
         expect(request.headers['access-token'], 'old-token');
         reads.add(request.url.path);
-        if (request.url.path == '/api/mobile/v1/courses') {
+        if (request.url.path == '/api/mobile/v1/courses/') {
           return http.Response('[{"id":17,"name":"A"},{"id":18,"name":"B"}]', 200);
         }
         final course = int.parse(request.url.pathSegments[4]);
@@ -1863,7 +1887,7 @@ Future<
   final client = _AssignmentHttpClient(
     handler,
     inner: inner ?? MockClient((request) async {
-      if (request.url.path == '/api/mobile/v1/courses') return http.Response('[]', 200);
+      if (request.url.path == '/api/mobile/v1/courses/') return http.Response('[]', 200);
       return http.Response('', 404);
     }),
   );

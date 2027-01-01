@@ -33,10 +33,11 @@ Future<List<Map<String, dynamic>>> _readGradescopeRows(
   LoggingHttpClient client,
   String token,
   String path,
-  String tag,
-) async {
+  String tag, {
+  Map<String, String>? query,
+}) async {
   final response = await client.readOnlyGet(
-    Uri.https(_gradescopeHost, path),
+    Uri.https(_gradescopeHost, path, query),
     headers: {'Accept': 'application/json', 'access-token': token},
     tag: tag,
   );
@@ -61,12 +62,22 @@ String? _text(Object? value) => value is String && value.trim().isNotEmpty ? val
 Future<({List<Assignment> items, bool partial})> fetchGradescopeDeadlines(
   LoggingHttpClient client,
   String token, {
+  required DateTime now,
   required Iterable<Assignment> cached,
   required bool Function() isCurrent,
 }) async {
   const tag = 'deadlines:gradescopeDirect';
   const path = '/api/mobile/v1/courses';
-  final courses = await _readGradescopeRows(client, token, path, tag);
+  // Fall courses remain in the same academic year through July in Shanghai.
+  final campusNow = now.toUtc().add(const Duration(hours: 8));
+  final startYear = campusNow.month < 8 ? campusNow.year - 1 : campusNow.year;
+  final courses = await _readGradescopeRows(
+    client,
+    token,
+    '$path/',
+    tag,
+    query: {'min_year': startYear.toString()},
+  );
   final names = {
     for (final course in courses)
       _numericId(course['id']): _text(course['name']) ?? _text(course['shortname']) ?? 'Gradescope',
