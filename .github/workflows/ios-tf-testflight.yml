@@ -1,7 +1,7 @@
 name: iOS TestFlight test build
 
 # Contributors without write access cannot push tags or dispatch workflows.
-# They open a pull request against `ios-tf` and comment `/tf-test`; the
+# They open a pull request against `master` and comment `/tf-test`; the
 # `testflight` job below declares the `ios-tf` environment, so the run stops and
 # waits for an approval from the reviewers configured in
 # Settings -> Environments -> ios-tf. Who may approve is repository
@@ -72,8 +72,8 @@ jobs:
             echo "::error::PR #$PR_NUMBER is $state; only an open PR can be built."
             exit 1
           fi
-          if [[ "$base" != "ios-tf" ]]; then
-            echo "::error::PR #$PR_NUMBER targets $base; /tf-test builds PRs targeting ios-tf."
+          if [[ "$base" != "master" ]]; then
+            echo "::error::PR #$PR_NUMBER targets $base; /tf-test builds PRs targeting master."
             exit 1
           fi
           if [[ -z "$head_repo" ]]; then
@@ -124,7 +124,7 @@ jobs:
           base="$(jq -r .base.ref <<< "$pr")"
           head_sha="$(jq -r .head.sha <<< "$pr")"
 
-          if [[ "$state" != "open" || "$base" != "ios-tf" || "$head_sha" != "$EXPECTED_SHA" ]]; then
+          if [[ "$state" != "open" || "$base" != "master" || "$head_sha" != "$EXPECTED_SHA" ]]; then
             echo "::error::PR #$PR_NUMBER changed while waiting for approval (state=$state base=$base head=$head_sha, expected $EXPECTED_SHA). Comment /tf-test again."
             exit 1
           fi
