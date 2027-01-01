@@ -1198,21 +1198,26 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
               constraints: const BoxConstraints(maxWidth: 1440),
               child: PageRefreshIndicator(
                 onRefresh: _refreshCourses,
-                child: ElrcDirectory(
-                  materials: _study,
-                  summary: _study?.summary,
-                  preload: _study?.preload,
-                  generation: _studyGeneration,
-                  key: ValueKey(_bindingOwner),
-                  connected: !_showingSnapshot,
-                  courses: courses,
-                  history: _history!,
-                  lessons: _lessonsFor,
-                  open: _openLesson,
-                  resume: _resume,
-                  initial: _selectedCourse,
-                  onSelected: (c) => _selectedCourse = c,
-                  login: _openLogin,
+                // Suppress deferred row requests as soon as playback opens,
+                // including the transition before the root route is opaque.
+                child: TickerMode(
+                  enabled: _playerRoute == null && !_backgrounded && _routeVisible,
+                  child: ElrcDirectory(
+                    materials: _study,
+                    summary: _study?.summary,
+                    preload: _study?.preload,
+                    generation: _studyGeneration,
+                    key: ValueKey(_bindingOwner),
+                    connected: !_showingSnapshot,
+                    courses: courses,
+                    history: _history!,
+                    lessons: _lessonsFor,
+                    open: _openLesson,
+                    resume: _resume,
+                    initial: _selectedCourse,
+                    onSelected: (c) => _selectedCourse = c,
+                    login: _openLogin,
+                  ),
                 ),
               ),
             ),
@@ -1241,7 +1246,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive) return;
-    _backgrounded = state != AppLifecycleState.resumed;
+    final backgrounded = state != AppLifecycleState.resumed;
+    if (!mounted || _backgrounded == backgrounded) return;
+    setState(() => _backgrounded = backgrounded);
     _updateVisit();
   }
 

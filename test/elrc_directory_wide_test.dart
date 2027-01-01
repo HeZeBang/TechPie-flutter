@@ -183,6 +183,61 @@ void main() {
     expect(requests.length, 3);
   });
 
+  testWidgets('hidden directories defer synopsis and course count requests until visible',
+      (tester) async {
+    const course = ElrcCourse('Alpha', 'a');
+    final history = ElrcHistory('covered', prefs);
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    var summaries = 0, counts = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: visible,
+            builder: (_, active, child) => TickerMode(enabled: active, child: child!),
+            child: ElrcDirectory(
+              initial: course,
+              courses: const [course, ElrcCourse('Beta', 'b')],
+              history: history,
+              lessons: (c) async {
+                if (c != course) {
+                  counts++;
+                  return [];
+                }
+                return [
+                  ElrcLesson(
+                    courseId: c.courseId,
+                    courseNo: 'A',
+                    week: '7',
+                    weekDay: '3',
+                    weekDate: '',
+                    section: '1',
+                    scheduleIds: ['a'],
+                  ),
+                ];
+              },
+              preload: (_, __) async => summaries++,
+              open: (_, __, ___) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.text('第 7 周'), findsOneWidget);
+    visible.value = false;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect((summaries, counts), (0, 0));
+    visible.value = true;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect((summaries, counts), (1, 1));
+  });
+
   testWidgets('lesson errors offer retry and login and recover to an empty state', (tester) async {
     var attempts = 0, logins = 0;
     const course = ElrcCourse('Alpha', 'a');

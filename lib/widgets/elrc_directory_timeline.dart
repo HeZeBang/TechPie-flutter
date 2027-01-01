@@ -377,12 +377,21 @@ class _LessonRow extends StatefulWidget {
 
 class _LessonRowState extends State<_LessonRow> {
   Timer? _timer;
+  bool _visible = false;
 
   @override
   void initState() {
     super.initState();
-    _schedule();
     widget.directory.generation?.addListener(_schedule);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (_visible == visible) return;
+    _visible = visible;
+    _schedule();
   }
 
   @override
@@ -392,13 +401,16 @@ class _LessonRowState extends State<_LessonRow> {
       old.directory.generation?.removeListener(_schedule);
       widget.directory.generation?.addListener(_schedule);
     }
-    if (old.directory.materials != widget.directory.materials) _schedule();
+    if (old.directory.materials != widget.directory.materials ||
+        old.directory.preload != widget.directory.preload) {
+      _schedule();
+    }
   }
 
   void _schedule() {
     _timer?.cancel();
     final load = widget.directory.preload;
-    if (load == null) return;
+    if (!_visible || load == null) return;
     _timer = Timer(const Duration(milliseconds: 250), () async {
       try {
         await load(widget.course, widget.lesson);
