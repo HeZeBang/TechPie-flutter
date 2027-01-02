@@ -1,10 +1,17 @@
+import AudioToolbox
 import Cocoa
+import CoreAudio
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private let deadlineReminderBridge = DeadlineReminderBridge()
   private var windowChromeChannel: FlutterMethodChannel?
   private var playerChannel: FlutterMethodChannel?
+  private var pipChannel: FlutterMethodChannel?
+  private var miniWindow: (frame: NSRect, size: NSSize, level: NSWindow.Level,
+                           behavior: NSWindow.CollectionBehavior, movable: Bool,
+                           zoomEnabled: Bool)?
+  private var pendingMiniWindow: FlutterResult?
   private var playerActive = false
   private var playerOwnsFullscreen = false
   private var transitioning = false
@@ -55,15 +62,60 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     player.setMethodCallHandler { [weak self] call, result in
-      guard let self, call.method == "enter" || call.method == "exit" else {
+      guard let self else {
         result(FlutterMethodNotImplemented)
         return
       }
-      self.playerActive = call.method == "enter"
-      self.syncPlayerFullscreen()
-      result(nil)
+      switch call.method {
+      case "enter", "exit":
+        self.playerActive = call.method == "enter"
+        self.syncPlayerFullscreen()
+        result(nil)
+      case "hasTouchScreen":
+        result(false)
+      case "mediaVolume":
+        if let volume = self.systemMediaVolume(target: nil) {
+          result(volume)
+        } else {
+          result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+        }
+      case "setMediaVolume":
+        guard let target = call.arguments as? NSNumber,
+              let volume = self.systemMediaVolume(target: target.doubleValue) else {
+          result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+          return
+        }
+        result(volume)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
     playerChannel = player
+    let pip = FlutterMethodChannel(
+      name: "techpie/player_pip",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    pip.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(false); return }
+      switch call.method {
+      case "supported":
+        result(true)
+      case "enter":
+        if self.transitioning && !self.playerActive {
+          self.pendingMiniWindow?(false)
+          self.pendingMiniWindow = result
+        } else {
+          result(self.setMiniWindow(true))
+        }
+      case "exit", "dispose":
+        self.pendingMiniWindow?(false)
+        self.pendingMiniWindow = nil
+        result(self.setMiniWindow(false))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    pipChannel = pip
     observeWindowState()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -91,10 +143,135 @@ class MainFlutterWindow: NSWindow {
     }
   }
 
+  private func systemMediaVolume(target: Double?) -> Double? {
+    var deviceId = AudioDeviceID(kAudioObjectUnknown)
+    var deviceSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var deviceAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: 0
+    )
+    guard AudioObjectGetPropertyData(
+      AudioObjectID(kAudioObjectSystemObject),
+      &deviceAddress,
+      0,
+      nil,
+      &deviceSize,
+      &deviceId
+    ) == noErr, deviceId != kAudioObjectUnknown else {
+      return nil
+    }
+
+    var volumeAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+      mScope: kAudioDevicePropertyScopeOutput,
+      mElement: 0
+    )
+    guard AudioObjectHasProperty(deviceId, &volumeAddress) else {
+      return nil
+    }
+
+    var muteAddress = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyMute,
+      mScope: kAudioDevicePropertyScopeOutput,
+      mElement: 0
+    )
+
+    if let target {
+      guard target.isFinite else { return nil }
+      var settable: DarwinBoolean = false
+      guard AudioObjectIsPropertySettable(deviceId, &volumeAddress, &settable) == noErr,
+            settable.boolValue else {
+        return nil
+      }
+      var nextVolume = Float32(max(0.0, min(1.0, target)))
+      let volumeSize = UInt32(MemoryLayout<Float32>.size)
+      guard AudioObjectSetPropertyData(
+        deviceId,
+        &volumeAddress,
+        0,
+        nil,
+        volumeSize,
+        &nextVolume
+      ) == noErr else {
+        return nil
+      }
+      if nextVolume > 0, AudioObjectHasProperty(deviceId, &muteAddress) {
+        var muteSettable: DarwinBoolean = false
+        if AudioObjectIsPropertySettable(deviceId, &muteAddress, &muteSettable) == noErr,
+           muteSettable.boolValue {
+          var muted: UInt32 = 0
+          AudioObjectSetPropertyData(
+            deviceId,
+            &muteAddress,
+            0,
+            nil,
+            UInt32(MemoryLayout<UInt32>.size),
+            &muted
+          )
+        }
+      }
+    } else if AudioObjectHasProperty(deviceId, &muteAddress) {
+      var muted: UInt32 = 0
+      var muteSize = UInt32(MemoryLayout<UInt32>.size)
+      if AudioObjectGetPropertyData(deviceId, &muteAddress, 0, nil, &muteSize, &muted) == noErr,
+         muted != 0 {
+        return 0.0
+      }
+    }
+
+    var current: Float32 = 0
+    var currentSize = UInt32(MemoryLayout<Float32>.size)
+    guard AudioObjectGetPropertyData(
+      deviceId,
+      &volumeAddress,
+      0,
+      nil,
+      &currentSize,
+      &current
+    ) == noErr else {
+      return nil
+    }
+    return Double(max(0.0, min(1.0, current)))
+  }
+
+  // Keep the existing Flutter view and its video textures. Suspend autosaving
+  // while floating so closing the app here never persists a tiny main window.
+  private func setMiniWindow(_ enabled: Bool) -> Bool {
+    if enabled == (miniWindow != nil) { return true }
+    let zoomButton = standardWindowButton(.zoomButton)
+    if enabled {
+      guard !transitioning, !styleMask.contains(.fullScreen),
+            let visible = (screen ?? NSScreen.main)?.visibleFrame else { return false }
+      miniWindow = (frame, minSize, level, collectionBehavior, isMovableByWindowBackground,
+                    zoomButton?.isEnabled ?? true)
+      setFrameAutosaveName("")
+      minSize = NSSize(width: 240, height: 135)
+      level = .floating
+      collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+      isMovableByWindowBackground = true
+      zoomButton?.isEnabled = false
+      let width = min(416, visible.width - 40)
+      setFrame(NSRect(x: visible.maxX - width - 20, y: visible.minY + 20,
+                      width: width, height: width * 9 / 16),
+               display: true)
+    } else if let saved = miniWindow {
+      miniWindow = nil
+      level = saved.level
+      minSize = saved.size
+      collectionBehavior = saved.behavior
+      isMovableByWindowBackground = saved.movable
+      zoomButton?.isEnabled = saved.zoomEnabled
+      setFrame(constrainFrameRect(saved.frame, to: screen), display: true)
+      setFrameAutosaveName(mainWindowFrameKey)
+    }
+    return true
+  }
+
   // AppKit animates transitions. Coalesce requests during the animation and
   // leave an already fullscreen window alone when playback ends.
   private func syncPlayerFullscreen() {
-    guard !transitioning else { return }
+    guard !transitioning, miniWindow == nil else { return }
     if playerActive && !styleMask.contains(.fullScreen) {
       playerOwnsFullscreen = true
       transitioning = true
@@ -158,7 +335,14 @@ class MainFlutterWindow: NSWindow {
             self.playerChannel?.invokeMethod("exited", arguments: nil)
           }
         }
-        DispatchQueue.main.async { [weak self] in self?.syncPlayerFullscreen() }
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          self.syncPlayerFullscreen()
+          if !self.transitioning, let result = self.pendingMiniWindow {
+            self.pendingMiniWindow = nil
+            result(self.setMiniWindow(true))
+          }
+        }
       })
     }
   }

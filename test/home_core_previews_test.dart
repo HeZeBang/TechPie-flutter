@@ -175,7 +175,10 @@ void main() {
     expect(find.textContaining('下一次上课'), findsOneWidget);
   });
 
-  for (final (width, dark) in [(320.0, true), (960.0, false)]) {
+  for (final (width, dark, term) in [
+    (320.0, true, 'graduate:20261'),
+    (960.0, false, 'undergrad-term'),
+  ]) {
     testWidgets('deadline states and actions fit width $width with large text', (
       tester,
     ) async {
@@ -196,7 +199,8 @@ void main() {
             course: 'Calculus',
             due: now.add(offset),
             lateDue: now.add(end),
-            semesterId: '',
+            semesterId: term,
+            notes: term == 'graduate:20261' ? '允许携带计算器' : '',
             location: 'Room 201',
             batchName: '',
           );
@@ -228,6 +232,7 @@ void main() {
       await tester.tap(preview);
       await tester.pumpAndSettle();
       expect(find.text('考试地点'), findsOneWidget);
+      expect(find.text('允许携带计算器'), term == 'graduate:20261' ? findsOneWidget : findsNothing);
       expect(find.text('Room 201'), findsOneWidget);
       expect(find.text('开始时间'), findsOneWidget);
       expect(find.text('结束时间'), findsOneWidget);

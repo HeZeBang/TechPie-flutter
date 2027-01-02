@@ -19,8 +19,10 @@ const _recordingsOrigin = 'https://elrc.shanghaitech.edu.cn';
 const _mediaChannel = MethodChannel('techpie/elrc_media');
 const _linuxAuthChannel = MethodChannel('techpie/uni_auth');
 String? _windowsSessionOwner;
+String? _windowsCookieDigest;
 Future<void>? _windowsSessionWrites;
 String? _linuxSessionOwner;
+String? _linuxCookieDigest;
 Future<void>? _linuxSessionWrites;
 
 Future<bool> prepareLinuxElrcSession({
@@ -38,8 +40,15 @@ Future<bool> prepareLinuxElrcSession({
     if (_linuxSessionOwner != owner) {
       await _mediaChannel.invokeMethod<void>('clearSession');
       _linuxSessionOwner = owner;
+      _linuxCookieDigest = null;
     }
-    final idsCookies = cookies.where((cookie) => cookie.domain == _idsHost);
+    final idsCookies = cookies.where((cookie) => cookie.domain == _idsHost).toList();
+    if (idsCookies.isEmpty) {
+      _linuxCookieDigest = null;
+      return false;
+    }
+    final digest = idsCookies.map((c) => '${c.name}=${c.value};${c.path}').join('\n');
+    if (_linuxCookieDigest == digest) return isCurrent();
     try {
       for (final cookie in idsCookies) {
         if (!isCurrent()) return false;
@@ -48,11 +57,12 @@ Future<bool> prepareLinuxElrcSession({
           'value': cookie.value,
         });
       }
+      _linuxCookieDigest = digest;
     } on PlatformException catch (error) {
       debugPrint('[ELRC] IDS cookie write failed: ${error.runtimeType}');
       return false;
     }
-    return idsCookies.isNotEmpty && isCurrent();
+    return isCurrent();
   } finally {
     if (identical(_linuxSessionWrites, finished.future)) {
       _linuxSessionWrites = null;
@@ -156,6 +166,7 @@ void prepareWindowsElrcSession(
           );
         }
         _windowsSessionOwner = owner;
+        _windowsCookieDigest = null;
       }
       if (!isCurrent()) return false;
       final idsCookies = [
@@ -170,12 +181,16 @@ void prepareWindowsElrcSession(
               'httpOnly': true,
             },
       ];
-      if (idsCookies.isNotEmpty) {
+      final digest = idsCookies.map((c) => '${c['name']}=${c['value']};${c['path']}').join('\n');
+      if (idsCookies.isEmpty) {
+        _windowsCookieDigest = null;
+      } else if (_windowsCookieDigest != digest) {
         try {
           await webView.callDevToolsProtocolMethod(
             methodName: 'Network.setCookies',
             parameters: {'cookies': idsCookies},
           );
+          _windowsCookieDigest = digest;
         } on Exception catch (error) {
           debugPrint('[ELRC] IDS cookie write failed: ${error.runtimeType}');
         }

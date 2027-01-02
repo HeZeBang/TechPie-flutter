@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:http/testing.dart';
+import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_media_relay.dart';
 
@@ -45,7 +46,9 @@ void main() {
     final redirect = Uri.https(referer.host, '/redirect');
     final cookieLookups = <Uri>[];
     final upstream = HttpClient();
+    final logger = DebugLogger()..enabled = true;
     final relay = await ElrcMediaRelay.start(
+      logger: logger,
       sources: [
         ElrcSource('视频', video),
         ElrcSource('站内重定向', localRedirect),
@@ -82,6 +85,12 @@ void main() {
     expect(rejected.statusCode, HttpStatus.badGateway);
     await rejected.drain<void>();
     expect(cookieLookups, [video, localRedirect, video, redirect]);
+    final timing = logger.entries.single;
+    expect(timing.url, '首个媒体请求至响应头');
+    expect(timing.statusCode, HttpStatus.partialContent);
+    expect(timing.durationMicros, greaterThanOrEqualTo(0));
+    expect(logger.formatForExport(), isNot(contains('video.mp4')));
+    expect(logger.formatForExport(), isNot(contains('ELRC_SESSION')));
   });
 
   test('ELRC relay isolates HTTP failures by camera and clears stale errors', () async {

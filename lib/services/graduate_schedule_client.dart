@@ -3,8 +3,12 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http_package;
 
+import '../models/assignment.dart';
 import '../models/campus_identity.dart';
+import '../models/graduate_schedule.dart';
 import 'http_client.dart';
+
+part 'graduate_exams.dart';
 
 /// A read-only school client. Identity comes from IDS, independently of access
 /// to the graduate application. CASTGC is sent only to IDS.
@@ -32,7 +36,7 @@ class GraduateScheduleClient {
   Future<CampusIdentity> identity(String expectedSid) async {
     // Follow the same personal-center entry as the official frontend so IDS can
     // establish its own session and reference-token cookie before its API call.
-    final (pageUri, pageResponse) = await _get(_idsPage);
+    final (pageUri, pageResponse) = await _request(_idsPage);
     if (pageUri.host == idsHost && pageUri.path == '/authserver/login') {
       throw const FormatException('IDS 登录会话已失效，请更新 CpDaily / IDS 绑定');
     }
@@ -42,7 +46,7 @@ class GraduateScheduleClient {
     final profile = await _jsonUri(_idsProfile, idsQuery: true);
     var identity = CampusIdentity.fromIds(profile, expectedSid);
     if (identity.categoryName.isEmpty) {
-      final (uri, response) = await _get(_idsAccounts, idsQuery: true);
+      final (uri, response) = await _request(_idsAccounts, idsQuery: true);
       final value = _decodeJson(uri, response, 'IDS 身份分类');
       identity = CampusIdentity.fromIds(profile, expectedSid, associatedAccounts: value);
     }
@@ -64,7 +68,7 @@ class GraduateScheduleClient {
   }
 
   Future<void> _openGraduateSession() async {
-    final (entryUri, entryResponse) = await _get(_graduateEntry);
+    final (entryUri, entryResponse) = await _request(_graduateEntry);
     if (entryUri.host == idsHost && entryUri.path == '/authserver/login') {
       throw const FormatException('研究生系统的 IDS 登录会话已失效，请更新 CpDaily / IDS 绑定');
     }
@@ -80,7 +84,7 @@ class GraduateScheduleClient {
             ? '研究生课表（loadKbxx.do）'
             : '研究生学期配置（loadPublicInfo_course.do）';
     for (var attempt = 0; attempt < 2; attempt++) {
-      final (lastUri, response) = await _get(uri, idsQuery: idsQuery);
+      final (lastUri, response) = await _request(uri, idsQuery: idsQuery);
       if (attempt == 0 &&
           uri.host == host &&
           response.statusCode == 200 &&
@@ -105,7 +109,7 @@ class GraduateScheduleClient {
         }
       }
       if (loginUrl != null && loginUrl.isNotEmpty && attempt == 0) {
-        final (loginUri, loginResponse) = await _get(uri.resolve(loginUrl));
+        final (loginUri, loginResponse) = await _request(uri.resolve(loginUrl));
         if (loginUri.host == idsHost && loginUri.path == '/authserver/login') {
           throw FormatException('$label的学校登录会话已失效');
         }
@@ -141,12 +145,17 @@ class GraduateScheduleClient {
     throw FormatException('$label返回数据格式变化');
   }
 
-  Future<(Uri, http_package.Response)> _get(Uri uri, {bool idsQuery = false}) async {
+  Future<(Uri, http_package.Response)> _request(
+    Uri uri, {
+    bool idsQuery = false,
+    Map<String, String>? examForm,
+  }) async {
+    final exam = uri.host == _examHost;
     if (tgc.isEmpty || tgc.contains(RegExp(r'[\r\n;]'))) {
       throw const FormatException('学校绑定缺少有效的 CASTGC，请更新 CpDaily / IDS 绑定');
     }
     for (var hop = 0; hop < 12; hop++) {
-      if (!_allowed(uri)) throw const FormatException('学校登录跳转地址不受支持');
+      if (!_allowed(uri, exam: exam)) throw const FormatException('学校登录跳转地址不受支持');
       final jar = _cookieJars.putIfAbsent(uri.origin, () => []);
       final applicable = jar
           .where((c) => c.matches(uri) && (c.cookie.name != 'CASTGC' || uri.host == idsHost));
@@ -157,6 +166,10 @@ class GraduateScheduleClient {
       final headers = {
         if (cookies.isNotEmpty) 'Cookie': cookies,
         'Accept': 'application/json, text/html;q=0.9',
+        if (uri.host == _examHost && uri.path != _examEntry.path) ...{
+          'X-Requested-With': 'XMLHttpRequest',
+          'Referer': _examEntry.toString(),
+        },
         if (uri.host == host && uri.path.endsWith('.do')) ...{
           // The official initial public-info request uses plain XMLHttpRequest;
           // only the later jQuery timetable request marks itself as AJAX.
@@ -173,9 +186,11 @@ class GraduateScheduleClient {
             if (c.cookie.name == 'XSRF-TOKEN') 'X-XSRF-TOKEN': Uri.decodeComponent(c.cookie.value),
         },
       };
-      final response = idsQuery && (uri == _idsAccounts || uri == _idsProfile)
-          ? await http.readIdsQuery(uri, headers: headers)
-          : await http.readOnlyGet(uri, headers: headers);
+      final response = examForm != null
+          ? await http.readGraduateExams(uri, headers: headers, form: examForm)
+          : idsQuery && (uri == _idsAccounts || uri == _idsProfile)
+              ? await http.readIdsQuery(uri, headers: headers)
+              : await http.readOnlyGet(uri, headers: headers);
       for (final raw
           in (response.headers['set-cookie'] ?? '').split(RegExp(r',(?=\s*[^\s;,=]+=)'))) {
         if (raw.trim().isEmpty) continue;
@@ -206,7 +221,7 @@ class GraduateScheduleClient {
           // Empty Set-Cookie or an unrelated malformed cookie.
         }
       }
-      if ([301, 302, 303, 307, 308].contains(response.statusCode)) {
+      if (examForm == null && [301, 302, 303, 307, 308].contains(response.statusCode)) {
         final location = response.headers['location'];
         if (location == null) break;
         uri = uri.resolve(location);
@@ -217,8 +232,13 @@ class GraduateScheduleClient {
     throw const FormatException('学校登录跳转次数过多，请更新 CpDaily / IDS 绑定');
   }
 
-  bool _allowed(Uri uri) {
+  bool _allowed(Uri uri, {required bool exam}) {
     if (uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.port != 443) return false;
+    if (exam) {
+      if (uri.host == idsHost) return uri.path == '/authserver/login';
+      return uri.host == _examHost &&
+          {_examEntry.path, _examConfig.path, _examCount.path, _examList.path}.contains(uri.path);
+    }
     if (uri.host == idsHost) {
       return {
         '/authserver/login',

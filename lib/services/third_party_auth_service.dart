@@ -988,7 +988,8 @@ class ThirdPartyAuthService extends ChangeNotifier {
         a.hydroOrigin == b.hydroOrigin &&
         listEquals(a.hydroDomains, b.hydroDomains) &&
         a.updatedAt == b.updatedAt &&
-        a.deviceId == b.deviceId;
+        a.deviceId == b.deviceId &&
+        jsonEncode(a.extraFields) == jsonEncode(b.extraFields);
   }
 
   /// Update the raw data of a bound account (e.g. after IDS session renewal).

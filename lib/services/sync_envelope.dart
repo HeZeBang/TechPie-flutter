@@ -24,14 +24,17 @@ import '../models/third_party_account.dart';
 ///        software Passkey in `raw.credential`. Passkey session cookies stay
 ///        device-local; bindings and deletions still use `accounts` and `tombstones`.
 ///
-/// Reading is one-way compatible in both directions, deliberately: every
-/// version is accepted and normalised up to [current] (a v0 bare array, a v1 or
-/// v2 envelope, and a v3 envelope all load), and a *newer* version is read as
-/// far as this build understands instead of being rejected, because a device
-/// that cannot read a backup at all is worse than one that reads most of it.
-/// Writing cannot be compatible with a build that predates a field — such a
-/// build re-encodes only what it knows — which is why [SyncEnvelope.unknown]
-/// exists: this build never deletes what a newer one wrote.
+/// Forward-version safety:
+///   - Every historical schema (v0..[current]) is normalised up to [current].
+///   - When a cloud backup carries `v > current`, its higher [v] is preserved
+///     (never downgraded to [current]) so [SyncService] refuses to write back
+///     and clobber newer-schema data.
+///   - A future breaking schema can also set `minReaderVersion > current`;
+///     [SyncService] rejects both reads and writes for such backups and prompts
+///     the user to update the app.
+///   - Unknown top-level keys, unknown `accounts`/`tombstones` array entries,
+///     unparseable `ecard` payloads, and unknown fields inside known records are
+///     all preserved verbatim across decode → merge → encode as defense in depth.
 class SyncSchema {
   /// Current schema version produced by this build.
   static const int current = 4;
@@ -39,6 +42,7 @@ class SyncSchema {
   /// Top-level keys [migrate] understands; everything else is preserved.
   static const Set<String> _knownKeys = {
     'v',
+    'minReaderVersion',
     'accounts',
     'tombstones',
     'ecard',
@@ -46,15 +50,48 @@ class SyncSchema {
 
   SyncSchema._();
 
-  static ({List<ThirdPartyAccount> accounts, bool sanitized}) _migrateAccounts(
-    List<dynamic> rawAccounts,
-  ) {
+  static ({
+    List<ThirdPartyAccount> accounts,
+    List<Map<String, dynamic>> unknownAccounts,
+    bool sanitized,
+  }) _migrateAccounts(
+    List<dynamic> rawAccounts, {
+    required bool allowSanitize,
+  }) {
+    final unknownAccounts = <Map<String, dynamic>>[];
+    if (!allowSanitize) {
+      final accounts = <ThirdPartyAccount>[];
+      for (final rawEntry in rawAccounts.whereType<Map<dynamic, dynamic>>()) {
+        final entry = rawEntry.cast<String, dynamic>();
+        final parsed = ThirdPartyAccount.tryFromJson(entry);
+        if (parsed != null) {
+          accounts.add(parsed);
+        } else {
+          unknownAccounts.add(Map<String, dynamic>.of(entry));
+        }
+      }
+      return (
+        accounts: accounts,
+        unknownAccounts: unknownAccounts,
+        sanitized: false,
+      );
+    }
+
     final byPlatform = <ThirdPartyPlatform, ThirdPartyAccount>{};
     var sanitized = false;
     void addCandidate(ThirdPartyAccount candidate) {
       final existing = byPlatform[candidate.platform];
       if (existing != null) {
         sanitized = true;
+        if (candidate.platform == ThirdPartyPlatform.ids) {
+          final existingPasskey = IdsSyncBinding.fromAccount(existing) != null;
+          final candidatePasskey =
+              IdsSyncBinding.fromAccount(candidate) != null;
+          if (existingPasskey != candidatePasskey) {
+            if (candidatePasskey) byPlatform[candidate.platform] = candidate;
+            return;
+          }
+        }
         if (candidate.compareVersionTo(existing) <= 0) return;
       }
       byPlatform[candidate.platform] = candidate;
@@ -68,16 +105,8 @@ class SyncSchema {
           ...entry,
           'platform': ThirdPartyPlatform.ids.id,
         });
-        if (recovered != null) {
-          try {
-            if (IdsSyncBinding.fromAccount(recovered) != null) {
-              addCandidate(recovered);
-            }
-          } on FormatException {
-            // Drop malformed Passkey payloads while still removing the poisoned slot.
-          } on TypeError {
-            // Drop malformed Passkey payloads while still removing the poisoned slot.
-          }
+        if (recovered != null && IdsSyncBinding.fromAccount(recovered) != null) {
+          addCandidate(recovered);
         }
         continue;
       }
@@ -85,61 +114,110 @@ class SyncSchema {
           ThirdPartyPlatform.fromId(entry['platform'] as String? ?? '');
       final parsed = ThirdPartyAccount.tryFromJson(entry);
       if (parsed == null) {
-        if (knownPlatform != null) sanitized = true;
+        if (knownPlatform == null) {
+          unknownAccounts.add(Map<String, dynamic>.of(entry));
+        } else {
+          sanitized = true;
+        }
         continue;
       }
       addCandidate(parsed);
     }
-    return (accounts: byPlatform.values.toList(), sanitized: sanitized);
+    return (
+      accounts: byPlatform.values.toList(),
+      unknownAccounts: unknownAccounts,
+      sanitized: sanitized,
+    );
   }
 
-  /// Migrate a decoded plaintext JSON value to [current] and return the
-  /// normalized envelope. Accepts any historical shape:
+  /// Migrate a decoded plaintext JSON value to [current] (or preserve its
+  /// higher version if it came from a newer build) and return the normalized
+  /// envelope. Accepts any historical shape:
   ///   - a [List] (v0 bare array) → wrapped as v1 then migrated
   ///   - a [Map] with `v` → run the migration ladder up to [current]
   /// Returns `null` only if the input is structurally unrecognizable.
   static SyncEnvelope? migrate(dynamic decoded) {
     // v0: bare array of account objects.
     if (decoded is List) {
-      final migrated = _migrateAccounts(decoded);
+      final migrated = _migrateAccounts(decoded, allowSanitize: true);
       return SyncEnvelope(
         v: current,
         accounts: migrated.accounts,
         tombstones: const [],
+        unknownAccounts: migrated.unknownAccounts,
         sanitized: migrated.sanitized,
       );
     }
     if (decoded is! Map) return null;
     final m = decoded.cast<String, dynamic>();
-    var v = (m['v'] as num?)?.toInt() ?? 1;
-    // v1 → v2: add empty tombstones list. Accounts already carry
-    // updatedAt/deviceId with back-compat defaults from fromJson.
-    if (v < 2) {
-      // Nothing to transform in the account objects themselves; the v2
-      // shape only adds the tombstones field.
-      v = 2;
+
+    final rawV = m['v'];
+    if (rawV != null && rawV is! num) return null;
+    final sourceVersion = (rawV as num?)?.toInt() ?? 1;
+
+    final rawMinReader = m['minReaderVersion'];
+    if (rawMinReader != null && rawMinReader is! num) return null;
+    final minReaderVersion = (rawMinReader as num?)?.toInt() ?? 1;
+
+    final normalizedV = [current, sourceVersion, minReaderVersion]
+        .reduce((a, b) => a > b ? a : b);
+
+    final unknownTopLevel = <String, dynamic>{
+      for (final entry in m.entries)
+        if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
+    };
+
+    // A future breaking schema declared itself unreadable by this build: skip
+    // parsing body fields whose shape may have changed and let SyncService
+    // surface a clean "update required" message instead of "corrupted backup".
+    if (minReaderVersion > current) {
+      return SyncEnvelope(
+        v: normalizedV,
+        minReaderVersion: minReaderVersion,
+        accounts: const [],
+        tombstones: const [],
+        unknown: unknownTopLevel,
+      );
     }
+
     final rawAccounts =
         m['accounts'] is List ? m['accounts'] as List : const <dynamic>[];
-    final migrated = _migrateAccounts(rawAccounts);
+    final migrated = _migrateAccounts(
+      rawAccounts,
+      allowSanitize: sourceVersion <= current,
+    );
+
     final rawTombs =
         m['tombstones'] is List ? m['tombstones'] as List : const <dynamic>[];
-    final tombstones = rawTombs
-        .whereType<Map<dynamic, dynamic>>()
-        .map((e) => SyncTombstone.tryFromJson(e.cast<String, dynamic>()))
-        .whereType<SyncTombstone>()
-        .toList();
+    final tombstones = <SyncTombstone>[];
+    final unknownTombstones = <Map<String, dynamic>>[];
+    for (final raw in rawTombs.whereType<Map<dynamic, dynamic>>()) {
+      final entry = raw.cast<String, dynamic>();
+      final parsed = SyncTombstone.tryFromJson(entry);
+      if (parsed != null) {
+        tombstones.add(parsed);
+      } else {
+        unknownTombstones.add(Map<String, dynamic>.of(entry));
+      }
+    }
+
+    final rawEcard = m['ecard'];
+    final parsedEcard = EcardSyncBinding.fromJson(rawEcard);
+    final unparsedEcard =
+        parsedEcard == null && rawEcard != null ? rawEcard : null;
+
     return SyncEnvelope(
-      v: current,
+      v: normalizedV,
+      minReaderVersion: minReaderVersion,
       accounts: migrated.accounts,
       tombstones: tombstones,
-      ecard: EcardSyncBinding.fromJson(m['ecard']),
+      ecard: parsedEcard,
+      unparsedEcard: unparsedEcard,
+      unknownAccounts: migrated.unknownAccounts,
+      unknownTombstones: unknownTombstones,
       // Anything this build does not interpret belongs to a newer build. Keep
       // it verbatim rather than let this device's write delete it.
-      unknown: {
-        for (final entry in m.entries)
-          if (!_knownKeys.contains(entry.key)) entry.key: entry.value,
-      },
+      unknown: unknownTopLevel,
       sanitized: migrated.sanitized,
     );
   }
@@ -153,11 +231,19 @@ class SyncTombstone {
   final ThirdPartyPlatform platform;
   final DateTime deletedAt;
   final String deviceId;
+  final Map<String, dynamic> extraFields;
+
+  static const Set<String> _knownJsonKeys = {
+    'platform',
+    'deletedAt',
+    'deviceId',
+  };
 
   const SyncTombstone({
     required this.platform,
     required this.deletedAt,
     required this.deviceId,
+    this.extraFields = const {},
   });
 
   /// Compare two tombstones by recency (newer wins); tie-break by deviceId
@@ -171,6 +257,7 @@ class SyncTombstone {
   }
 
   Map<String, dynamic> toJson() => {
+        ...extraFields,
         'platform': platform.id,
         'deletedAt': deletedAt.toIso8601String(),
         'deviceId': deviceId,
@@ -179,12 +266,17 @@ class SyncTombstone {
   static SyncTombstone? tryFromJson(Map<String, dynamic> json) {
     final platform = ThirdPartyPlatform.fromId(json['platform'] as String? ?? '');
     if (platform == null) return null;
+    final extraFields = <String, dynamic>{
+      for (final entry in json.entries)
+        if (!_knownJsonKeys.contains(entry.key)) entry.key: entry.value,
+    };
     return SyncTombstone(
       platform: platform,
       deletedAt:
           DateTime.tryParse(json['deletedAt'] as String? ?? '') ??
               DateTime.fromMillisecondsSinceEpoch(0),
       deviceId: json['deviceId'] as String? ?? '',
+      extraFields: extraFields,
     );
   }
 
@@ -198,16 +290,44 @@ class SyncTombstone {
 }
 
 /// The normalized cloud-sync plaintext: a versioned envelope of accounts +
-/// deletion tombstones. Always at [SyncSchema.current] after [SyncSchema.migrate].
+/// deletion tombstones. At least [SyncSchema.current] after [SyncSchema.migrate]
+/// (preserving higher version numbers written by newer builds).
 class SyncEnvelope {
   final int v;
+  final int minReaderVersion;
   final List<ThirdPartyAccount> accounts;
   final List<SyncTombstone> tombstones;
   final EcardSyncBinding? ecard;
+
+  /// Raw `ecard` JSON preserved when a newer build wrote a format or channel
+  /// this build cannot parse, so it is never silently wiped.
+  final Object? unparsedEcard;
+
+  /// Raw `accounts` entries whose `platform` id this build does not recognize.
+  final List<Map<String, dynamic>> unknownAccounts;
+
+  /// Raw `tombstones` entries whose `platform` id this build does not recognize.
+  final List<Map<String, dynamic>> unknownTombstones;
+
+  /// True when this envelope was produced by a newer schema than this build
+  /// knows how to write safely.
+  bool get isFromNewerSchema => v > SyncSchema.current;
+
+  /// True when a newer build explicitly declared this backup unreadable by
+  /// this build's schema version.
+  bool get isUnreadableByCurrentSchema => minReaderVersion > SyncSchema.current;
+
   /// In-memory projection of the standard campus account/deletion records.
   IdsSyncBinding? get ids {
-    var binding = IdsSyncBinding.fromAccount(accounts.where((a) =>
-        a.platform == ThirdPartyPlatform.ids && a.raw['authMethod'] == 'passkey',).firstOrNull,);
+    IdsSyncBinding? binding;
+    for (final account in accounts.where(
+      (a) => a.platform == ThirdPartyPlatform.ids && a.raw['authMethod'] == 'passkey',
+    )) {
+      final parsed = IdsSyncBinding.fromAccount(account);
+      if (parsed != null) {
+        binding = binding?.merge(parsed) ?? parsed;
+      }
+    }
     for (final tomb in tombstones.where((t) => t.platform == ThirdPartyPlatform.ids)) {
       final deleted = IdsSyncBinding(credential: null, updatedAt: tomb.deletedAt, deviceId: tomb.deviceId);
       binding = binding?.merge(deleted) ?? deleted;
@@ -227,9 +347,13 @@ class SyncEnvelope {
 
   const SyncEnvelope({
     required this.v,
+    this.minReaderVersion = 1,
     required this.accounts,
     required this.tombstones,
     this.ecard,
+    this.unparsedEcard,
+    this.unknownAccounts = const [],
+    this.unknownTombstones = const [],
     this.unknown = const {},
     this.sanitized = false,
   });
@@ -239,9 +363,19 @@ class SyncEnvelope {
         // by a stale copy of itself.
         ...unknown,
         'v': v,
-        if (ecard != null) 'ecard': ecard!.toJson(),
-        'accounts': accounts.map((a) => a.toJson()).toList(),
-        'tombstones': tombstones.map((t) => t.toJson()).toList(),
+        if (minReaderVersion > 1) 'minReaderVersion': minReaderVersion,
+        if (ecard != null)
+          'ecard': ecard!.toJson()
+        else if (unparsedEcard != null)
+          'ecard': unparsedEcard,
+        'accounts': [
+          ...accounts.map((a) => a.toJson()),
+          ...unknownAccounts,
+        ],
+        'tombstones': [
+          ...tombstones.map((t) => t.toJson()),
+          ...unknownTombstones,
+        ],
       });
 
   static SyncEnvelope? decode(String plaintext) {
@@ -261,6 +395,9 @@ class SyncEnvelope {
     required Iterable<ThirdPartyAccount> accounts,
     required Iterable<SyncTombstone> tombstones,
     EcardSyncBinding? ecard,
+    Object? unparsedEcard,
+    Iterable<Map<String, dynamic>> unknownAccounts = const [],
+    Iterable<Map<String, dynamic>> unknownTombstones = const [],
     Map<String, dynamic> unknown = const {},
   }) {
     return SyncEnvelope(
@@ -268,6 +405,9 @@ class SyncEnvelope {
       accounts: accounts.toList(),
       tombstones: tombstones.toList(),
       ecard: ecard,
+      unparsedEcard: unparsedEcard,
+      unknownAccounts: unknownAccounts.toList(),
+      unknownTombstones: unknownTombstones.toList(),
       unknown: unknown,
     );
   }
@@ -275,9 +415,10 @@ class SyncEnvelope {
   /// Per-platform LWW merge of this (local) envelope with [remote] (cloud).
   ///
   /// For each platform in [ThirdPartyPlatform.values]:
-  ///   - gather the local account (or its absence), the remote account (or
-  ///     its absence), the local tombstone (if any), and the remote tombstone
-  ///     (if any);
+  ///   - gather all local accounts, remote accounts, local tombstones, and
+  ///     remote tombstones for that platform (so duplicate alias records such
+  ///     as legacy `cpdaily` + Passkey `ids` resolve by policy/LWW rather than
+  ///     array order);
   ///   - pick the newest event across {account.updatedAt, tombstone.deletedAt}
   ///     using [ThirdPartyAccount.compareVersionTo] /
   ///     [SyncTombstone.compareVersionTo] with deviceId tie-break;
@@ -286,48 +427,32 @@ class SyncEnvelope {
   ///   - if an account wins, that account is in the result and any older
   ///     tombstone for the platform is dropped.
   ///
-  /// Returns a new envelope at [SyncSchema.current]. The caller is responsible
-  /// for applying the account side-effects locally and for pushing the merged
-  /// envelope to the cloud.
+  /// Preserves the higher schema version, `minReaderVersion`, unknown top-level
+  /// fields, unknown `accounts`/`tombstones` array entries, and unparseable
+  /// `ecard` payloads.
   SyncEnvelope mergeWith(SyncEnvelope remote) {
-    final localByPlatform = {
-      for (final a in accounts) a.platform: a,
-    };
-    final remoteByPlatform = {
-      for (final a in remote.accounts) a.platform: a,
-    };
-    final localTombByPlatform = {
-      for (final t in tombstones) t.platform: t,
-    };
-    final remoteTombByPlatform = {
-      for (final t in remote.tombstones) t.platform: t,
-    };
-
     final mergedAccounts = <ThirdPartyAccount>[];
     final mergedTombstones = <SyncTombstone>[];
 
     for (final p in ThirdPartyPlatform.values) {
-      final localAcc = localByPlatform[p];
-      final remoteAcc = remoteByPlatform[p];
-      final localTomb = localTombByPlatform[p];
-      final remoteTomb = remoteTombByPlatform[p];
+      final localAccs = accounts.where((a) => a.platform == p).toList();
+      final remoteAccs = remote.accounts.where((a) => a.platform == p).toList();
+      final localTombs = tombstones.where((t) => t.platform == p).toList();
+      final remoteTombs = remote.tombstones.where((t) => t.platform == p).toList();
 
       // Collect candidate events: (kind, version-key, payload).
       // kind 0 = tombstone, kind 1 = account.
       final candidates = <_MergeCandidate>[];
+      final allAccs = [...localAccs, ...remoteAccs];
       final hasPasskey = p == ThirdPartyPlatform.ids &&
-          [localAcc, remoteAcc].any((account) => IdsSyncBinding.fromAccount(account) != null);
-      if (localAcc != null && (!hasPasskey || IdsSyncBinding.fromAccount(localAcc) != null)) {
-        candidates.add(_MergeCandidate(1, localAcc.deviceId, localAcc.updatedAt, localAcc));
+          allAccs.any((account) => IdsSyncBinding.fromAccount(account) != null);
+      for (final acc in allAccs) {
+        if (!hasPasskey || IdsSyncBinding.fromAccount(acc) != null) {
+          candidates.add(_MergeCandidate(1, acc.deviceId, acc.updatedAt, acc));
+        }
       }
-      if (remoteAcc != null && (!hasPasskey || IdsSyncBinding.fromAccount(remoteAcc) != null)) {
-        candidates.add(_MergeCandidate(1, remoteAcc.deviceId, remoteAcc.updatedAt, remoteAcc));
-      }
-      if (localTomb != null) {
-        candidates.add(_MergeCandidate(0, localTomb.deviceId, localTomb.deletedAt, localTomb));
-      }
-      if (remoteTomb != null) {
-        candidates.add(_MergeCandidate(0, remoteTomb.deviceId, remoteTomb.deletedAt, remoteTomb));
+      for (final tomb in [...localTombs, ...remoteTombs]) {
+        candidates.add(_MergeCandidate(0, tomb.deviceId, tomb.deletedAt, tomb));
       }
       if (candidates.isEmpty) continue;
 
@@ -372,17 +497,56 @@ class SyncEnvelope {
       assert(hasAccount || winner.kind == 0);
     }
 
+    final mergedEcard = ecard?.merge(remote.ecard) ?? remote.ecard;
+    final mergedV = v >= remote.v ? v : remote.v;
+    final mergedMinReader = minReaderVersion >= remote.minReaderVersion
+        ? minReaderVersion
+        : remote.minReaderVersion;
+
     return SyncEnvelope(
-      v: SyncSchema.current,
+      v: mergedV >= SyncSchema.current ? mergedV : SyncSchema.current,
+      minReaderVersion: mergedMinReader,
       accounts: mergedAccounts,
       tombstones: mergedTombstones,
-      ecard: ecard?.merge(remote.ecard) ?? remote.ecard,
+      ecard: mergedEcard,
+      unparsedEcard:
+          mergedEcard == null ? (remote.unparsedEcard ?? unparsedEcard) : null,
+      unknownAccounts: _mergeUnknownEntries(
+        unknownAccounts,
+        remote.unknownAccounts,
+      ),
+      unknownTombstones: _mergeUnknownEntries(
+        unknownTombstones,
+        remote.unknownTombstones,
+      ),
       // The cloud is the shared copy, so a newer build's field outranks the
       // local duplicate of it; either way it survives the merge.
       unknown: {...unknown, ...remote.unknown},
     );
   }
 
+  static List<Map<String, dynamic>> _mergeUnknownEntries(
+    List<Map<String, dynamic>> local,
+    List<Map<String, dynamic>> remote,
+  ) {
+    if (local.isEmpty) return List<Map<String, dynamic>>.of(remote);
+    if (remote.isEmpty) return List<Map<String, dynamic>>.of(local);
+    final remotePlatforms = remote
+        .map((e) => e['platform'])
+        .whereType<String>()
+        .where((p) => p.isNotEmpty)
+        .toSet();
+    final remoteEncoded = remote.map(jsonEncode).toSet();
+    return <Map<String, dynamic>>[
+      for (final entry in local)
+        if ((entry['platform'] is String &&
+                (entry['platform'] as String).isNotEmpty)
+            ? !remotePlatforms.contains(entry['platform'])
+            : !remoteEncoded.contains(jsonEncode(entry)))
+          entry,
+      ...remote,
+    ];
+  }
 }
 
 class _MergeCandidate {

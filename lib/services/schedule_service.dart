@@ -567,8 +567,9 @@ class ScheduleService extends ChangeNotifier {
     return inferred.isNotEmpty ? inferred : null;
   }
 
-  Future<bool> canFetchUndergraduateExams() async {
-    if (!_hasIdsBinding || scheduleSource == CampusScheduleSource.graduate) return false;
+  /// Both exam systems must wait for the same IDS decision as the timetable.
+  Future<CampusStudentKind?> examStudentKind() async {
+    if (!_hasIdsBinding) return null;
     final revision = _accountRevision;
     final active = _fetchCompletion;
     if (active != null) {
@@ -576,13 +577,29 @@ class ScheduleService extends ChangeNotifier {
     } else if (scheduleSource == CampusScheduleSource.automatic && !_identityIsCurrent) {
       await fetchAll();
     }
-    if (revision != _accountRevision) return false;
+    if (revision != _accountRevision) return null;
     return switch (scheduleSource) {
-      CampusScheduleSource.undergraduate => true,
-      CampusScheduleSource.graduate => false,
+      CampusScheduleSource.undergraduate => CampusStudentKind.undergraduate,
+      CampusScheduleSource.graduate => CampusStudentKind.graduate,
+      CampusScheduleSource.automatic when _idsSession == null || !_identityIsCurrent => null,
       CampusScheduleSource.automatic =>
-        _idsSession != null && _identityIsCurrent && !_graduateIdentity,
+        _graduateIdentity ? CampusStudentKind.graduate : CampusStudentKind.undergraduate,
     };
+  }
+
+  Future<({GraduateScheduleClient client, String session})?> graduateExamClient(
+    String semesterId,
+  ) async {
+    final revision = _accountRevision;
+    final school = await _graduateClient();
+    // A renewal may have changed the IDS principal while acquiring the cookie.
+    if (await examStudentKind() != CampusStudentKind.graduate ||
+        revision != _accountRevision ||
+        school.session != _idsSession ||
+        semesterId != _selectedSemesterId) {
+      return null;
+    }
+    return school;
   }
 
   Future<void> fetchAll() async {

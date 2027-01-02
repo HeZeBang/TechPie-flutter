@@ -3,6 +3,7 @@ import { CampusCardPlatformPlugin } from '../campuscard/CampusCardPlatformPlugin
 import { EcardBindPlugin } from '../ecardbind/EcardBindPlugin';
 import { EcardShortcutPlugin } from '../ecardshortcut/EcardShortcutPlugin';
 import { ElrcMediaPlugin } from '../platform/ElrcMediaPlugin';
+import { ElrcPlayerPlugin } from '../platform/ElrcPlayerPlugin';
 import SystemFeedbackPlugin from '../platform/SystemFeedbackPlugin';
 import { GeneratedPluginRegistrant } from '../plugins/GeneratedPluginRegistrant';
 import Want from '@ohos.app.ability.Want';
@@ -17,6 +18,7 @@ export default class EntryAbility extends FlutterAbility {
     flutterEngine.getPlugins()?.add(new CampusCardPlatformPlugin())
     flutterEngine.getPlugins()?.add(new EcardBindPlugin())
     flutterEngine.getPlugins()?.add(new ElrcMediaPlugin())
+    flutterEngine.getPlugins()?.add(new ElrcPlayerPlugin())
     flutterEngine.getPlugins()?.add(new SystemFeedbackPlugin())
     this.ecardShortcuts = new EcardShortcutPlugin()
     flutterEngine.getPlugins()?.add(this.ecardShortcuts)

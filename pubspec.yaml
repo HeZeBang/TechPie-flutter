@@ -52,6 +52,7 @@ dependencies:
     sdk: flutter
   flutter_lucide: ^1.77.0
   flutter_markdown_plus: ^1.0.12
+  flutter_math_fork: ^0.7.4
   flutter_riverpod: 2.6.1
   flutter_secure_storage: ^9.2.4
   flutter_secure_storage_ohos: # HarmonyOS 安全存储
@@ -148,6 +149,12 @@ dependency_overrides:
       url: https://github.com/HeZeBang/desktop_webview_window_fork.git
       ref: feature/techpie-bridge
 
+  # flutter_math_fork 0.7.4 switches exhaustively on TargetPlatform without a
+  # default branch, which fails to compile on the OHOS Flutter fork
+  # (TargetPlatform.ohos). Keep this minimal local override until upstream
+  # handles unknown TargetPlatform values.
+  flutter_math_fork:
+    path: packages/flutter_math_fork
   # The OHOS platform implementations are direct dependencies above, not
   # overrides: the 3.41 tool only scans the root dependency closure, so an
   # override-only implementation is never registered and its channel throws

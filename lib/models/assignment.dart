@@ -135,6 +135,7 @@ class Assignment {
         id: id,
         title: json['title'] as String? ?? '',
         course: json['course'] as String? ?? '',
+        notes: json['notes'] is String ? json['notes'] as String : '',
         due: due,
         lateDue: lateDue,
         status: json['status'] as String?,
@@ -254,11 +255,12 @@ class ExamAssignment extends Assignment {
   final String location;
   final String batchName;
 
-  /// Shanghai wall-clock fields from EAMS, stored in UTC to preserve the fields.
+  /// Shanghai wall-clock fields from the school, stored in UTC to preserve the fields.
   final ({DateTime start, DateTime end})? shanghaiWallTimes;
 
   const ExamAssignment({
     required super.id,
+    super.notes,
     required super.title,
     required super.course,
     required super.due,

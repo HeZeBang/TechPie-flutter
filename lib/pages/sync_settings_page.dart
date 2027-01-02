@@ -89,6 +89,17 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _ExplanationCard(enabled: sync.enabled),
+                    if (sync.remoteSchemaTooNew) ...[
+                      const SizedBox(height: TpTokens.sectionGap),
+                      TpBanner(
+                        tone: TpBannerTone.warning,
+                        icon: TpIcons.warning,
+                        title: '云端备份来自更新版本',
+                        message:
+                            '云端备份使用更新的格式（v${sync.remoteNewerSchemaVersion}）。为防止覆盖新数据，本机已暂停上传，请先更新 TechPie。',
+                        semanticLabel: '云端备份来自更新版本，已暂停上传',
+                      ),
+                    ],
                     const SizedBox(height: TpTokens.sectionGap),
                     if (sync.enabled) ...[
                       TpCard(

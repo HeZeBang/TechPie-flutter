@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,20 +7,29 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../components/components.dart';
 import '../services/auth_service.dart';
+import '../services/debug_logger.dart';
 import '../services/elrc_client.dart';
+import '../services/elrc_directory_cache.dart';
+import '../services/elrc_history.dart';
+import '../services/elrc_material_source.dart';
 import '../services/elrc_media_relay.dart';
+import '../services/elrc_study.dart';
+import '../services/elrc_timing.dart';
 import '../services/service_provider.dart';
+import '../services/storage_service.dart';
 import '../services/third_party_auth_service.dart';
 import '../services/usage_telemetry.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
-import '../widgets/adaptive_button.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
 import '../widgets/adaptive_page_navigation.dart';
-import '../widgets/app_shell/app_shell_metrics.dart';
-import '../widgets/blurred_app_bar.dart';
-import '../widgets/ios/ios_native_navigation_bar.dart';
+import '../widgets/elrc_directory.dart';
+import '../widgets/elrc_history_view.dart';
+import '../widgets/elrc_player_route.dart';
+import '../widgets/elrc_recordings_toolbar.dart';
+import '../widgets/elrc_settings_sheet.dart';
+import '../widgets/elrc_study_search.dart';
 import '../widgets/page_refresh.dart';
 import 'campus_session_handle.dart';
 import 'elrc_player_page.dart';
@@ -31,7 +38,9 @@ import 'elrc_webview.dart';
 enum _LinuxElrcSso { unavailable, ready, inProgress }
 
 class ElrcRecordingsPage extends StatefulWidget {
-  const ElrcRecordingsPage({super.key, this.visit});
+  const ElrcRecordingsPage({super.key, this.visit, this.resume, this.resumeAccount});
+  final ElrcWatch? resume;
+  final String? resumeAccount;
   final UsageVisit? visit;
 
   @override
@@ -48,14 +57,82 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     {'redirect_url': _reviewUri.toString()},
   );
 
-  final _searchCtrl = TextEditingController();
+  ElrcDirectoryCache? _directoryCache;
+  StorageService? _storage;
+  String? _snapshotOwner;
+  bool _showingSnapshot = false;
+  ElrcHistory? _history;
+  ElrcStudyStore? _study;
+  final _studyGeneration = ValueNotifier<int>(0);
+  void _resetSource() {
+    final history = _history;
+    final study = _study;
+    if (history == null || study == null || study.source == history.settings.source) return;
+    study.source = history.settings.source;
+    _studyGeneration.value++;
+  }
+
+  void _disconnectStudy() {
+    _history?.settings.removeListener(_resetSource);
+    _history?.settings.clearCache = null;
+    _study?.dispose();
+    _study = null;
+  }
+
+  void _connectStudy(ElrcHistory history, ElrcClient client) {
+    _disconnectStudy();
+    final source = ElrcMaterialSource(client);
+    final study =
+        ElrcStudyStore(account: history.account, fetch: source.fetch, image: client.readSlide)
+          ..settings = history.settings
+          ..source = history.settings.source;
+    _study = study;
+    history.settings.addListener(_resetSource);
+    history.settings.clearCache = () async {
+      await study.clearCache();
+      if (identical(_study, study)) _studyGeneration.value++;
+    };
+  }
+
+  PageRoute<Object?>? _auxiliary;
+
+  Future<T?> _showPrivatePage<T>(WidgetBuilder builder) async {
+    if (_auxiliary != null) return null;
+    final route = adaptivePageRoute<T>(builder: builder);
+    _auxiliary = route;
+    try {
+      return await Navigator.of(context, rootNavigator: true).push(route);
+    } finally {
+      if (identical(_auxiliary, route)) _auxiliary = null;
+    }
+  }
+
+  Future<void> _studySearch() async {
+    final store = _study;
+    if (store == null || _busy) return;
+    final courses = _courses!;
+    final result = await _showPrivatePage<(ElrcCourse, ElrcLesson, Duration)>(
+      (_) => ElrcStudySearchPage(
+        store: store,
+        courses: courses,
+        selected: _selectedCourse,
+        lessons: _lessonsFor,
+      ),
+    );
+    if (result != null && mounted && _study == store && !store.closed) {
+      await _openLesson(result.$1, result.$2, result.$3);
+    }
+  }
+
+  bool _resumed = false;
+  final _lessonCache = <String, Future<ElrcCourseLessons>>{};
+  ElrcCourse? _selectedCourse;
   WebViewController? _controller;
   ElrcClient? _client;
+  late DebugLogger _logger;
+  ElrcTiming? _sessionTiming;
   PageRoute<void>? _playerRoute;
   List<ElrcCourse>? _courses;
-  ElrcCourse? _selectedCourse;
-  List<ElrcLesson>? _lessons;
-  String _searchQuery = '';
   UsageVisit? _visit;
   UsageTelemetry? _telemetry;
   bool _backgrounded = false;
@@ -74,6 +151,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   bool _busy = false;
   bool _webVisible = false;
   bool _reviewFinished = false;
+  Timer? _pageDeadline;
+  Timer? _loginRevealTimer;
   bool _sessionReloadRequired = false;
   bool _loginPresented = false;
   bool _linuxLoginOpen = false;
@@ -82,17 +161,26 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   ThirdPartyAuthService? _tpAuth;
   AuthService? _auth;
   String? _primaryUserId;
+  // The shared web session intentionally treats legacy campus bindings as
+  // unbound. Their local history and learning materials still belong to the
+  // particular campus account, even while the user is migrating to passkeys.
   String? _bindingOwner;
+  String get _currentBinding =>
+      elrcAccount(_tpAuth!.campusWebSession.owner, _tpAuth!.idsAccount?.account);
   bool _campusAttempted = false;
 
-  bool get _supportsEmbeddedPlayback =>
-      isDesktop() || isApplePlatform() || isAndroid() || isOhos();
+  bool get _supportsEmbeddedPlayback => isDesktop() || isApplePlatform() || isAndroid() || isOhos();
+
+  bool get _hasBoundCampusAccount => (_tpAuth?.idsAccount?.account.trim() ?? '').isNotEmpty;
+  bool get _expectSilentSso => _hasBoundCampusAccount && !_loginPresented;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final services = ServiceProvider.of(context);
+    _logger = services.debugLogger;
     _telemetry = services.telemetry;
+    _storage = services.storageService;
     _routeVisible =
         (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
     _updateVisit();
@@ -107,21 +195,64 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _error = '请先登录 TechPie';
       return;
     }
-    _bindingOwner = _tpAuth!.campusWebSession.owner;
+    _bindingOwner = _currentBinding;
     _tpAuth!.addListener(_bindingChanged);
-    if (_supportsEmbeddedPlayback) unawaited(_prepare());
+    if (_supportsEmbeddedPlayback) _startSession();
   }
 
-  bool get _authorized =>
-      _auth!.isLoggedIn && _auth!.session?.userId == _primaryUserId;
+  bool get _authorized => _auth!.isLoggedIn && _auth!.session?.userId == _primaryUserId;
+
+  void _startSession() {
+    final binding = _tpAuth!.idsAccount;
+    final boundAccount = binding?.account.trim() ?? '';
+    final primaryUserId = _primaryUserId;
+    final storage = _storage;
+    // Cache snapshots for any determined bound campus identity, strictly
+    // isolated by (primaryUserId, bindingAccount). Never cache unbound browsers.
+    if (storage != null && primaryUserId != null && boundAccount.isNotEmpty) {
+      final account = elrcAccount(primaryUserId, boundAccount);
+      _snapshotOwner = account;
+      final cache = _directoryCache = ElrcDirectoryCache(storage, account);
+      final memory = ElrcSessionMemoryCache.read(storage, account);
+      unawaited(_restoreDirectory(cache, account, memoryCourses: memory?.courses));
+    }
+    unawaited(_prepare());
+  }
+
+  Future<void> _restoreDirectory(
+    ElrcDirectoryCache cache,
+    String account, {
+    List<ElrcCourse>? memoryCourses,
+  }) async {
+    final courses = memoryCourses ?? cache.read();
+    if (courses == null) return;
+    try {
+      final history = await ElrcHistory.open(account);
+      if (!mounted ||
+          !_authorized ||
+          !identical(cache, _directoryCache) ||
+          _courses != null ||
+          _loginPresented ||
+          _webVisible) {
+        return;
+      }
+      setState(() {
+        _showingSnapshot = true;
+        _history = history;
+        _courses = courses;
+      });
+    } catch (_) {
+      // Keep the normal login and live directory load independent of storage.
+    }
+  }
 
   void _primaryAccountChanged() {
     if (_authorized || !mounted) return;
+    if (_storage case final storage?) ElrcSessionMemoryCache.clear(storage);
     _request++;
     _releaseWebView();
     setState(() {
       _courses = null;
-      _lessons = null;
       _selectedCourse = null;
       _starting = false;
       _webVisible = false;
@@ -131,8 +262,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   void _bindingChanged() {
-    final generation = _tpAuth!.campusWebSession.owner;
+    final generation = _currentBinding;
     if (generation == _bindingOwner || !mounted) return;
+    if (!_authorized) return;
+    if (_storage case final storage?) ElrcSessionMemoryCache.clear(storage);
     _bindingOwner = generation;
     _request++;
     _campusAttempted = false;
@@ -141,23 +274,54 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _releaseWebView();
     setState(() {
       _courses = null;
-      _lessons = null;
       _selectedCourse = null;
+      _error = null;
       _busy = false;
       _starting = true;
       _webVisible = false;
     });
-    if (_supportsEmbeddedPlayback) unawaited(_prepare());
+    if (_supportsEmbeddedPlayback) _startSession();
   }
 
   void _releaseWebView() {
+    _pageDeadline?.cancel();
+    _loginRevealTimer?.cancel();
+    _loginRevealTimer = null;
     if (_linuxLoginOpen) unawaited(dismissLinuxElrcLogin());
-    if (_playerRoute case final route?) {
-      // The player is pushed above the tabs and can outlive this page.
+    // These pages sit above the tab navigator. A campus account change must
+    // close them along with any transient dialog sitting on top of them.
+    void closePage<T>(PageRoute<T>? route) {
+      if (route == null) return;
       scheduleMicrotask(() {
+        if (!route.isActive) return;
+        while (route.isActive && !route.isCurrent) {
+          // Remove transient controls immediately. A reverse animation can
+          // leave their owner visible while the new session is initializing.
+          Route<dynamic>? overlay;
+          route.navigator?.popUntil((top) {
+            if (top is PopupRoute) overlay = top;
+            return true;
+          });
+          if (overlay == null) break;
+          route.navigator!.removeRoute(overlay!);
+        }
         if (route.isActive) route.navigator?.removeRoute(route);
       });
     }
+
+    closePage(_playerRoute);
+    closePage(_auxiliary);
+    _auxiliary = null;
+    _directoryCache = null;
+    _snapshotOwner = null;
+    _showingSnapshot = false;
+    _activeUri = null;
+    _reviewFinished = false;
+    _expectedMainFrameCancellations = 0;
+    _sessionReloadRequired = false;
+    _lessonCache.clear();
+    _disconnectStudy();
+    _history = null;
     _client?.dispose();
     _client = null;
     unawaited(disposeElrcWebView(_controller));
@@ -165,13 +329,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   }
 
   Future<void> _writeCampusSession(WebViewController controller) async {
-    final owner = _tpAuth!.campusWebSession.owner;
+    final owner = _currentBinding;
     try {
       final session = CampusSessionHandle(_tpAuth!, _tpAuth!.idsNode);
       await session.prepare();
       if (isLinux()) {
-        bool isCurrent() =>
-            mounted && _authorized && _tpAuth!.campusWebSession.owner == owner;
+        bool isCurrent() => mounted && _authorized && _currentBinding == owner;
         final ssoAvailable = await prepareLinuxElrcSession(
           owner: owner,
           cookies: session.cookies,
@@ -190,7 +353,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           isCurrent: () =>
               mounted &&
               _authorized &&
-              _tpAuth!.campusWebSession.owner == owner &&
+              _currentBinding == owner &&
               identical(_controller, controller),
         );
         return;
@@ -210,7 +373,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   Future<void> _prepare() async {
     final generation = _bindingOwner;
     final controller = createElrcWebViewController();
-    final client = ElrcClient(controller);
+    _sessionTiming = ElrcStage.session.start(_logger);
+    final client = ElrcClient(controller, logger: _logger);
     try {
       await _writeCampusSession(controller);
       await checkElrcWebViewRuntime(controller);
@@ -279,7 +443,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _controller = controller;
       _client = client;
       setState(() {});
-      await controller.loadRequest(_reviewUri);
+      await _loadPage(controller, _reviewUri);
     } catch (_) {
       client.dispose();
       await disposeElrcWebView(controller);
@@ -315,8 +479,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       (uri?.path == '/learn/videoreview' || uri?.path == '/learn/videoreview/');
 
   bool _isAppSide(Uri? uri) =>
-      _isHttpsElrc(uri) &&
-      (uri?.path == '/appside' || uri?.path == '/appside/');
+      _isHttpsElrc(uri) && (uri?.path == '/appside' || uri?.path == '/appside/');
 
   bool _isSessionPage(Uri? uri) => _isReview(uri) || _isAppSide(uri);
 
@@ -337,6 +500,42 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     return uri.origin;
   }
 
+  Future<void> _loadPage(WebViewController controller, Uri uri) async {
+    _watchPage(controller);
+    try {
+      await controller.loadRequest(uri);
+    } catch (_) {
+      if (identical(_controller, controller)) _pageDeadline?.cancel();
+      rethrow;
+    }
+  }
+
+  void _watchPage(WebViewController controller) {
+    _pageDeadline?.cancel();
+    _pageDeadline = Timer(const Duration(seconds: 30), () {
+      if (mounted && identical(_controller, controller) && !_webVisible) {
+        _pageLoadFailed(ElrcConnectionIssue.pageTimeout);
+      }
+    });
+  }
+
+  void _revealInteractiveLogin() {
+    _loginRevealTimer?.cancel();
+    _loginRevealTimer = null;
+    if (!mounted || !_isLogin(_activeUri) || isLinux()) return;
+    setState(() {
+      _webVisible = true;
+      _loginPresented = true;
+      _starting = false;
+      _busy = false;
+    });
+  }
+
+  void _scheduleInteractiveLoginReveal(Duration delay) {
+    _loginRevealTimer?.cancel();
+    _loginRevealTimer = Timer(delay, _revealInteractiveLogin);
+  }
+
   void _activate(String? url, {bool pageStarted = false}) {
     final uri = Uri.tryParse(url ?? '');
     if (uri == null) return;
@@ -348,6 +547,24 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (!mounted) return;
 
     final login = _isLogin(uri) && !isLinux();
+    if (login) {
+      // The user may need time to complete interactive sign-in.
+      _pageDeadline?.cancel();
+      if (_expectSilentSso) {
+        // Keep the snapshot/skeleton visible during silent SSO redirects so
+        // users do not see an IDS login flash. Reveal only if SSO stalls.
+        _scheduleInteractiveLoginReveal(const Duration(seconds: 6));
+        return;
+      }
+      _loginRevealTimer?.cancel();
+      _loginRevealTimer = null;
+    } else {
+      _loginRevealTimer?.cancel();
+      _loginRevealTimer = null;
+      if (pageStarted && _isSessionPage(uri) && _controller != null) {
+        _watchPage(_controller!);
+      }
+    }
     setState(() {
       _webVisible = login;
       if (login) {
@@ -369,6 +586,16 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (_isSessionPage(uri) && _isSessionPage(_activeUri)) {
       if (_reviewFinished) return;
       _reviewFinished = true;
+      _pageDeadline?.cancel();
+      _loginRevealTimer?.cancel();
+      _loginRevealTimer = null;
+      _expectedMainFrameCancellations = 0;
+      _sessionTiming?.finish();
+      _client?.pageReady();
+      _study?.pageIssue = null;
+      // A background navigation must not replace the store or invalidate
+      // the current relay while the player or material search owns it.
+      if (_playerRoute != null || _auxiliary != null) return;
       if (mounted) {
         setState(() => _webVisible = false);
         unawaited(_loadCourses());
@@ -376,6 +603,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       return;
     }
     if (_isLogin(uri) && _isLogin(_activeUri) && mounted) {
+      _pageDeadline?.cancel();
       if (isLinux()) {
         if (_linuxLoginOpen) return;
         if (!_loginPresented) {
@@ -389,10 +617,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         }
         return;
       }
-      setState(() {
-        _starting = false;
-        _webVisible = true;
-      });
+      if (_expectSilentSso) {
+        // Give JS-based SSO redirects a brief grace window before exposing IDS.
+        _scheduleInteractiveLoginReveal(const Duration(milliseconds: 900));
+        return;
+      }
+      _revealInteractiveLogin();
     }
   }
 
@@ -403,23 +633,42 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       '${_safeUri(Uri.tryParse(error.url ?? ''))}',
     );
     if (error.isForMainFrame != true) return;
-    if (error.errorCode == 102 && _expectedMainFrameCancellations > 0) {
+    final cancelled = error.errorCode == 102 || (isApplePlatform() && error.errorCode == -999);
+    if (cancelled && _expectedMainFrameCancellations > 0) {
       _expectedMainFrameCancellations--;
       _trace('ignored expected replacement-navigation cancellation');
       return;
     }
-    _pageLoadFailed();
+    final timeout = error.errorType == WebResourceErrorType.timeout ||
+        (isApplePlatform() && error.errorCode == -1001) ||
+        error.errorCode == 408 ||
+        error.errorCode == 504;
+    _pageLoadFailed(timeout ? ElrcConnectionIssue.pageTimeout : ElrcConnectionIssue.page);
   }
 
-  void _pageLoadFailed() {
+  void _pageLoadFailed(ElrcConnectionIssue issue) {
     if (!mounted) return;
+    _pageDeadline?.cancel();
+    _reviewFinished = false;
+    final notify = _study?.pageIssue == null &&
+        (_playerRoute?.isCurrent == true || _auxiliary?.isCurrent == true);
+    _sessionTiming?.finish(failed: true);
+    _client?.pageFailed(issue);
+    _study?.pageIssue = issue;
     setState(() {
       _starting = false;
       _busy = false;
       _sessionReloadRequired = true;
-      _error = 'ELRC 页面加载失败';
-      if (!_isLogin(_activeUri)) _webVisible = false;
+      _error = issue.message;
+      _webVisible = false;
     });
+    if (notify) {
+      showAdaptiveFeedback(
+        context: context,
+        message: issue.guidance,
+        style: AdaptiveFeedbackStyle.error,
+      );
+    }
   }
 
   Future<void> _reloadReview() async {
@@ -433,7 +682,6 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     setState(() {
       _courses = null;
       _selectedCourse = null;
-      _lessons = null;
       _error = null;
       _starting = true;
       _busy = false;
@@ -441,14 +689,10 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       _sessionReloadRequired = false;
     });
     try {
-      await controller.loadRequest(_reviewUri);
+      await _loadPage(controller, _reviewUri);
     } catch (_) {
       if (!mounted || !_authorized || request != _request) return;
-      setState(() {
-        _starting = false;
-        _sessionReloadRequired = true;
-        _error = 'ELRC 页面加载失败';
-      });
+      _pageLoadFailed(ElrcConnectionIssue.page);
     }
   }
 
@@ -497,7 +741,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           });
         }
       } else {
-        await controller.loadRequest(_loginUri);
+        await _loadPage(controller, _loginUri);
       }
     } catch (_) {
       if (!mounted || request != _request) return;
@@ -510,7 +754,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
   }
 
-  Future<void> _loadCourses() async {
+  Future<void> _loadCourses({bool freshLessons = false}) async {
     final client = _client;
     if (client == null || _busy || !_isSessionPage(_activeUri)) return;
     final request = ++_request;
@@ -529,17 +773,66 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         _linuxSso = _LinuxElrcSso.unavailable;
         _loginPresented = true;
       }
+      final storage = _storage;
+      final snapshotOwner = _snapshotOwner;
+      if (courses.isEmpty) {
+        // An empty result can be a signed-out response. Never leave the
+        // previous directory visible behind a sign-in challenge.
+        unawaited(_directoryCache?.replace(const []));
+        if (storage != null && snapshotOwner != null) {
+          ElrcSessionMemoryCache.remove(storage, snapshotOwner);
+        }
+        if (_showingSnapshot) {
+          setState(() {
+            _courses = null;
+            _showingSnapshot = false;
+            _selectedCourse = null;
+          });
+        }
+      }
       if (courses.isEmpty && !_loginPresented) {
         _trace('empty initial course list; opening login');
         await _openLogin();
         return;
       }
+      final history =
+          await ElrcHistory.open(elrcAccount(_primaryUserId!, _tpAuth!.idsAccount?.account));
+      if (!mounted || request != _request) return;
+      _connectStudy(history, client);
+      if (courses.isNotEmpty) {
+        unawaited(_directoryCache?.replace(courses));
+        if (storage != null && snapshotOwner != null) {
+          ElrcSessionMemoryCache.saveCourses(
+            storage,
+            snapshotOwner,
+            courses,
+            keepLessons: !freshLessons,
+          );
+        }
+      }
+      final cachedLessons = !freshLessons && storage != null && snapshotOwner != null
+          ? ElrcSessionMemoryCache.read(storage, snapshotOwner)?.lessons
+          : null;
+      final selected = _selectedCourse;
       setState(() {
+        _showingSnapshot = false;
+        _lessonCache.clear();
+        if (cachedLessons != null) {
+          for (final entry in cachedLessons.entries) {
+            _lessonCache[entry.key] = Future<ElrcCourseLessons>.value(entry.value);
+          }
+        }
+        _history = history;
         _courses = courses;
         if (courses.isNotEmpty) _visit?.recordingReady();
-        _selectedCourse = null;
-        _lessons = null;
+        _selectedCourse = selected == null
+            ? null
+            : courses.where((c) => courseKey(c) == courseKey(selected)).firstOrNull;
       });
+      if (!_resumed && widget.resumeAccount == history.account && widget.resume != null) {
+        _resumed = true;
+        scheduleMicrotask(() => _resume(widget.resume!));
+      }
     } on ElrcException catch (error) {
       if (!mounted || request != _request) return;
       _trace('course request failed; needsLogin=${error.needsLogin}');
@@ -549,7 +842,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       }
       setState(() {
         _error = error.message;
-        _sessionReloadRequired = error.needsLogin;
+        _sessionReloadRequired = error.needsLogin || error.issue?.needsPageReload == true;
       });
     } catch (_) {
       if (!mounted || request != _request) return;
@@ -559,345 +852,361 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
   }
 
-  Future<void> _loadLessons(ElrcCourse course) async {
+  Future<ElrcCourseLessons> _lessonsFor(ElrcCourse course) {
+    final key = courseKey(course);
     final client = _client;
-    if (client == null || _busy || !_isSessionPage(_activeUri)) return;
+    final history = _history;
+    final courses = _courses;
+    final storage = _storage;
+    final snapshotOwner = _snapshotOwner;
+    if (_showingSnapshot || client == null || history == null || courses == null) {
+      return Future.error(const ElrcException('请重新登录课程录播', needsLogin: true));
+    }
+    return _lessonCache.putIfAbsent(key, () async {
+      try {
+        final rows = await client.lessons(course);
+        if (!mounted || !identical(client, _client) || !identical(courses, _courses)) {
+          throw const ElrcException('录播会话已结束');
+        }
+        final catalogue = history.catalogue(course, rows);
+        if (storage != null && snapshotOwner != null) {
+          ElrcSessionMemoryCache.saveLesson(storage, snapshotOwner, key, catalogue);
+        }
+        return catalogue;
+      } catch (_) {
+        if (identical(client, _client) && identical(courses, _courses)) {
+          unawaited(_lessonCache.remove(key));
+        }
+        rethrow;
+      }
+    });
+  }
+
+  Future<void> _resume(ElrcRecordingRef w) async {
+    if (!mounted || _showingSnapshot || _busy || !_authorized) return;
     final request = ++_request;
     setState(() {
-      _selectedCourse = course;
-      _lessons = null;
-      _error = null;
       _busy = true;
-      _sessionReloadRequired = false;
+      _error = null;
     });
     try {
-      final lessons = await client.lessons(course);
+      final course = _courses?.where((c) => courseKey(c) == w.course).firstOrNull;
+      if (course == null) throw const ElrcException('该课程已不在当前账号的课程列表中');
+      final list = await _lessonsFor(course);
       if (!mounted || request != _request) return;
-      setState(() => _lessons = lessons);
-    } on ElrcException catch (error) {
+      final l = list.byId[w.id];
+      if (l == null) throw const ElrcException('该课次已不在当前课程列表中');
+      _busy = false;
+      await _openLesson(course, l, null);
+    } catch (e) {
       if (!mounted || request != _request) return;
       setState(() {
-        _error = error.message;
-        _sessionReloadRequired = error.needsLogin;
+        _error = e is ElrcException ? e.message : '无法加载观看记录，请稍后重试';
+        _sessionReloadRequired = e is ElrcException && e.needsLogin;
       });
-    } catch (_) {
-      if (!mounted || request != _request) return;
-      setState(() => _error = '录播课次加载失败');
     } finally {
       if (mounted && request == _request) setState(() => _busy = false);
     }
   }
 
-  Future<void> _openLesson(ElrcLesson lesson) async {
-    final course = _selectedCourse;
+  Future<void> _showHistory() async {
+    final h = _history;
+    if (h == null || _busy) return;
+    final allowed = _courses!.map(courseKey).toSet();
+    final entry = await _showPrivatePage<ElrcWatch>(
+      (_) => ElrcHistoryView(history: h, allowed: allowed),
+    );
+    if (mounted && entry != null && identical(h, _history)) await _resume(entry);
+  }
+
+  Future<void> _showFavorites() async {
+    final history = _history;
+    if (history == null || _busy || _courses == null) return;
+    final courses = {for (final course in _courses!) courseKey(course): course};
+    final study = _study;
+    // Summaries belong to the study cache and its selected camera. Resolve
+    // them lazily rather than copying private study text into preferences.
+    Future<String?> summary(ElrcFavorite item) async {
+      final course = courses[item.course];
+      if (course == null || study == null || study.closed || !identical(_study, study)) return null;
+      final lesson = (await _lessonsFor(course)).byId[item.id];
+      if (lesson == null || study.closed || !identical(_study, study)) return null;
+      await study.preload(course, lesson);
+      return study.summary(course, lesson);
+    }
+
+    final item = await _showPrivatePage<ElrcFavorite>(
+      (_) => ElrcFavoritesView(history: history, allowed: courses.keys.toSet(), summary: summary),
+    );
+    if (mounted && item != null && identical(history, _history)) await _resume(item);
+  }
+
+  Future<void> _showSettings() async {
+    final settings = _history?.settings;
+    if (settings == null) return;
+    await showElrcSettings(context, settings);
+  }
+
+  Future<ElrcMediaRelay> _relay(
+    ElrcClient client,
+    ElrcCourse course,
+    ElrcLesson lesson, {
+    required bool Function() isActive,
+  }) async {
+    final sources = await client.sources(course, lesson, isActive: isActive);
+    if (!mounted || !identical(client, _client) || !isActive()) {
+      throw const ElrcException('录播会话已结束');
+    }
+    return ElrcMediaRelay.start(
+      logger: _logger,
+      sources: sources,
+      referer: course.referer,
+      cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
+    );
+  }
+
+  Future<void> _openLesson(ElrcCourse course, ElrcLesson lesson, Duration? target) async {
     final client = _client;
-    if (course == null || client == null || _busy || _playerRoute != null) return;
+    final history = _history;
+    final courses = _courses;
+    if (_showingSnapshot ||
+        history == null ||
+        client == null ||
+        courses == null ||
+        _busy ||
+        _playerRoute != null) {
+      return;
+    }
     final request = ++_request;
     setState(() {
+      _selectedCourse = course;
       _busy = true;
       _error = null;
       _sessionReloadRequired = false;
     });
     ElrcMediaRelay? relay;
     PageRoute<void>? playerRoute;
-    final logger = ServiceProvider.of(context).debugLogger;
-    var stage = '获取播放地址';
-    try {
-      final sources = await client.sources(course, lesson);
-      if (!mounted || request != _request) return;
-      stage = '启动视频转发';
-      relay = await ElrcMediaRelay.start(
-        sources: sources,
-        referer: course.referer,
-        cookiesForUrl: (uri) => elrcCookiesForUrl(client.webView, uri),
+    final logger = _logger;
+    final current = ValueNotifier<Widget?>(null);
+    final switching = ValueNotifier<bool>(false);
+    var closed = false, relogin = false;
+    bool valid() =>
+        !closed && !relogin && mounted && request == _request && playerRoute?.isActive == true;
+    void requestLogin() {
+      final route = playerRoute;
+      if (!valid() || route == null || !route.isActive) return;
+      final navigator = route.navigator!;
+      navigator.popUntil((top) => top == route || top is! PopupRoute);
+      if (!route.isCurrent) return;
+      relogin = true;
+      navigator.pop();
+    }
+
+    late final ElrcOpenLesson switchLesson;
+    Widget player(
+      ElrcCourse c,
+      ElrcLesson l,
+      Duration? offset,
+      ElrcMediaRelay media,
+      ElrcTiming? opening,
+    ) {
+      final id = lessonKey(c, l);
+      return ElrcPlayerPage(
+        key: ValueKey(id),
+        session: history.start(c, l, target: offset),
+        study: _study,
+        settings: history.settings,
+        course: c,
+        lesson: l,
+        onRelogin: requestLogin,
+        directory: ElrcDirectory(
+          login: requestLogin,
+          materials: _study,
+          summary: _study?.summary,
+          preload: _study?.preload,
+          generation: _studyGeneration,
+          compact: true,
+          initial: c,
+          active: id,
+          courses: courses,
+          history: history,
+          lessons: _lessonsFor,
+          open: switchLesson,
+        ),
+        logger: logger,
+        opening: opening,
+        takeFailureStatus: media.takeFailureStatus,
+        onPlaybackError: () => _visit?.recordingError(),
+        courseName: c.name,
+        lessonTitle: elrcDate(l),
+        sources: media.sources,
       );
-      if (!mounted || request != _request) return;
-      final playbackSources = relay.sources;
-      final takeFailureStatus = relay.takeFailureStatus;
-      stage = '打开播放器';
-      setState(() => _busy = false);
-      // The player covers the tab bar but belongs to the same recording visit.
-      final route = adaptivePageRoute<void>(
-        builder: (_) => ElrcPlayerPage(
-          logger: logger,
-          takeFailureStatus: takeFailureStatus,
-          onPlaybackError: () => _visit?.recordingError(),
-          courseName: course.name,
-          lessonTitle: lesson.title,
-          sources: playbackSources,
+    }
+
+    var playing = lessonKey(course, lesson);
+    switchLesson = (nextCourse, nextLesson, position) async {
+      final id = lessonKey(nextCourse, nextLesson);
+      if (!valid() || switching.value || playing == id || playerRoute?.isCurrent != true) return;
+      switching.value = true;
+      final opening = ElrcStage.ready.start(logger);
+      ElrcMediaRelay? next;
+      try {
+        // Keep the previous recording running until a new source is available.
+        next = await _relay(client, nextCourse, nextLesson, isActive: valid);
+        if (!valid() || playerRoute?.isCurrent != true) return;
+        final previous = relay;
+        current.value = null;
+        // Native window and input channels are owned by a single player.
+        await WidgetsBinding.instance.endOfFrame;
+        if (!valid() || playerRoute?.isActive != true) return;
+        current.value = player(nextCourse, nextLesson, position, next, opening);
+        playing = id;
+        _selectedCourse = nextCourse;
+        relay = next;
+        next = null;
+        await previous?.close();
+      } catch (_) {
+        if (mounted && valid()) {
+          logger.log(method: 'PLAYER', operation: '切换课次', tag: 'ELRC', error: '录播切换失败');
+          showAdaptiveFeedback(
+            context: context,
+            message: '无法切换课次，请稍后重试',
+            style: AdaptiveFeedbackStyle.error,
+          );
+        }
+      } finally {
+        if (valid()) switching.value = false;
+        await next?.close();
+      }
+    };
+
+    // The route owns loading as well as playback. Popping it must finish the
+    // interaction immediately, even if a WebView request is still pending.
+    Future<void> loadInitial(PageRoute<void> route) async {
+      final opening = ElrcStage.ready.start(logger);
+      ElrcMediaRelay? initial;
+      try {
+        initial = await _relay(client, course, lesson, isActive: valid);
+        if (!valid()) return;
+        current.value = player(course, lesson, target, initial, opening);
+        relay = initial;
+        initial = null;
+        setState(() => _busy = false);
+      } catch (error) {
+        if (!valid()) return;
+        final failure = error is ElrcException ? error : null;
+        logger.log(
+          method: 'PLAYER',
+          operation: '打开录播',
+          tag: 'ELRC',
+          error: failure == null ? '播放失败' : '获取视频信息失败',
+        );
+        setState(() {
+          final message = failure?.message ?? '打开录播失败，请重试。';
+          _error = '$message\n${ElrcPlayerPage.diagnosticHint}';
+          _sessionReloadRequired = _sessionReloadRequired || (failure?.needsLogin ?? false);
+        });
+        route.navigator!.removeRoute(route);
+      } finally {
+        await initial?.close();
+      }
+    }
+
+    try {
+      final route = elrcPlayerRoute<void>(
+        builder: (_) => Stack(
+          fit: StackFit.expand,
+          children: [
+            ValueListenableBuilder<Widget?>(
+              valueListenable: current,
+              builder: (context, body, _) {
+                if (body != null) return body;
+                if (switching.value) return const ColoredBox(color: Colors.black);
+                return Scaffold(
+                  body: SafeArea(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const TpCircularProgress(label: '正在获取视频信息'),
+                            const SizedBox(height: TpTokens.space4),
+                            TpButton(
+                              label: '取消加载',
+                              variant: TpButtonVariant.text,
+                              onPressed: () {
+                                if (playerRoute?.isCurrent == true) Navigator.of(context).pop();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: switching,
+              builder: (_, active, __) => active
+                  ? const Align(alignment: Alignment.topCenter, child: TpProgressBar())
+                  : const SizedBox.shrink(),
+            ),
+          ],
         ),
       );
       playerRoute = route;
       _playerRoute = route;
-      unawaited(Navigator.of(context, rootNavigator: true).push(route));
+      final popped = Navigator.of(context, rootNavigator: true).push(route);
+      unawaited(loadInitial(route));
+      await popped;
+      closed = true;
       await route.completed;
-    } on ElrcException catch (error) {
-      if (!mounted || request != _request) return;
-      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '获取视频信息失败');
-      setState(() {
-        _error = '${error.message}\n${ElrcPlayerPage.diagnosticHint}';
-        _sessionReloadRequired = error.needsLogin;
-      });
-    } catch (_) {
-      if (!mounted || request != _request) return;
-      logger.log(method: 'PLAYER', operation: stage, tag: 'ELRC', error: '$stage失败');
-      setState(() => _error = '$stage失败，请重试。\n${ElrcPlayerPage.diagnosticHint}');
     } finally {
+      closed = true;
+      current.dispose();
+      switching.dispose();
       await relay?.close();
       if (identical(_playerRoute, playerRoute)) _playerRoute = null;
       if (mounted && request == _request) setState(() => _busy = false);
+      if (relogin && mounted && request == _request && _authorized) await _openLogin();
     }
   }
 
-  void _showCourses() {
-    if (_busy) return;
-    setState(() {
-      _selectedCourse = null;
-      _lessons = null;
-      _error = null;
-      _sessionReloadRequired = false;
-    });
+  Future<void> _refreshCourses() async {
+    if (_busy || _starting || !_authorized) return;
+    if (_sessionReloadRequired) return _openLogin();
+    if (_courses == null) return _reloadReview();
+    if (_reviewFinished) await _loadCourses(freshLessons: true);
   }
 
-  Future<void> _refreshCourses() => _sessionReloadRequired
-      ? _openLogin()
-      : _courses == null
-          ? _reloadReview()
-          : _loadCourses();
+  void _retryCourses() => unawaited(_refreshCourses());
 
-  Future<void> _refreshLessons(ElrcCourse course) =>
-      _sessionReloadRequired ? _openLogin() : _loadLessons(course);
-
-  void _retryCourses() {
-    unawaited(_refreshCourses());
-  }
-
-  void _retryLessons(ElrcCourse course) {
-    unawaited(_refreshLessons(course));
-  }
-
-  String _courseSubtitle(ElrcCourse course) {
-    final descriptionParts = [
-      for (final raw in course.description.split('·'))
-        if (raw.trim().isNotEmpty) raw.trim(),
-    ];
-    final seen = <String>{};
-    final parts = <String>[];
-    void addUnique(String? value) {
-      final trimmed = value?.trim() ?? '';
-      if (trimmed.isEmpty || !seen.add(trimmed)) return;
-      parts.add(trimmed);
-    }
-
-    addUnique(course.courseNo);
-    for (final part in descriptionParts) {
-      addUnique(part);
-    }
-    final year = course.schoolYear?.trim() ?? '';
-    final sem = course.semester?.trim() ?? '';
-    final hasYearInDesc = year.isNotEmpty &&
-        descriptionParts.any((part) => part.contains(year));
-    if (!hasYearInDesc) {
-      if (year.isNotEmpty) addUnique(year);
-      if (sem.isNotEmpty) addUnique(sem);
-    }
-    return parts.join(' · ');
-  }
-
-  Widget _coursesLoadingSkeleton(TpColors colors) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final horizontalPadding = math.max(
-          TpTokens.pageHorizontalPadding,
-          (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
-        );
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            horizontalPadding,
-            TpTokens.space3,
-            horizontalPadding,
-            AppShellMetrics.bottomContentPaddingOf(context),
-          ),
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: TpTokens.space3),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '正在连接课程录播…',
-                    style: TpTypography.cardTitle(colors),
-                  ),
-                  const SizedBox(height: TpTokens.space1),
-                  Text(
-                    _linuxLoginOpen
-                        ? '请在登录窗口完成校园认证'
-                        : '正在自动同步校园认证会话',
-                    style: TpTypography.itemMeta(colors),
-                  ),
-                ],
-              ),
-            ),
-            const ExcludeSemantics(
-              child: _ElrcCoursesGroupSkeleton(),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _lessonsLoadingSkeleton(TpColors colors, ElrcCourse course) {
-    final meta = _courseSubtitle(course);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final horizontalPadding = math.max(
-          TpTokens.pageHorizontalPadding,
-          (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
-        );
-        return TpSkeletonScope(
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
-              TpTokens.space3,
-              horizontalPadding,
-              AppShellMetrics.bottomContentPaddingOf(context),
-            ),
-            children: [
-              TpCard(
-                padding: const EdgeInsets.all(TpTokens.space4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            course.name,
-                            style: TpTypography.cardTitle(colors)
-                                .copyWith(fontSize: 17),
-                          ),
-                        ),
-                        const SizedBox(width: TpTokens.space2),
-                        const ExcludeSemantics(
-                          child: TpSkeleton.pill(width: 68, height: 22),
-                        ),
-                      ],
-                    ),
-                    if (meta.isNotEmpty) ...[
-                      const SizedBox(height: TpTokens.space2),
-                      Text(meta, style: TpTypography.itemMeta(colors)),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: TpTokens.sectionGap),
-              Semantics(
-                label: '正在加载录播课次',
-                child: const ExcludeSemantics(
-                  child: _ElrcLessonsGroupSkeleton(),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _stateCard(
-    TpColors colors, {
-    required IconData icon,
-    required String title,
-    String? subtitle,
-    Widget? action,
-  }) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: TpTokens.pageHorizontalPadding,
+  Widget _stateCard(Widget card) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+          child: TpPageBody(child: card),
         ),
-        child: TpPageBody(
-          child: TpCard(
-            padding: const EdgeInsets.symmetric(
-              horizontal: TpTokens.space5,
-              vertical: TpTokens.space6,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: colors.brandSoft,
-                    borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    icon,
-                    size: TpTokens.iconL + 4,
-                    color: colors.brandInk,
-                  ),
-                ),
-                const SizedBox(height: TpTokens.space4),
-                Text(
-                  title,
-                  style: TpTypography.cardTitle(colors).copyWith(fontSize: 16),
-                  textAlign: TextAlign.center,
-                ),
-                if (subtitle != null && subtitle.isNotEmpty) ...[
-                  const SizedBox(height: TpTokens.space2),
-                  Text(
-                    subtitle,
-                    style: TpTypography.itemMeta(colors),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-                if (action != null) ...[
-                  const SizedBox(height: TpTokens.space4),
-                  action,
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+      );
 
-  Widget _errorCard(TpColors colors, VoidCallback retry) => TpCard(
-        color: colors.opaqueDangerContainer,
-        borderColor: colors.dangerRed.withValues(alpha: 0.30),
-        borderRadius: TpTokens.radiusS,
-        padding: const EdgeInsets.fromLTRB(
-          TpTokens.space4,
-          TpTokens.space3,
-          TpTokens.space2,
-          TpTokens.space3,
-        ),
-        child: Row(
-          children: [
-            Icon(TpIcons.info, size: TpTokens.iconS, color: colors.dangerRed),
-            const SizedBox(width: TpTokens.space2),
-            Expanded(
-              child: Text(
-                _error!,
-                style: TpTypography.itemMeta(colors).copyWith(
-                  color: colors.dangerRed,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            TpButton(
-              variant: TpButtonVariant.text,
-              size: TpButtonSize.small,
-              onPressed: _busy ? null : retry,
-              label: '重试',
-            ),
-          ],
-        ),
+  Widget _errorCard({bool compact = false, bool windowsFallback = false}) => TpStateCard.error(
+        title: _error ?? '课程列表加载失败',
+        compact: compact,
+        message: windowsFallback ? '请检查 WebView2 运行时，或通过浏览器观看录播。' : null,
+        primaryActionLabel: compact ? '重试加载' : '重新加载',
+        onPrimaryAction: _busy ? null : _retryCourses,
+        secondaryActionLabel: _authorized && !windowsFallback ? '重新登录' : null,
+        secondaryActionIcon: TpIcons.login,
+        secondaryActionSfSymbol: 'person.crop.circle',
+        onSecondaryAction: _busy ? null : _openLogin,
+        footer: windowsFallback
+            ? TpButton(
+                variant: TpButtonVariant.text,
+                onPressed: _openInBrowser,
+                icon: TpIcons.externalLink,
+                label: '前往课程录播网站',
+              )
+            : null,
       );
 
   Future<void> _openInBrowser() async {
@@ -914,359 +1223,89 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     );
   }
 
-  Widget _content(TpColors colors) {
+  Widget _content() {
     if (!_supportsEmbeddedPlayback) {
       return _stateCard(
-        colors,
-        icon: TpIcons.recordings,
-        title: '当前平台暂不支持课程录播',
+        const TpStateCard.empty(
+          icon: TpIcons.recordings,
+          title: '当前平台暂不支持课程录播',
+        ),
       );
     }
     if (_error != null && _courses == null && !_webVisible) {
-      final windowsFallback = _authorized && _controller == null &&
-          !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-      return _stateCard(
-        colors,
-        icon: TpIcons.info,
-        title: _error!,
-        subtitle: windowsFallback ? '请检查 WebView2 运行时，或通过浏览器观看录播。' : null,
-        action: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AdaptiveButton(
-              onPressed: _busy ? null : _retryCourses,
-              icon: TpIcons.refresh,
-              sfSymbol: 'arrow.clockwise',
-              label: '重新加载',
-              role: AdaptiveButtonRole.prominent,
-              height: 44,
-              width: 200,
-            ),
-            if (windowsFallback) ...[
-              const SizedBox(height: TpTokens.space2),
-              TpButton(
-                variant: TpButtonVariant.text,
-                onPressed: _openInBrowser,
-                icon: TpIcons.externalLink,
-                label: '前往课程录播网站',
-              ),
-            ],
-          ],
-        ),
-      );
+      final windowsFallback = _authorized && _controller == null && usesWindowsWebView2();
+      return _stateCard(_errorCard(windowsFallback: windowsFallback));
     }
-    if ((_starting || _busy) && _courses == null) {
-      return _coursesLoadingSkeleton(colors);
-    }
-
-    final selectedCourse = _selectedCourse;
-    if (selectedCourse != null) {
-      final lessons = _lessons;
-      if (_busy && lessons == null) {
-        return _lessonsLoadingSkeleton(colors, selectedCourse);
-      }
-      if (lessons == null) {
-        return _stateCard(
-          colors,
-          icon: TpIcons.info,
-          title: _error ?? '录播课次加载失败',
-          action: AdaptiveButton(
-            onPressed: _busy ? null : () => _retryLessons(selectedCourse),
-            icon: TpIcons.refresh,
-            sfSymbol: 'arrow.clockwise',
-            label: '重新加载',
-            role: AdaptiveButtonRole.prominent,
-            height: 44,
-            width: 200,
-          ),
-        );
-      }
-
-      final meta = _courseSubtitle(selectedCourse);
-      return _recordingsList(
-        onRefresh: () => _refreshLessons(selectedCourse),
-        slivers: [
-          SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TpCard(
-                  padding: const EdgeInsets.all(TpTokens.space4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              selectedCourse.name,
-                              style: TpTypography.cardTitle(colors).copyWith(fontSize: 17),
-                            ),
-                          ),
-                          const SizedBox(width: TpTokens.space2),
-                          TpBadge(label: '${lessons.length} 节录播', tone: TpBadgeTone.brand),
-                        ],
-                      ),
-                      if (meta.isNotEmpty) ...[
-                        const SizedBox(height: TpTokens.space2),
-                        Text(meta, style: TpTypography.itemMeta(colors)),
-                      ],
-                    ],
-                  ),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: TpTokens.sectionGap),
-                  _errorCard(colors, () => _retryLessons(selectedCourse)),
-                ],
-                const SizedBox(height: TpTokens.sectionGap),
-              ],
-            ),
-          ),
-          if (lessons.isEmpty)
-            SliverToBoxAdapter(
-              child: TpCard(
-                padding: const EdgeInsets.all(TpTokens.space5),
-                child: Center(
-                  child: Text('该课程暂无可观看录播', style: TpTypography.itemMeta(colors)),
-                ),
-              ),
-            )
-          else
-            _recordingGroup(
-              colors: colors,
-              title: '录播课次',
-              countLabel: '共 ${lessons.length} 节',
-              rows: lessons,
-              keyFor: (lesson) => ValueKey(
-                (
-                  lesson.courseId,
-                  lesson.courseNo,
-                  lesson.week,
-                  lesson.weekDay,
-                  lesson.section,
-                  jsonEncode(lesson.scheduleIds),
-                ),
-              ),
-              buildRow: (lesson, isLast) => TpAccentRow(
-                accentColor: colors.brand,
-                title: lesson.title,
-                subtitle: lesson.weekDate.isEmpty ? null : lesson.weekDate,
-                showDivider: !isLast,
-                trailing: const TpBadge(
-                  label: '播放',
-                  icon: TpIcons.recordings,
-                  tone: TpBadgeTone.brand,
-                ),
-                onTap: _busy ? null : () => unawaited(_openLesson(lesson)),
-              ),
-            ),
-        ],
-      );
-    }
-
-    final courses = _courses;
-    if (courses == null) {
-      return _stateCard(
-        colors,
-        icon: TpIcons.info,
-        title: _error ?? '课程列表加载失败',
-        action: AdaptiveButton(
-          onPressed: _busy ? null : _retryCourses,
-          icon: TpIcons.refresh,
-          sfSymbol: 'arrow.clockwise',
-          label: '重新加载',
-          role: AdaptiveButtonRole.prominent,
-          height: 44,
-          width: 200,
-        ),
-      );
-    }
-    if (courses.isEmpty) {
-      return _stateCard(
-        colors,
-        icon: TpIcons.recordings,
-        title: '当前账号暂无课程录播',
-        subtitle: '如果切换过校园账号或登录已失效，请刷新列表或重新登录。',
-        action: Wrap(
-          spacing: TpTokens.space3,
-          runSpacing: TpTokens.space2,
-          alignment: WrapAlignment.center,
-          children: [
-            AdaptiveButton(
-              onPressed: _busy ? null : _retryCourses,
-              icon: TpIcons.refresh,
-              sfSymbol: 'arrow.clockwise',
-              label: '刷新列表',
-              role: AdaptiveButtonRole.standard,
-              height: 44,
-              width: 140,
-            ),
-            AdaptiveButton(
-              onPressed: _openLogin,
-              icon: TpIcons.login,
-              sfSymbol: 'person.crop.circle',
-              label: '重新登录',
-              role: AdaptiveButtonRole.prominent,
-              height: 44,
-              width: 140,
-            ),
-          ],
-        ),
-      );
-    }
-
-    final q = _searchQuery.trim().toLowerCase();
-    final filtered = q.isEmpty
-        ? courses
-        : courses.where((course) {
-            return course.name.toLowerCase().contains(q) ||
-                course.description.toLowerCase().contains(q) ||
-                (course.courseNo?.toLowerCase().contains(q) ?? false);
-          }).toList();
-
-    return _recordingsList(
-      onRefresh: _refreshCourses,
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: [
-        SliverToBoxAdapter(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TpTextField.search(
-                controller: _searchCtrl,
-                hintText: '搜索课程名称或编号',
-                onChanged: (value) => setState(() => _searchQuery = value),
-                onClear: () => setState(() => _searchQuery = ''),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: TpTokens.sectionGap),
-                _errorCard(colors, _retryCourses),
-              ],
-              const SizedBox(height: TpTokens.sectionGap),
-            ],
-          ),
-        ),
-        if (filtered.isEmpty)
-          SliverToBoxAdapter(
-            child: TpCard(
-              padding: const EdgeInsets.all(TpTokens.space5),
-              child: Center(
-                child: Text('没有匹配「$_searchQuery」的课程', style: TpTypography.itemMeta(colors)),
-              ),
-            ),
-          )
-        else
-          _recordingGroup(
-            colors: colors,
-            title: '课程列表',
-            countLabel: '${filtered.length} 门',
-            rows: filtered,
-            keyFor: (course) => ValueKey(
-              (course.courseId, course.reviewId, course.schoolYear, course.semester),
-            ),
-            buildRow: (course, isLast) {
-              final subtitle = _courseSubtitle(course);
-              return TpCell(
-                icon: TpIcons.recordings,
-                iconColor: colors.brandInk,
-                title: course.name,
-                subtitle: subtitle.isEmpty ? null : subtitle,
-                showChevron: true,
-                showDivider: !isLast,
-                onTap: _busy ? null : () => unawaited(_loadLessons(course)),
-              );
-            },
-          ),
-      ],
+    final loading = (_starting || _busy) && _courses == null;
+    return TpSkeletonTransition(
+      // Never cross-fade the previous account's courses into a new session.
+      key: ValueKey(_bindingOwner),
+      loading: loading,
+      semanticLabel: _linuxLoginOpen ? '请在登录窗口完成校园认证' : '正在连接课程录播…',
+      skeleton: ElrcDirectorySkeleton(loginOpen: _linuxLoginOpen),
+      child: loading ? const SizedBox.shrink() : _directory(),
     );
   }
 
-  Widget _recordingsList({
-    required Future<void> Function() onRefresh,
-    required List<Widget> slivers,
-    ScrollViewKeyboardDismissBehavior keyboardDismissBehavior =
-        ScrollViewKeyboardDismissBehavior.manual,
-  }) =>
-      LayoutBuilder(
-        builder: (context, constraints) {
-          final horizontalPadding = math.max(
-            TpTokens.pageHorizontalPadding,
-            (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
-          );
-          return PageRefreshIndicator(
-            onRefresh: onRefresh,
-            child: CustomScrollView(
-              keyboardDismissBehavior: keyboardDismissBehavior,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPadding,
-                    TpTokens.space3,
-                    horizontalPadding,
-                    AppShellMetrics.bottomContentPaddingOf(context),
-                  ),
-                  sliver: SliverMainAxisGroup(slivers: slivers),
-                ),
-              ],
-            ),
-          );
-        },
+  Widget _directory() {
+    final courses = _courses;
+    if (courses == null) return _stateCard(_errorCard());
+    if (courses.isEmpty) {
+      return _stateCard(
+        TpStateCard.empty(
+          icon: TpIcons.recordings,
+          title: '当前账号暂无课程录播',
+          message: '如果切换过校园账号或登录已失效，请刷新列表或重新登录。',
+          primaryActionLabel: '刷新列表',
+          onPrimaryAction: _busy ? null : _retryCourses,
+          secondaryActionLabel: '重新登录',
+          secondaryActionIcon: TpIcons.login,
+          secondaryActionSfSymbol: 'person.crop.circle',
+          onSecondaryAction: _openLogin,
+        ),
       );
+    }
 
-  Widget _recordingGroup<T>({
-    required TpColors colors,
-    required String title,
-    required String countLabel,
-    required List<T> rows,
-    required Key Function(T) keyFor,
-    required Widget Function(T, bool isLast) buildRow,
-  }) {
-    final keys = rows.map(keyFor).toList(growable: false);
-    final indexes = {for (var i = 0; i < keys.length; i++) keys[i]: i};
-    return DecoratedSliver(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(TpTokens.radiusM),
-        border: colors.border == Colors.transparent
-            ? null
-            : Border.all(color: colors.border, width: 0.75),
-      ),
-      sliver: SliverMainAxisGroup(
-        slivers: [
-          SliverToBoxAdapter(
-            child: TpCard(
-              color: Colors.transparent,
-              borderColor: Colors.transparent,
-              leadingIcon: TpIcons.recordings,
-              title: title,
-              trailing: Text(countLabel),
-              child: const SizedBox.shrink(),
+    return Column(
+      children: [
+        if (_error != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .4),
+            child: _stateCard(_errorCard(compact: true)),
+          ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1440),
+              child: PageRefreshIndicator(
+                onRefresh: _refreshCourses,
+                // Suppress deferred row requests as soon as playback opens,
+                // including the transition before the root route is opaque.
+                child: TickerMode(
+                  enabled: _playerRoute == null && !_backgrounded && _routeVisible,
+                  child: ElrcDirectory(
+                    materials: _study,
+                    summary: _study?.summary,
+                    preload: _study?.preload,
+                    generation: _studyGeneration,
+                    key: ValueKey(_bindingOwner),
+                    connected: !_showingSnapshot,
+                    courses: courses,
+                    history: _history!,
+                    lessons: _lessonsFor,
+                    open: _openLesson,
+                    resume: _resume,
+                    initial: _selectedCourse,
+                    onSelected: (c) => _selectedCourse = c,
+                    login: _openLogin,
+                  ),
+                ),
+              ),
             ),
           ),
-          SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                final isLast = index == rows.length - 1;
-                return Material(
-                  key: keys[index],
-                  type: MaterialType.transparency,
-                  shape: isLast
-                      ? const RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.vertical(bottom: Radius.circular(TpTokens.radiusM)),
-                        )
-                      : null,
-                  clipBehavior: isLast ? Clip.antiAlias : Clip.none,
-                  child: buildRow(rows[index], isLast),
-                );
-              },
-              childCount: rows.length,
-              findChildIndexCallback: (key) => indexes[key],
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -1278,7 +1317,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (first) _visit = widget.visit;
     if (visible) {
       _visit ??= _telemetry?.beginRecording();
-      if (_courses?.isNotEmpty == true) _visit?.recordingReady();
+      if (!_showingSnapshot && _courses?.isNotEmpty == true) _visit?.recordingReady();
       if (_error != null) _visit?.recordingError();
     } else {
       _visit?.recordingExit();
@@ -1289,7 +1328,9 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive) return;
-    _backgrounded = state != AppLifecycleState.resumed;
+    final backgrounded = state != AppLifecycleState.resumed;
+    if (!mounted || _backgrounded == backgrounded) return;
+    setState(() => _backgrounded = backgrounded);
     _updateVisit();
   }
 
@@ -1297,236 +1338,74 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _visit?.recordingExit();
-    _searchCtrl.dispose();
     _auth?.removeListener(_primaryAccountChanged);
     _request++;
     _tpAuth?.removeListener(_bindingChanged);
     _releaseWebView();
+    _studyGeneration.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    final title = _webVisible
-        ? '登录课程录播'
-        : _selectedCourse != null
-            ? _selectedCourse!.name
-            : '课程录播';
-
-    return PopScope(
-      canPop: _selectedCourse == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _showCourses();
-      },
-      child: AdaptiveNavigationScaffold(
+    final title = _webVisible ? '登录课程录播' : '课程录播';
+    final ready = _history != null && !_webVisible && !_starting && !_showingSnapshot;
+    final history = _history;
+    PreferredSizeWidget toolbar() => elrcRecordingsToolbar(
+          context,
+          title: title,
+          ready: ready && _courses != null,
+          busy: _busy || (_showingSnapshot && _error == null),
+          onStudy: _studySearch,
+          onFavorites: _showFavorites,
+          favoriteCount: history?.favoriteCount ?? 0,
+          onHistory: _showHistory,
+          onSettings: _showSettings,
+          onRefresh: _supportsEmbeddedPlayback && !_webVisible && !_starting ? _retryCourses : null,
+        );
+    // Pass the actual navigation bar to the scaffold so the native iOS
+    // coordinator can recognize it. Keep the authenticated WebView mounted.
+    return ListenableBuilder(
+      listenable: Listenable.merge([history]),
+      builder: (_, child) => AdaptiveNavigationScaffold(
         backgroundColor: colors.canvas,
-        extendBodyBehindAppBar:
-            AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
+        extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
         insetBodyTop: true,
-        appBar: AdaptiveNavigationScaffold.adaptiveBar(
-          ios: () => IosNativeNavigationBar(
-            title: title,
-            leadingItems: [
-              IosNativeNavigationBarItem(
-                id: 'back',
-                sfSymbol: 'chevron.left',
-                accessibilityLabel: '返回',
-                enabled: _selectedCourse == null || !_busy,
-              ),
-            ],
-            trailingItems: [
-              if (_supportsEmbeddedPlayback && !_webVisible && !_starting)
-                IosNativeNavigationBarItem(
-                  id: 'refresh',
-                  sfSymbol: 'arrow.clockwise',
-                  accessibilityLabel: '刷新',
-                  enabled: !_busy,
-                ),
-            ],
-            onItemPressed: (id) {
-              if (id == 'back') {
-                if (_selectedCourse != null) {
-                  _showCourses();
-                } else {
-                  unawaited(Navigator.of(context).maybePop());
-                }
-              } else if (id == 'refresh') {
-                if (_selectedCourse == null) {
-                  _retryCourses();
-                } else {
-                  _retryLessons(_selectedCourse!);
-                }
-              }
-            },
-          ),
-          material: () => BlurredAppBar(
-            automaticallyImplyLeading: _selectedCourse == null,
-            leading: _selectedCourse == null
-                ? null
-                : TpIconButton(
-                    onPressed: _busy ? null : _showCourses,
-                    icon: TpIcons.chevronLeft,
-                    tooltip: '返回课程列表',
-                  ),
-            title: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              if (_supportsEmbeddedPlayback && !_webVisible && !_starting)
-                TpIconButton(
-                  tooltip: '刷新',
-                  onPressed: _busy
-                      ? null
-                      : _selectedCourse == null
-                          ? _retryCourses
-                          : () => _retryLessons(_selectedCourse!),
-                  icon: TpIcons.refresh,
-                  iconSize: TpTokens.iconM,
-                ),
-            ],
-          ),
-        ),
-        body: SafeArea(
-          top: false,
-          bottom: false,
-          child: Stack(
-            children: [
-              if (_controller case final controller?)
-                Positioned.fill(
-                  // macOS may suspend an offstage WKWebView during async fetches.
-                  child: Offstage(
-                    offstage: !_webVisible && !isMacOs(),
-                    child: ExcludeFocus(
-                      excluding: !_webVisible,
-                      child: IgnorePointer(
-                        ignoring: !_webVisible,
-                        child: ExcludeSemantics(
-                          excluding: !_webVisible,
-                          child: buildElrcWebView(controller),
-                        ),
+        appBar: toolbar(),
+        body: child!,
+      ),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Stack(
+          children: [
+            if (_controller case final controller?)
+              Positioned.fill(
+                // Keep WKWebView attached behind the opaque directory on both
+                // Apple platforms while the authenticated bridge is in use.
+                child: Offstage(
+                  offstage: !_webVisible && !isApplePlatform(),
+                  child: ExcludeFocus(
+                    excluding: !_webVisible,
+                    child: IgnorePointer(
+                      ignoring: !_webVisible,
+                      child: ExcludeSemantics(
+                        excluding: !_webVisible,
+                        child: buildElrcWebView(controller),
                       ),
                     ),
                   ),
                 ),
-              if (!_webVisible || _controller == null)
-                Positioned.fill(
-                  child: ColoredBox(color: colors.canvas, child: _content(colors)),
-                ),
-              if (_busy && (_courses != null || _lessons != null) && !_webVisible)
-                const Align(
-                  alignment: Alignment.topCenter,
-                  child: TpProgressBar(),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ElrcCoursesGroupSkeleton extends StatelessWidget {
-  const _ElrcCoursesGroupSkeleton();
-
-  static const _titleFactors = <double>[0.58, 0.46, 0.68, 0.52, 0.62];
-  static const _subtitleFactors = <double>[0.74, 0.62, 0.80, 0.68, 0.72];
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final density = context.tpDensity;
-    return TpSkeletonScope(
-      child: TpCard(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: density.cardHeaderPadding,
-              child: Row(
-                children: [
-                  const TpSkeleton(
-                    width: TpTokens.iconS,
-                    height: TpTokens.iconS,
-                    borderRadius: TpTokens.radiusXs,
-                  ),
-                  const SizedBox(width: TpTokens.space2),
-                  TpSkeletonText(
-                    style: TpTypography.cardTitle(colors),
-                    width: 68,
-                  ),
-                  const Spacer(),
-                  TpSkeletonText(
-                    style: TpTypography.cardMeta(colors),
-                    width: 34,
-                    alignment: Alignment.centerRight,
-                  ),
-                ],
               ),
-            ),
-            for (var i = 0; i < _titleFactors.length; i++)
-              TpCellSkeleton(
-                hasLeading: true,
-                hasSubtitle: true,
-                showChevron: true,
-                showDivider: i < _titleFactors.length - 1,
-                titleWidthFactor: _titleFactors[i],
-                subtitleWidthFactor: _subtitleFactors[i],
+            if (!_webVisible || _controller == null)
+              Positioned.fill(
+                child: ColoredBox(color: colors.canvas, child: _content()),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ElrcLessonsGroupSkeleton extends StatelessWidget {
-  const _ElrcLessonsGroupSkeleton();
-
-  static const _titleFactors = <double>[0.56, 0.64, 0.50, 0.60, 0.54];
-  static const _dateFactors = <double>[0.32, 0.28, 0.36, 0.30, 0.34];
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.tpColors;
-    final density = context.tpDensity;
-    return TpEnsureSkeletonScope(
-      child: TpCard(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: density.cardHeaderPadding,
-              child: Row(
-                children: [
-                  Icon(
-                    TpIcons.recordings,
-                    size: TpTokens.iconS,
-                    color: colors.brandInk,
-                  ),
-                  const SizedBox(width: TpTokens.space2),
-                  Text('录播课次', style: TpTypography.cardTitle(colors)),
-                  const Spacer(),
-                  TpSkeletonText(
-                    style: TpTypography.cardMeta(colors),
-                    width: 44,
-                    alignment: Alignment.centerRight,
-                  ),
-                ],
-              ),
-            ),
-            for (var i = 0; i < _titleFactors.length; i++)
-              TpAccentRowSkeleton(
-                hasSubtitle: true,
-                hasTrailing: true,
-                trailingWidth: 56,
-                showDivider: i < _titleFactors.length - 1,
-                titleWidthFactor: _titleFactors[i],
-                subtitleWidthFactor: _dateFactors[i],
+            if ((_busy || (_showingSnapshot && _error == null)) && _courses != null && !_webVisible)
+              const Align(
+                alignment: Alignment.topCenter,
+                child: TpProgressBar(),
               ),
           ],
         ),

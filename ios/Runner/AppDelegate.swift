@@ -1,8 +1,246 @@
+import AVFoundation
 import AppIntents
 import Flutter
+import MediaPlayer
 import UIKit
 import UserNotifications
 import WidgetKit
+
+/// Native material behind the chapter rail on iOS versions before Liquid Glass.
+private final class ElrcTimelineBlurFactory: NSObject, FlutterPlatformViewFactory {
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?)
+    -> FlutterPlatformView
+  {
+    let material = ElrcTimelineBlur(effect: UIBlurEffect(style: .systemThinMaterialDark))
+    material.frame = frame
+    material.clipsToBounds = true
+    material.isUserInteractionEnabled = false
+    return material
+  }
+}
+
+private final class ElrcTimelineBlur: UIVisualEffectView, FlutterPlatformView {
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layer.cornerRadius = bounds.height / 2
+  }
+
+  func view() -> UIView { self }
+}
+
+/// A geometry request selects an initial viewing direction. Keep both
+/// landscape orientations available and re-evaluate only on a physical turn.
+private final class ElrcPlayerRotation: NSObject {
+  private weak var host: FlutterViewController?
+  private var previous: UIDeviceOrientation?
+  private var observing = false
+  private var pending: DispatchWorkItem?
+
+  func request(_ target: String, host: FlutterViewController) {
+    stop()
+    self.host = host
+    let device = UIDevice.current
+    device.beginGeneratingDeviceOrientationNotifications()
+    observing = true
+    previous = physicalOrientation
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(deviceTurned(_:)),
+      name: UIDevice.orientationDidChangeNotification, object: device
+    )
+    if target == "portrait" {
+      rotate(to: .portrait)
+    } else {
+      switch previous {
+      case .landscapeRight: rotate(to: .landscapeLeft)
+      case .landscapeLeft: rotate(to: .landscapeRight)
+      default: rotate(to: .landscape)
+      }
+    }
+  }
+
+  private var physicalOrientation: UIDeviceOrientation? {
+    let value = UIDevice.current.orientation
+    switch value {
+    case .portrait, .landscapeLeft, .landscapeRight: return value
+    default: return nil
+    }
+  }
+
+  @objc private func deviceTurned(_ notification: Notification) {
+    guard let current = physicalOrientation, current != previous else { return }
+    let initial = previous == nil
+    previous = current
+    // The first reading after face-up/unknown is a baseline, not a turn.
+    guard !initial else { return }
+    pending?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.observing, self.physicalOrientation == current,
+        self.host?.presentedViewController == nil,
+        UIApplication.shared.applicationState == .active
+      else { return }
+      switch current {
+      case .portrait: self.rotate(to: .portrait)
+      case .landscapeLeft: self.rotate(to: .landscapeRight)
+      case .landscapeRight: self.rotate(to: .landscapeLeft)
+      default: break
+      }
+    }
+    pending = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+  }
+
+  private func rotate(to mask: UIInterfaceOrientationMask) {
+    guard let host, let scene = host.viewIfLoaded?.window?.windowScene else { return }
+    if #available(iOS 16.0, *) {
+      host.setNeedsUpdateOfSupportedInterfaceOrientations()
+      scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in
+        // The system can decline a request during a scene transition.
+        // The actual viewport remains the source of truth for Flutter.
+      }
+    } else {
+      UIViewController.attemptRotationToDeviceOrientation()
+    }
+  }
+
+  func stop() {
+    pending?.cancel()
+    pending = nil
+    guard observing else { return }
+    observing = false
+    NotificationCenter.default.removeObserver(
+      self, name: UIDevice.orientationDidChangeNotification, object: nil
+    )
+    UIDevice.current.endGeneratingDeviceOrientationNotifications()
+    previous = nil
+    host = nil
+  }
+
+  deinit { stop() }
+}
+
+/// The Flutter HUD mirrors the standard media slider during a vertical pan.
+/// Attach it only while adjusting so hardware volume keys keep their system HUD,
+/// and wait briefly on cold mount so MPVolumeSlider finishes its async XPC bind.
+private final class ElrcMediaVolume {
+  private var view: MPVolumeView?
+  private var ready = false
+  private var pendingTarget: Double?
+  private var pendingResults: [(Double?) -> Void] = []
+  private var settleWork: DispatchWorkItem?
+  private var removal: DispatchWorkItem?
+
+  func currentVolume() -> Double {
+    if ready, let view, let slider = findSlider(in: view), slider.isEnabled {
+      return Double(slider.value)
+    }
+    return Double(AVAudioSession.sharedInstance().outputVolume)
+  }
+
+  func adjust(_ volume: Double, in host: UIView, completion: @escaping (Double?) -> Void) {
+    guard volume.isFinite, host.window != nil else {
+      completion(nil)
+      return
+    }
+    let clamped = max(0.0, min(1.0, volume))
+    let control: MPVolumeView
+    if let view, view.superview === host {
+      control = view
+    } else {
+      detach()
+      control = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 200, height: 44))
+      control.alpha = 0.01
+      control.isUserInteractionEnabled = false
+      control.accessibilityElementsHidden = true
+      host.addSubview(control)
+      control.layoutIfNeeded()
+      view = control
+      ready = false
+    }
+    scheduleRemoval()
+    if ready {
+      guard let slider = findSlider(in: control), slider.isEnabled else {
+        completion(nil)
+        return
+      }
+      slider.setValue(Float(clamped), animated: false)
+      slider.sendActions(for: .valueChanged)
+      completion(clamped)
+      return
+    }
+    pendingTarget = clamped
+    pendingResults.append(completion)
+    if settleWork == nil {
+      scheduleSettle(attempt: 0, delay: 0.04)
+    }
+  }
+
+  private func scheduleSettle(attempt: Int, delay: TimeInterval) {
+    settleWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.settleWork = nil
+      guard let control = self.view, control.window != nil else {
+        self.flushPending(with: nil)
+        return
+      }
+      if let slider = self.findSlider(in: control), slider.isEnabled {
+        self.ready = true
+        let target = self.pendingTarget
+        self.pendingTarget = nil
+        if let target {
+          slider.setValue(Float(target), animated: false)
+          slider.sendActions(for: .valueChanged)
+        }
+        self.flushPending(with: target)
+      } else if attempt < 2 {
+        self.scheduleSettle(attempt: attempt + 1, delay: 0.03)
+      } else {
+        self.pendingTarget = nil
+        self.flushPending(with: nil)
+      }
+    }
+    settleWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  private func scheduleRemoval() {
+    removal?.cancel()
+    let cleanup = DispatchWorkItem { [weak self] in self?.detach() }
+    removal = cleanup
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: cleanup)
+  }
+
+  private func findSlider(in root: UIView) -> UISlider? {
+    for subview in root.subviews {
+      if let slider = subview as? UISlider { return slider }
+      if let nested = findSlider(in: subview) { return nested }
+    }
+    return nil
+  }
+
+  private func flushPending(with value: Double?) {
+    let callbacks = pendingResults
+    pendingResults.removeAll()
+    for callback in callbacks {
+      callback(value)
+    }
+  }
+
+  func detach() {
+    removal?.cancel()
+    removal = nil
+    settleWork?.cancel()
+    settleWork = nil
+    if ready, let view, let slider = findSlider(in: view) {
+      slider.sendActions(for: .touchUpInside)
+    }
+    ready = false
+    pendingTarget = nil
+    flushPending(with: nil)
+    view?.removeFromSuperview()
+    view = nil
+  }
+}
 
 final class LocalReminderNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
   static let shared = LocalReminderNotificationDelegate()
@@ -184,6 +422,8 @@ final class ClassReminderBridge {
 @objc class AppDelegate: FlutterAppDelegate {
   private var ecardDeepLinkChannel: FlutterMethodChannel?
   private var platformChannel: FlutterMethodChannel?
+  private var playerFullscreenChannel: FlutterMethodChannel?
+  private var recordingPip: ElrcPictureInPicture?
   private var pendingEcardRoute: String?
   private var ecardFeedback: EcardFeedback?
   private var ecardBindTunnel: EcardBindTunnelPlugin?
@@ -249,6 +489,10 @@ final class ClassReminderBridge {
     }
 
     IcsFilePresenterPlugin.register(with: registrar)
+    registrar.register(ElrcTimelineBlurFactory(), withId: "techpie/elrc_timeline_blur")
+    recordingPip = ElrcPictureInPicture(
+      messenger: registrar.messenger(), host: flutterViewController
+    )
     ecardFeedback = EcardFeedback(registrar: registrar)
     ecardBindTunnel = EcardBindTunnelPlugin(messenger: registrar.messenger())
     watchBridge = WatchConnectivityBridge(registrar: registrar)
@@ -320,6 +564,66 @@ final class ClassReminderBridge {
       }
     }
     self.platformChannel = platformChannel
+
+    let mediaVolume = ElrcMediaVolume()
+    let rotation = ElrcPlayerRotation()
+    let playerFullscreenChannel = FlutterMethodChannel(
+      name: "techpie/player_fullscreen",
+      binaryMessenger: registrar.messenger()
+    )
+    playerFullscreenChannel.setMethodCallHandler {
+      [weak flutterViewController] call, result in
+      switch call.method {
+      case "mediaVolume":
+        result(mediaVolume.currentVolume())
+      case "setMediaVolume":
+        guard let target = call.arguments as? NSNumber, let host = flutterViewController?.view
+        else {
+          result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+          return
+        }
+        mediaVolume.adjust(target.doubleValue, in: host) { actual in
+          guard let actual else {
+            result(FlutterError(code: "media_volume", message: "Media volume unavailable", details: nil))
+            return
+          }
+          result(actual)
+        }
+      case "endMediaVolume":
+        mediaVolume.detach()
+        result(nil)
+      case "stopRotation":
+        rotation.stop()
+        result(nil)
+      case "setOrientation":
+        guard let target = call.arguments as? String,
+          target == "landscape" || target == "portrait"
+        else {
+          result(
+            FlutterError(
+              code: "bad_args",
+              message: "Expected landscape or portrait.",
+              details: nil
+            )
+          )
+          return
+        }
+        guard let flutterViewController else {
+          result(FlutterError(code: "no_view", message: "Player scene unavailable", details: nil))
+          return
+        }
+        rotation.request(target, host: flutterViewController)
+        if #available(iOS 16.0, *) {
+          result(true)
+        } else {
+          // Flutter temporarily selects the requested mask on iOS 15.
+          result(false)
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.playerFullscreenChannel = playerFullscreenChannel
 
     let deepLinkChannel = FlutterMethodChannel(
       name: "techpie/ecard_deep_link",

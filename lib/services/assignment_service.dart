@@ -18,6 +18,7 @@ import 'auth_service.dart';
 import 'campus/eams_schedule_parser.dart';
 import 'ecourse_client.dart';
 import 'gradescope_scores.dart';
+import 'graduate_schedule_client.dart';
 import 'http_client.dart';
 import 'schedule_service.dart';
 import 'session/session_tree.dart';
@@ -27,7 +28,7 @@ import 'third_party_auth_service.dart';
 typedef _ExamSelection = ({
   CampusScheduleSource source,
   String? semesterId,
-  bool unsupported,
+  bool graduate,
 });
 typedef _ExamResult = ({
   _ExamSelection selection,
@@ -54,6 +55,7 @@ class AssignmentService extends ChangeNotifier {
 
   List<Assignment> _assignments = const [];
   List<Assignment> _remoteAssignments = const [];
+  bool? _displayedGraduateExams;
   Map<String, CustomDeadline>? _customDeadlines;
   Map<String, DeadlineReminderChange> _customReminderChanges = {};
   late final _writes = AsyncMutex();
@@ -188,13 +190,17 @@ class AssignmentService extends ChangeNotifier {
 
   void _rebuildAssignments() {
     _visibleAssignments = null;
+    _displayedGraduateExams = _graduateExamSource;
     _assignments = List.unmodifiable(
       <Assignment>[
         for (final source in _remoteAssignments)
-          if (source.kind == DeadlineKind.assignment && _overrides.edits.isNotEmpty)
-            _overrides.applyEdit(source, _importedEditKey(source))
-          else
-            source,
+          if (source is! ExamAssignment ||
+              _displayedGraduateExams == null ||
+              source.semesterId.startsWith(graduateSemesterPrefix) == _displayedGraduateExams)
+            if (source.kind == DeadlineKind.assignment && _overrides.edits.isNotEmpty)
+              _overrides.applyEdit(source, _importedEditKey(source))
+            else
+              source,
         ...?_customDeadlines?.values,
       ]..sort((a, b) => a.due.compareTo(b.due)),
     );
@@ -442,6 +448,13 @@ class AssignmentService extends ChangeNotifier {
   /// Wait for the timetable switch to finish priming EAMS before fetching
   /// exams for the new selection.
   void _onScheduleChanged() {
+    // Reminders and Deadline read all terms. Hide the previous system's
+    // exams immediately, even if the next refresh fails or is still pending.
+    if (_displayedGraduateExams != _graduateExamSource &&
+        _remoteAssignments.any((a) => a is ExamAssignment)) {
+      _rebuildAssignments();
+      notifyListeners();
+    }
     if (!_autoRefetchEnabled) return;
     if (_schedule.suppressAssignmentRefetch) return;
     final selection = _examSelection;
@@ -1328,7 +1341,7 @@ class AssignmentService extends ChangeNotifier {
             switch ((successfulResults.containsKey(id), _platformErrors.containsKey(id))) {
           (true, true) => AssignmentRefreshOutcome.partiallySucceeded,
           (_, true) => AssignmentRefreshOutcome.failed,
-          _ when id == 'exam' && (examSelection.unsupported || examSelection.semesterId == null) =>
+          _ when id == 'exam' && examSelection.semesterId == null =>
             AssignmentRefreshOutcome.noSources,
           (true, false) => AssignmentRefreshOutcome.succeeded,
           _ => AssignmentRefreshOutcome.failed,
@@ -1397,15 +1410,12 @@ class AssignmentService extends ChangeNotifier {
     required _ExamResult? exams,
   }) {
     final selection = _examSelection;
-    if (selection.unsupported) {
-      _platformErrors.remove('exam');
-      if (_assignments.any((assignment) => assignment.platform == 'exam')) {
-        successfulResults['exam'] = const [];
-      }
-    } else if (exams != null && exams.selection == selection && exams.idsSession == _idsSession) {
+    if (exams != null && exams.selection == selection && exams.idsSession == _idsSession) {
       successfulResults['exam'] = [
         for (final exam in _remoteAssignments.whereType<ExamAssignment>())
-          if (exam.semesterId.isNotEmpty && exam.semesterId != selection.semesterId)
+          if (exam.semesterId.isNotEmpty &&
+              exam.semesterId != selection.semesterId &&
+              exam.semesterId.startsWith(graduateSemesterPrefix) == selection.graduate)
             exam,
         ...exams.items,
       ];
@@ -1498,15 +1508,22 @@ class AssignmentService extends ChangeNotifier {
 
   bool _hasRefreshIdentity(int epoch) => !_disposed && epoch == _identityEpoch;
 
+  bool? get _graduateExamSource => switch (_schedule.scheduleSource) {
+      CampusScheduleSource.graduate => true,
+      CampusScheduleSource.undergraduate => false,
+      CampusScheduleSource.automatic when _schedule.hasGraduateIdentity => true,
+      CampusScheduleSource.automatic => _schedule.semesterInfo == null ? null : _schedule.isGraduate,
+    };
+
   _ExamSelection get _examSelection {
-    final semesterId = _selectedSemesterId();
-    final unsupported = _schedule.hasGraduateIdentity ||
-        _schedule.isGraduate ||
-        semesterId?.startsWith(graduateSemesterPrefix) == true;
+    final graduate = _graduateExamSource ?? false;
+    // Graduate terms must belong to the restored/loaded timetable for this
+    // account. The legacy selectedSemester fallback is undergraduate-only.
+    final id = graduate ? _schedule.selectedSemesterId : _selectedSemesterId();
     return (
       source: _schedule.scheduleSource,
-      semesterId: unsupported ? null : semesterId,
-      unsupported: unsupported,
+      semesterId: id?.startsWith(graduateSemesterPrefix) == graduate ? id : null,
+      graduate: graduate,
     );
   }
 
@@ -1514,19 +1531,31 @@ class AssignmentService extends ChangeNotifier {
 
   Future<_ExamResult?> _fetchExamTable() async {
     final epoch = _identityEpoch;
-    if (_examSelection.unsupported ||
-        !await _schedule.canFetchUndergraduateExams() ||
-        !_hasRefreshIdentity(epoch)) {
-      return null;
-    }
+    final kind = await _schedule.examStudentKind();
+    if (kind == null || !_hasRefreshIdentity(epoch)) return null;
     final selection = _examSelection;
     final semester = selection.semesterId;
-    if (selection.unsupported || semester == null || semester.isEmpty) return null;
+    if (semester == null ||
+        semester.isEmpty ||
+        selection.graduate != (kind == CampusStudentKind.graduate)) {
+      return null;
+    }
+    // A selection published while awaiting classification is covered by this read.
+    if (_lastRefetchedExamSelection == selection) _examRefetchPending = false;
     var idsSession = _idsSession;
     bool requestIsCurrent() => _hasRefreshIdentity(epoch) &&
         selection == _examSelection &&
         idsSession == _idsSession;
     try {
+      if (selection.graduate) {
+        final school = await _schedule.graduateExamClient(semester);
+        if (school == null) return null;
+        idsSession = school.session;
+        if (!requestIsCurrent()) return null;
+        final items = await school.client.exams(semester, _tpAuth.idsStudentId);
+        if (!requestIsCurrent()) return null;
+        return (selection: selection, idsSession: idsSession, items: items);
+      }
       // Cookie acquisition can renew the IDS parent. Reclassify before sending
       // any selected semester to the undergraduate system.
       final ready = await _tpAuth.sessionTree.withCookie<bool>(
@@ -1534,7 +1563,7 @@ class AssignmentService extends ChangeNotifier {
         (cp) async => const CookieAction(true, expired: false),
       );
       if (ready != true ||
-          !await _schedule.canFetchUndergraduateExams() ||
+          await _schedule.examStudentKind() != CampusStudentKind.undergraduate ||
           !_hasRefreshIdentity(epoch) ||
           selection != _examSelection) {
         return null;
@@ -1575,7 +1604,7 @@ class AssignmentService extends ChangeNotifier {
       }
       return (selection: selection, idsSession: idsSession, items: items);
     } catch (_) {
-      if (requestIsCurrent() && !_examSelection.unsupported) {
+      if (requestIsCurrent()) {
         _platformErrors['exam'] = '同步失败，请检查网络或稍后重试';
       }
       return null;

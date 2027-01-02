@@ -85,6 +85,7 @@ class SyncService extends ChangeNotifier {
   bool _needsRestore = false;
   DateTime? _lastSyncAt;
   String? _lastError;
+  int? _remoteNewerSchemaVersion;
   // Stable per-device id, loaded once at boot and stamped onto every
   // locally-touched account / tombstone so the LWW merge converges.
   String _deviceId = '';
@@ -126,6 +127,29 @@ class SyncService extends ChangeNotifier {
   bool get needsRestore => _auth.isLoggedIn && _needsRestore;
   DateTime? get lastSyncAt => _ownsSyncState ? _lastSyncAt : null;
 
+  /// Non-null when the cloud backup was written by a newer schema version than
+  /// [SyncSchema.current]. Uploads are paused until this app is updated so an
+  /// older build can never overwrite or downgrade newer-schema data.
+  int? get remoteNewerSchemaVersion =>
+      _ownsSyncState ? _remoteNewerSchemaVersion : null;
+  bool get remoteSchemaTooNew => remoteNewerSchemaVersion != null;
+
+  static String _newerSchemaWriteBlockedMessage(int version) =>
+      '云端备份来自更新版本的 TechPie（格式 v$version），已暂停本机上传以防覆盖新数据，请先更新应用';
+
+  static String _newerSchemaReadOnlyRestoreMessage(int version) =>
+      '已恢复兼容绑定；云端备份来自更新版本（v$version），已暂停本机上传，请更新应用';
+
+  static String _unreadableSchemaMessage(int version) =>
+      '云端备份需要更新版本的 TechPie（格式 v$version），请先更新应用后再同步';
+
+  bool _recordRemoteSchema(SyncEnvelope remote) {
+    final next = remote.isFromNewerSchema ? remote.v : null;
+    if (_remoteNewerSchemaVersion == next) return false;
+    _remoteNewerSchemaVersion = next;
+    return true;
+  }
+
   /// The most recent local mutation across all bindings (bind/rebind/renew),
   /// for comparison against [cloudLastModified] in the sync settings UI.
   /// Null when there are no local bindings at all.
@@ -165,6 +189,10 @@ class SyncService extends ChangeNotifier {
     if (remote == null || !_isCurrentSession(generation) || !identical(_cachedKey, key)) {
       return null;
     }
+    if (_recordRemoteSchema(remote)) {
+      notifyListeners();
+    }
+    if (remote.isUnreadableByCurrentSchema) return null;
     final times = [
       ...remote.accounts.map((a) => a.updatedAt),
       ...remote.tombstones.map((t) => t.deletedAt),
@@ -236,6 +264,21 @@ class SyncService extends ChangeNotifier {
   static const _sessionChanged = SyncBackupReadFailure('登录状态已变化，请重新操作');
   static const _unreadableBackup = SyncBackupReadFailure('无法检查云端备份，请检查网络或重新登录');
 
+  // Casdoor can reject a stale bearer in a successful HTTP response.
+  // Only this explicit rejection should spend a rotating refresh token.
+  bool _accountTokenRejected(http.Response response) {
+    if (response.statusCode == 401) return true;
+    if (response.statusCode != 200) return false;
+    try {
+      final body = jsonDecode(response.body);
+      return body is Map &&
+          body['status'] == 'error' &&
+          body['msg'] == "Access token doesn't exist in database";
+    } on FormatException {
+      return false;
+    }
+  }
+
   /// Null denotes a verified, absent backup. HTTP and decoding failures must
   /// never be treated as permission to create or overwrite a cloud backup.
   Future<String?> _readBlob(int generation) async {
@@ -255,12 +298,12 @@ class SyncService extends ChangeNotifier {
 
     var response = await fetch(token);
     if (!_isCurrentSession(generation)) throw _sessionChanged;
-    if (response.statusCode == 401) {
+    if (_accountTokenRejected(response)) {
       final renewal = await _auth.tryRenewSession(force: true);
       if (!_isCurrentSession(generation)) throw _sessionChanged;
       final renewedToken = _token();
       if (!renewal.isUsable || renewedToken == null || renewedToken.isEmpty) {
-        _debugLog('get-account HTTP 401 (renewal: ${renewal.name})', uri: uri);
+        _debugLog('get-account token rejected (renewal: ${renewal.name})', uri: uri);
         throw renewal == SessionRenewalResult.transientError
             ? const SyncBackupReadFailure('网络异常，续期失败，请稍后重试')
             : const SyncBackupReadFailure('登录已过期，请重新登录');
@@ -268,7 +311,7 @@ class SyncService extends ChangeNotifier {
       response = await fetch(renewedToken);
       if (!_isCurrentSession(generation)) throw _sessionChanged;
     }
-    if (response.statusCode == 401) {
+    if (_accountTokenRejected(response)) {
       throw const SyncBackupReadFailure('登录已过期，请重新登录');
     }
     if (response.statusCode != 200) {
@@ -300,12 +343,19 @@ class SyncService extends ChangeNotifier {
     String? blob, {
     required String? expected,
     required int generation,
+    int? schemaVersion,
+    bool allowDowngrade = false,
   }) async {
     const signedOut = SyncCasdoorResult(false, msg: '登录状态已变化，请重新操作');
     if (!_isCurrentSession(generation)) return signedOut;
     final token = _token();
     if (token == null || token.isEmpty) return signedOut;
-    final body = jsonEncode({'expected': expected, 'value': blob});
+    final body = jsonEncode({
+      'expected': expected,
+      'value': blob,
+      if (blob != null && schemaVersion != null) 'schemaVersion': schemaVersion,
+      if (allowDowngrade) 'allowDowngrade': true,
+    });
     Future<http.Response> write(String accessToken) => _client
         .post(
           _backupWriteUri,
@@ -340,6 +390,19 @@ class SyncService extends ChangeNotifier {
         return const SyncCasdoorResult(false, httpStatus: 409, msg: '云端备份已更新，请重试');
       }
       final result = jsonDecode(response.body);
+      if (status == 426 || (result is Map && result['code'] == 'SYNC_SCHEMA_TOO_NEW')) {
+        final serverSchema = result is Map ? (result['schemaVersion'] as num?)?.toInt() : null;
+        final reportedVersion =
+            serverSchema != null && serverSchema > SyncSchema.current
+                ? serverSchema
+                : SyncSchema.current + 1;
+        _remoteNewerSchemaVersion = reportedVersion;
+        final msg = (result is Map ? result['error']?.toString() : null) ??
+            _newerSchemaWriteBlockedMessage(reportedVersion);
+        _lastError = msg;
+        notifyListeners();
+        return SyncCasdoorResult(false, httpStatus: status, msg: msg);
+      }
       return SyncCasdoorResult(
         status == 200 && result is Map && result['success'] == true,
         httpStatus: status,
@@ -502,6 +565,14 @@ class SyncService extends ChangeNotifier {
           result = const SyncCasdoorResult(false, msg: '无法解密云端备份');
           break;
         }
+        _recordRemoteSchema(remote);
+        if (remote.isFromNewerSchema || remote.isUnreadableByCurrentSchema) {
+          result = SyncCasdoorResult(
+            false,
+            msg: _newerSchemaWriteBlockedMessage(remote.v),
+          );
+          break;
+        }
         uploaded = local.mergeWith(remote);
         final inner = await SyncCrypto.encrypt(uploaded.encode(), key.key);
         if (!stillActive()) return stopped;
@@ -509,6 +580,7 @@ class SyncService extends ChangeNotifier {
           '${base64.encode(key.salt)}.$inner',
           expected: remoteBlob,
           generation: generation,
+          schemaVersion: uploaded.v,
         );
       } on SyncBackupReadFailure catch (error) {
         result = SyncCasdoorResult(false, msg: error.message);
@@ -581,15 +653,34 @@ class SyncService extends ChangeNotifier {
       );
     }
 
+    if (cloud.isUnreadableByCurrentSchema) {
+      final message = _unreadableSchemaMessage(cloud.v);
+      await _auth.commitForSession(generation, () async {
+        if (!enabled || !identical(_cachedKey, key)) return;
+        _remoteNewerSchemaVersion = cloud.v;
+        _lastError = message;
+        notifyListeners();
+      });
+      return SyncOutcome(ok: false, message: message);
+    }
+
     final needsUpload = await _commitEnvelope(generation, (applyEcard) async {
       if (!enabled || !identical(_cachedKey, key)) return null;
+      _recordRemoteSchema(cloud);
       final merged = (await _localEnvelope()).mergeWith(cloud);
       await _applyEnvelope(merged, cloudCopy: cloud, applyEcard: applyEcard);
       await _markSynced();
       notifyListeners();
+      if (cloud.isFromNewerSchema) return false;
       return cloud.sanitized || !_envelopeEquals(cloud, merged);
     });
     if (needsUpload == null || !_isCurrentSession(generation)) return stopped;
+    if (cloud.isFromNewerSchema) {
+      return SyncOutcome(
+        ok: true,
+        message: _newerSchemaReadOnlyRestoreMessage(cloud.v),
+      );
+    }
     if (needsUpload) {
       final uploaded = await push();
       if (!_isCurrentSession(generation)) return stopped;
@@ -656,8 +747,12 @@ class SyncService extends ChangeNotifier {
   /// Order-independent structural equality between two envelopes — enough to
   /// decide whether a pull changed anything worth pushing back.
   bool _envelopeEquals(SyncEnvelope a, SyncEnvelope b) {
+    if (a.v != b.v || a.minReaderVersion != b.minReaderVersion) return false;
     if (jsonEncode(a.ecard?.toJson()) != jsonEncode(b.ecard?.toJson())) return false;
+    if (jsonEncode(a.unparsedEcard) != jsonEncode(b.unparsedEcard)) return false;
     if (jsonEncode(a.unknown) != jsonEncode(b.unknown)) return false;
+    if (jsonEncode(a.unknownAccounts) != jsonEncode(b.unknownAccounts)) return false;
+    if (jsonEncode(a.unknownTombstones) != jsonEncode(b.unknownTombstones)) return false;
     if (a.accounts.length != b.accounts.length) return false;
     if (a.tombstones.length != b.tombstones.length) return false;
     final aAccounts = {for (final acc in a.accounts) acc.platform: acc};
@@ -678,7 +773,8 @@ class SyncService extends ChangeNotifier {
           ax.raw['authMethod'] != bx.raw['authMethod'] ||
           ax.raw['idsCredentialId'] != bx.raw['idsCredentialId'] ||
           ax.updatedAt != bx.updatedAt ||
-          ax.deviceId != bx.deviceId) {
+          ax.deviceId != bx.deviceId ||
+          jsonEncode(ax.extraFields) != jsonEncode(bx.extraFields)) {
         return false;
       }
     }
@@ -688,7 +784,10 @@ class SyncService extends ChangeNotifier {
     for (final entry in aTombs.entries) {
       final ta = entry.value;
       final tb = bTombs[entry.key];
-      if (tb == null || ta.deletedAt != tb.deletedAt || ta.deviceId != tb.deviceId) {
+      if (tb == null ||
+          ta.deletedAt != tb.deletedAt ||
+          ta.deviceId != tb.deviceId ||
+          jsonEncode(ta.extraFields) != jsonEncode(tb.extraFields)) {
         return false;
       }
     }
@@ -743,13 +842,20 @@ class SyncService extends ChangeNotifier {
     final payload = await _localEnvelope();
     if (!_isCurrentSession(generation)) return _changedOutcome;
     final encrypted = await SyncCrypto.encryptWithNewKey(payload.encode(), password);
-    final result = await _writeBlob(encrypted.blob, expected: previous, generation: generation);
+    final result = await _writeBlob(
+      encrypted.blob,
+      expected: previous,
+      generation: generation,
+      schemaVersion: payload.v,
+      allowDowngrade: previous != null,
+    );
     if (!result.ok) return SyncOutcome(ok: false, message: result.describe('写入云端失败'));
 
     final applied = await _auth.commitForSession(generation, () async {
       await _syncStateWrites.protect(_discardForeignSyncState);
       await _cacheKey(encrypted.cachedKey);
       await _tpAuth.markIdsBackedUp(payload.ids);
+      _remoteNewerSchemaVersion = null;
       await _markSynced();
       await _storage.setSyncEnabled(true);
       notifyListeners();
@@ -795,8 +901,18 @@ class SyncService extends ChangeNotifier {
     if (remote == null) {
       return const SyncOutcome(ok: false, message: '云端备份格式损坏');
     }
+    if (remote.isUnreadableByCurrentSchema) {
+      final message = _unreadableSchemaMessage(remote.v);
+      await _auth.commitForSession(generation, () async {
+        _remoteNewerSchemaVersion = remote.v;
+        _lastError = message;
+        notifyListeners();
+      });
+      return SyncOutcome(ok: false, message: message);
+    }
     final applied = await _commitEnvelope(generation, (applyEcard) async {
       await _syncStateWrites.protect(_discardForeignSyncState);
+      _recordRemoteSchema(remote);
       final merged = (await _localEnvelope()).mergeWith(remote);
       await _applyEnvelope(merged, cloudCopy: remote, applyEcard: applyEcard);
       await _cacheKey(decrypted.cachedKey);
@@ -806,6 +922,13 @@ class SyncService extends ChangeNotifier {
       return true;
     });
     if (applied != true || !_isCurrentSession(generation)) return _changedOutcome;
+
+    if (remote.isFromNewerSchema) {
+      return SyncOutcome(
+        ok: true,
+        message: _newerSchemaReadOnlyRestoreMessage(remote.v),
+      );
+    }
 
     final uploaded = await push();
     if (!_isCurrentSession(generation)) return _changedOutcome;
@@ -842,8 +965,17 @@ class SyncService extends ChangeNotifier {
     if (plain == null) {
       return const SyncOutcome(ok: false, message: '旧主密码不正确');
     }
+    final decoded = SyncEnvelope.decode(plain);
+    if (decoded == null) {
+      return const SyncOutcome(ok: false, message: '云端备份格式损坏');
+    }
     final encrypted = await SyncCrypto.encryptWithNewKey(plain, newPassword);
-    final result = await _writeBlob(encrypted.blob, expected: blob, generation: generation);
+    final result = await _writeBlob(
+      encrypted.blob,
+      expected: blob,
+      generation: generation,
+      schemaVersion: decoded.v,
+    );
     if (!result.ok) return SyncOutcome(ok: false, message: result.describe('写入云端失败'));
 
     final applied = await _auth.commitForSession(generation, () async {
@@ -886,6 +1018,7 @@ class SyncService extends ChangeNotifier {
     _lastSyncAt = null;
     _lastError = null;
     _lastPushAt = null;
+    _remoteNewerSchemaVersion = null;
     await _syncStateWrites.protect(_clearStoredSyncState);
     notifyListeners();
   }
@@ -897,6 +1030,7 @@ class SyncService extends ChangeNotifier {
     _lastSyncAt = null;
     _lastError = null;
     _lastPushAt = null;
+    _remoteNewerSchemaVersion = null;
   }
 
   Future<void> _clearStoredSyncState() async {

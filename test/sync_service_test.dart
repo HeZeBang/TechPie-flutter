@@ -810,6 +810,255 @@ void main() {
     expect(written['v'], SyncSchema.current);
   });
 
+  group('SyncService forward-version protection', () {
+    test('newer schema backup restores read-only and blocks uploads from clobbering cloud data', () async {
+      final futureVersion = SyncSchema.current + 1;
+      final fx = await _Fixture.withSession();
+      final futurePlain = jsonEncode({
+        'v': futureVersion,
+        'futureTopLevel': {'feature': 'v5'},
+        'accounts': [
+          {
+            'platform': 'canvas_future',
+            'account': 'alice@future.edu',
+            'token': 'canvas-secret',
+            'boundAt': '2026-03-01T00:00:00.000Z',
+            'updatedAt': '2026-03-01T00:00:00.000Z',
+            'deviceId': 'dev-v5',
+          },
+          {
+            'platform': 'gradescope',
+            'account': 'alice@school.edu',
+            'token': 'gs-from-v5',
+            'boundAt': '2026-03-01T00:00:00.000Z',
+            'updatedAt': '2026-03-01T00:00:00.000Z',
+            'deviceId': 'dev-v5',
+          },
+        ],
+        'tombstones': const <dynamic>[],
+      });
+      final seededBlob = await SyncCrypto.encryptWithSalt(futurePlain, 'pw');
+      fx.server.properties['techpie_sync'] = seededBlob;
+
+      // Restoring adopts compatible accounts locally without writing back.
+      final restored = await fx.sync.restoreWithMasterPassword('pw');
+      expect(restored.ok, isTrue);
+      expect(restored.message, contains('更新版本'));
+      expect(fx.tpAuth.account(ThirdPartyPlatform.gradescope)?.token, 'gs-from-v5');
+      expect(fx.sync.remoteSchemaTooNew, isTrue);
+      expect(fx.sync.remoteNewerSchemaVersion, futureVersion);
+      expect(fx.server.backupWriteCount, 0);
+      expect(fx.server.properties['techpie_sync'], seededBlob);
+
+      // Local mutations and explicit push must NOT overwrite or downgrade the v5 cloud backup.
+      await fx.tpAuth.replaceAll([
+        ...fx.tpAuth.accounts,
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.hydro,
+          account: 'local-hydro',
+          token: 'hydro-tok',
+          boundAt: DateTime.utc(2026, 3, 2),
+          updatedAt: DateTime.utc(2026, 3, 2),
+          deviceId: 'dev-v4',
+        ),
+      ]);
+      final pushed = await fx.sync.push();
+      expect(pushed.ok, isFalse);
+      expect(pushed.msg, contains('更新版本'));
+      expect(fx.server.backupWriteCount, 0);
+      expect(fx.server.properties['techpie_sync'], seededBlob);
+
+      // Pull also stays strictly read-only even though local has an un-uploaded Hydro binding.
+      final pulled = await fx.sync.pull();
+      expect(pulled.ok, isTrue);
+      expect(pulled.message, contains('更新版本'));
+      expect(fx.server.backupWriteCount, 0);
+      expect(fx.server.properties['techpie_sync'], seededBlob);
+      expect(fx.tpAuth.account(ThirdPartyPlatform.hydro)?.token, 'hydro-tok');
+    });
+
+    test('minReaderVersion higher than current rejects restore, pull, and push cleanly', () async {
+      final futureVersion = SyncSchema.current + 1;
+      final server = _FakeCasdoor();
+      final incompatiblePlain = jsonEncode({
+        'v': futureVersion,
+        'minReaderVersion': futureVersion,
+        'accounts': {'breakingNewLayout': true},
+      });
+      final seededBlob = await SyncCrypto.encryptWithSalt(incompatiblePlain, 'pw');
+      server.properties['techpie_sync'] = seededBlob;
+
+      // Fresh device cannot restore an unreadable breaking schema.
+      final fresh = await _Fixture.withSession(server: server);
+      final restoreOutcome = await fresh.sync.restoreWithMasterPassword('pw');
+      expect(restoreOutcome.ok, isFalse);
+      expect(restoreOutcome.message, contains('更新版本'));
+      expect(restoreOutcome.message, isNot(contains('格式损坏')));
+      expect(fresh.sync.enabled, isFalse);
+      expect(fresh.sync.hasLocalKey, isFalse);
+      expect(fresh.sync.remoteSchemaTooNew, isTrue);
+      expect(fresh.sync.remoteNewerSchemaVersion, futureVersion);
+      expect(server.backupWriteCount, 0);
+
+      // Already-configured device with cached key keeps its local bindings untouched.
+      final existing = await _Fixture.withSession();
+      await existing.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'local@school.edu',
+          token: 'local-gs',
+          boundAt: DateTime.utc(2026, 3, 1),
+        ),
+      ]);
+      expect((await existing.sync.setupWithMasterPassword('pw')).ok, isTrue);
+      final writesBefore = existing.server.backupWriteCount;
+      // Another newer device upgrades the cloud blob using the same salt/key.
+      final salt = SyncCrypto.extractSalt(existing.server.properties['techpie_sync']!)!;
+      final derived = await SyncCrypto.deriveKey('pw', salt);
+      final upgradedInner = await SyncCrypto.encrypt(incompatiblePlain, derived);
+      final upgradedBlob = '${base64.encode(salt)}.$upgradedInner';
+      existing.server.properties['techpie_sync'] = upgradedBlob;
+
+      final pullOutcome = await existing.sync.pull();
+      expect(pullOutcome.ok, isFalse);
+      expect(pullOutcome.message, contains('更新版本'));
+      expect(existing.tpAuth.account(ThirdPartyPlatform.gradescope)?.token, 'local-gs');
+      expect(existing.sync.remoteSchemaTooNew, isTrue);
+      expect(existing.sync.remoteNewerSchemaVersion, futureVersion);
+      expect(existing.server.backupWriteCount, writesBefore);
+
+      final pushOutcome = await existing.sync.push();
+      expect(pushOutcome.ok, isFalse);
+      expect(pushOutcome.msg, contains('更新版本'));
+      expect(existing.server.backupWriteCount, writesBefore);
+      expect(existing.server.properties['techpie_sync'], upgradedBlob);
+    });
+
+    test('same-version push preserves unknown platform records, extra fields, and unparseable ecard', () async {
+      final fx = await _Fixture.withSession();
+      final seededPlain = jsonEncode({
+        'v': SyncSchema.current,
+        'ecard': {
+          'openid': 'future-openid-1234567890',
+          'channel': 'campus_nfc_future',
+          'updatedAt': '2026-03-01T00:00:00.000Z',
+          'deviceId': 'dev-other',
+        },
+        'accounts': [
+          {
+            'platform': 'canvas_future',
+            'account': 'alice@canvas.edu',
+            'token': 'canvas-tok',
+            'boundAt': '2026-03-01T00:00:00.000Z',
+            'updatedAt': '2026-03-01T00:00:00.000Z',
+            'deviceId': 'dev-other',
+          },
+          {
+            'platform': 'gradescope',
+            'account': 'alice@school.edu',
+            'token': 'gs-tok',
+            'boundAt': '2026-03-01T00:00:00.000Z',
+            'updatedAt': '2026-03-01T00:00:00.000Z',
+            'deviceId': 'dev-other',
+            'futureAccountFlag': true,
+          },
+        ],
+        'tombstones': [
+          {
+            'platform': 'moodle_future',
+            'deletedAt': '2026-03-01T00:00:00.000Z',
+            'deviceId': 'dev-other',
+          },
+        ],
+      });
+      fx.server.properties['techpie_sync'] =
+          await SyncCrypto.encryptWithSalt(seededPlain, 'pw');
+
+      expect((await fx.sync.restoreWithMasterPassword('pw')).ok, isTrue);
+      await fx.tpAuth.replaceAll([
+        ...fx.tpAuth.accounts,
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.hydro,
+          account: 'alice_hydro',
+          token: 'hydro-tok',
+          boundAt: DateTime.utc(2026, 3, 2),
+          updatedAt: DateTime.utc(2026, 3, 2),
+          deviceId: 'dev-local',
+        ),
+      ]);
+      expect((await fx.sync.push()).ok, isTrue);
+
+      final plain = (await SyncCrypto.decryptWithSalt(
+        fx.server.properties['techpie_sync']!,
+        'pw',
+      ))!;
+      final written = jsonDecode(plain) as Map<String, dynamic>;
+      expect((written['ecard'] as Map)['channel'], 'campus_nfc_future');
+      final accounts = (written['accounts'] as List).cast<Map<String, dynamic>>();
+      final tombstones = (written['tombstones'] as List).cast<Map<String, dynamic>>();
+      expect(
+        accounts.firstWhere((a) => a['platform'] == 'canvas_future')['token'],
+        'canvas-tok',
+      );
+      expect(
+        accounts.firstWhere((a) => a['platform'] == 'gradescope')['futureAccountFlag'],
+        isTrue,
+      );
+      expect(
+        accounts.firstWhere((a) => a['platform'] == 'hydro')['token'],
+        'hydro-tok',
+      );
+      expect(
+        tombstones.where((t) => t['platform'] == 'moodle_future'),
+        hasLength(1),
+      );
+    });
+
+    test('write requests send schemaVersion/allowDowngrade and handle server HTTP 426', () async {
+      final fx = await _Fixture.withSession();
+      expect((await fx.sync.setupWithMasterPassword('pw')).ok, isTrue);
+      expect(fx.server.lastWriteBody?['schemaVersion'], SyncSchema.current);
+      expect(fx.server.lastWriteBody?.containsKey('allowDowngrade'), isFalse);
+
+      // Push sends schemaVersion without allowDowngrade.
+      await fx.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'a@school.edu',
+          token: 'gs-1',
+          boundAt: DateTime.utc(2026, 3, 1),
+        ),
+      ]);
+      expect((await fx.sync.push()).ok, isTrue);
+      expect(fx.server.lastWriteBody?['schemaVersion'], SyncSchema.current);
+      expect(fx.server.lastWriteBody?.containsKey('allowDowngrade'), isFalse);
+
+      // If the server rejects a write with HTTP 426 (schema too new), sync
+      // stops without retrying and surfaces remoteSchemaTooNew.
+      fx.server.forceSchemaTooNewVersion = SyncSchema.current + 1;
+      final writesBefore = fx.server.backupWriteCount;
+      final blocked = await fx.sync.push();
+      expect(blocked.ok, isFalse);
+      expect(blocked.httpStatus, 426);
+      expect(blocked.msg, contains('v${SyncSchema.current + 1}'));
+      expect(fx.sync.remoteSchemaTooNew, isTrue);
+      expect(fx.sync.remoteNewerSchemaVersion, SyncSchema.current + 1);
+      expect(fx.server.backupWriteCount, writesBefore + 1);
+
+      // Confirmed setup overwrite sends allowDowngrade: true and clears the flag.
+      fx.server.forceSchemaTooNewVersion = null;
+      final fresh = await _Fixture.withSession(server: fx.server);
+      final preview = await fresh.sync.inspectRemoteBackup();
+      final overwritten = await fresh.sync.setupWithMasterPassword(
+        'new-pw',
+        confirmedBackup: preview,
+      );
+      expect(overwritten.ok, isTrue);
+      expect(fx.server.lastWriteBody?['schemaVersion'], SyncSchema.current);
+      expect(fx.server.lastWriteBody?['allowDowngrade'], isTrue);
+    });
+  });
+
   group('SyncService 401 forced renewal classification', () {
     test('reports network failure rather than expired when refresh hits SocketException', () async {
       final server = _FakeCasdoor()..rejectUpdateUserWith401 = true;
@@ -971,6 +1220,45 @@ void main() {
   });
 
   group('SyncService account read 401 renewal, 401 body preservation, and logout guard', () {
+    test('Casdoor missing access token in HTTP 200 renews once, then reads the backup', () async {
+      final server = _FakeCasdoor()
+        ..requiredGetAccountToken = 'fresh'
+        ..accountRejection = "Access token doesn't exist in database";
+      var renewals = 0;
+      final fx = await _Fixture.withSession(
+        server: server,
+        refreshToken: 'refresh',
+        uniAuth: UniAuthService(
+          refreshRequest: (_) async {
+            renewals++;
+            return http.Response('{"access_token":"fresh","expires_in":3600}', 200);
+          },
+        ),
+      );
+      server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+        jsonEncode({'v': SyncSchema.current, 'accounts': <Object>[]}),
+        'pw',
+      );
+      expect(await fx.sync.probeRemoteBackup(), isTrue);
+      expect(renewals, 1);
+      expect(server.backupWriteCount, 0);
+
+      server.requiredGetAccountToken = 'rejected-again';
+      final rejected = await fx.sync.restoreWithMasterPassword('pw');
+      expect(rejected.ok, isFalse);
+      expect(rejected.message, contains('重新登录'));
+      expect(renewals, 2);
+      expect(server.backupWriteCount, 0);
+
+      server.accountRejection = 'unrelated server error';
+      final unrelated = await fx.sync.restoreWithMasterPassword('pw');
+      expect(unrelated.ok, isFalse);
+      expect(unrelated.message, isNot(contains('已过期')));
+      expect(renewals, 2);
+      expect(server.backupWriteCount, 0);
+    });
+
+
     test('renews expired access token on 401 get-account across probe, pull, and push', () async {
       final server = _FakeCasdoor();
       final devA = await _Fixture.withSession(server: server);
@@ -1174,6 +1462,102 @@ void main() {
       expect(restored.message, isNot(contains('Gradescope')));
     });
 
+    test('pull healing preserves unknown future platforms in same-schema backup', () async {
+      final fx = await _Fixture.withSession();
+      expect((await fx.sync.setupWithMasterPassword('synthetic-password')).ok, isTrue);
+      final writesBefore = fx.server.backupWriteCount;
+
+      final idsJson = IdsSyncBinding(
+        credential: FakeIdsClient.key('synthetic-student'),
+        updatedAt: DateTime.utc(2026, 11, 23, 11, 16, 46),
+        deviceId: 'legacy-dev',
+      ).toAccount().toJson();
+      final poisonedGradescopeJson = {
+        ...idsJson,
+        'platform': 'gradescope',
+      };
+      final futurePlatformJson = {
+        'platform': 'canvas_future',
+        'account': 'alice@canvas.edu',
+        'token': 'canvas-tok',
+        'boundAt': '2026-11-23T11:16:46.000Z',
+        'updatedAt': '2026-11-23T11:16:46.000Z',
+        'deviceId': 'devFuture',
+      };
+      final rawPlaintext = jsonEncode({
+        'v': SyncSchema.current,
+        'accounts': [poisonedGradescopeJson, futurePlatformJson],
+        'tombstones': <Object>[],
+      });
+      final cachedKey = await CachedSyncKey.fromStorageString(
+        await fx.storage.loadSyncMasterKey(),
+      );
+      final encryptedInner = await SyncCrypto.encrypt(rawPlaintext, cachedKey!.key);
+      fx.server.properties['techpie_sync'] =
+          '${base64.encode(cachedKey.salt)}.$encryptedInner';
+
+      final outcome = await fx.sync.pull();
+      expect(outcome.ok, isTrue);
+      expect(fx.server.backupWriteCount, writesBefore + 1);
+
+      final updatedBlob = fx.server.properties['techpie_sync']!;
+      final decrypted = await SyncCrypto.decrypt(
+        updatedBlob.substring(updatedBlob.indexOf('.') + 1),
+        cachedKey.key,
+      );
+      final uploadedAccounts = ((jsonDecode(decrypted!) as Map<String, dynamic>)['accounts'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(uploadedAccounts.map((a) => a['platform']).toSet(), {'ids', 'canvas_future'});
+    });
+
+    test('pull never sanitizes or re-uploads a newer-schema backup with empty-token accounts', () async {
+      final futureVersion = SyncSchema.current + 1;
+      final fx = await _Fixture.withSession();
+      expect((await fx.sync.setupWithMasterPassword('synthetic-password')).ok, isTrue);
+      final writesBefore = fx.server.backupWriteCount;
+
+      final rawPlaintext = jsonEncode({
+        'v': futureVersion,
+        'accounts': [
+          {
+            'platform': 'gradescope',
+            'account': 'future@example.edu',
+            'token': '',
+            'autoRenew': false,
+            'futureOAuth': {'refreshToken': 'rt-v5'},
+            'boundAt': '2027-02-01T00:00:00.000Z',
+            'updatedAt': '2027-02-01T00:00:00.000Z',
+            'deviceId': 'dev-v5',
+          },
+          {
+            'platform': 'hydro',
+            'account': 'alice_hydro',
+            'token': 'hydro-v5-tok',
+            'boundAt': '2027-02-01T00:00:00.000Z',
+            'updatedAt': '2027-02-01T00:00:00.000Z',
+            'deviceId': 'dev-v5',
+          },
+        ],
+        'tombstones': <Object>[],
+      });
+      final cachedKey = await CachedSyncKey.fromStorageString(
+        await fx.storage.loadSyncMasterKey(),
+      );
+      final encryptedInner = await SyncCrypto.encrypt(rawPlaintext, cachedKey!.key);
+      final seededBlob = '${base64.encode(cachedKey.salt)}.$encryptedInner';
+      fx.server.properties['techpie_sync'] = seededBlob;
+
+      final outcome = await fx.sync.pull();
+      expect(outcome.ok, isTrue);
+      expect(outcome.message, contains('更新版本'));
+      expect(fx.tpAuth.account(ThirdPartyPlatform.hydro)?.token, 'hydro-v5-tok');
+      expect(fx.tpAuth.account(ThirdPartyPlatform.gradescope), isNull);
+      expect(fx.sync.remoteSchemaTooNew, isTrue);
+      expect(fx.sync.remoteNewerSchemaVersion, futureVersion);
+      expect(fx.server.backupWriteCount, writesBefore);
+      expect(fx.server.properties['techpie_sync'], seededBlob);
+    });
+
     test('loadThirdPartyAccount purges a Passkey-poisoned gradescope slot and its stale renew state', () async {
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({
@@ -1215,6 +1599,8 @@ class _FakeCasdoor {
   final Map<String, String> properties = {};
   bool failNextAccountRead = false;
   int backupWriteCount = 0;
+  Map<String, dynamic>? lastWriteBody;
+  int? forceSchemaTooNewVersion;
   Completer<void>? nextReadStarted;
   Completer<void>? releaseNextRead;
 
@@ -1225,6 +1611,7 @@ class _FakeCasdoor {
   bool rejectUpdateUserWith401 = false;
   String? requiredUpdateToken;
   String? requiredGetAccountToken;
+  String? accountRejection;
   Completer<void>? nextWriteStarted;
   Completer<void>? releaseNextWrite;
   void pauseNextWrite() {
@@ -1241,6 +1628,9 @@ class _FakeCasdoor {
         }
         if (requiredGetAccountToken != null &&
             request.headers['Authorization'] != 'Bearer $requiredGetAccountToken') {
+          if (accountRejection case final message?) {
+            return http.Response(jsonEncode({'status': 'error', 'msg': message, 'data': null}), 200);
+          }
           return http.Response('Unauthorized', 401);
         }
         final body = jsonEncode({
@@ -1267,6 +1657,7 @@ class _FakeCasdoor {
           return http.Response('Unauthorized', 401);
         }
         final decoded = jsonDecode(request.body) as Map<String, dynamic>;
+        lastWriteBody = decoded;
         final pause = releaseNextWrite;
         if (pause != null) {
           releaseNextWrite = null;
@@ -1275,6 +1666,18 @@ class _FakeCasdoor {
         }
         if (decoded['expected'] != properties['techpie_sync']) {
           return http.Response(jsonEncode({'success': false}), 409);
+        }
+        if (forceSchemaTooNewVersion != null && decoded['allowDowngrade'] != true) {
+          return http.Response(
+            jsonEncode({
+              'success': false,
+              'code': 'SYNC_SCHEMA_TOO_NEW',
+              'schemaVersion': forceSchemaTooNewVersion,
+              'error': '云端备份来自更新版本的 TechPie（格式 v$forceSchemaTooNewVersion），请先更新应用后再上传',
+            }),
+            426,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
         }
         final value = decoded['value'] as String?;
         if (value == null) {
