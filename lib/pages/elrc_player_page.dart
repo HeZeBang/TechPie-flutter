@@ -2655,7 +2655,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                             child: Stack(
                               alignment: Alignment.center,
                               children: [
-                                Divider(height: handle, color: context.tpColors.divider),
+                                const TpDivider(height: handle),
                                 Container(
                                   width: 36,
                                   height: 4,

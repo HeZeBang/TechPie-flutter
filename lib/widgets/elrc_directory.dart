@@ -97,7 +97,7 @@ class ElrcDirectorySkeleton extends StatelessWidget {
           return Row(
             children: [
               SizedBox(width: box.maxWidth * .34, child: list),
-              VerticalDivider(width: 1, color: colors.divider),
+              const TpDivider.vertical(width: 1),
               const Spacer(),
             ],
           );
@@ -127,6 +127,7 @@ class ElrcDirectory extends StatefulWidget {
     this.generation,
     this.login,
     this.resume,
+    this.floatingSearch,
   });
   final List<ElrcCourse> courses;
   final ElrcHistory history;
@@ -146,12 +147,18 @@ class ElrcDirectory extends StatefulWidget {
   final Listenable? generation;
   final VoidCallback? login;
   final ValueChanged<ElrcWatch>? resume;
+
+  /// Optional floating search controller used in mobile full-page mode
+  /// (`!compact && !wide`) to collapse the inline search bar on scroll and
+  /// present a floating shadowed search capsule over the course list.
+  final TpFloatingSearchController? floatingSearch;
   @override
   State<ElrcDirectory> createState() => _ElrcDirectoryState();
 }
 
 class _ElrcDirectoryState extends State<ElrcDirectory> {
   final _query = TextEditingController();
+  bool? _lastWide;
   ElrcCourse? _selected;
   final _expanded = <String>{};
   final _data = <String, ElrcCourseLessons>{};
@@ -163,9 +170,30 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
   late Map<String, ElrcCourse> _courses = _index();
   Map<String, ElrcCourse> _index() => {for (final c in widget.courses) courseKey(c): c};
 
+  TextEditingController get _effectiveQuery => widget.floatingSearch?.textController ?? _query;
+
+  void _syncFloatingSearchMode(bool wide) {
+    final floating = widget.floatingSearch;
+    if (floating == null || widget.compact) return;
+    if (_lastWide == wide) return;
+    _lastWide = wide;
+    final desired = !wide;
+    if (floating.enabled == desired) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (identical(widget.floatingSearch, floating) && _lastWide == wide) {
+        floating.enabled = desired;
+      }
+    });
+  }
+
   @override
   void didUpdateWidget(ElrcDirectory oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.floatingSearch != widget.floatingSearch ||
+        oldWidget.compact != widget.compact) {
+      _lastWide = null;
+    }
     if (identical(oldWidget.courses, widget.courses) && oldWidget.connected == widget.connected) {
       return;
     }
@@ -272,17 +300,30 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
       listenable: widget.history,
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
-          if (!widget.compact && box.maxWidth >= TpTokens.bentoBreakpoint) {
+          final wide = !widget.compact && box.maxWidth >= TpTokens.bentoBreakpoint;
+          _syncFloatingSearchMode(wide);
+          if (wide) {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(width: box.maxWidth * .34, child: _catalog(context, true)),
-                VerticalDivider(width: 1, color: context.tpColors.divider),
+                const TpDivider.vertical(width: 1),
                 Expanded(child: _details(context)),
               ],
             );
           }
-          return TpPageBody(child: _catalog(context, false));
+          final floatingSearch = !widget.compact ? widget.floatingSearch : null;
+          final body = TpPageBody(
+            child: _catalog(context, false, floatingSearch: floatingSearch),
+          );
+          if (floatingSearch == null) return body;
+          return TpFloatingSearchHost(
+            controller: floatingSearch,
+            hintText: '搜索课程名称或编号',
+            onChanged: (_) => setState(() {}),
+            onClear: () => setState(() {}),
+            child: body,
+          );
         },
       ),
     );
@@ -378,9 +419,13 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
     );
   }
 
-  Widget _catalog(BuildContext context, bool wide) {
+  Widget _catalog(
+    BuildContext context,
+    bool wide, {
+    TpFloatingSearchController? floatingSearch,
+  }) {
     final colors = context.tpColors;
-    final query = _query.text.trim().toLowerCase();
+    final query = _effectiveQuery.text.trim().toLowerCase();
     final visible = _courses.entries
         .where(
           (item) => '${item.value.name} ${item.value.description} ${item.value.courseNo ?? ""}'
@@ -415,149 +460,159 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
       }
     }
     final hPad = widget.compact ? 8.0 : 16.0;
+    final listView = ListView.builder(
+      primary: wide || widget.compact ? false : null,
+      cacheExtent: wide || _expanded.isEmpty ? 0 : null,
+      key: PageStorageKey(
+        wide
+            ? 'elrc.navigation'
+            : widget.compact
+                ? 'elrc.sidebar'
+                : 'elrc.catalog',
+      ),
+      padding: EdgeInsets.fromLTRB(
+        hPad,
+        4,
+        hPad,
+        widget.compact ? TpTokens.space5 : AppShellMetrics.bottomContentPaddingOf(context),
+      ),
+      physics: const AlwaysScrollableScrollPhysics(),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: rows.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.connected && !widget.compact && query.isEmpty && resume != null) ...[
+                const SizedBox(height: TpTokens.space1),
+                _ContinueCard(
+                  watch: resume,
+                  number: history.numberOf(resume),
+                  onTap: () => _resume(resume!),
+                ),
+                const SizedBox(height: TpTokens.space2),
+              ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                child: visible.isEmpty
+                    ? const TpStateCard.empty(title: '没有匹配的课程', compact: true)
+                    : Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: TpTokens.space2,
+                        children: [
+                          Text(
+                            '课程列表 · ${visible.length} 门',
+                            style: TpTypography.itemMeta(colors),
+                          ),
+                          if (!widget.compact)
+                            Text(
+                              widget.connected ? '右滑课次收藏 →' : '上次同步的课程',
+                              style: TpTypography.cardMeta(colors),
+                            ),
+                        ],
+                      ),
+              ),
+            ],
+          );
+        }
+        final (id, i) = rows[index - 1];
+        final course = _courses[id]!;
+        final entries = _data[id];
+        if (i >= 0) {
+          return _CardSection(
+            key: ValueKey(entries!.ids[i]),
+            first: false,
+            last: i == entries.length - 1,
+            child: _lesson(course, entries, i),
+          );
+        }
+        final expanded = !wide && _expanded.contains(id);
+        final selected = wide && _selected == course;
+        final count = entries?.length ?? history.lessonCount(id);
+        final seen =
+            entries?.ids.where((id) => history.lookup(id) != null).length ?? watched[id] ?? 0;
+        final body = !expanded
+            ? const SizedBox.shrink()
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const TpDivider(),
+                  if (entries == null || entries.isEmpty)
+                    _status(course)
+                  else
+                    for (var j = 0; j < entries.length && j < inline; j++)
+                      _lesson(course, entries, j),
+                ],
+              );
+        return Padding(
+          key: ValueKey(id),
+          padding: const EdgeInsets.only(top: TpTokens.space3),
+          child: _CardSection(
+            first: true,
+            last: !expanded || (entries?.length ?? 0) <= inline,
+            selected: selected,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _CourseHeading(
+                  course: course,
+                  wide: wide,
+                  selected: selected,
+                  expanded: expanded,
+                  count: count,
+                  seen: seen,
+                  onTap: () => _toggle(course, wide),
+                  onVisible: widget.compact
+                      ? null
+                      : () {
+                          _visible.add(id);
+                          _pending.add(id);
+                          _drain();
+                        },
+                  onHidden: () {
+                    _visible.remove(id);
+                    _pending.remove(id);
+                  },
+                ),
+                if (MediaQuery.disableAnimationsOf(context))
+                  body
+                else
+                  AnimatedSize(
+                    alignment: Alignment.topCenter,
+                    duration: TgMotion.base,
+                    curve: TgMotion.easeOutQuint,
+                    child: body,
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
-          child: TpTextField.search(
-            controller: _query,
-            hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
+        if (floatingSearch != null)
+          TpFloatingSearchInline(
+            controller: floatingSearch,
+            collapsible: true,
+            padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
+            hintText: '搜索课程名称或编号',
             onChanged: (_) => setState(() {}),
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            primary: wide || widget.compact ? false : null,
-            cacheExtent: wide || _expanded.isEmpty ? 0 : null,
-            key: PageStorageKey(
-              wide
-                  ? 'elrc.navigation'
-                  : widget.compact
-                      ? 'elrc.sidebar'
-                      : 'elrc.catalog',
+            onClear: () => setState(() {}),
+          )
+        else
+          Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
+            child: TpTextField.search(
+              controller: _effectiveQuery,
+              hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
+              onChanged: (_) => setState(() {}),
+              onClear: () => setState(() {}),
             ),
-            padding: EdgeInsets.fromLTRB(
-              hPad,
-              4,
-              hPad,
-              widget.compact ? TpTokens.space5 : AppShellMetrics.bottomContentPaddingOf(context),
-            ),
-            physics: const AlwaysScrollableScrollPhysics(),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            itemCount: rows.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (widget.connected && !widget.compact && query.isEmpty && resume != null) ...[
-                      const SizedBox(height: TpTokens.space1),
-                      _ContinueCard(
-                        watch: resume,
-                        number: history.numberOf(resume),
-                        onTap: () => _resume(resume!),
-                      ),
-                      const SizedBox(height: TpTokens.space2),
-                    ],
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                      child: visible.isEmpty
-                          ? const TpStateCard.empty(title: '没有匹配的课程', compact: true)
-                          : Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              spacing: TpTokens.space2,
-                              children: [
-                                Text(
-                                  '课程列表 · ${visible.length} 门',
-                                  style: TpTypography.itemMeta(colors),
-                                ),
-                                if (!widget.compact)
-                                  Text(
-                                    widget.connected ? '右滑课次收藏 →' : '上次同步的课程',
-                                    style: TpTypography.cardMeta(colors),
-                                  ),
-                              ],
-                            ),
-                    ),
-                  ],
-                );
-              }
-              final (id, i) = rows[index - 1];
-              final course = _courses[id]!;
-              final entries = _data[id];
-              if (i >= 0) {
-                return _CardSection(
-                  key: ValueKey(entries!.ids[i]),
-                  first: false,
-                  last: i == entries.length - 1,
-                  child: _lesson(course, entries, i),
-                );
-              }
-              final expanded = !wide && _expanded.contains(id);
-              final selected = wide && _selected == course;
-              final count = entries?.length ?? history.lessonCount(id);
-              final seen =
-                  entries?.ids.where((id) => history.lookup(id) != null).length ?? watched[id] ?? 0;
-              final body = !expanded
-                  ? const SizedBox.shrink()
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Divider(height: 1, color: colors.divider),
-                        if (entries == null || entries.isEmpty)
-                          _status(course)
-                        else
-                          for (var j = 0; j < entries.length && j < inline; j++)
-                            _lesson(course, entries, j),
-                      ],
-                    );
-              return Padding(
-                key: ValueKey(id),
-                padding: const EdgeInsets.only(top: TpTokens.space3),
-                child: _CardSection(
-                  first: true,
-                  last: !expanded || (entries?.length ?? 0) <= inline,
-                  selected: selected,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _CourseHeading(
-                        course: course,
-                        wide: wide,
-                        selected: selected,
-                        expanded: expanded,
-                        count: count,
-                        seen: seen,
-                        onTap: () => _toggle(course, wide),
-                        onVisible: widget.compact
-                            ? null
-                            : () {
-                                _visible.add(id);
-                                _pending.add(id);
-                                _drain();
-                              },
-                        onHidden: () {
-                          _visible.remove(id);
-                          _pending.remove(id);
-                        },
-                      ),
-                      if (MediaQuery.disableAnimationsOf(context))
-                        body
-                      else
-                        AnimatedSize(
-                          alignment: Alignment.topCenter,
-                          duration: TgMotion.base,
-                          curve: TgMotion.easeOutQuint,
-                          child: body,
-                        ),
-                    ],
-                  ),
-                ),
-              );
-            },
           ),
-        ),
+        Expanded(child: listView),
       ],
     );
   }

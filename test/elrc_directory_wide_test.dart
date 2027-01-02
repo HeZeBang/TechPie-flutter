@@ -375,4 +375,83 @@ void main() {
     expect(field, findsOneWidget);
     expect(tester.getTopLeft(field), before);
   });
+
+  testWidgets(
+    'mobile ElrcDirectory collapses inline search on scroll, floats shadowed capsule, and preserves query across resize',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final courses = [for (var i = 0; i < 30; i++) ElrcCourse('Course $i', '$i')];
+      final search = TpFloatingSearchController();
+      addTearDown(search.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: TpAppBar(
+              title: '课程录播',
+              glass: false,
+              actions: [
+                TpFloatingSearchAction(controller: search, tooltip: '搜索课程'),
+              ],
+            ),
+            body: ElrcDirectory(
+              courses: courses,
+              history: ElrcHistory('mobile-float', prefs),
+              lessons: (_) async => const [],
+              open: (_, __, ___) {},
+              floatingSearch: search,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TpFloatingSearchInline), findsOneWidget);
+      expect(find.byKey(TpFloatingSearchAction.buttonKey), findsNothing);
+      expect(find.byKey(TpFloatingSearchHost.overlayKey), findsNothing);
+
+      // Scroll down past collapseOffset -> inline search collapses and AppBar search animates in.
+      await tester.drag(find.byType(ListView), const Offset(0, -320));
+      await tester.pumpAndSettle();
+      expect(search.isScrolledPastInline, isTrue);
+      expect(search.showAppBarAction, isTrue);
+      expect(find.byKey(TpFloatingSearchAction.buttonKey), findsOneWidget);
+
+      // Tap AppBar search -> floating shadowed capsule opens with no opaque backdrop.
+      await tester.tap(find.byKey(TpFloatingSearchAction.buttonKey));
+      await tester.pumpAndSettle();
+      expect(search.isFloatingOpen, isTrue);
+      expect(find.byKey(TpFloatingSearchHost.overlayKey), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(TpFloatingSearchHost.overlayKey),
+          matching: find.byType(ModalBarrier),
+        ),
+        findsNothing,
+      );
+
+      // Type in floating pill -> filters course list.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(TpFloatingSearchHost.floatingFieldKey),
+          matching: find.byType(TextField),
+        ),
+        '29',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Course 29'), findsOneWidget);
+      expect(find.text('Course 0'), findsNothing);
+
+      // Resizing to wide split-pane disables floating overlay and preserves query in sticky sidebar.
+      await tester.binding.setSurfaceSize(const Size(1200, 680));
+      await tester.pumpAndSettle();
+      expect(search.enabled, isFalse);
+      expect(search.showAppBarAction, isFalse);
+      expect(find.byKey(TpFloatingSearchHost.overlayKey), findsNothing);
+      expect(find.byKey(TpFloatingSearchAction.buttonKey), findsNothing);
+      expect(find.text('Course 29'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, '29');
+    },
+  );
 }

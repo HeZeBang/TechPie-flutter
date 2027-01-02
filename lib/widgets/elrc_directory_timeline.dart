@@ -449,7 +449,7 @@ class _LessonRowState extends State<_LessonRow> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.first && widget.number > 1) Divider(height: 1, color: colors.divider),
+          if (widget.first && widget.number > 1) const TpDivider(),
           if (widget.first)
             Padding(
               padding: const EdgeInsets.only(top: TpTokens.space3),

@@ -399,4 +399,66 @@ void main() {
     expect(saved.title, elrcDate(l));
     expect(ElrcHistory('other', prefs).favorites, isEmpty);
   });
+
+  testWidgets('ElrcFavoritesView animates floating search on scroll and filters via floating pill',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(400, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final allowed = <String>{};
+    for (var i = 0; i < 16; i++) {
+      final course = ElrcCourse('收藏课程 $i', 'fav-$i', courseNo: 'CS1$i');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: course.courseNo!,
+        week: '${i + 1}',
+        weekDay: '1',
+        weekDate: '',
+        section: '1-2',
+        scheduleIds: ['fav-$i'],
+      );
+      allowed.add(courseKey(course));
+      history.toggleFavorite(course, lesson, number: i + 1);
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ElrcFavoritesView(history: history, allowed: allowed),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TpFloatingSearchInline), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchAction.buttonKey), findsNothing);
+    expect(find.byKey(TpFloatingSearchHost.overlayKey), findsNothing);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -320));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(TpFloatingSearchAction.buttonKey), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchHost.overlayKey), findsNothing);
+
+    await tester.tap(find.byKey(TpFloatingSearchAction.buttonKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(TpFloatingSearchHost.overlayKey), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchHost.floatingFieldKey), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(TpFloatingSearchHost.overlayKey),
+        matching: find.byType(ModalBarrier),
+      ),
+      findsNothing,
+    );
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(TpFloatingSearchHost.floatingFieldKey),
+        matching: find.byType(TextField),
+      ),
+      'CS115',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('收藏课程 15'), findsOneWidget);
+    expect(find.text('收藏课程 0'), findsNothing);
+  });
 }

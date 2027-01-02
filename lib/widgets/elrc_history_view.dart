@@ -305,13 +305,26 @@ class ElrcFavoritesView extends StatefulWidget {
 }
 
 class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
-  final _search = TextEditingController();
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   String _query = '';
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
-    _search.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     super.dispose();
+  }
+
+  void _setQuery(String value) {
+    final normalized = value.trim().toLowerCase();
+    if (normalized == _query) return;
+    setState(() => _query = normalized);
   }
 
   final _summaries = <String, Future<String?>>{};
@@ -323,34 +336,45 @@ class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
     return AdaptiveNavigationScaffold(
       extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
       backgroundColor: colors.canvas,
-      appBar: _libraryBar(context, '收藏课次'),
+      appBar: _libraryBar(
+        context,
+        '收藏课次',
+        search: _search,
+        searchTooltip: '搜索收藏课次',
+      ),
       body: SafeArea(
         top: false,
-        child: TpPageBody(
-          child: ListenableBuilder(
-            listenable: history,
-            builder: (context, _) {
-              final items = history.favorites
-                  .where((entry) => '${entry.name} ${entry.code}'.toLowerCase().contains(_query))
-                  .toList();
-              return ListView.separated(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.all(TpTokens.space4).copyWith(
-                  top: AdaptiveNavigationScaffold.contentTopInsetOf(
-                    context,
-                    extra: TpTokens.space4,
+        child: TpFloatingSearchHost(
+          controller: _search,
+          hintText: '搜索课程名称或编号',
+          onChanged: _setQuery,
+          onClear: () => _setQuery(''),
+          child: TpPageBody(
+            child: ListenableBuilder(
+              listenable: history,
+              builder: (context, _) {
+                final items = history.favorites
+                    .where((entry) => '${entry.name} ${entry.code}'.toLowerCase().contains(_query))
+                    .toList();
+                return ListView.separated(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.all(TpTokens.space4).copyWith(
+                    top: AdaptiveNavigationScaffold.contentTopInsetOf(
+                      context,
+                      extra: TpTokens.space4,
+                    ),
                   ),
-                ),
-                itemCount: items.isEmpty ? 2 : items.length + 1,
-                separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
-                itemBuilder: (context, i) {
-                  if (i == 0) {
-                    return TpTextField.search(
-                      controller: _search,
-                      hintText: '搜索课程名称或编号',
-                      onChanged: (s) => setState(() => _query = s.trim().toLowerCase()),
-                    );
-                  }
+                  itemCount: items.isEmpty ? 2 : items.length + 1,
+                  separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
+                  itemBuilder: (context, i) {
+                    if (i == 0) {
+                      return TpFloatingSearchInline(
+                        controller: _search,
+                        hintText: '搜索课程名称或编号',
+                        onChanged: _setQuery,
+                        onClear: () => _setQuery(''),
+                      );
+                    }
                   if (items.isEmpty) {
                     return TpStateCard.empty(
                       icon: TpIcons.star,
@@ -437,7 +461,8 @@ class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
                   );
                 },
               );
-            },
+              },
+            ),
           ),
         ),
       ),
@@ -445,7 +470,13 @@ class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
   }
 }
 
-PreferredSizeWidget _libraryBar(BuildContext context, String title, {VoidCallback? clear}) =>
+PreferredSizeWidget _libraryBar(
+  BuildContext context,
+  String title, {
+  VoidCallback? clear,
+  TpFloatingSearchController? search,
+  String searchTooltip = '搜索',
+}) =>
     AdaptiveNavigationScaffold.adaptiveBar(
       ios: () => IosNativeNavigationBar(
         title: title,
@@ -457,6 +488,13 @@ PreferredSizeWidget _libraryBar(BuildContext context, String title, {VoidCallbac
           ),
         ],
         trailingItems: [
+          if (search != null)
+            IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: searchTooltip,
+              hidden: !search.showAppBarAction,
+            ),
           if (clear != null)
             const IosNativeNavigationBarItem(
               id: 'clear',
@@ -466,12 +504,18 @@ PreferredSizeWidget _libraryBar(BuildContext context, String title, {VoidCallbac
         ],
         onItemPressed: (id) {
           if (id == 'back') unawaited(Navigator.of(context).maybePop());
+          if (id == 'search') search?.openFloating();
           if (id == 'clear') clear?.call();
         },
       ),
       material: () => BlurredAppBar(
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (search != null)
+            TpFloatingSearchAction(
+              controller: search,
+              tooltip: searchTooltip,
+            ),
           if (clear != null)
             TpIconButton(tooltip: '清空观看历史', onPressed: clear, icon: TpIcons.delete),
         ],

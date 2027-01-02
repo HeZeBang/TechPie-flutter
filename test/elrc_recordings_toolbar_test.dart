@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/theme/tp_icons.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/elrc_recordings_toolbar.dart';
@@ -78,5 +79,71 @@ void main() {
         variant: TargetPlatformVariant.only(platform),
       );
     }
+
+    testWidgets(
+      'recordings toolbar shows floating search action on $platform when scrolled past inline',
+      (tester) async {
+        debugUsesIosLiquidGlass = false;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 640);
+        final search = TpFloatingSearchController();
+        addTearDown(search.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ListenableBuilder(
+              listenable: search,
+              builder: (context, _) => Scaffold(
+                appBar: elrcRecordingsToolbar(
+                  context,
+                  title: '课程录播',
+                  ready: true,
+                  busy: false,
+                  search: search,
+                  onFavorites: () {},
+                  onStudy: () {},
+                  onHistory: () {},
+                  onSettings: () {},
+                  onRefresh: () {},
+                ),
+                body: TpFloatingSearchHost(
+                  controller: search,
+                  child: ListView.builder(
+                    itemCount: 30,
+                    itemBuilder: (_, index) => index == 0
+                        ? TpFloatingSearchInline(controller: search)
+                        : SizedBox(height: 56, child: Text('Item $index')),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final ios = platform == TargetPlatform.iOS;
+        if (!ios) {
+          expect(find.byKey(TpFloatingSearchAction.buttonKey), findsNothing);
+        }
+
+        await tester.drag(find.byType(ListView), const Offset(0, -300));
+        await tester.pumpAndSettle();
+        expect(search.showAppBarAction, isTrue);
+
+        final searchTrigger = ios
+            ? find.byIcon(CupertinoIcons.search)
+            : find.byKey(TpFloatingSearchAction.buttonKey);
+        expect(searchTrigger, findsOneWidget);
+        await tester.tap(searchTrigger);
+        await tester.pumpAndSettle();
+        expect(search.isFloatingOpen, isTrue);
+        expect(find.byKey(TpFloatingSearchHost.overlayKey), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
   }
 }
