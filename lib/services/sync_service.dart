@@ -264,6 +264,21 @@ class SyncService extends ChangeNotifier {
   static const _sessionChanged = SyncBackupReadFailure('登录状态已变化，请重新操作');
   static const _unreadableBackup = SyncBackupReadFailure('无法检查云端备份，请检查网络或重新登录');
 
+  // Casdoor can reject a stale bearer in a successful HTTP response.
+  // Only this explicit rejection should spend a rotating refresh token.
+  bool _accountTokenRejected(http.Response response) {
+    if (response.statusCode == 401) return true;
+    if (response.statusCode != 200) return false;
+    try {
+      final body = jsonDecode(response.body);
+      return body is Map &&
+          body['status'] == 'error' &&
+          body['msg'] == "Access token doesn't exist in database";
+    } on FormatException {
+      return false;
+    }
+  }
+
   /// Null denotes a verified, absent backup. HTTP and decoding failures must
   /// never be treated as permission to create or overwrite a cloud backup.
   Future<String?> _readBlob(int generation) async {
@@ -283,12 +298,12 @@ class SyncService extends ChangeNotifier {
 
     var response = await fetch(token);
     if (!_isCurrentSession(generation)) throw _sessionChanged;
-    if (response.statusCode == 401) {
+    if (_accountTokenRejected(response)) {
       final renewal = await _auth.tryRenewSession(force: true);
       if (!_isCurrentSession(generation)) throw _sessionChanged;
       final renewedToken = _token();
       if (!renewal.isUsable || renewedToken == null || renewedToken.isEmpty) {
-        _debugLog('get-account HTTP 401 (renewal: ${renewal.name})', uri: uri);
+        _debugLog('get-account token rejected (renewal: ${renewal.name})', uri: uri);
         throw renewal == SessionRenewalResult.transientError
             ? const SyncBackupReadFailure('网络异常，续期失败，请稍后重试')
             : const SyncBackupReadFailure('登录已过期，请重新登录');
@@ -296,7 +311,7 @@ class SyncService extends ChangeNotifier {
       response = await fetch(renewedToken);
       if (!_isCurrentSession(generation)) throw _sessionChanged;
     }
-    if (response.statusCode == 401) {
+    if (_accountTokenRejected(response)) {
       throw const SyncBackupReadFailure('登录已过期，请重新登录');
     }
     if (response.statusCode != 200) {

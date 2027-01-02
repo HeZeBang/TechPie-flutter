@@ -1218,6 +1218,45 @@ void main() {
   });
 
   group('SyncService account read 401 renewal, 401 body preservation, and logout guard', () {
+    test('Casdoor missing access token in HTTP 200 renews once, then reads the backup', () async {
+      final server = _FakeCasdoor()
+        ..requiredGetAccountToken = 'fresh'
+        ..accountRejection = "Access token doesn't exist in database";
+      var renewals = 0;
+      final fx = await _Fixture.withSession(
+        server: server,
+        refreshToken: 'refresh',
+        uniAuth: UniAuthService(
+          refreshRequest: (_) async {
+            renewals++;
+            return http.Response('{"access_token":"fresh","expires_in":3600}', 200);
+          },
+        ),
+      );
+      server.properties['techpie_sync'] = await SyncCrypto.encryptWithSalt(
+        jsonEncode({'v': SyncSchema.current, 'accounts': <Object>[]}),
+        'pw',
+      );
+      expect(await fx.sync.probeRemoteBackup(), isTrue);
+      expect(renewals, 1);
+      expect(server.backupWriteCount, 0);
+
+      server.requiredGetAccountToken = 'rejected-again';
+      final rejected = await fx.sync.restoreWithMasterPassword('pw');
+      expect(rejected.ok, isFalse);
+      expect(rejected.message, contains('重新登录'));
+      expect(renewals, 2);
+      expect(server.backupWriteCount, 0);
+
+      server.accountRejection = 'unrelated server error';
+      final unrelated = await fx.sync.restoreWithMasterPassword('pw');
+      expect(unrelated.ok, isFalse);
+      expect(unrelated.message, isNot(contains('已过期')));
+      expect(renewals, 2);
+      expect(server.backupWriteCount, 0);
+    });
+
+
     test('renews expired access token on 401 get-account across probe, pull, and push', () async {
       final server = _FakeCasdoor();
       final devA = await _Fixture.withSession(server: server);
@@ -1392,6 +1431,7 @@ class _FakeCasdoor {
   bool rejectUpdateUserWith401 = false;
   String? requiredUpdateToken;
   String? requiredGetAccountToken;
+  String? accountRejection;
   Completer<void>? nextWriteStarted;
   Completer<void>? releaseNextWrite;
   void pauseNextWrite() {
@@ -1408,6 +1448,9 @@ class _FakeCasdoor {
         }
         if (requiredGetAccountToken != null &&
             request.headers['Authorization'] != 'Bearer $requiredGetAccountToken') {
+          if (accountRejection case final message?) {
+            return http.Response(jsonEncode({'status': 'error', 'msg': message, 'data': null}), 200);
+          }
           return http.Response('Unauthorized', 401);
         }
         final body = jsonEncode({
