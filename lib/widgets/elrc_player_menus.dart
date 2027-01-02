@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:fvp/fvp.dart' show FVPControllerExtensions;
 import 'package:video_player/video_player.dart';
 
+import '../components/components.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
 import '../utils/platform.dart';
-import 'design_system/design_system.dart';
 import 'elrc_desktop_popover.dart';
 import 'elrc_player_timeline.dart';
 
@@ -61,26 +61,21 @@ Future<CameraSelection?> showElrcCameras(
       if (live) onChanged(currentSelection());
     }
 
-    Widget pill(String label, bool selected, VoidCallback onPressed) => Semantics(
+    Widget pill(String label, bool selected, VoidCallback onPressed) => TpChip(
+          label: label,
           selected: selected,
-          child: TextButton(
-            onPressed: onPressed,
-            style: TextButton.styleFrom(
-              minimumSize: Size(compact ? 40 : 48, compact ? 32 : 36),
-              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
-              backgroundColor: selected ? colors.brand : colors.surfaceSubtle,
-              foregroundColor: selected ? colors.onBrand : colors.textSecondary,
-            ),
-            child: Text(label, style: TextStyle(fontSize: compact ? 12.5 : 14)),
-          ),
+          onTap: onPressed,
         );
     Widget title(String label) => Padding(
-          padding: EdgeInsets.only(top: compact ? 10 : 12, bottom: compact ? 5 : 6),
+          padding: EdgeInsets.only(
+            top: compact ? TpTokens.space3 : TpTokens.space3,
+            bottom: compact ? TpTokens.space1 : TpTokens.space2,
+          ),
           child: Text(
             label,
             style: compact
                 ? TpTypography.badge(colors.textSecondary).copyWith(fontSize: 12)
-                : Theme.of(context).textTheme.titleMedium,
+                : TpTypography.cardTitle(colors),
           ),
         );
     Widget cameraChoice(int slot, int index) => pill(
@@ -105,20 +100,15 @@ Future<CameraSelection?> showElrcCameras(
               Expanded(
                 child: Text(
                   '机位与音源',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: TpTypography.cardTitle(colors),
                 ),
               ),
               if (live)
-                TextButton(
+                TpButton(
+                  variant: TpButtonVariant.text,
+                  size: TpButtonSize.small,
                   onPressed: close,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(44, 30),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  child: const Text('完成'),
+                  label: '完成',
                 ),
             ],
           ),
@@ -195,10 +185,11 @@ Future<CameraSelection?> showElrcCameras(
           ],
         ),
         if (!live) ...[
-          const SizedBox(height: 16),
-          FilledButton(
+          const SizedBox(height: TpTokens.space4),
+          TpButton(
+            expand: true,
             onPressed: () => Navigator.pop<CameraSelection>(context, currentSelection()),
-            child: const Text('应用'),
+            label: '应用',
           ),
         ],
       ],
@@ -224,24 +215,28 @@ Future<CameraSelection?> showElrcCameras(
     );
   }
 
-  return showModalBottomSheet<CameraSelection>(
+  return TpBottomSheet.show<CameraSelection>(
     context: context,
-    showDragHandle: true,
-    sheetAnimationStyle:
-        MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
-    useSafeArea: true,
-    isScrollControlled: true,
-    constraints: BoxConstraints(maxWidth: 600, maxHeight: MediaQuery.sizeOf(context).height * .9),
-    builder: (context) => StatefulBuilder(
-      builder: (context, update) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-          child: buildContent(
-            context,
-            update,
-            compact: false,
-            close: () => Navigator.pop(context),
-          ),
+    useRootNavigator: true,
+    title: '机位与音源',
+    showCloseButton: true,
+    expandable: true,
+    padding: EdgeInsets.zero,
+    scrollBuilder: (sheetContext, scrollController) => StatefulBuilder(
+      builder: (context, update) => SingleChildScrollView(
+        controller: scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          TpTokens.space4,
+          TpTokens.space1,
+          TpTokens.space4,
+          TpBottomSheet.contentBottomPaddingOf(sheetContext),
+        ),
+        child: buildContent(
+          context,
+          update,
+          compact: false,
+          close: () => Navigator.pop(context),
         ),
       ),
     ),
@@ -285,7 +280,7 @@ class _LayoutButton extends StatelessWidget {
         onTap: onTap,
         enablePressScale: !MediaQuery.disableAnimationsOf(context),
         color: selected ? colors.brandSoft : colors.surfaceSubtle,
-        borderColor: selected ? colors.brandInk : colors.border,
+        borderColor: selected ? colors.brandInk : colors.divider,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
         child: Column(
           children: [
@@ -334,10 +329,13 @@ Future<void> showElrcDetails(
   VideoPlayerController? Function(int) read,
 ) async {
   var selected = main;
-  await showDialog<void>(
+  await TpDialog.show<void>(
     context: context,
-    builder: (context) => StatefulBuilder(
+    title: '视频详情',
+    scrollable: true,
+    content: StatefulBuilder(
       builder: (context, update) {
+        final colors = context.tpColors;
         final controller = read(selected);
         final snapshot = <String, String>{};
         // Only display the fields below. Container metadata may include private URLs.
@@ -400,14 +398,15 @@ Future<void> showElrcDetails(
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text(entry.key, style: Theme.of(context).textTheme.bodySmall),
+                        child: Text(entry.key, style: TpTypography.itemMeta(colors)),
                       ),
                       Flexible(
                         flex: 2,
                         child: Text(
                           entry.value,
                           textAlign: TextAlign.end,
-                          style: const TextStyle(fontFeatures: TpTypography.tabularFigures),
+                          style: TpTypography.itemTitle(colors)
+                              .copyWith(fontFeatures: TpTypography.tabularFigures),
                         ),
                       ),
                     ],
@@ -417,43 +416,36 @@ Future<void> showElrcDetails(
           );
         }
 
-        return AlertDialog(
-          title: const Text('视频详情'),
-          content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (sources.length > 1)
+              Wrap(
+                spacing: TpTokens.space2,
+                runSpacing: TpTokens.space2,
                 children: [
-                  if (sources.length > 1)
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        for (int i = 0; i < sources.length; i++)
-                          ChoiceChip(
-                            label: Text(sources[i].label),
-                            selected: selected == i,
-                            onSelected: (_) => update(() => selected = i),
-                          ),
-                      ],
-                    ),
-                  const SizedBox(height: 10),
-                  if (controller == null)
-                    details(null)
-                  else
-                    ValueListenableBuilder<VideoPlayerValue>(
-                      valueListenable: controller,
-                      builder: (context, value, _) => details(value),
+                  for (int i = 0; i < sources.length; i++)
+                    TpChip(
+                      label: sources[i].label,
+                      selected: selected == i,
+                      onTap: () => update(() => selected = i),
                     ),
                 ],
               ),
-            ),
-          ),
-          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭'))],
+            const SizedBox(height: TpTokens.space3),
+            if (controller == null)
+              details(null)
+            else
+              ValueListenableBuilder<VideoPlayerValue>(
+                valueListenable: controller,
+                builder: (context, value, _) => details(value),
+              ),
+          ],
         );
       },
     ),
+    actions: const [TpDialogAction(label: '关闭', isDefault: true)],
   );
 }
 

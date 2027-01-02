@@ -1,25 +1,30 @@
-import 'dart:async';
-import 'dart:math' as math;
-
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart';
 
+import '../components/tp_dismissible.dart';
+import '../components/tp_popup_menu.dart';
 import '../theme/theme.dart';
-import 'design_system/design_system.dart';
+import 'design_system/tp_tap_surface.dart';
 
-/// A leading action, never a dismissal. The content remains at its natural
-/// width throughout the drag so long synopses do not reflow under the finger.
+/// Leading-side two-stage swipe-to-favorite + Liquid Glass context menu for an
+/// ELRC lesson row, backed directly by PieUI [TpDismissible] and
+/// [TpContextMenuRegion].
+///
+/// Never dismisses the row: crossing the swipe threshold arms the two-stage
+/// reveal with [AppHaptics], triggers [onToggle] on release, and springs back
+/// cleanly via [TgSprings.revealSnap].
 class ElrcLessonSwipe extends StatefulWidget {
   const ElrcLessonSwipe({
     super.key,
+    this.itemKey,
+    this.surfaceColor,
     required this.favorite,
     required this.onToggle,
     required this.onOpen,
     required this.child,
   });
 
+  final Object? itemKey;
+  final Color? surfaceColor;
   final bool favorite;
   final VoidCallback onToggle;
   final VoidCallback onOpen;
@@ -29,176 +34,63 @@ class ElrcLessonSwipe extends StatefulWidget {
   State<ElrcLessonSwipe> createState() => _ElrcLessonSwipeState();
 }
 
-class _ElrcLessonSwipeState extends State<ElrcLessonSwipe> with SingleTickerProviderStateMixin {
-  static const _reveal = 88.0;
-  late final _offset = AnimationController.unbounded(vsync: this);
-  bool _armed = false;
-  bool _buzzed = false;
-  bool _cancelled = false;
-  double _origin = 0;
+class _ElrcLessonSwipeState extends State<ElrcLessonSwipe> {
+  bool _pointerCancelled = false;
 
-  String get _label => widget.favorite ? '取消收藏' : '收藏课次';
-
-  @override
-  void dispose() {
-    _offset.dispose();
-    super.dispose();
-  }
-
-  void _settle([double target = 0]) {
-    _armed = false;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _offset.value = target;
-    } else {
-      unawaited(
-        _offset.animateTo(target, duration: TpTokens.durationNormal, curve: Curves.easeOutCubic),
-      );
+  void _handleStartSwipe() {
+    if (_pointerCancelled) {
+      _pointerCancelled = false;
+      return;
     }
-  }
-
-  void _toggle() {
-    _settle();
     widget.onToggle();
-  }
-
-  Future<void> _showMenu(Offset globalPosition) async {
-    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final point = overlay.globalToLocal(globalPosition);
-    final favorite = widget.favorite;
-    final selected = await showMenu<bool>(
-      context: context,
-      position: RelativeRect.fromRect(point & Size.zero, Offset.zero & overlay.size),
-      items: [
-        PopupMenuItem(
-          value: true,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(TpIcons.star, size: TpTokens.iconS),
-              const SizedBox(width: TpTokens.space2),
-              Text(_label),
-            ],
-          ),
-        ),
-      ],
-    );
-    if (mounted && selected == true && favorite == widget.favorite) _toggle();
-  }
-
-  void _update(DragUpdateDetails event, double width) {
-    final distance = (event.globalPosition.dx - _origin).clamp(0.0, width * .72);
-    _armed = distance >= width * .48;
-    if (_armed && !_buzzed) {
-      _buzzed = true;
-      unawaited(HapticFeedback.lightImpact());
-    }
-    _offset.value = distance;
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return LayoutBuilder(
-      builder: (context, box) {
-        // Keep the open resting position below the full-swipe trigger even
-        // in a 240dp player sidebar.
-        final reveal = math.min(_reveal, box.maxWidth * .40);
-        return TapRegion(
-          onTapOutside: (_) {
-            if (_offset.value > 0) _settle();
-          },
-          child: Semantics(
-            container: true,
-            hint: '向右滑动可$_label',
-            customSemanticsActions: {CustomSemanticsAction(label: _label): _toggle},
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              dragStartBehavior: DragStartBehavior.down,
-              onSecondaryTapUp: (event) => unawaited(_showMenu(event.globalPosition)),
-              onHorizontalDragStart: (event) {
-                _offset.stop();
-                _origin = event.globalPosition.dx - math.min(reveal, _offset.value);
-                _armed = _buzzed = _cancelled = false;
-              },
-              onHorizontalDragUpdate: (event) => _update(event, box.maxWidth),
-              onHorizontalDragCancel: _settle,
-              onHorizontalDragEnd: (_) {
-                if (_cancelled) {
-                  _settle();
-                } else if (_armed) {
-                  _toggle();
-                } else {
-                  _settle(_offset.value > 40 ? reveal : 0);
-                }
-              },
-              // Once the horizontal gesture wins, a system pointer cancel can
-              // still arrive as drag end. Only an actual release may commit.
-              child: Listener(
-                onPointerCancel: (_) => _cancelled = true,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(TpTokens.radiusS),
-                  child: AnimatedBuilder(
-                    animation: _offset,
-                    child: Material(
-                      color: colors.surface,
-                      child: TpTapSurface(
-                        onTap: () => _offset.value > 0 ? _settle() : widget.onOpen(),
-                        child: widget.child,
-                      ),
-                    ),
-                    builder: (context, child) {
-                      final label = _armed ? (widget.favorite ? '松手取消' : '松手收藏') : _label;
-                      return Stack(
-                        children: [
-                          if (_offset.value > 0)
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: math.max(reveal, _offset.value),
-                              child: Semantics(
-                                button: true,
-                                label: label,
-                                liveRegion: _armed,
-                                excludeSemantics: true,
-                                onTap: _toggle,
-                                child: Material(
-                                  color: colors.brand,
-                                  child: TpTapSurface(
-                                    onTap: _toggle,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(TpTokens.space1),
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              TpIcons.star,
-                                              size: TpTokens.iconM,
-                                              color: colors.onBrand,
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(label, style: TpTypography.badge(colors.onBrand)),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          Transform.translate(offset: Offset(_offset.value, 0), child: child),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
+    final favorite = widget.favorite;
+    final label = favorite ? '取消收藏' : '收藏课次';
+    final accent = favorite ? colors.dangerRed : colors.brand;
+    final foreground = favorite ? colors.dangerRed : colors.brandInk;
+    final activeForeground = favorite ? Colors.white : colors.onBrand;
+
+    return Semantics(
+      container: true,
+      hint: '向右滑动可$label',
+      child: Listener(
+        onPointerDown: (_) => _pointerCancelled = false,
+        // Once a horizontal drag wins the arena, a system pointer cancel still
+        // dispatches as drag-end. Only an actual release may toggle favorite.
+        onPointerCancel: (_) => _pointerCancelled = true,
+        child: TpContextMenuRegion(
+          items: [
+            TpPopupMenuItem(
+              icon: TpIcons.star,
+              label: label,
+              destructive: favorite,
+              onTap: widget.onToggle,
+            ),
+          ],
+          child: TpDismissible(
+            itemKey: widget.itemKey ?? widget.key ?? Object.hash(favorite, widget.child.key),
+            borderRadius: BorderRadius.circular(TpTokens.radiusS),
+            surfaceColor: widget.surfaceColor ?? colors.surface,
+            startAction: TpSwipeAction(
+              icon: TpIcons.star,
+              label: label,
+              background: accent.withValues(alpha: colors.isDark ? 0.18 : 0.12),
+              foreground: foreground,
+              activeBackground: accent,
+              activeForeground: activeForeground,
+            ),
+            onStartSwipe: _handleStartSwipe,
+            child: TpTapSurface(
+              onTap: widget.onOpen,
+              child: widget.child,
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

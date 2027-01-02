@@ -8,6 +8,7 @@ import '../services/elrc_study.dart';
 import '../theme/theme.dart';
 import 'adaptive_navigation_scaffold.dart';
 import 'adaptive_select.dart';
+import 'blurred_app_bar.dart';
 import 'elrc_study_captions.dart';
 import 'ios/ios_native_navigation_bar.dart';
 
@@ -371,7 +372,9 @@ class _SearchPageState extends State<ElrcStudySearchPage> {
           ],
           onItemPressed: (_) => unawaited(Navigator.of(context).maybePop()),
         ),
-        material: () => TpAppBar(title: '检索学习资料', showBack: Navigator.canPop(context)),
+        material: () => const BlurredAppBar(
+          title: Text('检索学习资料', maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
       ),
       body: SafeArea(
         top: false,

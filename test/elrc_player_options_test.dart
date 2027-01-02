@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:techpie/components/tp_cell.dart';
+import 'package:techpie/components/components.dart';
 import 'package:techpie/services/elrc_client.dart';
 import 'package:techpie/services/elrc_settings.dart';
 import 'package:techpie/utils/platform.dart';
@@ -100,6 +100,8 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     unawaited(showElrcSpeed(context, settings));
     await tester.pumpAndSettle();
+    expect(find.byKey(TpBottomSheet.sheetKey), findsOneWidget);
+    expect(find.byType(TpChip), findsWidgets);
     final ruler = find.byKey(const ValueKey('elrc-speed-ruler'));
     final gesture = await tester.startGesture(tester.getCenter(ruler));
     await gesture.moveBy(const Offset(-72, 0));
@@ -134,6 +136,9 @@ void main() {
     ];
     final result = showElrcCameras(context, sources, [2, 0, 1], ElrcSettings());
     await tester.pumpAndSettle();
+    expect(find.byKey(TpBottomSheet.sheetKey), findsOneWidget);
+    expect(find.byType(TpChip), findsWidgets);
+    expect(find.byType(FilledButton), findsNothing);
     for (final name in ['仅主画面', '主画面 + 预览', '双画面', '同步平铺']) {
       await tester.tap(find.text(name));
       await tester.pumpAndSettle();
@@ -249,6 +254,7 @@ void main() {
       unawaited(showElrcSpeed(context, settings));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byKey(TpPopoverButton.popoverKey), findsOneWidget);
       await tester.tap(find.text('2×'));
       await tester.pumpAndSettle();
       expect(settings.speed, 2.0);
@@ -290,4 +296,23 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
+
+  testWidgets('video details dialog uses PieUI TpDialog and TpChip instead of raw AlertDialog',
+      (tester) async {
+    final context = await _host(tester);
+    final sources = [
+      for (final name in ['屏幕', '全景']) ElrcSource(name, Uri.https('example.org', name)),
+    ];
+    unawaited(showElrcDetails(context, sources, 0, 1, (_) => null));
+    await tester.pumpAndSettle();
+    expect(find.byType(TpDialog), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byType(TpChip), findsNWidgets(2));
+    await tester.tap(find.widgetWithText(TpChip, '全景'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TpDialog), findsNothing);
+  });
 }

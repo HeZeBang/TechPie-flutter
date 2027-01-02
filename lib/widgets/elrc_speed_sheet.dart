@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import '../components/components.dart';
 import '../services/elrc_settings.dart';
 import '../theme/theme.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/haptics.dart';
+import '../utils/motion.dart';
 import '../utils/platform.dart';
 import 'elrc_desktop_popover.dart';
 
@@ -25,14 +27,11 @@ Future<void> showElrcSpeed(
       builder: (_, __) => _DesktopSpeedPopover(settings),
     );
   }
-  return showModalBottomSheet<void>(
+  return TpBottomSheet.show<void>(
     context: context,
-    useSafeArea: true,
-    showDragHandle: true,
-    isScrollControlled: true,
-    constraints: const BoxConstraints(maxWidth: 560),
-    sheetAnimationStyle:
-        MediaQuery.disableAnimationsOf(context) ? AnimationStyle.noAnimation : null,
+    useRootNavigator: true,
+    expandable: false,
+    padding: EdgeInsets.zero,
     builder: (_) => _SpeedSheet(settings),
   );
 }
@@ -62,10 +61,7 @@ class _DesktopSpeedPopover extends StatelessWidget {
                 Expanded(
                   child: Text(
                     '播放倍速',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: TpTypography.cardTitle(colors),
                   ),
                 ),
                 Text(
@@ -118,28 +114,10 @@ class _DesktopSpeedPopover extends StatelessWidget {
               runSpacing: TpTokens.space1,
               children: [
                 for (final rate in _presets)
-                  Semantics(
+                  TpChip(
+                    label: '${rate == rate.roundToDouble() ? rate.toInt() : rate}×',
                     selected: (current - rate).abs() < 0.001,
-                    child: SizedBox(
-                      width: 60,
-                      child: TextButton(
-                        onPressed: () => settings.speed = rate,
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          backgroundColor: (current - rate).abs() < 0.001
-                              ? colors.brand
-                              : colors.surfaceSubtle,
-                          foregroundColor: (current - rate).abs() < 0.001
-                              ? colors.onBrand
-                              : colors.textSecondary,
-                        ),
-                        child: Text(
-                          '${rate == rate.roundToDouble() ? rate.toInt() : rate}×',
-                          style: _figures.copyWith(fontSize: 12.5),
-                        ),
-                      ),
-                    ),
+                    onTap: () => settings.speed = rate,
                   ),
               ],
             ),
@@ -236,9 +214,9 @@ class _SpeedSheetState extends State<_SpeedSheet> {
                       child: TweenAnimationBuilder<double>(
                         tween: Tween(end: tick.toDouble()),
                         curve: Curves.easeOut,
-                        duration: dragging || MediaQuery.disableAnimationsOf(context)
+                        duration: dragging
                             ? Duration.zero
-                            : const Duration(milliseconds: 180),
+                            : appAnimationDuration(context, TgMotion.short),
                         builder: (_, current, __) => Stack(
                           children: [
                             for (var i = 10; i <= 60; i++)
@@ -291,65 +269,62 @@ class _SpeedSheetState extends State<_SpeedSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('播放倍速', style: Theme.of(context).textTheme.titleLarge),
-                ExcludeSemantics(
-                  child: Text(
-                    label(tick),
-                    style: _figures.copyWith(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: colors.brandInk,
-                    ),
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        TpTokens.space4,
+        TpTokens.space1,
+        TpTokens.space4,
+        TpBottomSheet.contentBottomPaddingOf(context),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('播放倍速', style: TpTypography.pageTitle(colors)),
+              ExcludeSemantics(
+                child: Text(
+                  label(tick),
+                  style: _figures.copyWith(
+                    fontSize: 32,
+                    fontWeight: FontWeight.bold,
+                    color: colors.brandInk,
                   ),
                 ),
+              ),
+            ],
+          ),
+          Text('左右滑动刻度尺，或点击常用档位', style: TpTypography.itemMeta(colors)),
+          const SizedBox(height: TpTokens.space3),
+          ruler(context),
+          const SizedBox(height: TpTokens.space3),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: TpTokens.space1,
+              children: [
+                for (final rate in const <double>[.75, 1, 1.25, 1.5, 2, 2.5])
+                  TpChip(
+                    label: '$rate×',
+                    selected: rate == tick / 20,
+                    onTap: () => select((rate * 20).round()),
+                  ),
               ],
             ),
-            Text('左右滑动刻度尺，或点击常用档位', style: TpTypography.itemMeta(colors)),
-            const SizedBox(height: 12),
-            ruler(context),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final rate in const <double>[.75, 1, 1.25, 1.5, 2, 2.5])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: Semantics(
-                        selected: rate == tick / 20,
-                        child: TextButton(
-                          onPressed: () => select((rate * 20).round()),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            foregroundColor:
-                                rate == tick / 20 ? colors.onBrand : colors.textSecondary,
-                            backgroundColor:
-                                rate == tick / 20 ? colors.brand : colors.surfaceSubtle,
-                          ),
-                          child: Text('$rate×', style: _figures),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+          ),
+          const SizedBox(height: TpTokens.space2),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TpButton(
+              variant: TpButtonVariant.text,
+              size: TpButtonSize.small,
+              onPressed: () => Navigator.pop(context),
+              label: '完成',
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(onPressed: () => Navigator.pop(context), child: const Text('完成')),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

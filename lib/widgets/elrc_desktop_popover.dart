@@ -3,11 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../components/tp_glass_surface.dart';
+import '../components/tp_popover.dart';
+import '../theme/tp_tokens.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
-import 'desktop_popup.dart';
 
-/// Shows a desktop frosted popover reusing [DesktopPopoverSurface] anchored
-/// tightly above (or below when space is tight above) the triggering control.
+/// Shows a PieUI Liquid Glass popover ([TpGlassSurface]) anchored tightly
+/// above (or below when space is tight above) a player control bar trigger.
 ///
 /// Uses a transparent dialog route so modal playback shortcuts automatically
 /// yield `Esc` and arrow keys while the popover is open.
@@ -25,7 +28,8 @@ Future<T?> showElrcAnchoredPopover<T>({
   final anchor = box != null && box.attached && box.hasSize
       ? (box.localToGlobal(Offset.zero) & box.size)
       : null;
-  final reduced = MediaQuery.disableAnimationsOf(context);
+  final duration = appAnimationDuration(context, TgMotion.fast);
+  final reduced = duration == Duration.zero;
   final theme = Theme.of(context);
 
   return showGeneralDialog<T>(
@@ -33,7 +37,7 @@ Future<T?> showElrcAnchoredPopover<T>({
     barrierDismissible: true,
     barrierLabel: barrierLabel,
     barrierColor: Colors.transparent,
-    transitionDuration: reduced ? Duration.zero : TgMotion.fast,
+    transitionDuration: duration,
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
       void close([T? result]) {
         if (dialogContext.mounted) Navigator.of(dialogContext).pop(result);
@@ -58,8 +62,10 @@ Future<T?> showElrcAnchoredPopover<T>({
                 data: theme,
                 child: Material(
                   type: MaterialType.transparency,
-                  child: DesktopPopoverSurface(
-                    padding: const EdgeInsets.all(12),
+                  child: TpGlassSurface(
+                    key: TpPopoverButton.popoverKey,
+                    borderRadius: BorderRadius.circular(TpTokens.radiusM),
+                    padding: const EdgeInsets.all(TpTokens.space3),
                     child: SingleChildScrollView(
                       child: Builder(
                         builder: (inner) => builder(inner, close),

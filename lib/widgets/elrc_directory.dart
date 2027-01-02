@@ -6,6 +6,7 @@ import '../components/components.dart';
 import '../services/elrc_client.dart';
 import '../services/elrc_history.dart';
 import '../theme/theme.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
 import 'app_shell/app_shell_metrics.dart';
 import 'design_system/tp_tap_surface.dart';

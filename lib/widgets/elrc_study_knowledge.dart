@@ -201,7 +201,7 @@ extension _StudyKnowledge on _ElrcStudyPanelState {
                   ? const SizedBox.shrink()
                   : Column(
                       children: [
-                        Divider(height: 1, color: colors.divider),
+                        const TpDivider(height: 1),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                           child: Column(

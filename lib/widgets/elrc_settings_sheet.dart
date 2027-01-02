@@ -84,7 +84,7 @@ class _DesktopSettingsDrawerState extends State<_DesktopSettingsDrawer> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: colors.canvas,
-                border: Border(left: BorderSide(color: colors.border, width: 0.75)),
+                border: Border(left: BorderSide(color: colors.divider, width: 0.75)),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: colors.isDark ? 0.42 : 0.14),
@@ -104,9 +104,7 @@ class _DesktopSettingsDrawerState extends State<_DesktopSettingsDrawer> {
                           Expanded(
                             child: Text(
                               '课程录播设置',
-                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                              style: TpTypography.cardTitle(colors),
                             ),
                           ),
                           TpIconButton(
@@ -117,7 +115,7 @@ class _DesktopSettingsDrawerState extends State<_DesktopSettingsDrawer> {
                         ],
                       ),
                     ),
-                    Divider(height: 1, color: colors.divider),
+                    const TpDivider(height: 1),
                     Expanded(
                       child: _SettingsView(
                         widget.settings,
@@ -285,7 +283,9 @@ class _SettingsView extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Row(
                 children: [
-                  Expanded(child: Text('课程录播设置', style: Theme.of(context).textTheme.titleLarge)),
+                  Expanded(
+                    child: Text('课程录播设置', style: TpTypography.pageTitle(context.tpColors)),
+                  ),
                   TpIconButton(
                     tooltip: '关闭',
                     onPressed: () => Navigator.pop(context),
@@ -345,14 +345,14 @@ class _SettingsView extends StatelessWidget {
                         help: '转动手机可自然切换横竖屏',
                       ),
                     ],
-                    TpButton(
-                      variant: TpButtonVariant.text,
-                      onPressed: () {
+                    TpCell(
+                      title: '重置画面比例',
+                      leading: const Icon(TpIcons.reset),
+                      onTap: () {
                         s.mainRatio = 2 / 3;
                         s.topRatio = .5;
                         s.playerHeightRatio = null;
                       },
-                      label: '重置画面比例',
                     ),
                   ]),
                   if (!isDesktop())
@@ -465,18 +465,27 @@ class _SettingsView extends StatelessWidget {
                       onTap: () => showElrcHelp(context, s, mobile: !isDesktop()),
                     ),
                   ]),
-                  if (s.clearCache != null)
-                    TpCell(
-                      titleMaxLines: null,
-                      title: '清除学习资料缓存',
-                      leading: const Icon(TpIcons.delete),
-                      onTap: () => _action(context, false),
+                  TpCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        if (s.clearCache != null) ...[
+                          TpCell(
+                            titleMaxLines: null,
+                            title: '清除学习资料缓存',
+                            leading: const Icon(TpIcons.delete),
+                            onTap: () => _action(context, false),
+                          ),
+                          const TpDivider(height: 1),
+                        ],
+                        TpCell(
+                          titleMaxLines: null,
+                          title: '恢复默认设置',
+                          leading: const Icon(TpIcons.reset),
+                          onTap: () => _action(context, true),
+                        ),
+                      ],
                     ),
-                  TpCell(
-                    titleMaxLines: null,
-                    title: '恢复默认设置',
-                    leading: const Icon(TpIcons.reset),
-                    onTap: () => _action(context, true),
                   ),
                 ],
               ),
@@ -558,10 +567,7 @@ Future<void> showElrcHelp(BuildContext context, ElrcSettings settings, {required
                       header: true,
                       child: Text(
                         '快捷播放手势',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(color: dark.textPrimary),
+                        style: TpTypography.pageTitle(dark),
                       ),
                     ),
                     const SizedBox(height: 16),

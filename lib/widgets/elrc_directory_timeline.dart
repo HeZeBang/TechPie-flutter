@@ -152,8 +152,7 @@ class _CourseHeadingState extends State<_CourseHeading> {
                     backgroundColor: widget.selected ? colors.brandSoft : colors.surfaceSubtle,
                     child: AnimatedRotation(
                       turns: widget.expanded ? .5 : 0,
-                      duration:
-                          MediaQuery.disableAnimationsOf(context) ? Duration.zero : TgMotion.fast,
+                      duration: appAnimationDuration(context, TgMotion.fast),
                       child: Icon(
                         widget.wide ? TpIcons.chevronRight : TpIcons.expandMore,
                         size: TpTokens.iconS,
@@ -486,13 +485,14 @@ class _LessonRowState extends State<_LessonRow> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(32, 6, 0, 6),
                 child: ElrcLessonSwipe(
+                  itemKey: widget.id,
                   favorite: favorite,
+                  surfaceColor: active ? colors.opaqueBrandContainer : colors.surface,
                   onToggle: () => d.history.toggleFavorite(c, l, number: widget.number),
                   onOpen: () => d.open(c, l, null),
                   child: Container(
                     padding: const EdgeInsets.all(TpTokens.space1),
                     constraints: const BoxConstraints(minHeight: 48, minWidth: double.infinity),
-                    color: active ? colors.brandSoft : colors.surface,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

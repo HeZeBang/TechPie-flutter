@@ -177,13 +177,16 @@ void main() {
 
   testWidgets('full swipe arms once, cancels on retreat and toggles only on release',
       (tester) async {
-    final feedback = <Object?>[];
+    final feedback = <String>[];
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'HapticFeedback.vibrate') feedback.add(call.arguments);
+    const hapticChannel = MethodChannel('techpie/feedback');
+    messenger.setMockMethodCallHandler(hapticChannel, (call) async {
+      if (call.method == 'play') {
+        feedback.add((call.arguments as Map<Object?, Object?>)['id'] as String);
+      }
       return null;
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(() => messenger.setMockMethodCallHandler(hapticChannel, null));
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -202,34 +205,53 @@ void main() {
     );
     await tester.pumpAndSettle();
     final row = find.byType(ElrcLessonSwipe);
+    expect(find.descendant(of: row, matching: find.byType(TpDismissible)), findsOneWidget);
     final width = tester.getSize(row).width;
     final start = tester.getTopLeft(row) + const Offset(12, 20);
     final gesture = await tester.startGesture(start);
-    await gesture.moveBy(Offset(width * .52, 0));
+    await gesture.moveBy(const Offset(24, 0));
+    await gesture.moveBy(Offset(width * .18, 0));
     await tester.pump();
-    expect(find.text('松手收藏'), findsOneWidget);
+    expect(find.text('收藏课次'), findsOneWidget);
+    final softBg = (tester
+            .widget<AnimatedContainer>(find.byKey(TpDismissible.revealBackgroundKey))
+            .decoration! as BoxDecoration)
+        .color;
+    await gesture.moveBy(Offset(width * .28, 0));
+    await tester.pump();
+    final armedBg = (tester
+            .widget<AnimatedContainer>(find.byKey(TpDismissible.revealBackgroundKey))
+            .decoration! as BoxDecoration)
+        .color;
+    expect(armedBg, isNot(equals(softBg)));
     expect(history.favorites, isEmpty);
-    await gesture.moveBy(Offset(-width * .2, 0));
+    await gesture.moveBy(Offset(-width * .30, 0));
     await tester.pump();
-    expect(find.text('松手收藏'), findsNothing);
-    await gesture.moveBy(Offset(width * .22, 0));
+    final retreatedBg = (tester
+            .widget<AnimatedContainer>(find.byKey(TpDismissible.revealBackgroundKey))
+            .decoration! as BoxDecoration)
+        .color;
+    expect(retreatedBg, equals(softBg));
+    await gesture.moveBy(Offset(width * .32, 0));
     await tester.pump();
-    expect(feedback, ['HapticFeedbackType.lightImpact']);
+    expect(feedback, contains('selection'));
     await gesture.up();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(history.isFavorite(key), isTrue);
-    expect(find.text('松手收藏'), findsNothing);
+    expect(feedback, contains('success'));
+    expect(find.text('收藏课次'), findsNothing);
     final remove = await tester.startGesture(start);
-    await remove.moveBy(Offset(width * .6, 0));
+    await remove.moveBy(const Offset(24, 0));
+    await remove.moveBy(Offset(width * .55, 0));
     await tester.pump();
-    expect(find.text('松手取消'), findsOneWidget);
+    expect(find.text('取消收藏'), findsOneWidget);
     await remove.cancel();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(history.isFavorite(key), isTrue);
     await tester.dragFrom(start, Offset(width * .6, 0));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(history.isFavorite(key), isFalse);
-    expect(find.text('松手取消'), findsNothing);
+    expect(find.text('取消收藏'), findsNothing);
   });
 
   testWidgets('continue card, history stats and favorites use the same watch', (tester) async {
@@ -317,6 +339,8 @@ void main() {
         buttons: kSecondaryMouseButton,
       );
       await tester.pumpAndSettle();
+      expect(find.byKey(TpPopupMenuButton.menuKey), findsOneWidget);
+      expect(find.byType(PopupMenuItem<bool>), findsNothing);
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
       expect(history.isFavorite(key), label == '收藏课次');
@@ -358,13 +382,14 @@ void main() {
     expect(find.text('第 1 讲'), findsOneWidget);
     expect(find.text('已看 0 / 1 讲'), findsOneWidget);
     final row = find.byType(ElrcLessonSwipe);
+    final rowWidth = tester.getSize(row).width;
     await tester.drag(row, const Offset(-180, 0));
     await tester.pumpAndSettle();
     expect(find.text('收藏课次'), findsNothing);
-    await tester.drag(row, const Offset(80, 0));
+    await tester.drag(row, Offset(rowWidth * 0.18, 0));
     await tester.pumpAndSettle();
     expect(history.favorites, isEmpty);
-    await tester.tap(find.text('收藏课次'));
+    await tester.drag(row, Offset(rowWidth * 0.55, 0));
     await tester.pumpAndSettle();
     expect(find.text('已收藏'), findsOneWidget);
     final saved = ElrcHistory('local', prefs).favorites.single;

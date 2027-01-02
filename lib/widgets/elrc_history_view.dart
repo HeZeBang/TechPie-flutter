@@ -9,6 +9,7 @@ import '../services/service_provider.dart';
 import '../theme/theme.dart';
 import 'adaptive_navigation_scaffold.dart';
 import 'adaptive_page_navigation.dart';
+import 'blurred_app_bar.dart';
 import 'design_system/tp_list_row.dart';
 import 'design_system/tp_tap_surface.dart';
 import 'ios/ios_native_navigation_bar.dart';
@@ -468,9 +469,8 @@ PreferredSizeWidget _libraryBar(BuildContext context, String title, {VoidCallbac
           if (id == 'clear') clear?.call();
         },
       ),
-      material: () => TpAppBar(
-        title: title,
-        showBack: Navigator.canPop(context),
+      material: () => BlurredAppBar(
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (clear != null)
             TpIconButton(tooltip: '清空观看历史', onPressed: clear, icon: TpIcons.delete),
