@@ -143,6 +143,34 @@ void main() {
     expect(combined.lateDue, DateTime(2026, 5, 8, 11));
     expect(combined.location, '信息学院 1B');
     expect(combined.course, contains('座位 A18'));
+
+    const shanghaitechHtml = '''<table id="grid20790090871" class="gridtable">
+      <thead class="gridhead"><tr>
+        <th>课程序号</th><th>课程名称</th><th>考试类别</th><th>考试日期</th>
+        <th>考试安排</th><th>考试地点</th><th>考试情况</th><th>其它说明</th>
+      </tr></thead>
+      <tbody>
+        <tr>
+          <td>CS181.01</td><td>人工智能I</td><td>期末考试</td><td>2027-01-06</td>
+          <td>08:00~10:00</td>
+          <td><a href="/eams/stdExamTable!downloadExamroomSeat.action?examRoom.id=8705&tutorRedirectstudentId=">教学中心204</a></td>
+          <td>正常</td><td>允许携带一张A4纸</td>
+        </tr>
+        <tr></tr>
+      </tbody>
+    </table>''';
+    final live = EamsScheduleParser.exams(shanghaitechHtml, '282', '1362', '期末考试（考试周）').single;
+    expect(live.id, '282:1362:CS181.01:8705');
+    expect(live.title, '人工智能I 期末考试');
+    expect(live.due, DateTime(2027, 1, 6, 8, 0));
+    expect(live.lateDue, DateTime(2027, 1, 6, 10, 0));
+    expect(live.location, '教学中心204');
+    expect(live.status, '正常');
+    expect(live.notes, '允许携带一张A4纸');
+    expect(
+      live.url,
+      'https://eams.shanghaitech.edu.cn/eams/stdExamTable!downloadExamroomSeat.action?examRoom.id=8705&tutorRedirectstudentId=',
+    );
   });
 
   test('fetchSemesters posts entry.semester rather than a hardcoded calendar id', () async {
