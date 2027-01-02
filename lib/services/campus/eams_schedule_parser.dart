@@ -388,7 +388,9 @@ class EamsScheduleParser {
 
   static Map<String, String> batches(String source) {
     final doc = html.parse(source);
-    final select = doc.querySelector('select[name="examBatch.id"],select#examBatchId');
+    final select = doc.querySelector(
+      'select[name="examBatch.id"],select#examBatchId,select#examBatch',
+    );
     if (select == null && !_emptyExam.hasMatch(source)) {
       throw const FormatException('无法读取考试批次');
     }
@@ -404,7 +406,10 @@ class EamsScheduleParser {
       if (_emptyExam.hasMatch(source)) return [];
       throw const FormatException('无法读取考试安排');
     }
-    final headers = grid.querySelectorAll('th').map((e) => e.text.trim()).toList();
+    final headers = grid
+        .querySelectorAll('th')
+        .map((e) => e.text.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .toList();
     final results = <ExamAssignment>[];
     for (final row in grid.querySelectorAll('tr')) {
       final cells = row.children.where((c) => c.localName == 'td').toList();
@@ -419,9 +424,9 @@ class EamsScheduleParser {
           cell(names, fallback)?.text.trim() ?? '';
       final name = value(['课程名称', '课程名'], 1);
       final code = value(['课程代码', '课程序号'], 0);
-      final type = value(['考试类型'], 2);
+      final type = value(['考试类型', '考试类别'], 2);
       final dateRaw = value(['考试日期', '日期'], headers.isEmpty ? 3 : -1);
-      final timeRaw = value(['考试时间', '时间'], headers.isEmpty ? 4 : -1);
+      final timeRaw = value(['考试时间', '考试安排', '考试时段', '时间'], headers.isEmpty ? 4 : -1);
       final dateMatch = RegExp(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})').firstMatch(dateRaw) ??
           RegExp(r'(\d{4})[-/](\d{1,2})[-/](\d{1,2})').firstMatch(timeRaw);
       final date = dateMatch == null
@@ -440,6 +445,7 @@ class EamsScheduleParser {
       final roomCell = cell(['考试地点', '地点', '考场'], headers.isEmpty ? 5 : -1);
       final room = roomCell?.text.trim() ?? '';
       final status = value(['考试情况', '考试状态']);
+      final notes = value(['其它说明', '其他说明', '备注']);
       final seat = cell(['座位号', '考试座位', '座位', '座号']);
       final href = (seat?.querySelector('a[href]') ?? roomCell?.querySelector('a[href]'))
           ?.attributes['href'];
@@ -462,6 +468,7 @@ class EamsScheduleParser {
           course: [name, room, label, if (seatNo.isNotEmpty) '座位 $seatNo']
               .where((v) => v.isNotEmpty)
               .join(' · '),
+          notes: notes,
           due: localClock(startWall),
           lateDue: localClock(endWall),
           shanghaiWallTimes: (start: startWall, end: endWall),
