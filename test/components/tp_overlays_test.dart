@@ -9,6 +9,28 @@ import 'package:techpie/theme/tp_icons.dart';
 import 'support/pump_component.dart';
 
 void main() {
+  const MethodChannel feedbackChannel = MethodChannel('techpie/feedback');
+  final List<String> hapticTicks = <String>[];
+
+  setUp(() {
+    hapticTicks.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(feedbackChannel, (MethodCall call) async {
+          if (call.method == 'play') {
+            final Map<Object?, Object?>? args =
+                call.arguments as Map<Object?, Object?>?;
+            final Object? id = args?['id'];
+            if (id is String) hapticTicks.add(id);
+          }
+          return null;
+        });
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(feedbackChannel, null);
+  });
+
   testWidgets('bottom sheet renders Liquid Glass surface and closes', (
     WidgetTester tester,
   ) async {
@@ -326,6 +348,237 @@ void main() {
         tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
         closeTo(900, 0.5),
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'tapping expandable sheet drag handle snaps magnetically to full-screen with generous touch target',
+    (WidgetTester tester) async {
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开手柄抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '手柄吸附',
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) => ListView.builder(
+                  controller: sc,
+                  itemCount: 25,
+                  itemBuilder: (_, int i) => TpCell(title: '内容 $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('打开手柄抽屉'));
+      await tester.pumpAndSettle();
+
+      final double restHeight = 900 * TpBottomSheet.defaultInitialChildSize;
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(restHeight, 2),
+      );
+
+      // Drag handle must provide a generous >= 32dp vertical hit zone.
+      final Rect handleRect =
+          tester.getRect(find.byKey(TpBottomSheet.dragHandleKey));
+      expect(handleRect.height, greaterThanOrEqualTo(32.0));
+
+      // Tapping the drag handle must fire selection haptic, launch briskly
+      // upward, and latch near full-screen within ~190ms (magnetic spring snap
+      // with launch impulse).
+      hapticTicks.clear();
+      await tester.tap(find.byKey(TpBottomSheet.dragHandleKey));
+      await tester.pump();
+      expect(hapticTicks, <String>['selection']);
+      await tester.pump(const Duration(milliseconds: 50));
+      final double earlyHeight =
+          tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height;
+      expect(
+        earlyHeight,
+        greaterThan(restHeight + 140),
+        reason: 'Handle tap should launch briskly within 50ms',
+      );
+
+      await tester.pump(const Duration(milliseconds: 140));
+      final double nearSnapHeight =
+          tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height;
+      expect(
+        nearSnapHeight,
+        greaterThanOrEqualTo(890),
+        reason: 'Handle tap should snap decisively near 900dp within 190ms',
+      );
+
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+      expect(find.byKey(TpBottomSheet.fullscreenBackKey), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'dragging vertically on drag handle snaps across threshold and recovers on drag cancel',
+    (WidgetTester tester) async {
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开拖拽手柄抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '拖拽吸附',
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) => ListView.builder(
+                  controller: sc,
+                  itemCount: 25,
+                  itemBuilder: (_, int i) => TpCell(title: '条目 $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('打开拖拽手柄抽屉'));
+      await tester.pumpAndSettle();
+
+      final double restHeight = 900 * TpBottomSheet.defaultInitialChildSize;
+
+      // 1. Small upward drag on handle (< expandThreshold, zero release
+      //    velocity) must NOT accidentally trigger tap-to-fullscreen, must not
+      //    emit detent haptic, and must snap crisply back to initialHeight.
+      hapticTicks.clear();
+      Offset handleCenter =
+          tester.getCenter(find.byKey(TpBottomSheet.dragHandleKey));
+      final TestGesture smallDrag = await tester.startGesture(handleCenter);
+      await smallDrag.moveBy(const Offset(0, -55));
+      await tester.pump();
+      expect(hapticTicks, isEmpty);
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        greaterThan(restHeight + 20),
+      );
+      await smallDrag.up();
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(restHeight, 2),
+      );
+
+      // 2. Drag cancel mid-air (below threshold) must recover cleanly back to
+      //    initialHeight instead of freezing mid-air.
+      handleCenter = tester.getCenter(find.byKey(TpBottomSheet.dragHandleKey));
+      final TestGesture cancelBelow = await tester.startGesture(handleCenter);
+      await cancelBelow.moveBy(const Offset(0, -60));
+      await tester.pump();
+      await cancelBelow.cancel();
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(restHeight, 2),
+      );
+
+      // 3. Dragging handle past expandThreshold (zero release velocity) fires
+      //    a single magnetic detent haptic on crossing and snaps decisively to
+      //    full-screen.
+      hapticTicks.clear();
+      handleCenter = tester.getCenter(find.byKey(TpBottomSheet.dragHandleKey));
+      final TestGesture expandDrag = await tester.startGesture(handleCenter);
+      await expandDrag.moveBy(const Offset(0, -145));
+      await tester.pump();
+      expect(hapticTicks, <String>['selection']);
+      await expandDrag.moveBy(const Offset(0, -40));
+      await tester.pump();
+      // Continuing past the detent must not spam additional haptics.
+      expect(hapticTicks, <String>['selection']);
+      await expandDrag.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        greaterThanOrEqualTo(890),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+
+      // Collapse back to resting height, then verify drag cancel ABOVE
+      // threshold also snaps cleanly to full-screen instead of freezing.
+      await tester.tap(find.byKey(TpBottomSheet.fullscreenBackKey));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(restHeight, 2),
+      );
+
+      handleCenter = tester.getCenter(find.byKey(TpBottomSheet.dragHandleKey));
+      final TestGesture cancelAbove = await tester.startGesture(handleCenter);
+      await cancelAbove.moveBy(const Offset(0, -160));
+      await tester.pump();
+      await cancelAbove.cancel();
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'tapping drag handle snaps instantaneously under Reduce Motion',
+    (WidgetTester tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '减弱动效手柄',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '减弱动效手柄抽屉',
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) => ListView.builder(
+                  controller: sc,
+                  itemCount: 20,
+                  itemBuilder: (_, int i) => TpCell(title: '条目 $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('减弱动效手柄'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(TpBottomSheet.dragHandleKey));
+      await tester.pump();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+      expect(find.byKey(TpBottomSheet.fullscreenBackKey), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

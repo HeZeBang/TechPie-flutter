@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
 import '../theme/tp_typography.dart';
 import '../utils/adaptive_motion.dart';
+import '../utils/haptics.dart';
 import '../utils/motion.dart';
 import '../utils/tg_springs.dart';
 import 'tp_divider.dart';
@@ -45,6 +47,11 @@ class TpBottomSheet {
   /// Key of the back/collapse button shown when expanded to full-screen.
   static const Key fullscreenBackKey = ValueKey<String>(
     'tp-bottom-sheet-fullscreen-back',
+  );
+
+  /// Key of the interactive drag handle hit zone in expandable sheets, for tests.
+  static const Key dragHandleKey = ValueKey<String>(
+    'tp-bottom-sheet-drag-handle',
   );
 
   /// Unified bottom scroll inset for sheet content: `extra` (`16 dp` by
@@ -219,17 +226,24 @@ class TpBottomSheet {
     );
   }
 
-  static Widget _dragHandle(TpColors colors) {
+  static Widget _dragHandle(
+    TpColors colors, {
+    bool pressed = false,
+    Duration duration = Duration.zero,
+    EdgeInsetsGeometry margin = const EdgeInsets.only(
+      top: TpTokens.space2,
+      bottom: TpTokens.space1,
+    ),
+  }) {
     return Center(
-      child: Container(
-        width: 36,
+      child: AnimatedContainer(
+        duration: duration,
+        curve: TgMotion.easeOutQuint,
+        width: pressed ? 42 : 36,
         height: 4,
-        margin: const EdgeInsets.only(
-          top: TpTokens.space2,
-          bottom: TpTokens.space1,
-        ),
+        margin: margin,
         decoration: BoxDecoration(
-          color: colors.textMuted.withValues(alpha: 0.36),
+          color: colors.textMuted.withValues(alpha: pressed ? 0.58 : 0.36),
           borderRadius: BorderRadius.circular(TpTokens.radiusPill),
         ),
       ),
@@ -242,6 +256,8 @@ class TpBottomSheet {
     String? subtitle,
     Widget? leadingAction,
     double leadingGap = TpTokens.space2,
+    double topPadding = TpTokens.space1,
+    double bottomPadding = TpTokens.space2,
     bool? centerTitleOverride,
     Widget? trailingAction,
     bool showCloseButton = false,
@@ -253,9 +269,9 @@ class TpBottomSheet {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         centerTitle ? TpTokens.space3 : TpTokens.space4,
-        TpTokens.space1,
+        topPadding,
         TpTokens.space3,
-        TpTokens.space2,
+        bottomPadding,
       ),
       child: Row(
         children: <Widget>[
@@ -394,6 +410,7 @@ class _TpSheetCoordinator {
     required TickerProvider vsync,
     required this.onDismiss,
     required this.reduceMotion,
+    required this.isDismissible,
   }) : extent = AnimationController.unbounded(vsync: vsync, value: 0) {
     extent.addListener(_onExtentTick);
   }
@@ -402,6 +419,7 @@ class _TpSheetCoordinator {
   final AnimationController extent;
   final VoidCallback onDismiss;
   bool reduceMotion;
+  bool isDismissible;
 
   double viewportHeight = 0;
   double initialHeight = 0;
@@ -412,16 +430,22 @@ class _TpSheetCoordinator {
   bool _dismissing = false;
   bool _carryingMomentum = false;
   bool _snappingToMax = false;
-  bool _lastDragWasUpward = false;
+  bool _isDragging = false;
+  bool _dragStartedExpanded = false;
+  bool _crossedExpandDetent = false;
+  bool _crossedCollapseDetent = false;
+  bool _crossedDismissDetent = false;
+  int _animGeneration = 0;
   _TpSheetScrollPosition? _position;
 
-  /// Energetic critically-damped spring for snapping decisively into
-  /// full-screen (`~150–250 ms` settle, zero sluggish creep or overshoot).
-  static final SpringDescription _expandSnapSpring =
+  /// Punchy, slightly underdamped high-stiffness spring for crisp magnetic
+  /// snapping into full-screen and back to resting height (`~160–200 ms`,
+  /// decisive latch with zero sluggish tail).
+  static final SpringDescription _snapSpring =
       SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 1050.0,
-        ratio: 1.0,
+        stiffness: 1100.0,
+        ratio: 0.90,
       );
 
   static const Tolerance _pixelTolerance = Tolerance(
@@ -433,15 +457,40 @@ class _TpSheetCoordinator {
   static const double _upwardVelocityThreshold = 140.0;
   static const double _downwardVelocityThreshold = 200.0;
   static const double _directionalSnapFraction = 0.28;
+  static const double _detentHysteresis = 12.0;
+
+  /// Brisk launch impulse (px/s) applied when tapping the handle to expand so
+  /// the sheet pulls upward immediately with unmistakable magnetic snap.
+  static const double _tapExpandLaunchVelocity = 700.0;
+
+  /// Brisk downward impulse (px/s) when tapping back to collapse to resting
+  /// drawer height.
+  static const double _tapCollapseLaunchVelocity = -500.0;
 
   /// Minimum arrival velocity (px/s) required at [maxHeight] before using pure
   /// [FrictionSimulation] coasting. Below this threshold, friction decays into
-  /// a slow crawl near the top; the energetic [_expandSnapSpring] takes over
-  /// instead for a crisp, decisive snap.
+  /// a slow crawl near the top; the energetic [_snapSpring] takes over instead
+  /// for a crisp, decisive snap.
   static const double _minCarryArrivalVelocity = 480.0;
+
+  double get _travel => math.max(0.0, maxHeight - initialHeight);
+  double get _expandThreshold =>
+      initialHeight + _travel * _directionalSnapFraction;
+  double get _collapseThreshold =>
+      maxHeight - _travel * _directionalSnapFraction;
+  double get _dismissThreshold => minHeight * 0.88;
 
   bool get isFullyExpanded => maxHeight > 0 && extent.value >= maxHeight - 0.5;
   bool get isAnimating => extent.isAnimating;
+
+  static void _emitSelectionHaptic() {
+    unawaited(
+      AppHaptics.play(
+        AppHaptics.selection,
+        fallback: HapticFeedback.selectionClick,
+      ),
+    );
+  }
 
   void attachPosition(_TpSheetScrollPosition position) {
     _position = position;
@@ -481,6 +530,7 @@ class _TpSheetCoordinator {
       if (extent.value >= maxHeight) {
         final double remainingVelocity = extent.velocity;
         _carryingMomentum = false;
+        _animGeneration++;
         extent.stop();
         extent.value = maxHeight;
         if (remainingVelocity > 40 && _position != null) {
@@ -491,27 +541,58 @@ class _TpSheetCoordinator {
     }
     if (_snappingToMax && extent.value >= maxHeight) {
       _snappingToMax = false;
+      _animGeneration++;
       extent.stop();
       extent.value = maxHeight;
     }
   }
 
   void stopAnimation() {
+    _animGeneration++;
     _carryingMomentum = false;
     _snappingToMax = false;
     if (extent.isAnimating) extent.stop();
+  }
+
+  void beginDrag() {
+    stopAnimation();
+    _isDragging = true;
+    final double midpoint = (initialHeight + maxHeight) * 0.5;
+    _dragStartedExpanded = extent.value >= midpoint;
+    _crossedExpandDetent = extent.value >= _expandThreshold;
+    _crossedCollapseDetent = extent.value <= _collapseThreshold;
+    _crossedDismissDetent = extent.value <= _dismissThreshold;
+  }
+
+  void _ensureDragging() {
+    if (!_isDragging) beginDrag();
   }
 
   /// Consumes upward finger motion (`upPixels > 0`). Returns how many pixels
   /// were absorbed by growing the sheet toward [maxHeight].
   double consumeUpwardDrag(double upPixels) {
     if (upPixels <= 0 || maxHeight <= 0) return 0;
-    stopAnimation();
+    _ensureDragging();
     final double room = maxHeight - extent.value;
     if (room <= 0) return 0;
     final double taken = math.min(upPixels, room);
-    _lastDragWasUpward = true;
-    extent.value = (extent.value + taken).clamp(0.0, maxHeight);
+    final double next = (extent.value + taken).clamp(0.0, maxHeight);
+    extent.value = next;
+
+    if (!_dragStartedExpanded &&
+        !_crossedExpandDetent &&
+        next >= _expandThreshold) {
+      _crossedExpandDetent = true;
+      _emitSelectionHaptic();
+    }
+    if (_crossedDismissDetent && next > _dismissThreshold + _detentHysteresis) {
+      _crossedDismissDetent = false;
+    }
+    if (_dragStartedExpanded &&
+        _crossedCollapseDetent &&
+        next > _collapseThreshold + _detentHysteresis) {
+      _crossedCollapseDetent = false;
+    }
     return taken;
   }
 
@@ -519,15 +600,34 @@ class _TpSheetCoordinator {
   /// already at scroll offset `0`.
   void consumeDownwardDrag(double downPixels) {
     if (downPixels <= 0 || maxHeight <= 0) return;
-    stopAnimation();
-    _lastDragWasUpward = false;
-    final double next = extent.value - downPixels;
-    if (next >= minHeight) {
-      extent.value = next;
+    _ensureDragging();
+    final double rawNext = extent.value - downPixels;
+    final double next;
+    if (rawNext >= minHeight) {
+      next = rawNext;
     } else {
       // Gentle rubber-band below minHeight while still allowing dismissal.
-      final double over = minHeight - next;
-      extent.value = math.max(0.0, minHeight - over * 0.65);
+      final double over = minHeight - rawNext;
+      next = math.max(0.0, minHeight - over * 0.65);
+    }
+    extent.value = next;
+
+    if (_dragStartedExpanded &&
+        !_crossedCollapseDetent &&
+        next <= _collapseThreshold) {
+      _crossedCollapseDetent = true;
+      _emitSelectionHaptic();
+    }
+    if (isDismissible &&
+        !_crossedDismissDetent &&
+        next <= _dismissThreshold) {
+      _crossedDismissDetent = true;
+      _emitSelectionHaptic();
+    }
+    if (!_dragStartedExpanded &&
+        _crossedExpandDetent &&
+        next < _expandThreshold - _detentHysteresis) {
+      _crossedExpandDetent = false;
     }
   }
 
@@ -535,15 +635,16 @@ class _TpSheetCoordinator {
   /// means flicking UP toward full-screen, `< 0` means flicking DOWN).
   void fling(double upwardVelocity, {bool allowDismiss = true}) {
     if (_dismissing || maxHeight <= 0) return;
+    final bool startedExpanded = _isDragging
+        ? _dragStartedExpanded
+        : extent.value >= (initialHeight + maxHeight) * 0.5;
+    _isDragging = false;
     stopAnimation();
 
     final double current = extent.value;
-    final double travel = math.max(0.0, maxHeight - initialHeight);
-    final double expandThreshold =
-        initialHeight + travel * _directionalSnapFraction;
-    final double collapseThreshold =
-        maxHeight - travel * _directionalSnapFraction;
-    final double dismissThreshold = minHeight * 0.88;
+    final double expandThreshold = _expandThreshold;
+    final double collapseThreshold = _collapseThreshold;
+    final double dismissThreshold = _dismissThreshold;
 
     // 1. Upward fling / release: snap crisply to full-screen, and only use
     //    pure friction coasting when arrival velocity at maxHeight is fast
@@ -606,7 +707,7 @@ class _TpSheetCoordinator {
     }
 
     final double snapLine =
-        _lastDragWasUpward ? expandThreshold : collapseThreshold;
+        startedExpanded ? collapseThreshold : expandThreshold;
     if (current >= snapLine) {
       _snapToFullscreen(velocity: math.max(0.0, upwardVelocity));
     } else {
@@ -616,26 +717,32 @@ class _TpSheetCoordinator {
 
   void animateToFullscreen() {
     if (_dismissing || maxHeight <= 0) return;
-    _snapToFullscreen(velocity: 0);
+    _snapToFullscreen(velocity: _tapExpandLaunchVelocity);
   }
 
   void animateToInitial() {
     if (_dismissing || initialHeight <= 0) return;
-    _springTo(initialHeight, velocity: 0);
+    _springTo(initialHeight, velocity: _tapCollapseLaunchVelocity);
   }
 
   void _snapToFullscreen({required double velocity}) {
     stopAnimation();
+    _isDragging = false;
     if (reduceMotion) {
       extent.value = maxHeight;
       return;
     }
+    if ((maxHeight - extent.value).abs() < 0.5) {
+      extent.value = maxHeight;
+      return;
+    }
+    final int gen = _animGeneration;
     _snappingToMax = true;
     unawaited(
       extent
           .animateWith(
             SpringSimulation(
-              _expandSnapSpring,
+              _snapSpring,
               extent.value,
               maxHeight,
               velocity.clamp(0.0, 4000.0),
@@ -643,6 +750,7 @@ class _TpSheetCoordinator {
             ),
           )
           .whenComplete(() {
+            if (gen != _animGeneration) return;
             _snappingToMax = false;
             if (!_dismissing && !extent.isAnimating) {
               extent.value = maxHeight;
@@ -653,15 +761,21 @@ class _TpSheetCoordinator {
 
   void _springTo(double target, {required double velocity}) {
     stopAnimation();
+    _isDragging = false;
     if (reduceMotion) {
       extent.value = target;
       return;
     }
+    if ((target - extent.value).abs() < 0.5 && velocity.abs() < 5.0) {
+      extent.value = target;
+      return;
+    }
+    final int gen = _animGeneration;
     unawaited(
       extent
           .animateWith(
             SpringSimulation(
-              TgSprings.revealSnap,
+              _snapSpring,
               extent.value,
               target,
               velocity.clamp(-4000.0, 4000.0),
@@ -669,6 +783,7 @@ class _TpSheetCoordinator {
             ),
           )
           .whenComplete(() {
+            if (gen != _animGeneration) return;
             if (!_dismissing && !extent.isAnimating) {
               extent.value = target;
             }
@@ -679,6 +794,7 @@ class _TpSheetCoordinator {
   void dismissWithVelocity(double upwardVelocity) {
     if (_dismissing) return;
     _dismissing = true;
+    _isDragging = false;
     stopAnimation();
     if (reduceMotion) {
       onDismiss();
@@ -889,6 +1005,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
   late final _TpSheetCoordinator _coordinator;
   late final _TpSheetScrollController _scrollController;
   final ValueNotifier<bool> _hasOverflow = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _handlePressed = ValueNotifier<bool>(false);
   bool _popped = false;
 
   @override
@@ -898,6 +1015,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
       vsync: this,
       onDismiss: _popNow,
       reduceMotion: false,
+      isDismissible: widget.isDismissible,
     );
     _scrollController = _TpSheetScrollController(coordinator: _coordinator);
   }
@@ -909,7 +1027,14 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
   }
 
   @override
+  void didUpdateWidget(covariant _TpExpandableSheetView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _coordinator.isDismissible = widget.isDismissible;
+  }
+
+  @override
   void dispose() {
+    _handlePressed.dispose();
     _hasOverflow.dispose();
     _scrollController.dispose();
     _coordinator.dispose();
@@ -930,7 +1055,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
   }
 
   void _handleHeaderDragStart(DragStartDetails _) {
-    _coordinator.stopAnimation();
+    _coordinator.beginDrag();
   }
 
   void _handleHeaderDragUpdate(DragUpdateDetails details) {
@@ -950,6 +1075,21 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
     // primaryVelocity < 0 means finger flicked UP; coordinator uses upward > 0.
     final double upwardVelocity = -(details.primaryVelocity ?? 0);
     _coordinator.fling(upwardVelocity, allowDismiss: widget.isDismissible);
+  }
+
+  void _handleHeaderDragCancel() {
+    _coordinator.fling(0, allowDismiss: widget.isDismissible);
+  }
+
+  void _handleDragHandleTap() {
+    if (_coordinator.isFullyExpanded) return;
+    unawaited(
+      AppHaptics.play(
+        AppHaptics.selection,
+        fallback: HapticFeedback.selectionClick,
+      ),
+    );
+    _coordinator.animateToFullscreen();
   }
 
   void _collapseOrClose() {
@@ -1016,6 +1156,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
             widget.routeAnimation,
             _coordinator.extent,
             _hasOverflow,
+            _handlePressed,
           ]),
           builder: (BuildContext context, Widget? child) {
             final bool reduce = !appAnimationsEnabled(context);
@@ -1030,18 +1171,17 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
             );
             final double visibleHeight = rawExtent * routeT;
 
-            // Continuous C1-smooth morph factor `expandT` in [0, 1] across the
-            // full drag from resting drawer height up to full-screen so top
-            // safe-area inset, back-button header, corners, and margins stretch
-            // gently with zero sudden threshold jump.
+            // Direct 1:1 morph factor `expandT` in [0, 1] across the full drag
+            // from resting drawer height up to full-screen: tracks the finger
+            // with zero lag during drags and lets the spring physics directly
+            // drive a crisp magnetic snap without double-easing.
             final double morphStart = _coordinator.initialHeight;
             final double morphSpan = math.max(
               1.0,
               _coordinator.maxHeight - morphStart,
             );
-            final double rawExpand =
+            final double expandT =
                 ((rawExtent - morphStart) / morphSpan).clamp(0.0, 1.0);
-            final double expandT = Curves.easeInOutCubic.transform(rawExpand);
 
             // Bottom-docked, top-rounded sheet at drawer state (full-width on
             // mobile, centered 560 dp panel on wide desktop windows); smoothly
@@ -1089,19 +1229,34 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
 
             Widget? headerSection;
             if (hasStaticHeader) {
-              // Keep vertical height constant (>= 40dp) while sliding the back
-              // button in horizontally from 0 -> 40dp width.
+              // Keep vertical height smooth while sliding the back button in
+              // horizontally from 0 -> 40dp width. When the generous 32dp drag
+              // handle is present at rest, trim redundant top header whitespace
+              // so total header chrome stays compact (~70dp) and body space is
+              // preserved.
+              final double headerMinHeight = widget.showHandle
+                  ? lerpDouble(38.0, 52.0, expandT)!
+                  : 52.0;
+              final double headerTopPadding = widget.showHandle
+                  ? lerpDouble(0.0, TpTokens.space1, expandT)!
+                  : TpTokens.space1;
+              final double headerBottomPadding = widget.showHandle
+                  ? lerpDouble(6.0, TpTokens.space2, expandT)!
+                  : TpTokens.space2;
               final Widget? resolvedLeading;
               if (widget.leadingAction != null) {
                 resolvedLeading = widget.leadingAction;
               } else if (expandT > 0.001) {
+                final double backSlotHeight = widget.showHandle
+                    ? lerpDouble(32.0, 40.0, expandT)!
+                    : 40.0;
                 resolvedLeading = IgnorePointer(
                   ignoring: expandT < 0.25,
                   child: Opacity(
                     opacity: Curves.easeIn.transform(expandT),
                     child: SizedBox(
                       width: lerpDouble(0, 40, expandT),
-                      height: 40,
+                      height: backSlotHeight,
                       child: ClipRect(
                         child: OverflowBox(
                           alignment: AlignmentDirectional.centerStart,
@@ -1120,7 +1275,7 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
               }
 
               headerSection = ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 52),
+                constraints: BoxConstraints(minHeight: headerMinHeight),
                 child: TpBottomSheet._sheetHeader(
                   context,
                   title: widget.title,
@@ -1129,6 +1284,8 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                   leadingGap: widget.leadingAction != null
                       ? TpTokens.space2
                       : lerpDouble(0, TpTokens.space2, expandT)!,
+                  topPadding: headerTopPadding,
+                  bottomPadding: headerBottomPadding,
                   centerTitleOverride: widget.leadingAction != null &&
                       (widget.trailingAction != null || widget.showCloseButton),
                   trailingAction: widget.trailingAction,
@@ -1162,8 +1319,9 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
             final double dividerAlpha =
                 ((expandT - 0.55) / 0.45).clamp(0.0, 1.0);
             final double handleHeight = widget.showHandle
-                ? lerpDouble(18.0, 0.0, expandT)!
+                ? lerpDouble(32.0, 0.0, expandT)!
                 : 0.0;
+            final double handleOpacity = (1.0 - expandT * 1.35).clamp(0.0, 1.0);
 
             final Widget sheetContent = Material(
               type: MaterialType.transparency,
@@ -1172,9 +1330,11 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                 children: <Widget>[
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
+                    dragStartBehavior: DragStartBehavior.down,
                     onVerticalDragStart: _handleHeaderDragStart,
                     onVerticalDragUpdate: _handleHeaderDragUpdate,
                     onVerticalDragEnd: _handleHeaderDragEnd,
+                    onVerticalDragCancel: _handleHeaderDragCancel,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         border: Border(
@@ -1192,15 +1352,45 @@ class _TpExpandableSheetViewState extends State<_TpExpandableSheetView>
                         children: <Widget>[
                           SizedBox(height: topInset),
                           if (handleHeight > 0.1)
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: _coordinator.animateToFullscreen,
-                              child: Opacity(
-                                opacity: (1 - expandT).clamp(0.0, 1.0),
-                                child: SizedBox(
-                                  height: handleHeight,
-                                  child: ClipRect(
-                                    child: TpBottomSheet._dragHandle(colors),
+                            Semantics(
+                              button: true,
+                              label: '展开全屏',
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: Listener(
+                                  behavior: HitTestBehavior.translucent,
+                                  onPointerDown: (_) =>
+                                      _handlePressed.value = true,
+                                  onPointerUp: (_) =>
+                                      _handlePressed.value = false,
+                                  onPointerCancel: (_) =>
+                                      _handlePressed.value = false,
+                                  child: GestureDetector(
+                                    key: TpBottomSheet.dragHandleKey,
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: _handleDragHandleTap,
+                                    child: Opacity(
+                                      opacity: handleOpacity,
+                                      child: SizedBox(
+                                        height: handleHeight,
+                                        child: ClipRect(
+                                          child: OverflowBox(
+                                            minHeight: 0,
+                                            maxHeight: 32.0,
+                                            alignment: Alignment.center,
+                                            child: TpBottomSheet._dragHandle(
+                                              colors,
+                                              pressed: _handlePressed.value,
+                                              duration: appAnimationDuration(
+                                                context,
+                                                TgMotion.fast,
+                                              ),
+                                              margin: EdgeInsets.zero,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
