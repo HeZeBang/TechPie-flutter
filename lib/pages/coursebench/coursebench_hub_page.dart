@@ -43,8 +43,10 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   static const String _allInstitute = '__all__';
 
   CourseBenchService? _service;
-  final _searchCtrl = TextEditingController();
   late int _segment = widget.initialSegment.clamp(0, 2);
+  late final TpFloatingSearchController _search = TpFloatingSearchController(
+    enabled: _segment == 0 || _segment == 2,
+  )..addListener(_onSearchStateChanged);
 
   String _query = '';
   String _courseInstitute = _allInstitute;
@@ -68,15 +70,21 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
   CourseBenchCourse? _selectedSplitCourse;
 
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onSearchTextChanged() {
+    final next = _search.text.trim().toLowerCase();
+    if (next != _query) {
+      setState(() => _query = next);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _searchCtrl.addListener(() {
-      final next = _searchCtrl.text.trim().toLowerCase();
-      if (next != _query) {
-        setState(() => _query = next);
-      }
-    });
+    _search.textController.addListener(_onSearchTextChanged);
   }
 
   @override
@@ -96,7 +104,10 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   @override
   void dispose() {
     _service?.removeListener(_onServiceUpdated);
-    _searchCtrl.dispose();
+    _search.textController.removeListener(_onSearchTextChanged);
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     super.dispose();
   }
 
@@ -359,15 +370,22 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
               placementGroup: 'leading-main',
             ),
           ],
-          trailingItems: const [
+          trailingItems: [
             IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: '搜索课程或教师',
+              hidden: !_search.showAppBarAction,
+              placementGroup: 'trailing-main',
+            ),
+            const IosNativeNavigationBarItem(
               id: 'mine',
               title: '我的',
               sfSymbol: 'person.crop.circle',
               accessibilityLabel: '我的评教',
               placementGroup: 'trailing-main',
             ),
-            IosNativeNavigationBarItem(
+            const IosNativeNavigationBarItem(
               id: 'web',
               title: '网页',
               sfSymbol: 'safari',
@@ -378,6 +396,8 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
           onItemPressed: (id) {
             if (id == 'back') {
               unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
             } else if (id == 'mine') {
               unawaited(
                 pushAdaptivePage<void>(context, builder: (_) => const CourseBenchUserPage()),
@@ -390,6 +410,10 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         material: () => BlurredAppBar(
           title: const Text('CourseBench 评教'),
           actions: [
+            TpFloatingSearchAction(
+              controller: _search,
+              tooltip: '搜索课程或教师',
+            ),
             TpIconButton(
               tooltip: '我的评教',
               icon: TpIcons.profile,
@@ -460,62 +484,70 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     required bool isSplit,
   }) {
     final colors = context.tpColors;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            TpTokens.pageHorizontalPadding,
-            TpTokens.space3,
-            TpTokens.pageHorizontalPadding,
-            TpTokens.space2,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AdaptiveSegmentedControl(
-                value: _segment,
-                segments: const ['课程', '最新评教', '教师'],
-                onChanged: (idx) {
-                  setState(() => _segment = idx);
-                  unawaited(_loadSegmentData(idx));
-                },
-              ),
-              if (service.isOfflineFallback) ...[
-                const SizedBox(height: TpTokens.space2),
-                TpCard(
-                  color: colors.surfaceSubtle,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: TpTokens.space3,
-                    vertical: TpTokens.space2,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(TpIcons.wifiOff, size: TpTokens.iconS, color: colors.warningAmber),
-                      const SizedBox(width: TpTokens.space2),
-                      Expanded(
-                        child: Text(
-                          '网络不可用，当前显示离线缓存数据',
-                          style: TpTypography.itemMeta(colors),
+    final searchHint = _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院';
+    return TpFloatingSearchHost(
+      controller: _search,
+      maxWidth: isSplit ? 390 : 820,
+      hintText: searchHint,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space3,
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space2,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AdaptiveSegmentedControl(
+                  value: _segment,
+                  segments: const ['课程', '最新评教', '教师'],
+                  onChanged: (idx) {
+                    _search.enabled = idx == 0 || idx == 2;
+                    _search.resetScroll();
+                    setState(() => _segment = idx);
+                    unawaited(_loadSegmentData(idx));
+                  },
+                ),
+                if (service.isOfflineFallback) ...[
+                  const SizedBox(height: TpTokens.space2),
+                  TpCard(
+                    color: colors.surfaceSubtle,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: TpTokens.space3,
+                      vertical: TpTokens.space2,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(TpIcons.wifiOff, size: TpTokens.iconS, color: colors.warningAmber),
+                        const SizedBox(width: TpTokens.space2),
+                        Expanded(
+                          child: Text(
+                            '网络不可用，当前显示离线缓存数据',
+                            style: TpTypography.itemMeta(colors),
+                          ),
                         ),
-                      ),
-                      TpButton(
-                        label: '重试',
-                        variant: TpButtonVariant.text,
-                        size: TpButtonSize.small,
-                        onPressed: () =>
-                            unawaited(_loadSegmentData(_segment, forceRefresh: true)),
-                      ),
-                    ],
+                        TpButton(
+                          label: '重试',
+                          variant: TpButtonVariant.text,
+                          size: TpButtonSize.small,
+                          onPressed: () =>
+                              unawaited(_loadSegmentData(_segment, forceRefresh: true)),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-              if (_segment == 0 || _segment == 2) ...[
-                const SizedBox(height: TpTokens.space2),
-                TpTextField.search(
-                  controller: _searchCtrl,
-                  hintText: _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院',
-                ),
-                const SizedBox(height: TpTokens.space2),
+                ],
+                if (_segment == 0 || _segment == 2) ...[
+                  TpFloatingSearchInline(
+                    controller: _search,
+                    collapsible: true,
+                    padding: const EdgeInsets.only(top: TpTokens.space2),
+                    hintText: searchHint,
+                  ),
+                  const SizedBox(height: TpTokens.space2),
                 if (_segment == 0)
                   Row(
                     children: [
@@ -569,14 +601,15 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
             ],
           ),
         ),
-        Expanded(
-          child: switch (_segment) {
-            0 => _buildCoursesList(context, service, isSplit: isSplit),
-            1 => _buildRecentList(context, service, isSplit: isSplit),
-            _ => _buildTeachersList(context, service),
-          },
-        ),
-      ],
+          Expanded(
+            child: switch (_segment) {
+              0 => _buildCoursesList(context, service, isSplit: isSplit),
+              1 => _buildRecentList(context, service, isSplit: isSplit),
+              _ => _buildTeachersList(context, service),
+            },
+          ),
+        ],
+      ),
     );
   }
 

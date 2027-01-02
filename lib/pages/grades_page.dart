@@ -84,9 +84,11 @@ class _GradesView extends StatefulWidget {
 }
 
 class _GradesViewState extends State<_GradesView> {
-  final _searchCtrl = TextEditingController();
+  late final TpFloatingSearchController _search = TpFloatingSearchController(
+    mode: TpFloatingSearchMode.overlayOnly,
+  )..addListener(_onSearchStateChanged);
   GradeScope scope = GradeScope.major;
-  bool english = false, busy = false, simulating = false, _showSearch = false;
+  bool english = false, busy = false, simulating = false;
   String? term, error;
   String _query = '';
   int _request = 0;
@@ -94,6 +96,22 @@ class _GradesViewState extends State<_GradesView> {
   final Set<String> _omittedCourseKeys = <String>{};
   final Set<int> _omittedTrialIds = <int>{};
   final List<_TrialCourseEntry> _hypothetical = <_TrialCourseEntry>[];
+
+  bool get _showSearch => _search.isFloatingOpen;
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _toggleSearch() {
+    if (_showSearch) {
+      _search.closeFloating(clearQuery: true);
+      setState(() => _query = '');
+    } else {
+      _search.openFloating(requestFocus: true);
+      setState(() {});
+    }
+  }
 
   bool _isGraduateAccount() {
     final sp = context
@@ -127,7 +145,9 @@ class _GradesViewState extends State<_GradesView> {
 
   @override
   void dispose() {
-    _searchCtrl.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     super.dispose();
   }
 
@@ -279,13 +299,7 @@ class _GradesViewState extends State<_GradesView> {
               case 'back':
                 unawaited(maybePopAdaptivePage<void>(context));
               case 'search':
-                setState(() {
-                  _showSearch = !_showSearch;
-                  if (!_showSearch) {
-                    _searchCtrl.clear();
-                    _query = '';
-                  }
-                });
+                _toggleSearch();
               case 'refresh':
                 unawaited(refresh(clearTrial: false));
             }
@@ -295,16 +309,11 @@ class _GradesViewState extends State<_GradesView> {
           title: const Text('成绩与 GPA'),
           actions: [
             if (!english && service.ready)
-              TpIconButton(
-                tooltip: _showSearch ? '收起搜索' : '搜索课程',
-                icon: _showSearch ? TpIcons.close : TpIcons.search,
-                onPressed: () => setState(() {
-                  _showSearch = !_showSearch;
-                  if (!_showSearch) {
-                    _searchCtrl.clear();
-                    _query = '';
-                  }
-                }),
+              TpFloatingSearchAction(
+                controller: _search,
+                tooltip: '搜索课程',
+                closeTooltip: '收起搜索',
+                onPressed: _toggleSearch,
               ),
             PageRefreshButton(
               onRefresh: () => refresh(clearTrial: false),
@@ -345,16 +354,26 @@ class _GradesViewState extends State<_GradesView> {
                     ),
                   ),
                 )
-              : PageRefreshIndicator(
-              onRefresh: () => refresh(clearTrial: false),
-              child: ListView(
+              : TpFloatingSearchHost(
+                  controller: _search,
+                  suppressOverlay: english,
+                  maxWidth: 880,
+                  hintText: '搜索课程名称或代码',
+                  onChanged: (v) => setState(() => _query = v),
+                  onClear: () => setState(() => _query = ''),
+                  child: PageRefreshIndicator(
+                    onRefresh: () => refresh(clearTrial: false),
+                    child: ListView(
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,
                   AdaptiveNavigationScaffold.contentTopInsetOf(
                     context,
-                    extra: TpTokens.space4,
+                    extra: TpTokens.space4 +
+                        (!english && _showSearch
+                            ? TpFloatingSearchHost.floatingClearance
+                            : 0.0),
                   ),
                   TpTokens.pageHorizontalPadding,
                   AppShellMetrics.bottomContentPaddingOf(context),
@@ -375,9 +394,14 @@ class _GradesViewState extends State<_GradesView> {
                             '英语成绩',
                           ],
                           onChanged: (idx) {
+                            final nextEnglish = idx == GradeScope.values.length;
+                            if (nextEnglish && _showSearch) {
+                              _search.closeFloating(clearQuery: true);
+                            }
                             setState(() {
-                              if (idx == GradeScope.values.length) {
+                              if (nextEnglish) {
                                 english = true;
+                                _query = '';
                               } else {
                                 scope = GradeScope.values[idx];
                                 english = false;
@@ -391,35 +415,6 @@ class _GradesViewState extends State<_GradesView> {
                             unawaited(refresh(clearTrial: true));
                           },
                         ),
-                        if (!english && _showSearch) ...[
-                          const SizedBox(height: TpTokens.space3),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TpTextField(
-                                  controller: _searchCtrl,
-                                  hintText: '搜索课程名称或代码',
-                                  prefixIcon: TpIcons.search,
-                                  textInputAction: TextInputAction.search,
-                                  showClearButton: false,
-                                  suffix: _query.isEmpty
-                                      ? null
-                                      : TpIconButton(
-                                          tooltip: '清除搜索',
-                                          size: 28,
-                                          iconSize: TpTokens.iconS - 2,
-                                          onPressed: () {
-                                            _searchCtrl.clear();
-                                            setState(() => _query = '');
-                                          },
-                                          icon: TpIcons.close,
-                                        ),
-                                  onChanged: (v) => setState(() => _query = v),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
                         if (terms.isNotEmpty) ...[
                           const SizedBox(height: TpTokens.space2),
                           AdaptiveSelect(
@@ -684,6 +679,7 @@ class _GradesViewState extends State<_GradesView> {
                 ],
               ),
             ),
+          ),
     );
   }
 

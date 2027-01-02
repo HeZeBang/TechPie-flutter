@@ -49,7 +49,10 @@ class _Hub extends StatefulWidget {
 }
 
 class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
-  final _searchCtrl = TextEditingController();
+  late int _tabIndex = widget.initialAnnouncement == null ? 0 : 1;
+  late final TpFloatingSearchController _search = TpFloatingSearchController(
+    enabled: _tabIndex == 0,
+  )..addListener(_onSearchStateChanged);
   late final TabController _tabs = TabController(
     initialIndex: _tabIndex,
     length: 2,
@@ -59,11 +62,16 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
       GlobalKey();
   final GlobalKey<BlackboardListState<BlackboardAnnouncement>>
       _announcementsKey = GlobalKey();
-  late int _tabIndex = widget.initialAnnouncement == null ? 0 : 1;
   String query = '';
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   void _onTabChanged() {
     if (!mounted || _tabIndex == _tabs.index) return;
+    _search.enabled = _tabs.index == 0;
+    _search.resetScroll();
     setState(() => _tabIndex = _tabs.index);
   }
 
@@ -80,7 +88,9 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
     _tabs
       ..removeListener(_onTabChanged)
       ..dispose();
-    _searchCtrl.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     super.dispose();
   }
 
@@ -104,8 +114,15 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
               placementGroup: 'leading-main',
             ),
           ],
-          trailingItems: const [
+          trailingItems: [
             IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: '搜索课程',
+              hidden: !_search.showAppBarAction,
+              placementGroup: 'trailing-main',
+            ),
+            const IosNativeNavigationBarItem(
               id: 'refresh',
               sfSymbol: 'arrow.clockwise',
               accessibilityLabel: '刷新',
@@ -115,6 +132,8 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
           onItemPressed: (id) {
             if (id == 'back') {
               unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
             } else if (id == 'refresh') {
               _refreshActiveTab();
             }
@@ -123,6 +142,10 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
         material: () => BlurredAppBar(
           title: const Text('Blackboard 课程'),
           actions: [
+            TpFloatingSearchAction(
+              controller: _search,
+              tooltip: '搜索课程',
+            ),
             TpIconButton(
               tooltip: '刷新',
               icon: TpIcons.refresh,
@@ -131,71 +154,53 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
           ],
         ),
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space3,
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space2,
-            ),
-            child: TpPageBody(
-              maxWidth: 880,
-              child: AdaptiveSegmentedControl(
-                value: _tabIndex,
-                segments: const ['我的课程', '公告'],
-                onChanged: _tabs.animateTo,
+      body: TpFloatingSearchHost(
+        controller: _search,
+        maxWidth: 880,
+        hintText: '搜索课程名称或代码',
+        onChanged: (value) =>
+            setState(() => query = value.trim().toLowerCase()),
+        onClear: () => setState(() => query = ''),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                TpTokens.pageHorizontalPadding,
+                TpTokens.space3,
+                TpTokens.pageHorizontalPadding,
+                TpTokens.space2,
+              ),
+              child: TpPageBody(
+                maxWidth: 880,
+                child: AdaptiveSegmentedControl(
+                  value: _tabIndex,
+                  segments: const ['我的课程', '公告'],
+                  onChanged: _tabs.animateTo,
+                ),
               ),
             ),
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        TpTokens.pageHorizontalPadding,
-                        TpTokens.space1,
-                        TpTokens.pageHorizontalPadding,
-                        TpTokens.space2,
+            Expanded(
+              child: TabBarView(
+                controller: _tabs,
+                children: [
+                  BlackboardList<BlackboardCourse>(
+                    key: _coursesKey,
+                    load: () => widget.service.courses(),
+                    refresh: () => widget.service.courses(refresh: true),
+                    cached: widget.service.cachedCourses,
+                    empty: '暂无课程',
+                    skeleton: const _BlackboardCoursesSkeleton(),
+                    header: [
+                      TpFloatingSearchInline(
+                        controller: _search,
+                        hintText: '搜索课程名称或代码',
+                        onChanged: (value) =>
+                            setState(() => query = value.trim().toLowerCase()),
+                        onClear: () => setState(() => query = ''),
                       ),
-                      child: TpPageBody(
-                        maxWidth: 880,
-                        child: TpTextField(
-                          controller: _searchCtrl,
-                          hintText: '搜索课程名称或代码',
-                          prefixIcon: TpIcons.search,
-                          textInputAction: TextInputAction.search,
-                          showClearButton: false,
-                          suffix: query.isEmpty
-                              ? null
-                              : TpIconButton(
-                                  tooltip: '清除搜索',
-                                  size: 28,
-                                  iconSize: TpTokens.iconS - 2,
-                                  icon: TpIcons.close,
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() => query = '');
-                                  },
-                                ),
-                          onChanged: (value) =>
-                              setState(() => query = value.trim().toLowerCase()),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: BlackboardList<BlackboardCourse>(
-                        key: _coursesKey,
-                        load: () => widget.service.courses(),
-                        refresh: () => widget.service.courses(refresh: true),
-                        cached: widget.service.cachedCourses,
-                        empty: '暂无课程',
-                        skeleton: const _BlackboardCoursesSkeleton(),
-                        buildRows: (context, items) {
+                      const SizedBox(height: TpTokens.space2),
+                    ],
+                    buildRows: (context, items) {
                           final terms = <String, List<BlackboardCourse>>{};
                           for (final course in items.where(
                             (c) => '${c.name} ${c.code}'
@@ -262,32 +267,34 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                           ];
                         },
                       ),
-                    ),
-                  ],
-                ),
-                BlackboardList<BlackboardAnnouncement>(
-                  key: _announcementsKey,
-                  load: () => widget.service.announcements(),
-                  cached: widget.initialAnnouncement == null
-                      ? widget.service.cachedAnnouncements
-                      : const [],
-                  empty: '暂无公告',
-                  skeleton: const BlackboardAnnouncementSkeleton(),
-                  buildRows: (context, items) {
-                    final selected = widget.initialAnnouncement;
-                    final expanded = selected == null
-                        ? null
-                        : items.where((notice) {
-                            return notice.title == selected.title &&
-                                notice.text.startsWith(selected.text);
-                          }).firstOrNull;
-                    return announcementRows(context, items, expanded: expanded);
-                  },
-                ),
-              ],
+                  BlackboardList<BlackboardAnnouncement>(
+                    key: _announcementsKey,
+                    load: () => widget.service.announcements(),
+                    cached: widget.initialAnnouncement == null
+                        ? widget.service.cachedAnnouncements
+                        : const [],
+                    empty: '暂无公告',
+                    skeleton: const BlackboardAnnouncementSkeleton(),
+                    buildRows: (context, items) {
+                      final selected = widget.initialAnnouncement;
+                      final expanded = selected == null
+                          ? null
+                          : items.where((notice) {
+                              return notice.title == selected.title &&
+                                  notice.text.startsWith(selected.text);
+                            }).firstOrNull;
+                      return announcementRows(
+                        context,
+                        items,
+                        expanded: expanded,
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -281,11 +281,9 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: TpTokens.space3),
-          child: TpTextField(
+          child: TpTextField.search(
             controller: query,
             hintText: '搜索活动名称',
-            textInputAction: TextInputAction.search,
-            showClearButton: false,
             suffix: TpIconButton(
               tooltip: '搜索',
               size: 28,
@@ -293,6 +291,7 @@ class EgateDiscoveryState extends State<EgateDiscovery> {
               icon: TpIcons.search,
               onPressed: () => _search(query.text),
             ),
+            onClear: () => _search(''),
             onChanged: (v) {
               if (recent) {
                 setState(() => search = v.trim());

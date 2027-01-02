@@ -30,9 +30,23 @@ class DebugLogPage extends StatefulWidget {
 }
 
 class _DebugLogPageState extends State<DebugLogPage> {
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   bool _exporting = false;
   String _filter = '';
   final _expandedIds = <int>{};
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
+    super.dispose();
+  }
 
   bool _matchesFilter(LogEntry entry) =>
       entry.method.toLowerCase().contains(_filter) ||
@@ -123,7 +137,10 @@ class _DebugLogPageState extends State<DebugLogPage> {
         ),
       ],
     );
-    if (confirmed == true) logger.clear();
+    if (confirmed == true) {
+      logger.clear();
+      _search.closeFloating(clearQuery: true);
+    }
   }
 
   Future<void> _toggleLogging(
@@ -171,7 +188,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
             entries[index].id: index + 1,
         };
 
-        return Scaffold(
+        return AdaptiveNavigationScaffold(
           backgroundColor: colors.canvas,
           extendBodyBehindAppBar:
               AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),
@@ -188,6 +205,13 @@ class _DebugLogPageState extends State<DebugLogPage> {
                 ),
               ],
               trailingItems: [
+                IosNativeNavigationBarItem(
+                  id: 'search',
+                  sfSymbol: 'magnifyingglass',
+                  accessibilityLabel: '搜索诊断日志',
+                  hidden: !hasEntries || !_search.showAppBarAction,
+                  placementGroup: 'trailing-main',
+                ),
                 IosNativeNavigationBarItem(
                   id: 'copy',
                   sfSymbol: 'doc.on.doc',
@@ -215,6 +239,8 @@ class _DebugLogPageState extends State<DebugLogPage> {
                 switch (id) {
                   case 'back':
                     unawaited(maybePopAdaptivePage<void>(context));
+                  case 'search':
+                    _search.openFloating();
                   case 'copy':
                     unawaited(_copyLogs(logger));
                   case 'share':
@@ -227,6 +253,11 @@ class _DebugLogPageState extends State<DebugLogPage> {
             material: () => BlurredAppBar(
               title: const Text('诊断日志'),
               actions: [
+                if (hasEntries)
+                  TpFloatingSearchAction(
+                    controller: _search,
+                    tooltip: '搜索诊断日志',
+                  ),
                 TpIconButton(
                   key: const ValueKey('diagnostics.copy'),
                   icon: TpIcons.copy,
@@ -253,7 +284,15 @@ class _DebugLogPageState extends State<DebugLogPage> {
               ],
             ),
           ),
-          body: ListView.custom(
+          body: TpFloatingSearchHost(
+            controller: _search,
+            maxWidth: TpTokens.singleColumnMaxWidth,
+            hintText: '搜索诊断日志（域名、方法、标记或状态码）',
+            onChanged: (text) => setState(
+              () => _filter = text.trim().toLowerCase(),
+            ),
+            onClear: () => setState(() => _filter = ''),
+            child: ListView.custom(
             padding: EdgeInsets.fromLTRB(
               TpTokens.pageHorizontalPadding,
               topInset,
@@ -296,14 +335,14 @@ class _DebugLogPageState extends State<DebugLogPage> {
                                 : '遇到网络或同步异常时可临时开启，复现问题后导出或复制给开发者排查。',
                           ),
                         if (hasEntries) ...[
-                          TpTextField(
-                            key: const ValueKey('diagnostics.filter'),
-                            prefixIcon: TpIcons.search,
-                            label: '搜索诊断日志',
-                            hintText: '域名、请求方法、标记或状态码',
+                          TpFloatingSearchInline(
+                            controller: _search,
+                            fieldKey: const ValueKey('diagnostics.filter'),
+                            hintText: '搜索诊断日志（域名、方法、标记或状态码）',
                             onChanged: (text) => setState(
                               () => _filter = text.trim().toLowerCase(),
                             ),
+                            onClear: () => setState(() => _filter = ''),
                           ),
                           const SizedBox(height: TpTokens.space3),
                           if (entries.isEmpty)
@@ -356,6 +395,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
               findChildIndexCallback: (key) =>
                   key is ValueKey<int> ? indicesById[key.value] : null,
             ),
+          ),
           ),
         );
       },

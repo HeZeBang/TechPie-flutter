@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/tp_colors.dart';
 
 import 'support/pump_component.dart';
 
@@ -140,4 +141,99 @@ void main() {
     expect(find.text('必填'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'TpTextField.search has distinct Light-mode fill vs canvas & surface, and elevated mode adds drop shadow',
+    (WidgetTester tester) async {
+      ThemeData themeFor(TpColors colors) => ThemeData(
+        brightness: colors.brightness,
+        colorScheme: colors.toColorScheme(),
+        useMaterial3: true,
+        scaffoldBackgroundColor: colors.canvas,
+        extensions: <ThemeExtension<dynamic>>[colors],
+      );
+
+      final TpColors light = TpColors.light();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(light),
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    TpTextField.search(
+                      key: ValueKey<String>('inline-search'),
+                      hintText: '搜索',
+                    ),
+                    SizedBox(height: 12),
+                    TpTextField.search(
+                      key: ValueKey<String>('elevated-search'),
+                      hintText: '悬浮搜索',
+                      elevated: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      BoxDecoration decorationOf(Key key) {
+        final AnimatedContainer box = tester.widget<AnimatedContainer>(
+          find
+              .descendant(
+                of: find.byKey(key),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        return box.decoration! as BoxDecoration;
+      }
+
+      final BoxDecoration inlineDec = decorationOf(
+        const ValueKey<String>('inline-search'),
+      );
+      expect(inlineDec.color, isNot(light.canvas));
+      expect(inlineDec.color, isNot(light.surface));
+      expect(inlineDec.boxShadow, isNull);
+
+      final BoxDecoration elevatedDec = decorationOf(
+        const ValueKey<String>('elevated-search'),
+      );
+      expect(elevatedDec.color, light.surface);
+      expect(elevatedDec.boxShadow, isNotNull);
+      expect(elevatedDec.boxShadow, isNotEmpty);
+
+      // Verify AMOLED mode also renders a distinct pill fill.
+      final TpColors amoled = TpColors.dark(amoled: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: themeFor(amoled),
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: TpTextField.search(
+                  key: ValueKey<String>('amoled-search'),
+                  hintText: '搜索',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final BoxDecoration amoledDec = decorationOf(
+        const ValueKey<String>('amoled-search'),
+      );
+      expect(amoledDec.color, amoled.surfaceSubtle);
+      expect(amoledDec.color, isNot(amoled.canvas));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

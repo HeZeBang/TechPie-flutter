@@ -89,9 +89,23 @@ class _VenueCatalogState extends State<_VenueCatalog> {
     _service,
     ServiceProvider.of(context).storageService,
   );
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   String _query = '';
   String? _expandedVenue;
   int _refresh = 0;
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
+    super.dispose();
+  }
 
   void _reload() => setState(() => _refresh++);
 
@@ -121,8 +135,15 @@ class _VenueCatalogState extends State<_VenueCatalog> {
               placementGroup: 'leading-main',
             ),
           ],
-          trailingItems: const [
+          trailingItems: [
             IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: '搜索场馆',
+              hidden: !_search.showAppBarAction,
+              placementGroup: 'trailing-main',
+            ),
+            const IosNativeNavigationBarItem(
               id: 'refresh',
               sfSymbol: 'arrow.clockwise',
               accessibilityLabel: '刷新场馆列表',
@@ -132,6 +153,8 @@ class _VenueCatalogState extends State<_VenueCatalog> {
           onItemPressed: (id) {
             if (id == 'back') {
               unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
             } else if (id == 'refresh') {
               _reload();
             }
@@ -140,6 +163,10 @@ class _VenueCatalogState extends State<_VenueCatalog> {
         material: () => BlurredAppBar(
           title: const Text(title),
           actions: [
+            TpFloatingSearchAction(
+              controller: _search,
+              tooltip: '搜索场馆',
+            ),
             TpIconButton(
               tooltip: '刷新场馆列表',
               onPressed: _reload,
@@ -148,16 +175,33 @@ class _VenueCatalogState extends State<_VenueCatalog> {
           ],
         ),
       ),
-      body: EgateVisitBody(
-        topInset: topInset,
-        children: [
-          TpTextField.search(
-            hintText: '搜索场馆名称或位置',
-            onChanged: (value) => setState(() {
-              _query = value.trim().toLowerCase();
-              _expandedVenue = null;
-            }),
-          ),
+      body: TpFloatingSearchHost(
+        controller: _search,
+        maxWidth: 880,
+        hintText: '搜索场馆名称或位置',
+        onChanged: (value) => setState(() {
+          _query = value.trim().toLowerCase();
+          _expandedVenue = null;
+        }),
+        onClear: () => setState(() {
+          _query = '';
+          _expandedVenue = null;
+        }),
+        child: EgateVisitBody(
+          topInset: topInset,
+          children: [
+            TpFloatingSearchInline(
+              controller: _search,
+              hintText: '搜索场馆名称或位置',
+              onChanged: (value) => setState(() {
+                _query = value.trim().toLowerCase();
+                _expandedVenue = null;
+              }),
+              onClear: () => setState(() {
+                _query = '';
+                _expandedVenue = null;
+              }),
+            ),
           TpButton(
             variant: TpButtonVariant.primary,
             onPressed: () => pushAdaptivePage<void>(
@@ -193,19 +237,20 @@ class _VenueCatalogState extends State<_VenueCatalog> {
                   title: venues.isEmpty ? '学校暂无可查询场馆' : '没有找到相关场馆',
                 );
               }
-              return Column(
-                children: [
-                  for (final venue in matches)
-                    Padding(
-                      key: ValueKey(venue.id),
-                      padding: const EdgeInsets.only(bottom: TpTokens.space2),
-                      child: _venueCard(venue),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
+                return Column(
+                  children: [
+                    for (final venue in matches)
+                      Padding(
+                        key: ValueKey(venue.id),
+                        padding: const EdgeInsets.only(bottom: TpTokens.space2),
+                        child: _venueCard(venue),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

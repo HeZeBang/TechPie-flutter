@@ -76,9 +76,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   bool _showAssignments = true;
   bool _showExams = true;
   bool _filterPrefsLoaded = false;
-  bool _showSearch = false;
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
+  late final TpFloatingSearchController _search = TpFloatingSearchController(
+    textController: _searchController,
+    focusNode: _searchFocus,
+    mode: TpFloatingSearchMode.overlayOnly,
+  )..addListener(_onSearchStateChanged);
   final _searchListController = ScrollController();
   final _listKey = GlobalKey();
   final Set<String> _selected = {};
@@ -103,7 +107,12 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       _selectingReminders && _reminderSelectionEpoch == null;
   bool get _remindersBusy => _loadingReminders || _savingReminders;
   bool get _selectionBusy => _remindersBusy || _savingManageSelection;
+  bool get _showSearch => _search.isFloatingOpen;
   bool get _hasSearchQuery => _searchController.text.trim().isNotEmpty;
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -228,6 +237,9 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
     _assignmentService?.removeListener(_onAssignmentServiceChanged);
     _windowActivity.isActive.removeListener(_syncCountdownTimer);
     _countdownTimer?.cancel();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     _listFocus.dispose();
@@ -237,12 +249,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   }
 
   void _toggleSearch() {
-    if (_showSearch && _hasSearchQuery) _scrollSearchListToTop();
-    setState(() {
-      _showSearch = !_showSearch;
-      if (!_showSearch) _searchController.clear();
-    });
-    if (_showSearch) _searchFocus.requestFocus();
+    if (_showSearch) {
+      if (_hasSearchQuery) _scrollSearchListToTop();
+      _search.closeFloating(clearQuery: true);
+    } else {
+      _search.openFloating(requestFocus: true);
+    }
+    setState(() {});
   }
 
   void _scrollSearchListToTop() {
@@ -610,10 +623,11 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       sfSymbol: _showSearch ? 'xmark' : 'magnifyingglass',
       accessibilityLabel: searchLabel,
     );
-    Widget searchButton() => TpIconButton(
-      tooltip: searchLabel,
+    Widget searchButton() => TpFloatingSearchAction(
+      controller: _search,
+      tooltip: '搜索截止事项',
+      closeTooltip: '关闭搜索',
       onPressed: _toggleSearch,
-      icon: _showSearch ? TpIcons.close : TpIcons.search,
     );
 
     final platformFilter = widget.platformFilter;
@@ -721,13 +735,13 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
               IosNativeNavigationBarMenuItem(
                 value: 'toggleAssignments',
                 title: '显示作业',
-                sfSymbol: 'checklist',
+                sfSymbol: _showAssignments ? 'checklist' : 'eye.slash',
                 checked: _showAssignments,
               ),
               IosNativeNavigationBarMenuItem(
                 value: 'toggleExams',
                 title: '显示考试',
-                sfSymbol: 'calendar.badge.clock',
+                sfSymbol: _showExams ? 'calendar.badge.clock' : 'eye.slash',
                 checked: _showExams,
               ),
               IosNativeNavigationBarMenuItem(
@@ -755,6 +769,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                   IosNativeNavigationBarMenuItem(
                     value: 'hidden',
                     title: '查看已忽略 (${service.hiddenKeys.length})',
+                    sfSymbol: 'eye.slash',
                   ),
                 ],
               ),
@@ -805,11 +820,15 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 AdaptivePopupMenuItem<String>(
                   value: 'toggleAssignments',
                   label: '显示作业',
+                  icon: _showAssignments ? TpIcons.studyPlan : TpIcons.eyeOff,
+                  sfSymbol: _showAssignments ? 'checklist' : 'eye.slash',
                   checked: _showAssignments,
                 ),
                 AdaptivePopupMenuItem<String>(
                   value: 'toggleExams',
                   label: '显示考试',
+                  icon: _showExams ? TpIcons.calendarCheck : TpIcons.eyeOff,
+                  sfSymbol: _showExams ? 'calendar.badge.clock' : 'eye.slash',
                   checked: _showExams,
                 ),
                 const AdaptivePopupMenuItem<String>.divider(),
@@ -868,9 +887,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               DesktopMenuRow(
-                leading: _showAssignments
-                    ? const Icon(TpIcons.check, size: TpTokens.iconS)
-                    : const SizedBox(width: TpTokens.iconS),
+                leading: Icon(
+                  _showAssignments ? TpIcons.studyPlan : TpIcons.eyeOff,
+                  size: TpTokens.iconS,
+                ),
                 title: Text('显示作业', style: TpTypography.itemTitle(colors)),
                 selected: _showAssignments,
                 onTap: () {
@@ -879,9 +899,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                 },
               ),
               DesktopMenuRow(
-                leading: _showExams
-                    ? const Icon(TpIcons.check, size: TpTokens.iconS)
-                    : const SizedBox(width: TpTokens.iconS),
+                leading: Icon(
+                  _showExams ? TpIcons.calendarCheck : TpIcons.eyeOff,
+                  size: TpTokens.iconS,
+                ),
                 title: Text('显示考试', style: TpTypography.itemTitle(colors)),
                 selected: _showExams,
                 onTap: () {
@@ -1196,43 +1217,23 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
       service: service,
       platformFilter: widget.platformFilter,
     );
-    final searchField = _showSearch && !_selectionMode
-        ? Padding(
-            padding: const EdgeInsets.fromLTRB(
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space3,
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space2,
-            ),
-            child: TpPageBody(
-              child: TpTextField(
-                controller: _searchController,
-                focusNode: _searchFocus,
-                label: '课程名或标题',
-                prefixIcon: TpIcons.search,
-                showClearButton: false,
-                onChanged: (_) {
-                  _scrollSearchListToTop();
-                  setState(() {});
-                },
-                textInputAction: TextInputAction.search,
-                suffix: _searchController.text.isEmpty
-                    ? null
-                    : TpIconButton(
-                        tooltip: '清除搜索',
-                        size: 28,
-                        iconSize: TpTokens.iconS - 2,
-                        onPressed: () {
-                          _scrollSearchListToTop();
-                          setState(_searchController.clear);
-                          _searchFocus.requestFocus();
-                        },
-                        icon: TpIcons.close,
-                      ),
-              ),
-            ),
-          )
-        : null;
+
+    Widget wrapFloatingSearch(Widget child) => TpFloatingSearchHost(
+      controller: _search,
+      suppressOverlay: _selectionMode,
+      maxWidth: TpTokens.singleColumnMaxWidth,
+      hintText: '搜索课程名或标题',
+      onChanged: (_) {
+        _scrollSearchListToTop();
+        setState(() {});
+      },
+      onClear: () {
+        _scrollSearchListToTop();
+        setState(() {});
+        _searchFocus.requestFocus();
+      },
+      child: child,
+    );
 
     if (items.all.isEmpty && (!_hasSearchQuery || _selectionMode)) {
       final preview = _preview;
@@ -1255,90 +1256,95 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
           hasSources &&
           service.loading &&
           !service.hasCachedData;
-      return Column(
-        children: [
-          banner,
-          if (searchField != null) searchField,
-          Expanded(
-            child: PageRefreshIndicator(
-              key: _listKey,
-              onRefresh: () async => _refresh(service),
-              child: ListView(
-                controller: inheritPrimary ? null : _searchListController,
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  TpTokens.pageHorizontalPadding,
-                  showInitialSkeleton ? TpTokens.space3 : TpTokens.space4,
-                  TpTokens.pageHorizontalPadding,
-                  AppShellMetrics.bottomContentPaddingOf(context),
-                ),
-                children: [
-                  if (showInitialSkeleton)
-                    const TpPageBody(
-                      child: TpSkeletonTransition(
-                        loading: true,
-                        semanticLabel: '正在同步 Deadline…',
-                        skeleton: _AssignmentsListSkeleton(),
-                        child: SizedBox.shrink(),
-                      ),
-                    )
-                  else
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: MediaQuery.of(context).size.height * 0.55,
-                      ),
-                      child: Center(
-                        child: TpPageBody(
-                          child: _emptyState(context, service),
+      return wrapFloatingSearch(
+        Column(
+          children: [
+            banner,
+            Expanded(
+              child: PageRefreshIndicator(
+                key: _listKey,
+                onRefresh: () async => _refresh(service),
+                child: ListView(
+                  controller: inheritPrimary ? null : _searchListController,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                    TpTokens.pageHorizontalPadding,
+                    (showInitialSkeleton ? TpTokens.space3 : TpTokens.space4) +
+                        (_showSearch && !_selectionMode
+                            ? TpFloatingSearchHost.floatingClearance
+                            : 0.0),
+                    TpTokens.pageHorizontalPadding,
+                    AppShellMetrics.bottomContentPaddingOf(context),
+                  ),
+                  children: [
+                    if (showInitialSkeleton)
+                      const TpPageBody(
+                        child: TpSkeletonTransition(
+                          loading: true,
+                          semanticLabel: '正在同步 Deadline…',
+                          skeleton: _AssignmentsListSkeleton(),
+                          child: SizedBox.shrink(),
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: MediaQuery.of(context).size.height * 0.55,
+                        ),
+                        child: Center(
+                          child: TpPageBody(
+                            child: _emptyState(context, service),
+                          ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      children: [
-        banner,
-        if (searchField != null) searchField,
-        if (_selectionMode && _hasSearchQuery)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space2,
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space1,
-            ),
-            child: TpPageBody(
-              child: TpCard(
-                color: colors.surfaceSubtle,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: TpTokens.cardPaddingHorizontal,
-                  vertical: TpTokens.space2,
-                ),
-                child: Row(
-                  children: [
-                    Icon(TpIcons.search, size: 15, color: colors.textSecondary),
-                    const SizedBox(width: TpTokens.space2),
-                    Expanded(
-                      child: Text(
-                        '搜索筛选：「${_searchController.text.trim()}」',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TpTypography.itemMeta(colors),
-                      ),
-                    ),
                   ],
                 ),
               ),
             ),
-          ),
-        Expanded(child: _buildList(context, service, items)),
-      ],
+          ],
+        ),
+      );
+    }
+
+    return wrapFloatingSearch(
+      Column(
+        children: [
+          banner,
+          if (_selectionMode && _hasSearchQuery)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                TpTokens.pageHorizontalPadding,
+                TpTokens.space2,
+                TpTokens.pageHorizontalPadding,
+                TpTokens.space1,
+              ),
+              child: TpPageBody(
+                child: TpCard(
+                  color: colors.surfaceSubtle,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.cardPaddingHorizontal,
+                    vertical: TpTokens.space2,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(TpIcons.search, size: 15, color: colors.textSecondary),
+                      const SizedBox(width: TpTokens.space2),
+                      Expanded(
+                        child: Text(
+                          '搜索筛选：「${_searchController.text.trim()}」',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TpTypography.itemMeta(colors),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(child: _buildList(context, service, items)),
+        ],
+      ),
     );
   }
 
@@ -1761,7 +1767,10 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(
                           horizontalPadding,
-                          TpTokens.space3,
+                          TpTokens.space3 +
+                              (_showSearch && !_selectionMode
+                                  ? TpFloatingSearchHost.floatingClearance
+                                  : 0.0),
                           horizontalPadding,
                           AppShellMetrics.bottomContentPaddingOf(context),
                         ),

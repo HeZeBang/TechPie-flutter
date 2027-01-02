@@ -17,6 +17,7 @@ export 'tp_divider.dart';
 export 'tp_expansion_tile.dart';
 export 'tp_fab.dart';
 export 'tp_field_shell.dart';
+export 'tp_floating_search.dart';
 export 'tp_glass_surface.dart';
 export 'tp_hover.dart';
 export 'tp_icon_button.dart';

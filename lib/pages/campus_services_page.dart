@@ -33,12 +33,19 @@ class CampusServicesPage extends StatefulWidget {
 }
 
 class _CampusServicesPageState extends State<CampusServicesPage> {
-  final _search = TextEditingController();
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   String _query = '';
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
-    _search.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     super.dispose();
   }
 
@@ -92,8 +99,15 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
                   placementGroup: 'leading-main',
                 ),
               ],
-              trailingItems: const [
+              trailingItems: [
                 IosNativeNavigationBarItem(
+                  id: 'search',
+                  sfSymbol: 'magnifyingglass',
+                  accessibilityLabel: '搜索服务',
+                  hidden: !_search.showAppBarAction,
+                  placementGroup: 'trailing-main',
+                ),
+                const IosNativeNavigationBarItem(
                   id: 'shortcuts',
                   sfSymbol: 'slider.horizontal.3',
                   accessibilityLabel: '编辑首页快捷',
@@ -103,6 +117,8 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
               onItemPressed: (id) {
                 if (id == 'back') {
                   unawaited(maybePopAdaptivePage<void>(context));
+                } else if (id == 'search') {
+                  _search.openFloating();
                 } else if (id == 'shortcuts') {
                   _openShortcutEditor(context);
                 }
@@ -111,6 +127,10 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
             material: () => BlurredAppBar(
               title: const Text('校园服务中心'),
               actions: [
+                TpFloatingSearchAction(
+                  controller: _search,
+                  tooltip: '搜索服务',
+                ),
                 TpIconButton(
                   tooltip: '编辑首页快捷',
                   icon: TpIcons.sliders,
@@ -132,66 +152,82 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
       body: SafeArea(
         top: widget.isRootDestination,
         bottom: false,
-        child: TpPageBody(
+        child: TpFloatingSearchHost(
+          controller: _search,
           maxWidth: 1120,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final gutter = constraints.maxWidth < 600
-                  ? TpTokens.space4
-                  : TpTokens.space5;
-              final columns = constraints.maxWidth < 600
-                  ? 1
-                  : constraints.maxWidth < 960
-                      ? 2
-                      : 3;
-              final width = (constraints.maxWidth -
-                      2 * gutter -
-                      (columns - 1) * TpTokens.space3) /
-                  columns;
-              final topPadding = (widget.isRootDestination &&
-                          constraints.maxWidth >= 600
-                      ? TpTokens.space5
-                      : TpTokens.space4) +
-                  topInset;
-              return ListView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.fromLTRB(
-                  gutter,
-                  topPadding,
-                  gutter,
-                  AppShellMetrics.bottomContentPaddingOf(context),
-                ),
-                children: [
-                  if (widget.isRootDestination) ...[
-                    TpPageHeader(
-                      key: const ValueKey('campus_services.header'),
-                      padding: const EdgeInsets.only(bottom: TpTokens.space4),
-                      subtitle: '全部校内应用与快捷入口',
-                      title: '校园服务',
-                      trailing: TpTooltip(
-                        message: '编辑首页快捷',
-                        child: TpButton(
-                          key: const ValueKey(
-                            'campus_services.edit-shortcuts',
-                          ),
-                          variant: TpButtonVariant.secondary,
-                          size: TpButtonSize.small,
-                          pill: true,
-                          icon: TpIcons.sliders,
-                          label: '首页快捷',
-                          semanticLabel: '编辑首页快捷',
-                          onPressed: () => _openShortcutEditor(context),
+          hintText: '搜索服务（输入服务名、拼音或关键词）',
+          onChanged: (text) => setState(() => _query = text),
+          onClear: () => setState(() => _query = ''),
+          child: TpPageBody(
+            maxWidth: 1120,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final gutter = constraints.maxWidth < 600
+                    ? TpTokens.space4
+                    : TpTokens.space5;
+                final columns = constraints.maxWidth < 600
+                    ? 1
+                    : constraints.maxWidth < 960
+                        ? 2
+                        : 3;
+                final width = (constraints.maxWidth -
+                        2 * gutter -
+                        (columns - 1) * TpTokens.space3) /
+                    columns;
+                final topPadding = (widget.isRootDestination &&
+                            constraints.maxWidth >= 600
+                        ? TpTokens.space5
+                        : TpTokens.space4) +
+                    topInset;
+                return ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    gutter,
+                    topPadding,
+                    gutter,
+                    AppShellMetrics.bottomContentPaddingOf(context),
+                  ),
+                  children: [
+                    if (widget.isRootDestination) ...[
+                      TpPageHeader(
+                        key: const ValueKey('campus_services.header'),
+                        padding: const EdgeInsets.only(bottom: TpTokens.space4),
+                        subtitle: '全部校内应用与快捷入口',
+                        title: '校园服务',
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: TpTokens.space2,
+                          children: [
+                            TpFloatingSearchAction(
+                              controller: _search,
+                              tooltip: '搜索服务',
+                            ),
+                            TpTooltip(
+                              message: '编辑首页快捷',
+                              child: TpButton(
+                                key: const ValueKey(
+                                  'campus_services.edit-shortcuts',
+                                ),
+                                variant: TpButtonVariant.secondary,
+                                size: TpButtonSize.small,
+                                pill: true,
+                                icon: TpIcons.sliders,
+                                label: '首页快捷',
+                                semanticLabel: '编辑首页快捷',
+                                onPressed: () => _openShortcutEditor(context),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    ],
+                    TpFloatingSearchInline(
+                      controller: _search,
+                      hintText: '搜索服务（输入服务名、拼音或关键词）',
+                      onChanged: (text) => setState(() => _query = text),
+                      onClear: () => setState(() => _query = ''),
                     ),
-                  ],
-                  TpTextField.search(
-                    controller: _search,
-                    hintText: '搜索服务（输入服务名、拼音或关键词）',
-                    onChanged: (text) => setState(() => _query = text),
-                    onClear: () => setState(() => _query = ''),
-                  ),
                   if (results.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: TpTokens.space5),
@@ -302,9 +338,10 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
                         ],
                       ),
                     ],
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),

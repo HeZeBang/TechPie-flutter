@@ -60,7 +60,8 @@ class TpTextField extends StatefulWidget {
     this.hintFadeDuration,
     this.showClearButton = true,
     this.semanticLabel,
-  }) : _isPassword = false,
+  }) : elevated = false,
+       _isPassword = false,
        _isSearch = false;
 
   /// Password field with visibility toggle and forwarded [autofillHints].
@@ -98,10 +99,15 @@ class TpTextField extends StatefulWidget {
        smartQuotesType = null,
        hintFadeDuration = null,
        showClearButton = false,
+       elevated = false,
        _isPassword = true,
        _isSearch = false;
 
   /// Telegram / Material 3 filled capsule search bar.
+  ///
+  /// When [elevated] is `true`, renders an elevated floating capsule pill with
+  /// soft drop shadow suited for [TpFloatingSearchHost] overlays above
+  /// scrolling content.
   const TpTextField.search({
     super.key,
     this.controller,
@@ -111,8 +117,13 @@ class TpTextField extends StatefulWidget {
     this.onChanged,
     this.onSubmitted,
     this.onClear,
+    this.suffix,
+    this.elevated = false,
     this.autofocus = false,
     this.enabled = true,
+    this.autocorrect,
+    this.enableSuggestions,
+    this.showClearButton = true,
     this.textInputAction = TextInputAction.search,
     this.semanticLabel,
   }) : label = null,
@@ -121,7 +132,6 @@ class TpTextField extends StatefulWidget {
        prefixIcon = TpIcons.search,
        prefixText = null,
        suffixText = null,
-       suffix = null,
        obscureText = false,
        readOnly = false,
        minLines = 1,
@@ -130,12 +140,9 @@ class TpTextField extends StatefulWidget {
        keyboardType = TextInputType.text,
        autofillHints = null,
        inputFormatters = null,
-       autocorrect = null,
-       enableSuggestions = null,
        smartDashesType = null,
        smartQuotesType = null,
        hintFadeDuration = null,
-       showClearButton = true,
        _isPassword = false,
        _isSearch = true;
 
@@ -174,6 +181,7 @@ class TpTextField extends StatefulWidget {
        smartQuotesType = null,
        hintFadeDuration = null,
        showClearButton = false,
+       elevated = false,
        _isPassword = false,
        _isSearch = false;
 
@@ -215,6 +223,11 @@ class TpTextField extends StatefulWidget {
 
   /// Shows a clear button while the field holds text (hidden for passwords).
   final bool showClearButton;
+
+  /// Renders the search capsule with an elevated floating surface and soft
+  /// drop shadow (used by [TpFloatingSearchHost] overlays).
+  final bool elevated;
+
   final String? semanticLabel;
   final bool _isPassword;
   final bool _isSearch;
@@ -397,8 +410,29 @@ class _TpTextFieldState extends State<TpTextField>
     final double cornerRadius =
         widget._isSearch ? TpTokens.radiusPill : 12.0;
 
+    final double restStrokeWidth = widget._isSearch
+        ? (widget.elevated
+              ? (colors.isAmoled ? 1.0 : 0.75)
+              : (colors.isAmoled
+                    ? 0.75
+                    : (!colors.isDark
+                          ? 0.75
+                          : (_hovered ? 0.75 : 0.0))))
+        : 1.0;
     final Color restStroke = widget._isSearch
-        ? Colors.transparent
+        ? (widget.elevated
+              ? (colors.isDark
+                    ? colors.divider
+                    : colors.textPrimary.withValues(
+                        alpha: _hovered ? 0.14 : 0.08,
+                      ))
+              : (colors.isDark
+                    ? (colors.isAmoled || _hovered
+                          ? colors.divider
+                          : Colors.transparent)
+                    : colors.textPrimary.withValues(
+                        alpha: _hovered ? 0.12 : 0.06,
+                      )))
         : colors.textPrimary.withValues(
             alpha: colors.isDark
                 ? (_hovered ? 0.36 : 0.22)
@@ -406,7 +440,14 @@ class _TpTextFieldState extends State<TpTextField>
           );
     final Color activeStroke = hasError ? colors.dangerRed : colors.brand;
     final Color baseFill = widget._isSearch
-        ? colors.surfaceSubtle
+        ? (widget.elevated
+              ? (colors.isDark ? colors.surfaceSubtle : colors.surface)
+              : (colors.isDark
+                    ? colors.surfaceSubtle
+                    : Color.alphaBlend(
+                        colors.textPrimary.withValues(alpha: 0.065),
+                        colors.surfaceSubtle,
+                      )))
         : (widget.enabled
               ? colors.surface
               : colors.surfaceSubtle.withValues(alpha: 0.7));
@@ -416,6 +457,25 @@ class _TpTextFieldState extends State<TpTextField>
             baseFill,
           )
         : baseFill;
+    final List<BoxShadow>? searchShadows = widget._isSearch && widget.elevated
+        ? <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: colors.isDark ? 0.42 : 0.11,
+              ),
+              blurRadius: colors.isDark ? 20 : 18,
+              spreadRadius: -2,
+              offset: const Offset(0, 6),
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: colors.isDark ? 0.24 : 0.05,
+              ),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ]
+        : null;
 
     final Widget? trailing = widget._isPassword
         ? TpIconButton(
@@ -541,7 +601,7 @@ class _TpTextFieldState extends State<TpTextField>
                 style: TpTypography.itemMeta(colors),
               ),
             ],
-            if (trailing != null) ...<Widget>[
+            if (!widget._isSearch && trailing != null) ...<Widget>[
               const SizedBox(width: TpTokens.space1),
               trailing,
             ],
@@ -557,10 +617,15 @@ class _TpTextFieldState extends State<TpTextField>
                         size: 28,
                         iconSize: TpTokens.iconS - 2,
                         onPressed: _clear,
-                        semanticLabel: '清除',
+                        tooltip: widget._isSearch ? '清除搜索' : '清除',
+                        semanticLabel: widget._isSearch ? '清除搜索' : '清除',
                       )
-                    : const SizedBox(width: 4),
+                    : SizedBox(width: widget._isSearch && trailing != null ? 0 : 4),
               ),
+            if (widget._isSearch && trailing != null) ...<Widget>[
+              if (showClear) const SizedBox(width: TpTokens.space1),
+              trailing,
+            ],
           ],
         ),
       ),
@@ -572,7 +637,7 @@ class _TpTextFieldState extends State<TpTextField>
         final double focusT = _focusAnim.value;
         final double floatT = _floatAnim.value;
         final double strokeWidth = widget._isSearch
-            ? lerpDouble(0, 1.5, focusT)!
+            ? lerpDouble(restStrokeWidth, 1.5, focusT)!
             : lerpDouble(1.0, 2.0, hasError ? math.max(focusT, 0.7) : focusT)!;
         final Color strokeColor = hasError
             ? colors.dangerRed
@@ -600,6 +665,7 @@ class _TpTextFieldState extends State<TpTextField>
                 decoration: BoxDecoration(
                   color: fillColor,
                   borderRadius: BorderRadius.circular(cornerRadius),
+                  boxShadow: searchShadows,
                 ),
                 child: child,
               ),

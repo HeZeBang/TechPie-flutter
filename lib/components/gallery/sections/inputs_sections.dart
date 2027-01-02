@@ -57,6 +57,12 @@ List<GallerySection> inputSections(BuildContext context) => <GallerySection>[
                 onChanged: (String value) {},
               ),
               const SizedBox(height: TpTokens.space3),
+              TpTextField.search(
+                hintText: '悬浮搜索胶囊（elevated: true）',
+                elevated: true,
+                onChanged: (String value) {},
+              ),
+              const SizedBox(height: TpTokens.space3),
               const TpTextField.area(
                 label: '请假说明',
                 hintText: '请输入具体原因…',
@@ -89,6 +95,17 @@ List<GallerySection> inputSections(BuildContext context) => <GallerySection>[
             ],
           ),
         ),
+      ),
+    ],
+  ),
+  const GallerySection(
+    title: '折叠与悬浮搜索 TpFloatingSearchHost',
+    description:
+        'Telegram 主页风格：顶栏下方胶囊搜索随滚动隐藏，顶栏右侧动画显现搜索图标；下拉或点击图标滑出带阴影悬浮胶囊，不遮挡下方内容。',
+    examples: <GalleryExample>[
+      GalleryExample(
+        title: '滚动隐藏 + 下拉/图标呼出悬浮搜索',
+        child: _FloatingSearchGalleryDemo(),
       ),
     ],
   ),
@@ -230,3 +247,95 @@ List<GallerySection> inputSections(BuildContext context) => <GallerySection>[
     ],
   ),
 ];
+
+class _FloatingSearchGalleryDemo extends StatefulWidget {
+  const _FloatingSearchGalleryDemo();
+
+  @override
+  State<_FloatingSearchGalleryDemo> createState() =>
+      _FloatingSearchGalleryDemoState();
+}
+
+class _FloatingSearchGalleryDemoState
+    extends State<_FloatingSearchGalleryDemo> {
+  final TpFloatingSearchController _search = TpFloatingSearchController();
+  String _query = '';
+
+  static const List<String> _items = <String>[
+    '课程录播',
+    'E云课堂',
+    '校园卡',
+    '场馆预约',
+    '活动场馆',
+    '培养计划',
+    '成绩与 GPA',
+    'CourseBench 评教',
+    '本科课程目录',
+    '校园岗位',
+  ];
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> filtered = _query.isEmpty
+        ? _items
+        : _items
+            .where((String item) => item.toLowerCase().contains(_query))
+            .toList();
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(TpTokens.radiusM),
+      child: SizedBox(
+        height: 280,
+        child: Scaffold(
+          appBar: TpAppBar(
+            title: '校园服务示例',
+            glass: false,
+            actions: <Widget>[
+              TpFloatingSearchAction(
+                controller: _search,
+                tooltip: '搜索服务',
+              ),
+            ],
+          ),
+          body: TpFloatingSearchHost(
+            controller: _search,
+            hintText: '搜索校园服务',
+            onChanged: (String v) =>
+                setState(() => _query = v.trim().toLowerCase()),
+            onClear: () => setState(() => _query = ''),
+            child: ListView(
+              padding: const EdgeInsets.all(TpTokens.space3),
+              children: <Widget>[
+                TpFloatingSearchInline(
+                  controller: _search,
+                  hintText: '搜索校园服务',
+                  onChanged: (String v) =>
+                      setState(() => _query = v.trim().toLowerCase()),
+                  onClear: () => setState(() => _query = ''),
+                ),
+                const SizedBox(height: TpTokens.space3),
+                TpCard(
+                  child: Column(
+                    children: <Widget>[
+                      for (var i = 0; i < filtered.length; i++)
+                        TpCell(
+                          title: filtered[i],
+                          showDivider: i < filtered.length - 1,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

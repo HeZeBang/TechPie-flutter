@@ -108,9 +108,16 @@ class _SearchState extends State<_Search> {
   };
 
   late final keyword = TextEditingController(text: widget.initialKeyword);
+  late final TpFloatingSearchController _search = TpFloatingSearchController(
+    textController: keyword,
+  )..addListener(_onSearchStateChanged);
   late final Map<String, TextEditingController> _filterControllers = {
     for (final key in _textFilterLabels.keys) key: TextEditingController(),
   };
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
   final filters = <String, String>{};
   final courses = <CatalogCourse>[];
   Map<String, Map<String, String>> options = {};
@@ -228,6 +235,9 @@ class _SearchState extends State<_Search> {
   @override
   void dispose() {
     debounce?.cancel();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     keyword.dispose();
     for (final controller in _filterControllers.values) {
       controller.dispose();
@@ -361,9 +371,34 @@ class _SearchState extends State<_Search> {
               placementGroup: 'leading-main',
             ),
           ],
-          onItemPressed: (_) => unawaited(maybePopAdaptivePage<void>(context)),
+          trailingItems: [
+            if (widget.catalog.owner != null)
+              IosNativeNavigationBarItem(
+                id: 'search',
+                sfSymbol: 'magnifyingglass',
+                accessibilityLabel: '搜索课程',
+                hidden: !_search.showAppBarAction,
+                placementGroup: 'trailing-main',
+              ),
+          ],
+          onItemPressed: (id) {
+            if (id == 'back') {
+              unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
+            }
+          },
         ),
-        material: () => const BlurredAppBar(title: Text('本科课程目录')),
+        material: () => BlurredAppBar(
+          title: const Text('本科课程目录'),
+          actions: [
+            if (widget.catalog.owner != null)
+              TpFloatingSearchAction(
+                controller: _search,
+                tooltip: '搜索课程',
+              ),
+          ],
+        ),
       ),
       body: widget.catalog.owner == null
           ? const CampusPrerequisiteView(
@@ -371,50 +406,45 @@ class _SearchState extends State<_Search> {
               title: '本科课程目录',
               fallbackText: '请登录并绑定学校账号',
             )
-          : TpPageBody(
+          : TpFloatingSearchHost(
+              controller: _search,
               maxWidth: 880,
-              child: ListView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.fromLTRB(
-                  TpTokens.pageHorizontalPadding,
-                  TpTokens.space4,
-                  TpTokens.pageHorizontalPadding,
-                  AppShellMetrics.bottomContentPaddingOf(context),
-                ),
-                children: [
-                      TpTextField(
-                        controller: keyword,
-                        hintText: '课程名称或代码',
-                        prefixIcon: TpIcons.search,
-                        showClearButton: false,
-                        suffix: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: TpTokens.space1,
-                          children: [
-                            if (keyword.text.isNotEmpty)
-                              TpIconButton(
-                                tooltip: '清除搜索',
-                                size: 28,
-                                iconSize: TpTokens.iconS - 2,
-                                onPressed: () {
-                                  keyword.clear();
-                                  queueSearch();
-                                },
-                                icon: TpIcons.close,
-                              ),
-                            TpIconButton(
-                              tooltip: '搜索',
-                              size: 28,
-                              iconSize: TpTokens.iconS,
-                              icon: TpIcons.search,
-                              onPressed: () => search(),
-                            ),
-                          ],
-                        ),
-                        textInputAction: TextInputAction.search,
-                        onChanged: (_) => queueSearch(),
-                        onSubmitted: (_) => search(),
+              hintText: '课程名称或代码',
+              onChanged: (_) => queueSearch(),
+              onSubmitted: (_) => search(),
+              onClear: () => queueSearch(),
+              suffix: TpIconButton(
+                tooltip: '搜索',
+                size: 28,
+                iconSize: TpTokens.iconS,
+                icon: TpIcons.search,
+                onPressed: () => search(),
+              ),
+              child: TpPageBody(
+                maxWidth: 880,
+                child: ListView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    TpTokens.pageHorizontalPadding,
+                    TpTokens.space4,
+                    TpTokens.pageHorizontalPadding,
+                    AppShellMetrics.bottomContentPaddingOf(context),
+                  ),
+                  children: [
+                    TpFloatingSearchInline(
+                      controller: _search,
+                      hintText: '课程名称或代码',
+                      suffix: TpIconButton(
+                        tooltip: '搜索',
+                        size: 28,
+                        iconSize: TpTokens.iconS,
+                        icon: TpIcons.search,
+                        onPressed: () => search(),
                       ),
+                      onChanged: (_) => queueSearch(),
+                      onSubmitted: (_) => search(),
+                      onClear: () => queueSearch(),
+                    ),
                       if (widget.catalog.history.isNotEmpty) ...[
                         const SizedBox(height: TpTokens.space2),
                         Wrap(
@@ -651,9 +681,10 @@ class _SearchState extends State<_Search> {
                             ),
                           ),
                         ),
-                    ],
-                  ),
+                  ],
                 ),
+              ),
+            ),
     );
   }
 }
