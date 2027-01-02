@@ -954,6 +954,9 @@ class _EditHeaderRow extends StatelessWidget {
                   key: ValueKey('home.widget-size-${id.key}-${size.name}'),
                   value: size,
                   label: size.label,
+                  icon: size == widgetSize
+                      ? TpIcons.checkCircle
+                      : TpIcons.circle,
                   checked: size == widgetSize,
                 ),
             ],

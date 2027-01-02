@@ -42,6 +42,28 @@ class TpListRow extends StatelessWidget {
   final int? titleMaxLines;
   final int? subtitleMaxLines;
 
+  /// Horizontal leading inset of a row's bottom [TpDivider] so it aligns with
+  /// the title column (past any leading icon or widget).
+  static double dividerIndentFor(
+    TpDensity density, {
+    required bool hasLeading,
+  }) => hasLeading
+      ? density.cardPaddingHorizontal + density.iconSize + TpTokens.space3
+      : density.cardPaddingHorizontal;
+
+  /// Inset hairline [TpDivider] shared by [TpListRow], [TpListRowSkeleton],
+  /// [TpCell], and [TpCellSkeleton].
+  static Widget buildDivider(
+    BuildContext context, {
+    required bool hasLeading,
+  }) {
+    final density = context.tpDensity;
+    return TpDivider(
+      indent: dividerIndentFor(density, hasLeading: hasLeading),
+      endIndent: density.cardPaddingHorizontal,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.tpColors;
@@ -147,10 +169,6 @@ class TpListRow extends StatelessWidget {
       ),
     );
 
-    final dividerIndent = hasLeading
-        ? density.cardPaddingHorizontal + density.iconSize + TpTokens.space3
-        : density.cardPaddingHorizontal;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -163,11 +181,7 @@ class TpListRow extends StatelessWidget {
             rippleAlpha: 0.08,
             child: row,
           ),
-        if (showDivider)
-          TpDivider(
-            indent: dividerIndent,
-            endIndent: density.cardPaddingHorizontal,
-          ),
+        if (showDivider) TpListRow.buildDivider(context, hasLeading: hasLeading),
       ],
     );
   }
@@ -188,6 +202,7 @@ class TpListRowSkeleton extends StatelessWidget {
     this.hasTrailing = false,
     this.trailingWidth = 48,
     this.trailingHeight = 20,
+    this.trailingSlotSize,
     this.trailingIsPill = true,
     this.showChevron = false,
     this.showDivider = false,
@@ -204,6 +219,7 @@ class TpListRowSkeleton extends StatelessWidget {
   final bool hasTrailing;
   final double trailingWidth;
   final double trailingHeight;
+  final Size? trailingSlotSize;
   final bool trailingIsPill;
   final bool showChevron;
   final bool showDivider;
@@ -214,9 +230,6 @@ class TpListRowSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.tpColors;
     final density = context.tpDensity;
-    final dividerIndent = hasLeading
-        ? density.cardPaddingHorizontal + density.iconSize + TpTokens.space3
-        : density.cardPaddingHorizontal;
 
     return TpEnsureSkeletonScope(
       child: Column(
@@ -267,13 +280,28 @@ class TpListRowSkeleton extends StatelessWidget {
                 ],
                 if (hasTrailing) ...[
                   const SizedBox(width: TpTokens.space2),
-                  TpSkeleton(
-                    width: trailingWidth,
-                    height: trailingHeight,
-                    borderRadius: trailingIsPill
-                        ? TpTokens.radiusPill
-                        : TpTokens.radiusS,
-                  ),
+                  if (trailingSlotSize != null)
+                    SizedBox(
+                      width: trailingSlotSize!.width,
+                      height: trailingSlotSize!.height,
+                      child: Center(
+                        child: TpSkeleton(
+                          width: trailingWidth,
+                          height: trailingHeight,
+                          borderRadius: trailingIsPill
+                              ? TpTokens.radiusPill
+                              : TpTokens.radiusS,
+                        ),
+                      ),
+                    )
+                  else
+                    TpSkeleton(
+                      width: trailingWidth,
+                      height: trailingHeight,
+                      borderRadius: trailingIsPill
+                          ? TpTokens.radiusPill
+                          : TpTokens.radiusS,
+                    ),
                 ] else if (showChevron) ...[
                   const SizedBox(width: TpTokens.space1),
                   const TpSkeleton(
@@ -286,10 +314,7 @@ class TpListRowSkeleton extends StatelessWidget {
             ),
           ),
           if (showDivider)
-            TpDivider(
-              indent: dividerIndent,
-              endIndent: density.cardPaddingHorizontal,
-            ),
+            TpListRow.buildDivider(context, hasLeading: hasLeading),
         ],
       ),
     );

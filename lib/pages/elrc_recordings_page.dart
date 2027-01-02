@@ -64,6 +64,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
   ElrcHistory? _history;
   ElrcStudyStore? _study;
   final _studyGeneration = ValueNotifier<int>(0);
+  late final TpFloatingSearchController _search = TpFloatingSearchController();
   void _resetSource() {
     final history = _history;
     final study = _study;
@@ -250,6 +251,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     if (_authorized || !mounted) return;
     if (_storage case final storage?) ElrcSessionMemoryCache.clear(storage);
     _request++;
+    _search.closeFloating(clearQuery: true);
+    _search.resetScroll();
     _releaseWebView();
     setState(() {
       _courses = null;
@@ -271,6 +274,8 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _campusAttempted = false;
     _loginPresented = false;
     _linuxSso = _LinuxElrcSso.unavailable;
+    _search.closeFloating(clearQuery: true);
+    _search.resetScroll();
     _releaseWebView();
     setState(() {
       _courses = null;
@@ -523,6 +528,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _loginRevealTimer?.cancel();
     _loginRevealTimer = null;
     if (!mounted || !_isLogin(_activeUri) || isLinux()) return;
+    _search.resetScroll();
     setState(() {
       _webVisible = true;
       _loginPresented = true;
@@ -565,6 +571,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
         _watchPage(_controller!);
       }
     }
+    if (login) _search.resetScroll();
     setState(() {
       _webVisible = login;
       if (login) {
@@ -679,6 +686,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     }
     final request = ++_request;
     _reviewFinished = false;
+    _search.resetScroll();
     setState(() {
       _courses = null;
       _selectedCourse = null;
@@ -711,6 +719,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     final silentSso = _linuxSso == _LinuxElrcSso.ready && !_isLogin(_activeUri);
     _linuxSso = silentSso ? _LinuxElrcSso.inProgress : _LinuxElrcSso.unavailable;
     _reviewFinished = false;
+    _search.resetScroll();
     setState(() {
       if (!silentSso) _loginPresented = true;
       _linuxLoginOpen = isLinux() && !silentSso;
@@ -778,6 +787,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
       if (courses.isEmpty) {
         // An empty result can be a signed-out response. Never leave the
         // previous directory visible behind a sign-in challenge.
+        _search.resetScroll();
         unawaited(_directoryCache?.replace(const []));
         if (storage != null && snapshotOwner != null) {
           ElrcSessionMemoryCache.remove(storage, snapshotOwner);
@@ -1299,6 +1309,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
                     initial: _selectedCourse,
                     onSelected: (c) => _selectedCourse = c,
                     login: _openLogin,
+                    floatingSearch: _search,
                   ),
                 ),
               ),
@@ -1342,6 +1353,7 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
     _request++;
     _tpAuth?.removeListener(_bindingChanged);
     _releaseWebView();
+    _search.dispose();
     _studyGeneration.dispose();
     super.dispose();
   }
@@ -1363,11 +1375,12 @@ class _ElrcRecordingsPageState extends State<ElrcRecordingsPage> with WidgetsBin
           onHistory: _showHistory,
           onSettings: _showSettings,
           onRefresh: _supportsEmbeddedPlayback && !_webVisible && !_starting ? _retryCourses : null,
+          search: _search,
         );
     // Pass the actual navigation bar to the scaffold so the native iOS
     // coordinator can recognize it. Keep the authenticated WebView mounted.
     return ListenableBuilder(
-      listenable: Listenable.merge([history]),
+      listenable: Listenable.merge([history, _search]),
       builder: (_, child) => AdaptiveNavigationScaffold(
         backgroundColor: colors.canvas,
         extendBodyBehindAppBar: AdaptiveNavigationScaffold.extendsBodyBehindAppBar(),

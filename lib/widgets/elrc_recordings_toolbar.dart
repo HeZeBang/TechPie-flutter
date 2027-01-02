@@ -19,6 +19,8 @@ PreferredSizeWidget elrcRecordingsToolbar(
   required VoidCallback onHistory,
   required VoidCallback onSettings,
   required VoidCallback? onRefresh,
+  TpFloatingSearchController? search,
+  String searchTooltip = '搜索课程',
 }) {
   final actions = {
     if (ready) ...{
@@ -46,14 +48,26 @@ PreferredSizeWidget elrcRecordingsToolbar(
 
   // Keep both personal lists visible. The overflow menu owns secondary actions.
   final direct = ready ? 2 : 0;
+  final visibleTrailingCount =
+      (search?.showAppBarAction == true ? 1 : 0) +
+      actions.entries.take(direct).length +
+      (actions.length > direct ? 1 : 0);
+  final trailingSlots = visibleTrailingCount < 3 ? 3 : visibleTrailingCount;
   return AdaptiveNavigationScaffold.adaptiveBar(
     ios: () => IosNativeNavigationBar(
       title: title,
-      trailingMaxWidth: 3 * 44 + 2 * 4,
+      trailingMaxWidth: trailingSlots * 44 + (trailingSlots - 1) * 4,
       leadingItems: const [
         IosNativeNavigationBarItem(id: 'back', sfSymbol: 'chevron.left', accessibilityLabel: '返回'),
       ],
       trailingItems: [
+        if (search != null)
+          IosNativeNavigationBarItem(
+            id: 'search',
+            sfSymbol: 'magnifyingglass',
+            accessibilityLabel: searchTooltip,
+            hidden: !search.showAppBarAction,
+          ),
         for (final item in actions.entries.take(direct))
           IosNativeNavigationBarItem(
             id: item.key,
@@ -80,6 +94,8 @@ PreferredSizeWidget elrcRecordingsToolbar(
       onItemPressed: (id) {
         if (id == 'back') {
           unawaited(Navigator.of(context).maybePop());
+        } else if (id == 'search') {
+          search?.openFloating();
         } else {
           select(id);
         }
@@ -100,6 +116,11 @@ PreferredSizeWidget elrcRecordingsToolbar(
       return BlurredAppBar(
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (search != null)
+            TpFloatingSearchAction(
+              controller: search,
+              tooltip: searchTooltip,
+            ),
           for (final id in actions.keys.take(direct)) actionButton(id),
           if (actions.length > direct)
             TpPopupMenuButton(

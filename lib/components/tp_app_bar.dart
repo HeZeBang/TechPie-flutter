@@ -45,6 +45,9 @@ class TpAppBarScrollProgress extends InheritedWidget {
 ///   (`1x -> 3x` via [TgGlass.backdrop]) underneath a calm, readable tinted
 ///   base fill (`86%` light / `84%` dark), paired with a subtle bottom hairline
 ///   and a soft downward elevation shadow in Light (bright) mode.
+/// - **In pure-black AMOLED mode (`colors.isAmoled`)**: renders a pure `#000000`
+///   fill with a crisp `0.5dp` bottom hairline (`colors.border`) and no
+///   backdrop blur fog so the bar stays true OLED black.
 class TpFrostedBarSurface extends StatelessWidget {
   const TpFrostedBarSurface({
     super.key,
@@ -55,6 +58,11 @@ class TpFrostedBarSurface extends StatelessWidget {
     this.lightFillOpacity = 0.86,
     this.darkFillOpacity = 0.84,
   });
+
+  /// Key attached to the pure-black AMOLED bar surface when active, for tests.
+  static const Key amoledSurfaceKey = ValueKey<String>(
+    'tp-frosted-bar-amoled-surface',
+  );
 
   final double progress;
   final Widget child;
@@ -74,6 +82,23 @@ class TpFrostedBarSurface extends StatelessWidget {
     }
 
     final Color surfaceBase = tintColor ?? colors.surface;
+
+    if (colors.isAmoled) {
+      final Color fill = surfaceBase.withValues(alpha: eased);
+      final Color borderColor =
+          colors.border.withValues(alpha: colors.border.a * eased);
+      return RepaintBoundary(
+        child: DecoratedBox(
+          key: amoledSurfaceKey,
+          decoration: BoxDecoration(
+            color: fill,
+            border: Border(bottom: BorderSide(color: borderColor, width: 0.5)),
+          ),
+          child: child,
+        ),
+      );
+    }
+
     final double targetAlpha =
         (colors.isDark ? darkFillOpacity : lightFillOpacity).clamp(0.0, 1.0);
     final Color fill = surfaceBase.withValues(alpha: targetAlpha * eased);
@@ -143,6 +168,7 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.backgroundColor,
     this.bottom,
     this.glass = true,
+    this.flat = false,
     this.scrolledUnder = true,
     this.scrollProgress,
     this.titleOpacity = 1.0,
@@ -165,6 +191,11 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   /// Enables Telegram 12.4 frosted glass backdrop blur + specular bottom line.
   final bool glass;
+
+  /// Renders a flat solid bar (`backgroundColor ?? colors.canvas`) with no
+  /// frosted blur, gradient, elevation shadow, or bottom hairline — ideal when
+  /// a fixed switcher bar sits directly beneath the app bar.
+  final bool flat;
 
   /// Whether scrolled content is currently underneath the bar.
   ///
@@ -204,7 +235,7 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
     final Color baseColor = backgroundColor ?? colors.canvas;
     final double rawProgress =
         (scrollProgress ?? (scrolledUnder ? 1.0 : 0.0)).clamp(0.0, 1.0);
-    final double glassProgress = glass ? rawProgress : 0.0;
+    final double glassProgress = (glass && !flat) ? rawProgress : 0.0;
     final bool showGlassChrome = glassProgress > 0.02;
     final double clampedTitleOpacity = titleOpacity.clamp(0.0, 1.0);
 
@@ -352,8 +383,13 @@ class TpAppBar extends StatelessWidget implements PreferredSizeWidget {
       ),
     );
 
-    if (!glass) {
-      return Material(color: baseColor, child: content);
+    if (!glass || flat) {
+      return Material(
+        color: baseColor,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        child: content,
+      );
     }
 
     return TpFrostedBarSurface(

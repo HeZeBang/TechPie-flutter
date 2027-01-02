@@ -97,11 +97,17 @@ class _SettingsBody extends StatefulWidget {
 }
 
 class _SettingsBodyState extends State<_SettingsBody> {
+  static const double _loggedOutAvatarSize = 72.0;
+
   String _appVersion = '';
   bool _checkingUpdate = false;
   bool _wasVisible = false;
   IslandCapability? _islandCapability;
   final ValueNotifier<double> _profileScrollOffset = ValueNotifier<double>(0.0);
+  final GlobalKey _scrollContentKey = GlobalKey();
+  bool? _lastLoggedIn;
+  double? _lastSnapExtent;
+  bool _reconcilingScroll = false;
 
   @override
   void initState() {
@@ -115,16 +121,73 @@ class _SettingsBodyState extends State<_SettingsBody> {
     super.dispose();
   }
 
-  bool _onProfileScroll(ScrollNotification notification) {
-    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
-      return false;
-    }
-    final double next = notification.metrics.pixels.clamp(-80.0, 260.0);
+  void _syncProfileScrollOffset(double pixels) {
+    final double next = pixels.clamp(-80.0, 360.0);
     if ((next - _profileScrollOffset.value).abs() >= 0.05 ||
         (next == 0.0 && _profileScrollOffset.value != 0.0)) {
       _profileScrollOffset.value = next;
     }
+  }
+
+  bool _onProfileScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    _syncProfileScrollOffset(notification.metrics.pixels);
     return false;
+  }
+
+  bool _onProfileScrollMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    _syncProfileScrollOffset(notification.metrics.pixels);
+    return false;
+  }
+
+  void _scheduleScrollReconciliation({
+    required double previousSnapExtent,
+    required double nextSnapExtent,
+  }) {
+    if (_reconcilingScroll) return;
+    _reconcilingScroll = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reconcilingScroll = false;
+      if (!mounted) return;
+      final contentContext = _scrollContentKey.currentContext;
+      final position = contentContext != null
+          ? Scrollable.maybeOf(contentContext)?.position
+          : null;
+      if (position == null ||
+          !position.hasPixels ||
+          !position.hasContentDimensions) {
+        return;
+      }
+      final double current = position.pixels;
+      final bool wasSnapped =
+          previousSnapExtent > 0 && (current - previousSnapExtent).abs() <= 4.0;
+      final bool inIntermediateZone =
+          current > 0.5 && current < nextSnapExtent - 0.5;
+
+      double target = current;
+      if (wasSnapped) {
+        target = position.maxScrollExtent >= nextSnapExtent
+            ? nextSnapExtent
+            : 0.0;
+      } else if (inIntermediateZone) {
+        target = current >= nextSnapExtent * 0.45 &&
+                position.maxScrollExtent >= nextSnapExtent
+            ? nextSnapExtent
+            : 0.0;
+      }
+      target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+
+      if ((target - current).abs() > 0.5) {
+        position.jumpTo(target);
+      } else {
+        _syncProfileScrollOffset(current);
+      }
+    });
   }
 
   @override
@@ -356,29 +419,42 @@ class _SettingsBodyState extends State<_SettingsBody> {
             ],
           ),
         );
-        // Delay the frosted AppBar fill until the '第三方账号' card approaches
-        // the top bar so the backdrop never cuts across the avatar absorption
-        // or gliding two-line title animation.
-        final double heroHeight = TpProfileHeader.defaultAvatarSize +
-            TpProfileHeader.titleTopGap +
-            TpProfileHeader.heroTitleHeightOf(context) +
-            TpProfileHeader.subRowTopGap +
-            TpProfileHeader.heroSubtitleHeightOf(context) +
-            TpTokens.space4 +
-            (session == null ? TpTokens.space4 + 44.0 : 0.0);
+        // Match avatar slot, collapseDistance, snapExtent, and frost delay to
+        // the true hero geometry in both signed-in (88dp avatar -> first card)
+        // and signed-out (72dp brand badge -> login CTA button) states.
+        final double avatarSize = session == null
+            ? _loggedOutAvatarSize
+            : TpProfileHeader.defaultAvatarSize;
         final double appBarBottom = statusTop + adaptiveTopBarHeight();
-        final double snapExtent =
-            (listTopPadding + heroHeight - appBarBottom).clamp(
-          TpProfileHeader.defaultCollapseDistance,
-          240.0,
+        final TpProfileHeaderMetrics profileMetrics =
+            TpProfileHeaderMetrics.resolve(
+          context,
+          listTopPadding: listTopPadding,
+          appBarBottom: appBarBottom,
+          avatarSize: avatarSize,
+          hasSubtitle: resolvedSubtitle.isNotEmpty || resolvedBadge != null,
+          hasAction: session == null,
+          bottomPadding: TpTokens.space4,
         );
-        final double collapseDistance = session == null
-            ? math.min(snapExtent, 152.0)
-            : snapExtent;
-        final double frostStartOffset = math.max(
-          collapseDistance * 0.85,
-          snapExtent - 32.0,
-        );
+        final double snapExtent = profileMetrics.snapExtent;
+        final double collapseDistance = profileMetrics.collapseDistance;
+        final double frostStartOffset = profileMetrics.frostStartOffset;
+        if (useFloatingAbsorption) {
+          final bool isLoggedIn = session != null;
+          final double? previousSnapExtent = _lastSnapExtent;
+          final bool authChanged =
+              _lastLoggedIn != null && _lastLoggedIn != isLoggedIn;
+          final bool snapChanged = previousSnapExtent != null &&
+              (previousSnapExtent - snapExtent).abs() > 0.5;
+          _lastLoggedIn = isLoggedIn;
+          _lastSnapExtent = snapExtent;
+          if (authChanged || snapChanged) {
+            _scheduleScrollReconciliation(
+              previousSnapExtent: previousSnapExtent ?? snapExtent,
+              nextSnapExtent: snapExtent,
+            );
+          }
+        }
         final boundCount =
             tpAuth.boundPlatforms.length + (campusCard.configured ? 1 : 0);
             final island = sp.islandService;
@@ -572,59 +648,71 @@ class _SettingsBodyState extends State<_SettingsBody> {
                   appBar: appBar,
                   body: ColoredBox(
                     color: colors.canvas,
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: _onProfileScroll,
-                      child: ListView(
-                        physics: useFloatingAbsorption
-                            ? TpProfileSnapScrollPhysics(snapExtent: snapExtent)
-                            : null,
-                        padding: EdgeInsets.fromLTRB(
-                          TpTokens.pageHorizontalPadding,
-                          listTopPadding,
-                          TpTokens.pageHorizontalPadding,
-                          AppShellMetrics.bottomContentPaddingOf(context),
-                        ),
-                        children: [
-                          TpPageBody(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // 0. Telegram-style separated centered profile hero
-                                TpProfileHeader(
-                                  key: const ValueKey('settings.profile-header'),
-                                  title: resolvedTitle,
-                                  avatarName: avatarLabel,
-                                  avatar: session == null
-                                      ? const TpBrandMark(
-                                          size: 72,
-                                          variant: TpBrandMarkVariant.badge,
-                                        )
-                                      : null,
-                                  online: session != null,
-                                  subtitle: resolvedSubtitle,
-                                  badge: resolvedBadge,
-                                  action: session == null
-                                      ? AdaptiveButton(
-                                          icon: TpIcons.login,
-                                          sfSymbol:
-                                              'person.crop.circle.badge.plus',
-                                          label: '通过 GeekPie Uni-Auth 登录',
-                                          role: AdaptiveButtonRole.prominent,
-                                          height: 44,
-                                          accessibilityLabel: '登录 TechPie',
-                                          onPressed: () => unawaited(
-                                            startUniAuthLogin(context),
-                                          ),
-                                        )
-                                      : null,
-                                  hideAvatarForOverlay: useFloatingAbsorption,
-                                  hideTitleForOverlay: useFloatingAbsorption,
-                                  scrollOffsetListenable: _profileScrollOffset,
-                                  collapseDistance: collapseDistance,
-                                  padding: const EdgeInsets.only(
-                                    bottom: TpTokens.space4,
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      onNotification: _onProfileScrollMetrics,
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: _onProfileScroll,
+                        child: ListView(
+                          physics: useFloatingAbsorption
+                              ? TpProfileSnapScrollPhysics(
+                                  snapExtent: snapExtent,
+                                )
+                              : null,
+                          padding: EdgeInsets.fromLTRB(
+                            TpTokens.pageHorizontalPadding,
+                            listTopPadding,
+                            TpTokens.pageHorizontalPadding,
+                            AppShellMetrics.bottomContentPaddingOf(context),
+                          ),
+                          children: [
+                            TpPageBody(
+                              key: _scrollContentKey,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // 0. Telegram-style separated centered profile hero
+                                  TpProfileHeader(
+                                    key: const ValueKey(
+                                      'settings.profile-header',
+                                    ),
+                                    title: resolvedTitle,
+                                    avatarName: avatarLabel,
+                                    avatarSize: avatarSize,
+                                    avatar: session == null
+                                        ? const TpBrandMark(
+                                            size: _loggedOutAvatarSize,
+                                            variant: TpBrandMarkVariant.badge,
+                                          )
+                                        : null,
+                                    online: session != null,
+                                    subtitle: resolvedSubtitle,
+                                    badge: resolvedBadge,
+                                    action: session == null
+                                        ? AdaptiveButton(
+                                            key: const ValueKey(
+                                              'settings.login-cta',
+                                            ),
+                                            icon: TpIcons.login,
+                                            sfSymbol:
+                                                'person.crop.circle.badge.plus',
+                                            label: '通过 GeekPie Uni-Auth 登录',
+                                            role: AdaptiveButtonRole.prominent,
+                                            height: 44,
+                                            accessibilityLabel: '登录 TechPie',
+                                            onPressed: () => unawaited(
+                                              startUniAuthLogin(context),
+                                            ),
+                                          )
+                                        : null,
+                                    hideAvatarForOverlay: useFloatingAbsorption,
+                                    hideTitleForOverlay: useFloatingAbsorption,
+                                    scrollOffsetListenable:
+                                        _profileScrollOffset,
+                                    collapseDistance: collapseDistance,
+                                    padding: const EdgeInsets.only(
+                                      bottom: TpTokens.space4,
+                                    ),
                                   ),
-                                ),
 
                                 if (tpAuth.needsIdsRebind ||
                                     storage.debugForceIdsRebindBanner) ...[
@@ -878,11 +966,13 @@ class _SettingsBodyState extends State<_SettingsBody> {
           ),
         ),
       ),
+      ),
       if (useFloatingAbsorption)
         Positioned.fill(
           child: TpProfileAbsorptionOverlay(
             scrollOffset: _profileScrollOffset,
             restAvatarTop: restAvatarTop,
+            avatarSize: avatarSize,
             collapseDistance: collapseDistance,
             avatarName: avatarLabel,
             title: resolvedTitle,
@@ -891,7 +981,7 @@ class _SettingsBodyState extends State<_SettingsBody> {
             dockedTitleRight: 56.0,
             customAvatar: session == null
                 ? const TpBrandMark(
-                    size: 72,
+                    size: _loggedOutAvatarSize,
                     variant: TpBrandMarkVariant.badge,
                   )
                 : null,

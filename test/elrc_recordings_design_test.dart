@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as windows;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_chip.dart';
 import 'package:techpie/components/tp_dismissible.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
@@ -1015,14 +1016,14 @@ void main() {
       slider.onChangeEnd!(12000);
       await tester.pump();
       expect(find.text('00:12'), findsOneWidget);
-      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '全景')).onSelected, isNull);
+      expect(tester.widget<TpChip>(find.widgetWithText(TpChip, '全景')).enabled, isFalse);
       expect(player.sources, hasLength(1));
       player.pendingSeek = null;
       pendingSeek.complete();
       await tester.pumpAndSettle();
       expect(player.positions[0], const Duration(seconds: 12));
 
-      await tester.tap(find.widgetWithText(ChoiceChip, '全景'));
+      await tester.tap(find.widgetWithText(TpChip, '全景'));
       await tester.pumpAndSettle();
       expect(player.sources.last.uri, second);
       expect(player.positions[1], const Duration(seconds: 12));
@@ -1312,7 +1313,7 @@ void main() {
       await tester.tap(find.byTooltip('退出全屏'));
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(VideoPlayer)).height, greaterThan(0));
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Slides'));
+      await tester.tap(find.widgetWithText(TpChip, 'Slides'));
       await tester.pumpAndSettle();
       expect(player.sources, hasLength(2));
       await tester.tap(find.byTooltip('全屏'));

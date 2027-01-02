@@ -75,7 +75,7 @@ final class TpColors extends ThemeExtension<TpColors> {
           amoled ? TpTokens.amoledSurfaceSubtle : TpTokens.darkSurfaceSubtle,
       surfacePressed:
           amoled ? TpTokens.amoledSurfacePressed : TpTokens.darkSurfacePressed,
-      border: amoled ? TpTokens.amoledBorder : TpTokens.darkBorder,
+      border: amoled ? TpTokens.amoledBorder : Colors.transparent,
       divider: amoled ? TpTokens.amoledBorder : TpTokens.darkBorder,
       brand: brand,
       brandInk: brandInk,

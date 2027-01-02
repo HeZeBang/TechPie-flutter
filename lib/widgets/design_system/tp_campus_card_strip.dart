@@ -30,6 +30,7 @@ class TpCampusCardStrip extends StatelessWidget {
     super.key,
     required this.configured,
     required this.balanceText,
+    this.loading = false,
     this.balanceStatus,
     this.onRetryBalance,
     this.hideBalance = false,
@@ -52,12 +53,76 @@ class TpCampusCardStrip extends StatelessWidget {
 
   final bool configured;
   final String? balanceText;
+  final bool loading;
   final String? balanceStatus;
   final VoidCallback? onRetryBalance;
   final bool hideBalance;
   final VoidCallback? onToggleHideBalance;
   final VoidCallback onOpenPayCode;
   final bool expandedCard;
+
+  bool get _showsBalanceSkeleton =>
+      configured &&
+      loading &&
+      !hideBalance &&
+      (balanceText == null || balanceText!.isEmpty);
+
+  static double _compactBalanceRowMinHeight(BuildContext context) =>
+      math.max(44.0, MediaQuery.textScalerOf(context).scale(23.0) * 1.1);
+
+  static bool _stackBalanceAndAction(BuildContext context, double width) =>
+      width < MediaQuery.textScalerOf(context).scale(150) + 84;
+
+  static double _resolvedExpandedHeight(
+    BuildContext context,
+    BoxConstraints constraints, {
+    bool hasRetry = false,
+  }) {
+    final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 360.0;
+    final naturalHeight = width / cardAspectRatio;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final stacksActions = _stackBalanceAndAction(context, width - 40);
+    final scaledHeight = math.max(
+      naturalHeight,
+      textScaler.scale(57) +
+          66 +
+          (stacksActions ? textScaler.scale(18) + 20 : 0) +
+          (hasRetry ? textScaler.scale(24) + 42 : 0),
+    );
+    return constraints.hasTightHeight
+        ? constraints.maxHeight
+        : (constraints.hasBoundedHeight
+            ? math.min(scaledHeight, constraints.maxHeight)
+            : scaledHeight);
+  }
+
+  static Widget _buildBalanceAndAction({
+    required Widget balance,
+    required Widget action,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (_stackBalanceAndAction(context, constraints.maxWidth)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              balance,
+              const SizedBox(height: TpTokens.space1),
+              Align(alignment: Alignment.centerRight, child: action),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: balance),
+            const SizedBox(width: TpTokens.space2),
+            action,
+          ],
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,37 +170,13 @@ class TpCampusCardStrip extends StatelessWidget {
     );
   }
 
-  bool _stackBalanceAndAction(BuildContext context, double width) =>
-      width < MediaQuery.textScalerOf(context).scale(150) + 84;
-
-  Widget _balanceAndAction({required Widget balance, required Widget action}) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (_stackBalanceAndAction(context, constraints.maxWidth)) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              balance,
-              const SizedBox(height: TpTokens.space1),
-              Align(alignment: Alignment.centerRight, child: action),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(child: balance),
-            const SizedBox(width: TpTokens.space2),
-            action,
-          ],
-        );
-      },
-    );
-  }
+  Widget _balanceAndAction({required Widget balance, required Widget action}) =>
+      _buildBalanceAndAction(balance: balance, action: action);
 
   Widget _buildExpandedEntityCard(BuildContext context) {
     final colors = context.tpColors;
     final canToggleBalance = configured && onToggleHideBalance != null;
+    final showBalanceSkeleton = _showsBalanceSkeleton;
     final String primaryValue;
     final String eyebrow;
     if (!configured) {
@@ -147,6 +188,9 @@ class TpCampusCardStrip extends StatelessWidget {
     } else if (balanceText != null && balanceText!.isNotEmpty) {
       eyebrow = '余额';
       primaryValue = balanceText!;
+    } else if (showBalanceSkeleton) {
+      eyebrow = '余额';
+      primaryValue = '';
     } else {
       eyebrow = '';
       primaryValue = balanceStatus ?? '余额待查询';
@@ -300,50 +344,80 @@ class TpCampusCardStrip extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   if (eyebrow.isNotEmpty || canToggleBalance)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (eyebrow.isNotEmpty)
-                                          Flexible(
-                                            child: Text(
-                                              eyebrow,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: (11 * scale).clamp(11.0, 12.5),
-                                                fontWeight: FontWeight.w600,
-                                                color: _cardMutedInk,
-                                                fontFamilyFallback: TpTypography.fontFamilyFallback,
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: canToggleBalance ? 44.0 : 0.0,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (eyebrow.isNotEmpty)
+                                            Flexible(
+                                              child: Text(
+                                                eyebrow,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: (11 * scale).clamp(11.0, 12.5),
+                                                  fontWeight: FontWeight.w600,
+                                                  color: _cardMutedInk,
+                                                  fontFamilyFallback:
+                                                      TpTypography.fontFamilyFallback,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        if (canToggleBalance)
-                                          _BalanceEyeButton(
-                                            hidden: hideBalance,
-                                            color: _cardMutedInk,
-                                            iconSize: (14 * scale).clamp(13.5, 16.0),
-                                            hitSize: 44,
-                                            onTap: onToggleHideBalance!,
-                                          ),
-                                      ],
+                                          if (canToggleBalance && !showBalanceSkeleton)
+                                            _BalanceEyeButton(
+                                              hidden: hideBalance,
+                                              color: _cardMutedInk,
+                                              iconSize: (14 * scale).clamp(13.5, 16.0),
+                                              hitSize: 44,
+                                              onTap: onToggleHideBalance!,
+                                            ),
+                                        ],
+                                      ),
                                     ),
-                                  Text(
-                                    primaryValue,
-                                    key: const ValueKey(
-                                      'home.campus-card-entity-balance',
+                                  TpSkeletonTransition(
+                                    loading: showBalanceSkeleton,
+                                    semanticLabel: '正在加载校园卡余额',
+                                    skeleton: Align(
+                                      alignment: AlignmentDirectional.centerStart,
+                                      widthFactor: 1.0,
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxWidth: (118 * scale).clamp(100.0, 148.0),
+                                        ),
+                                        child: TpSkeletonText(
+                                          key: const ValueKey(
+                                            'home.campus-card-balance-skeleton',
+                                          ),
+                                          fontSize: (23 * scale).clamp(21.0, 28.0),
+                                          lineHeight: 1.15,
+                                          widthFactor: 1.0,
+                                          baseColor: _cardMutedInk.withValues(alpha: 0.16),
+                                          highlightColor:
+                                              _cardMutedInk.withValues(alpha: 0.30),
+                                        ),
+                                      ),
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: eyebrow.isNotEmpty
-                                          ? (23 * scale).clamp(21.0, 28.0)
-                                          : (17 * scale).clamp(16.0, 20.0),
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.15,
-                                      letterSpacing: -0.4,
-                                      color: _cardBalanceInk,
-                                      fontFeatures: TpTypography.tabularFigures,
-                                      fontFamilyFallback: TpTypography.fontFamilyFallback,
+                                    child: Text(
+                                      primaryValue,
+                                      key: const ValueKey(
+                                        'home.campus-card-entity-balance',
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: eyebrow.isNotEmpty
+                                            ? (23 * scale).clamp(21.0, 28.0)
+                                            : (17 * scale).clamp(16.0, 20.0),
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.15,
+                                        letterSpacing: -0.4,
+                                        color: _cardBalanceInk,
+                                        fontFeatures: TpTypography.tabularFigures,
+                                        fontFamilyFallback: TpTypography.fontFamilyFallback,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -392,21 +466,11 @@ class TpCampusCardStrip extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 360.0;
-            final naturalHeight = width / cardAspectRatio;
-            final textScaler = MediaQuery.textScalerOf(context);
-            final stacksActions = _stackBalanceAndAction(context, width - 40);
-            final scaledHeight = math.max(
-              naturalHeight,
-              textScaler.scale(57) +
-                  66 +
-                  (stacksActions ? textScaler.scale(18) + 20 : 0) +
-                  (configured && onRetryBalance != null ? textScaler.scale(24) + 42 : 0),
+            final height = _resolvedExpandedHeight(
+              context,
+              constraints,
+              hasRetry: configured && onRetryBalance != null,
             );
-            final height = constraints.hasTightHeight
-                ? constraints.maxHeight
-                : (constraints.hasBoundedHeight
-                    ? math.min(scaledHeight, constraints.maxHeight)
-                    : scaledHeight);
             return buildCardSurface(width, height);
           },
         ),
@@ -421,6 +485,8 @@ class TpCampusCardStrip extends StatelessWidget {
     final heroLabelForeground = heroForeground.withValues(alpha: 0.90);
     final heroMetaForeground = heroForeground.withValues(alpha: 0.78);
     final canToggleBalance = configured && onToggleHideBalance != null;
+    final showBalanceSkeleton = _showsBalanceSkeleton;
+    final balanceRowMinHeight = _compactBalanceRowMinHeight(context);
     final hasVisibleBalance =
         configured && !hideBalance && balanceText != null && balanceText!.isNotEmpty;
 
@@ -587,21 +653,50 @@ class TpCampusCardStrip extends StatelessWidget {
                   ),
                   const SizedBox(height: TpTokens.space1),
                   _balanceAndAction(
-                    balance: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Flexible(child: balanceWidget),
-                        if (canToggleBalance) ...[
-                          const SizedBox(width: 4),
-                          _BalanceEyeButton(
-                            hidden: hideBalance,
-                            color: heroMetaForeground,
-                            iconSize: 15,
-                            hitSize: 44,
-                            onTap: onToggleHideBalance!,
+                    balance: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: balanceRowMinHeight),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Flexible(
+                            child: TpSkeletonTransition(
+                              loading: showBalanceSkeleton,
+                              semanticLabel: '正在加载校园卡余额',
+                              skeleton: Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                widthFactor: 1.0,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 112),
+                                  child: TpSkeletonText(
+                                    key: const ValueKey(
+                                      'home.campus-card-balance-skeleton',
+                                    ),
+                                    style: TpTypography.numericDisplay(colors).copyWith(
+                                      fontSize: 23,
+                                      height: 1.1,
+                                    ),
+                                    widthFactor: 1.0,
+                                    baseColor: heroForeground.withValues(alpha: 0.22),
+                                    highlightColor:
+                                        heroForeground.withValues(alpha: 0.42),
+                                  ),
+                                ),
+                              ),
+                              child: balanceWidget,
+                            ),
                           ),
+                          if (canToggleBalance && !showBalanceSkeleton) ...[
+                            const SizedBox(width: 4),
+                            _BalanceEyeButton(
+                              hidden: hideBalance,
+                              color: heroMetaForeground,
+                              iconSize: 15,
+                              hitSize: 44,
+                              onTap: onToggleHideBalance!,
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                     action: _PayIndicator(
                       configured: configured,
@@ -724,79 +819,118 @@ class TpCampusCardStripSkeleton extends StatelessWidget {
       return TpEnsureSkeletonScope(
         child: TpCard(
           padding: EdgeInsets.zero,
-          child: AspectRatio(
-            aspectRatio: TpCampusCardStrip.cardAspectRatio,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: 27,
-                  child: Container(
-                    color: colors.surfaceSubtle,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    alignment: Alignment.centerLeft,
-                    child: const Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              TpSkeleton(
-                                width: 88,
-                                height: 14,
-                                borderRadius: TpTokens.radiusXs,
-                              ),
-                              SizedBox(height: 4),
-                              TpSkeleton(
-                                width: 132,
-                                height: 9,
-                                borderRadius: TpTokens.radiusXs,
-                              ),
-                            ],
-                          ),
-                        ),
-                        TpSkeleton.pill(width: 48, height: 20),
-                      ],
-                    ),
-                  ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width =
+                  constraints.maxWidth.isFinite ? constraints.maxWidth : 360.0;
+              final height = TpCampusCardStrip._resolvedExpandedHeight(
+                context,
+                constraints,
+              );
+              final scale = (width / 360).clamp(0.92, 1.22);
+              final horizontalPadding = (16 * scale).clamp(14.0, 20.0);
+              final headerHeight = math.max(
+                math.max(
+                  54.0,
+                  MediaQuery.textScalerOf(context).scale(27 * scale) + 4,
                 ),
-                const Expanded(
-                  flex: 73,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Spacer(),
-                        TpSkeleton(
-                          width: 36,
-                          height: 11,
-                          borderRadius: TpTokens.radiusXs,
-                        ),
-                        SizedBox(height: 6),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            TpSkeleton(
-                              width: 118,
-                              height: 28,
-                              borderRadius: TpTokens.radiusS,
+                height * 0.27,
+              );
+              return SizedBox(
+                width: width,
+                height: height,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: headerHeight,
+                      color: colors.surfaceSubtle,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: horizontalPadding,
+                      ),
+                      alignment: Alignment.centerLeft,
+                      child: const Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TpSkeleton(
+                                  width: 88,
+                                  height: 14,
+                                  borderRadius: TpTokens.radiusXs,
+                                ),
+                                SizedBox(height: 4),
+                                TpSkeleton(
+                                  width: 132,
+                                  height: 9,
+                                  borderRadius: TpTokens.radiusXs,
+                                ),
+                              ],
                             ),
-                            Spacer(),
-                            TpSkeleton.pill(width: 78, height: 32),
+                          ),
+                          TpSkeleton.pill(width: 48, height: 20),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          horizontalPadding,
+                          TpTokens.space2,
+                          horizontalPadding,
+                          (14 * scale).clamp(12.0, 18.0),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Spacer(),
+                            TpCampusCardStrip._buildBalanceAndAction(
+                              balance: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const TpSkeleton(
+                                    width: 36,
+                                    height: 11,
+                                    borderRadius: TpTokens.radiusXs,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth:
+                                          (118 * scale).clamp(100.0, 148.0),
+                                    ),
+                                    child: TpSkeletonText(
+                                      fontSize: (23 * scale).clamp(21.0, 28.0),
+                                      lineHeight: 1.15,
+                                      widthFactor: 1.0,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              action: const TpSkeleton.pill(
+                                width: 78,
+                                height: 28,
+                              ),
+                            ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
         ),
       );
     }
+
+    final balanceRowMinHeight = TpCampusCardStrip._compactBalanceRowMinHeight(
+      context,
+    );
 
     return TpEnsureSkeletonScope(
       child: TpCard(
@@ -810,31 +944,38 @@ class TpCampusCardStripSkeleton extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Row(
+            Row(
               children: [
-                TpSkeleton(width: 18, height: 12, borderRadius: 3),
-                SizedBox(width: 7),
-                TpSkeleton(
+                const TpSkeleton(width: 18, height: 12, borderRadius: 3),
+                const SizedBox(width: 7),
+                TpSkeletonText(
+                  style: TpTypography.cardMeta(colors).copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                   width: 44,
-                  height: 12,
-                  borderRadius: TpTokens.radiusXs,
                 ),
               ],
             ),
-            const SizedBox(height: TpTokens.space1 + 4),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                TpSkeletonText(
-                  style: TpTypography.numericDisplay(colors).copyWith(
-                    fontSize: 23,
-                    height: 1.1,
+            const SizedBox(height: TpTokens.space1),
+            TpCampusCardStrip._buildBalanceAndAction(
+              balance: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: balanceRowMinHeight),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 112),
+                    child: TpSkeletonText(
+                      style: TpTypography.numericDisplay(colors).copyWith(
+                        fontSize: 23,
+                        height: 1.1,
+                      ),
+                      widthFactor: 1.0,
+                    ),
                   ),
-                  width: 112,
                 ),
-                const Spacer(),
-                const TpSkeleton.pill(width: 68, height: 28),
-              ],
+              ),
+              action: const TpSkeleton.pill(width: 68, height: 28),
             ),
           ],
         ),

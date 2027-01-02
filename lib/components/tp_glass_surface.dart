@@ -82,7 +82,7 @@ class TpGlassSurface extends StatelessWidget {
           color: target,
           borderRadius: borderRadius,
           border: showStroke && colors.isDark
-              ? Border.all(color: colors.border, width: 0.5)
+              ? Border.all(color: colors.divider, width: 0.5)
               : null,
           boxShadow: elevated ? _shadows(brightness) : null,
         ),

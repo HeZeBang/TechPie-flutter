@@ -314,6 +314,7 @@ void showDesktopPopover({
               bottomLimit: bottomLimit,
             );
       return Stack(
+        clipBehavior: Clip.none,
         children: [
           Positioned.fill(
             child: GestureDetector(
@@ -340,7 +341,20 @@ void showDesktopPopover({
                     child: Builder(
                       builder: (context) {
                         final content = builder(context, close);
-                        return scrollable ? SingleChildScrollView(child: content) : content;
+                        if (!scrollable) return content;
+                        // Keep SingleChildScrollView inside DesktopPopoverSurface
+                        // so its viewport clip never truncates the outer boxShadow.
+                        if (content is DesktopPopoverSurface) {
+                          return DesktopPopoverSurface(
+                            key: content.key,
+                            padding: EdgeInsets.zero,
+                            child: SingleChildScrollView(
+                              padding: content.padding,
+                              child: content.child,
+                            ),
+                          );
+                        }
+                        return SingleChildScrollView(child: content);
                       },
                     ),
                   ),
@@ -376,7 +390,7 @@ class DesktopPopoverSurface extends StatelessWidget {
     final overlayColor = colors.surface.withValues(
       alpha: colors.isDark ? 0.86 : 0.84,
     );
-    final borderColor = colors.isDark ? colors.border : Colors.black.withValues(alpha: 0.08);
+    final borderColor = colors.isDark ? colors.divider : Colors.black.withValues(alpha: 0.08);
 
     return DecoratedBox(
       decoration: BoxDecoration(

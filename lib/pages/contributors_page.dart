@@ -25,10 +25,15 @@ class ContributorsPage extends StatefulWidget {
 }
 
 class _ContributorsPageState extends State<ContributorsPage> {
-  final _search = TextEditingController();
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   http.Client? _ownedClient;
   late GitHubContributorsService _service;
   late Future<List<GitHubContributor>> _contributors;
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -60,7 +65,9 @@ class _ContributorsPageState extends State<ContributorsPage> {
 
   @override
   void dispose() {
-    _search.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     _ownedClient?.close();
     super.dispose();
   }
@@ -98,28 +105,6 @@ class _ContributorsPageState extends State<ContributorsPage> {
       context: context,
       message: '无法打开 GitHub 链接',
       style: AdaptiveFeedbackStyle.error,
-    );
-  }
-
-  Widget _buildSearchField(BuildContext context) {
-    return TpTextField(
-      controller: _search,
-      onChanged: (_) => setState(() {}),
-      textInputAction: TextInputAction.search,
-      autocorrect: false,
-      enableSuggestions: false,
-      label: '搜索 GitHub 用户名',
-      prefixIcon: TpIcons.search,
-      showClearButton: false,
-      suffix: _search.text.isEmpty
-          ? null
-          : TpIconButton(
-              tooltip: '清除搜索',
-              size: 28,
-              iconSize: TpTokens.iconS - 2,
-              icon: TpIcons.close,
-              onPressed: () => setState(_search.clear),
-            ),
     );
   }
 
@@ -165,8 +150,6 @@ class _ContributorsPageState extends State<ContributorsPage> {
     final colors = context.tpColors;
     final density = context.tpDensity;
     return [
-      SliverToBoxAdapter(child: _buildSearchField(context)),
-      SliverToBoxAdapter(child: SizedBox(height: density.sectionGap)),
       if (matches.isEmpty)
         SliverToBoxAdapter(
           child: Semantics(
@@ -246,63 +229,110 @@ class _ContributorsPageState extends State<ContributorsPage> {
               placementGroup: 'leading-main',
             ),
           ],
+          trailingItems: [
+            IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: '搜索贡献者',
+              hidden: !_search.showAppBarAction,
+              placementGroup: 'trailing-main',
+            ),
+          ],
           onItemPressed: (id) {
-            if (id == 'back') unawaited(maybePopAdaptivePage<void>(context));
+            if (id == 'back') {
+              unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
+            }
           },
         ),
-        material: () => const BlurredAppBar(title: Text('贡献者')),
+        material: () => BlurredAppBar(
+          title: const Text('贡献者'),
+          actions: [
+            TpFloatingSearchAction(
+              controller: _search,
+              tooltip: '搜索贡献者',
+            ),
+          ],
+        ),
       ),
       body: ColoredBox(
         color: colors.canvas,
         child: SafeArea(
           top: false,
           bottom: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final horizontalPadding = math.max(
-                density.pageHorizontalPadding,
-                (constraints.maxWidth - TpTokens.singleColumnMaxWidth) / 2,
-              );
-              return FutureBuilder<List<GitHubContributor>>(
-                future: _contributors,
-                builder: (context, snapshot) => CustomScrollView(
-                  primary: AdaptiveNavigationScaffold.coordinatesPrimaryScroll() ? true : null,
-                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                  slivers: [
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
-                        AdaptiveNavigationScaffold.contentTopInsetOf(
-                          context,
-                          extra: TpTokens.space4,
-                        ),
-                        horizontalPadding,
-                        AppShellMetrics.bottomContentPaddingOf(context),
-                      ),
-                      sliver: SliverMainAxisGroup(
-                        slivers: [
-                          SliverToBoxAdapter(
-                            child: TpCard(
-                              child: TpCell(
-                                title: '在 GitHub 查看',
-                                subtitle: '查看提交记录和贡献统计',
-                                subtitleMaxLines: null,
-                                icon: TpIcons.gitBranch,
-                                trailing: const _ExternalLinkIcon(),
-                                onTap: () => unawaited(
-                                  _openGitHub(GitHubContributorsService.webPage),
+          child: FutureBuilder<List<GitHubContributor>>(
+            future: _contributors,
+            builder: (context, snapshot) {
+              final hasContributors =
+                  snapshot.connectionState == ConnectionState.done &&
+                  !snapshot.hasError &&
+                  (snapshot.data?.isNotEmpty ?? false);
+              return TpFloatingSearchHost(
+                controller: _search,
+                suppressOverlay: !hasContributors,
+                maxWidth: TpTokens.singleColumnMaxWidth,
+                hintText: '搜索 GitHub 用户名',
+                autocorrect: false,
+                enableSuggestions: false,
+                onChanged: (_) => setState(() {}),
+                onClear: () => setState(() {}),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final horizontalPadding = math.max(
+                      density.pageHorizontalPadding,
+                      (constraints.maxWidth - TpTokens.singleColumnMaxWidth) /
+                          2,
+                    );
+                    return CustomScrollView(
+                      primary:
+                          AdaptiveNavigationScaffold.coordinatesPrimaryScroll()
+                              ? true
+                              : null,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            AdaptiveNavigationScaffold.contentTopInsetOf(
+                              context,
+                              extra: TpTokens.space4 +
+                                  (hasContributors
+                                      ? TpFloatingSearchHost.floatingClearance
+                                      : 0.0),
+                            ),
+                            horizontalPadding,
+                            AppShellMetrics.bottomContentPaddingOf(context),
+                          ),
+                          sliver: SliverMainAxisGroup(
+                            slivers: [
+                              SliverToBoxAdapter(
+                                child: TpCard(
+                                  child: TpCell(
+                                    title: '在 GitHub 查看',
+                                    subtitle: '查看提交记录和贡献统计',
+                                    subtitleMaxLines: null,
+                                    icon: TpIcons.gitBranch,
+                                    trailing: const _ExternalLinkIcon(),
+                                    onTap: () => unawaited(
+                                      _openGitHub(
+                                        GitHubContributorsService.webPage,
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
+                              SliverToBoxAdapter(
+                                child: SizedBox(height: density.sectionGap),
+                              ),
+                              ..._contributorSlivers(context, snapshot),
+                            ],
                           ),
-                          SliverToBoxAdapter(
-                            child: SizedBox(height: density.sectionGap),
-                          ),
-                          ..._contributorSlivers(context, snapshot),
-                        ],
-                      ),
-                    ),
-                  ],
+                        ),
+                      ],
+                    );
+                  },
                 ),
               );
             },

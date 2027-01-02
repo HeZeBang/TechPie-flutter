@@ -227,39 +227,50 @@ class TpCell extends StatelessWidget {
       leading: leading,
       trailing: resolvedTrailing,
       showChevron: showChevron,
-      showDivider: showDivider,
+      showDivider: false,
       destructive: destructive,
       titleMaxLines: titleMaxLines,
       subtitleMaxLines: subtitleMaxLines,
     );
 
-    // Single-line cells need a bit more air than the two-line ones.
-    final Widget content = subtitle == null && _toggleValue == null
+    // Single-line cells need a bit more air than the two-line ones. Keep this
+    // padding strictly inside the interactive ripple surface so the bottom
+    // divider sits flush against the hover/ripple bottom edge instead of
+    // floating 4dp above it.
+    final Widget body = subtitle == null && _toggleValue == null
         ? Padding(
             padding: const EdgeInsets.symmetric(vertical: TpTokens.space1),
             child: row,
           )
         : row;
 
-    if (!interactive) {
-      return Opacity(opacity: enabled ? 1 : 0.45, child: content);
+    final Widget surface = interactive
+        ? Semantics(
+            button: _toggleValue == null && _checkboxValue == null,
+            toggled: _toggleValue,
+            checked: _checkboxValue,
+            enabled: enabled,
+            child: TpRipple(
+              onTap: tapHandler,
+              onLongPress: enabled ? onLongPress : null,
+              rippleAlpha: 0.08,
+              pressedScale: 1,
+              child: body,
+            ),
+          )
+        : Opacity(opacity: enabled ? 1 : 0.45, child: body);
+
+    if (!showDivider) {
+      return surface;
     }
 
-    return Semantics(
-      button: _toggleValue == null && _checkboxValue == null,
-      toggled: _toggleValue,
-      checked: _checkboxValue,
-      enabled: enabled,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.45,
-        child: TpRipple(
-          onTap: tapHandler,
-          onLongPress: enabled ? onLongPress : null,
-          rippleAlpha: 0.08,
-          pressedScale: 1,
-          child: content,
-        ),
-      ),
+    final bool hasLeading = leading != null || icon != null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        surface,
+        TpListRow.buildDivider(context, hasLeading: hasLeading),
+      ],
     );
   }
 }
@@ -351,19 +362,31 @@ class TpCellSkeleton extends StatelessWidget {
       hasTrailing: hasTrailing,
       trailingWidth: trailingWidth,
       trailingHeight: trailingHeight,
+      trailingSlotSize: _isToggle ? TpSwitch.haloBox : null,
       trailingIsPill: trailingIsPill,
       showChevron: showChevron,
-      showDivider: showDivider,
+      showDivider: false,
       titleWidthFactor: titleWidthFactor,
       subtitleWidthFactor: subtitleWidthFactor,
     );
 
-    if (!hasSubtitle && !_isToggle) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: TpTokens.space1),
-        child: row,
-      );
+    final Widget body = !hasSubtitle && !_isToggle
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: TpTokens.space1),
+            child: row,
+          )
+        : row;
+
+    if (!showDivider) {
+      return body;
     }
-    return row;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        body,
+        TpListRow.buildDivider(context, hasLeading: hasLeading),
+      ],
+    );
   }
 }

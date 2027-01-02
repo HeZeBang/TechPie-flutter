@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_popup_menu.dart';
 import 'package:techpie/pages/elrc_player_page.dart';
 import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/elrc_client.dart';
@@ -868,7 +869,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('更多'));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(PopupMenuItem<String>, '画中画'));
+        expect(find.byKey(TpPopupMenuButton.menuKey), findsOneWidget);
+        expect(find.byType(PopupMenuItem<String>), findsNothing);
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(TpPopupMenuButton.menuKey),
+            matching: find.text('画中画'),
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.byType(ElrcVideoGestures), findsNothing);
         view.physicalSize = const Size(256, 144);

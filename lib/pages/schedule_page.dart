@@ -959,20 +959,24 @@ class _SchedulePageState extends State<SchedulePage> {
                 const IosNativeNavigationBarMenuItem(
                   value: 'source',
                   title: '课表来源',
+                  sfSymbol: 'tray.2',
                 ),
                 IosNativeNavigationBarMenuItem(
                   value: 'saturday',
                   title: '显示周六',
+                  sfSymbol: _showSaturday ? 'checkmark.circle.fill' : 'circle',
                   checked: _showSaturday,
                 ),
                 IosNativeNavigationBarMenuItem(
                   value: 'sunday',
                   title: '显示周日',
+                  sfSymbol: _showSunday ? 'checkmark.circle.fill' : 'circle',
                   checked: _showSunday,
                 ),
                 IosNativeNavigationBarMenuItem(
                   value: 'ghost',
                   title: '显示非本周课程',
+                  sfSymbol: _showGhostCourses ? 'eye' : 'eye.slash',
                   checked: _showGhostCourses,
                 ),
                 IosNativeNavigationBarMenuItem(
@@ -1006,6 +1010,7 @@ class _SchedulePageState extends State<SchedulePage> {
           onMenuSelected: (_, value) => _onMenuSelected(value),
         ),
         material: () => BlurredAppBar(
+          flat: true,
           titleSpacing: 16,
           title: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -1114,6 +1119,7 @@ class _SchedulePageState extends State<SchedulePage> {
                       AdaptivePopupMenuItem<String>(
                         value: 'refresh',
                         label: '刷新',
+                        icon: TpIcons.refresh,
                         sfSymbol: 'arrow.clockwise',
                         enabled: auth.isLoggedIn &&
                             tpAuth.hasIdsBinding &&
@@ -1123,6 +1129,7 @@ class _SchedulePageState extends State<SchedulePage> {
                     AdaptivePopupMenuItem<String>(
                       value: 'exportCalendar',
                       label: _exportingCalendar ? '正在导出课表' : '导出课表',
+                      icon: TpIcons.download,
                       sfSymbol: 'square.and.arrow.up',
                       enabled: !_exportingCalendar,
                     ),
@@ -1131,32 +1138,41 @@ class _SchedulePageState extends State<SchedulePage> {
                   const AdaptivePopupMenuItem<String>(
                     value: 'semester',
                     label: '切换学期',
+                    icon: TpIcons.calendar,
                     sfSymbol: 'calendar',
                   ),
                   const AdaptivePopupMenuItem<String>(
                     value: 'source',
                     label: '课表来源',
+                    icon: TpIcons.graduation,
                     sfSymbol: 'tray.2',
                   ),
                   AdaptivePopupMenuItem<String>(
                     value: 'saturday',
                     label: '显示周六',
+                    icon: _showSaturday ? TpIcons.checkCircle : TpIcons.circle,
+                    sfSymbol: _showSaturday ? 'checkmark.circle.fill' : 'circle',
                     checked: _showSaturday,
                   ),
                   AdaptivePopupMenuItem<String>(
                     value: 'sunday',
                     label: '显示周日',
+                    icon: _showSunday ? TpIcons.checkCircle : TpIcons.circle,
+                    sfSymbol: _showSunday ? 'checkmark.circle.fill' : 'circle',
                     checked: _showSunday,
                   ),
                   AdaptivePopupMenuItem<String>(
                     value: 'ghost',
                     label: '显示非本周课程',
+                    icon: _showGhostCourses ? TpIcons.eye : TpIcons.eyeOff,
+                    sfSymbol: _showGhostCourses ? 'eye' : 'eye.slash',
                     checked: _showGhostCourses,
                   ),
                   const AdaptivePopupMenuItem<String>.divider(),
                   AdaptivePopupMenuItem<String>(
                     value: 'addCustom',
                     label: '添加课程',
+                    icon: TpIcons.add,
                     sfSymbol: 'plus',
                     enabled: _canAddCustomCourses,
                   ),
@@ -2198,7 +2214,7 @@ class _SchedulePageState extends State<SchedulePage> {
                   DesktopMenuRow(
                     selected: _showGhostCourses,
                     leading: Icon(
-                      _showGhostCourses ? TpIcons.checkCircle : TpIcons.circle,
+                      _showGhostCourses ? TpIcons.eye : TpIcons.eyeOff,
                       size: 18,
                     ),
                     title: Text('显示非本周课程', style: theme.textTheme.bodyMedium),
@@ -2262,7 +2278,7 @@ class _ScheduleViewBar extends StatelessWidget {
     final selectedIndex = viewMode == _ScheduleViewMode.week ? 0 : 1;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.surface,
+        color: colors.canvas,
         border: Border(
           bottom: BorderSide(color: colors.divider, width: 0.5),
         ),
@@ -2330,7 +2346,7 @@ class _DesktopSemesterSelectButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DesktopMenuRow(
-      leading: const Icon(TpIcons.swapColumns, size: 20),
+      leading: const Icon(TpIcons.calendar, size: 18),
       title: Text('切换学期', style: Theme.of(context).textTheme.bodyMedium),
       onTap: hasSemesters ? onTap : null,
     );

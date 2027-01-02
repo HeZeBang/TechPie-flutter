@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:fvp/fvp.dart';
 import 'package:video_player/video_player.dart';
 
+import '../components/tp_circular_progress.dart';
 import '../services/elrc_client.dart';
 import '../theme/theme.dart';
 
@@ -356,7 +357,7 @@ class _ElrcCameraGridState extends State<ElrcCameraGrid> {
         );
       }
       return const Center(
-        child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+        child: TpCircularProgress(size: 22, strokeWidth: 2, color: Colors.white),
       );
     }
     final frame = FittedBox(

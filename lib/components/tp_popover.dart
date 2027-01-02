@@ -198,12 +198,12 @@ class _TpPopoverHostState<T> extends State<_TpPopoverHost<T>>
                 maxWidth: clampedWidth,
                 maxHeight: availableHeight,
               ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: TpGlassSurface(
-                  key: TpPopoverButton.popoverKey,
-                  borderRadius: BorderRadius.circular(TpTokens.radiusM),
-                  padding: widget.padding,
+              child: TpGlassSurface(
+                key: TpPopoverButton.popoverKey,
+                borderRadius: BorderRadius.circular(TpTokens.radiusM),
+                padding: widget.padding,
+                child: Material(
+                  type: MaterialType.transparency,
                   child: SingleChildScrollView(
                     child: widget.builder(context, _close),
                   ),
@@ -245,6 +245,7 @@ class _TpPopoverHostState<T> extends State<_TpPopoverHost<T>>
             );
 
             return Stack(
+              clipBehavior: Clip.none,
               children: <Widget>[
                 Positioned(
                   left: left,

@@ -62,13 +62,18 @@ class CampusJobPanels extends StatefulWidget {
 class _CampusJobPanelsState extends State<CampusJobPanels>
     with WidgetsBindingObserver {
   late final service = CampusJobService(widget.client, widget.studentId);
-  final _searchCtrl = TextEditingController();
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   late CampusJobProgram program = widget.initialProgram;
   int panel = 0;
   int _refreshNonce = 0;
   bool showPay = false;
   String _query = '';
   CampusJobOpening? selected;
+
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
@@ -86,12 +91,16 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _searchCtrl.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     service.dispose();
     super.dispose();
   }
 
   void load(int next, CampusJobProgram target) {
+    _search.enabled = next == 0;
+    _search.resetScroll();
     setState(() {
       panel = next;
       program = target;
@@ -320,8 +329,15 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
               placementGroup: 'leading-main',
             ),
           ],
-          trailingItems: const [
+          trailingItems: [
             IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: '搜索岗位',
+              hidden: !_search.showAppBarAction,
+              placementGroup: 'trailing-main',
+            ),
+            const IosNativeNavigationBarItem(
               id: 'refresh',
               sfSymbol: 'arrow.clockwise',
               accessibilityLabel: '刷新',
@@ -331,6 +347,8 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
           onItemPressed: (id) {
             if (id == 'back') {
               unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
             } else if (id == 'refresh') {
               unawaited(_refresh());
             }
@@ -339,6 +357,10 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
         material: () => BlurredAppBar(
           title: const Text('校园岗位'),
           actions: [
+            TpFloatingSearchAction(
+              controller: _search,
+              tooltip: '搜索岗位',
+            ),
             PageRefreshButton(onRefresh: _refresh),
             if (!isDesktop())
               TpIconButton(
@@ -349,38 +371,38 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
           ],
         ),
       ),
-      body: PageRefreshIndicator(
-        onRefresh: _refresh,
-        child: EgateVisitBody(
-          topInset: topInset,
-          children: [
-            AdaptiveSegmentedControl(
-              value: program.index,
-              segments: [for (final p in CampusJobProgram.values) p.label],
-              onChanged: (i) => load(0, CampusJobProgram.values[i]),
-            ),
-            Wrap(
-              spacing: TpTokens.space2,
-              children: [
-                for (final (i, label) in [
-                  '可申请岗位',
-                  '我的申请',
-                  if (program == CampusJobProgram.workStudy) '在岗薪资',
-                ].indexed)
-                  TpChip(
-                    selected: panel == i,
-                    label: label,
-                    variant: TpChipVariant.choice,
-                    onTap: () => load(i, program),
-                  ),
-              ],
-            ),
-            if (panel == 0)
-              TpTextField.search(
-                controller: _searchCtrl,
-                hintText: '搜索岗位、用工单位或类别',
-                onChanged: (v) => setState(() => _query = v),
-                onClear: () => setState(() => _query = ''),
+      body: TpFloatingSearchHost(
+        controller: _search,
+        maxWidth: 880,
+        hintText: '搜索岗位、用工单位或类别',
+        onChanged: (v) => setState(() => _query = v),
+        onClear: () => setState(() => _query = ''),
+        child: PageRefreshIndicator(
+          onRefresh: _refresh,
+          child: EgateVisitBody(
+            topInset: topInset +
+                (panel == 0 ? TpFloatingSearchHost.floatingClearance : 0.0),
+            children: [
+              AdaptiveSegmentedControl(
+                value: program.index,
+                segments: [for (final p in CampusJobProgram.values) p.label],
+                onChanged: (i) => load(0, CampusJobProgram.values[i]),
+              ),
+              Wrap(
+                spacing: TpTokens.space2,
+                children: [
+                  for (final (i, label) in [
+                    '可申请岗位',
+                    '我的申请',
+                    if (program == CampusJobProgram.workStudy) '在岗薪资',
+                  ].indexed)
+                    TpChip(
+                      selected: panel == i,
+                      label: label,
+                      variant: TpChipVariant.choice,
+                      onTap: () => load(i, program),
+                    ),
+                ],
               ),
             TpButton(
               variant: TpButtonVariant.secondary,
@@ -435,13 +457,14 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
                   ),
                 ),
               ),
-            if (panel == 2)
-              EgateQueryResult(
-                key: ValueKey(('pay', _refreshNonce)),
-                load: service.employment,
-                builder: payPanel,
-              ),
-          ],
+              if (panel == 2)
+                EgateQueryResult(
+                  key: ValueKey(('pay', _refreshNonce)),
+                  load: service.employment,
+                  builder: payPanel,
+                ),
+            ],
+          ),
         ),
       ),
     );

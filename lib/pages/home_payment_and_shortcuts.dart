@@ -13,12 +13,17 @@ extension _HomePaymentAndShortcuts on _HomePageState {
         final balanceText = balance == null ? null : '¥ ${balance.toYuanFixed()}';
         const id = HomeWidgetId.campusCard;
         final status = _homeRefresh.statusOf(id);
+        final isInitialLoading = campusCard.configured &&
+            balance == null &&
+            (status == HomeRefreshStatus.idle ||
+                status == HomeRefreshStatus.loading);
         return TpCampusCardStrip(
           configured: campusCard.configured,
+          loading: isInitialLoading,
           balanceText: balanceText,
           balanceStatus: switch (status) {
-            HomeRefreshStatus.idle => '余额待查询',
-            HomeRefreshStatus.loading => '余额查询中',
+            HomeRefreshStatus.idle => null,
+            HomeRefreshStatus.loading => null,
             HomeRefreshStatus.succeeded => '暂无余额',
             HomeRefreshStatus.failed => '余额暂不可用',
           },

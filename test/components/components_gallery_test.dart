@@ -39,6 +39,7 @@ void main() {
       '可展开组 TpExpansionTile',
       '滑动操作 TpDismissible',
       '输入框 TpTextField / TpTextFieldGroup',
+      '折叠与悬浮搜索 TpFloatingSearchHost',
       '表单校验 TpTextFormField',
       '日期 / 年月 / 滚轮 TpDatePickerField / TpWheelPickerField',
       '开关 / 复选 / 单选',
@@ -108,6 +109,9 @@ void main() {
     expect(find.byType(TpRangeSlider), findsOneWidget);
     expect(find.byType(TpTextField), findsWidgets);
     expect(find.byType(TpTextFieldGroup), findsOneWidget);
+    expect(find.byType(TpFloatingSearchHost), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchHost.floatingFieldKey), findsOneWidget);
+    expect(find.byType(TpFloatingSearchAction), findsOneWidget);
     expect(find.byType(TpTextFormField), findsOneWidget);
     expect(find.byType(TpDatePickerField), findsOneWidget);
     expect(find.byType(TpDateRangePickerField), findsOneWidget);
@@ -131,7 +135,7 @@ void main() {
     expect(find.byType(TpCard), findsWidgets);
     expect(find.byType(TpStateCard), findsWidgets);
     expect(find.byType(TpPageHeader), findsOneWidget);
-    expect(find.byType(TpAppBar), findsNWidgets(4));
+    expect(find.byType(TpAppBar), findsNWidgets(5));
     expect(find.byType(TpBottomNavBar), findsNWidgets(2));
     expect(find.byType(TpSidebar), findsOneWidget);
     expect(find.byType(TpTabStrip), findsWidgets);

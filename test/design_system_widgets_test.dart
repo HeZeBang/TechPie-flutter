@@ -20,7 +20,7 @@ void main() {
     );
   }
 
-  testWidgets('TpCard renders borderless in light and bordered in dark/AMOLED',
+  testWidgets('TpCard renders borderless in light and dark, and bordered only in AMOLED',
       (tester) async {
     for (final tp in [
       TpColors.light(),
@@ -53,7 +53,7 @@ void main() {
         find.descendant(of: find.byType(TpCard), matching: find.byType(Material)).first,
       );
       final shape = material.shape! as RoundedRectangleBorder;
-      if (tp.isDark) {
+      if (tp.isAmoled) {
         expect(shape.side, isNot(BorderSide.none));
       } else {
         expect(shape.side, BorderSide.none);

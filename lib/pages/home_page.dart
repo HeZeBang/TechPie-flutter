@@ -63,6 +63,11 @@ part 'home_payment_and_shortcuts.dart';
 class HomePage extends StatefulWidget {
   const HomePage({super.key, this.refreshCoordinator});
 
+  /// Scroll offset where the large greeting header has fully faded out and the
+  /// frosted AppBar compact title has reached 100% opacity. Used as the
+  /// magnetic scroll-snap extent so users never rest on half-faded header text.
+  static const double headerSnapExtent = 56.0;
+
   final HomeRefreshCoordinator? refreshCoordinator;
 
   @override
@@ -101,8 +106,15 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final double next = notification.metrics.pixels.clamp(0.0, 400.0);
     final bool wasScrolled = _scrollOffset > 2;
     final bool isScrolled = next > 2;
+    final bool settledEdge =
+        notification is ScrollEndNotification ||
+        (next <= 0.05 && _scrollOffset > 0.0) ||
+        (next >= HomePage.headerSnapExtent &&
+            _scrollOffset < HomePage.headerSnapExtent);
     final bool morphChanged =
-        (next - _scrollOffset).abs() >= 1.5 && (next <= 96 || _scrollOffset <= 96);
+        ((next - _scrollOffset).abs() >= 1.5 ||
+            (settledEdge && (next - _scrollOffset).abs() > 0.01)) &&
+        (next <= 96 || _scrollOffset <= 96);
     if (wasScrolled != isScrolled || morphChanged) {
       setState(() => _scrollOffset = next);
     }
@@ -970,7 +982,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                         onRefresh: _refreshHome,
                         edgeOffset: _isEditing ? 0 : barClearance,
                         child: CustomScrollView(
-                          physics: const AlwaysScrollableScrollPhysics(),
+                          physics: const TpProfileSnapScrollPhysics(
+                            snapExtent: HomePage.headerSnapExtent,
+                            parent: AlwaysScrollableScrollPhysics(),
+                          ),
                           slivers: [
                             SliverToBoxAdapter(
                               child: AnimatedPadding(

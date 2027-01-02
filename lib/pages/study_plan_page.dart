@@ -31,16 +31,23 @@ class StudyPlanPage extends StatefulWidget {
 }
 
 class _StudyPlanPageState extends State<StudyPlanPage> {
-  final _searchCtrl = TextEditingController();
+  late final TpFloatingSearchController _search = TpFloatingSearchController()
+    ..addListener(_onSearchStateChanged);
   StudyPlanService? _service;
   var _full = false, _unfinished = false, _busy = false, _exporting = false;
   String _query = '';
   String? _error;
   int _request = 0, _accountRevision = 0;
 
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
-    _searchCtrl.dispose();
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     _service?.removeListener(_changed);
     super.dispose();
   }
@@ -230,6 +237,14 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
             ),
           ],
           trailingItems: [
+            if (ready && !isGraduate)
+              IosNativeNavigationBarItem(
+                id: 'search',
+                sfSymbol: 'magnifyingglass',
+                accessibilityLabel: '搜索培养计划',
+                hidden: !_search.showAppBarAction,
+                placementGroup: 'trailing-main',
+              ),
             IosNativeNavigationBarItem(
               id: 'refresh',
               sfSymbol: 'arrow.clockwise',
@@ -249,6 +264,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
             switch (id) {
               case 'back':
                 unawaited(maybePopAdaptivePage<void>(context));
+              case 'search':
+                _search.openFloating();
               case 'refresh':
                 unawaited(_load(refresh: true));
               case 'export':
@@ -259,6 +276,11 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
         material: () => BlurredAppBar(
           title: const Text('培养计划'),
           actions: [
+            if (ready && !isGraduate)
+              TpFloatingSearchAction(
+                controller: _search,
+                tooltip: '搜索培养计划',
+              ),
             PageRefreshButton(
               onRefresh: () => _load(refresh: true),
               enabled: ready,
@@ -313,15 +335,22 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                     ),
                   ),
                 )
-              : PageRefreshIndicator(
-              onRefresh: () => _load(refresh: true),
-              child: ListView(
+              : TpFloatingSearchHost(
+                  controller: _search,
+                  maxWidth: 880,
+                  hintText: '搜索模块、课程名或代码',
+                  onChanged: (v) =>
+                      setState(() => _query = v.trim().toLowerCase()),
+                  onClear: () => setState(() => _query = ''),
+                  child: PageRefreshIndicator(
+                    onRefresh: () => _load(refresh: true),
+                    child: ListView(
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,
-                  topInset + TpTokens.space4,
+                  topInset + TpTokens.space4 + TpFloatingSearchHost.floatingClearance,
                   TpTokens.pageHorizontalPadding,
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),
@@ -387,28 +416,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                             unawaited(_load());
                           },
                         ),
-                        const SizedBox(height: TpTokens.space3),
-                        TpTextField(
-                          controller: _searchCtrl,
-                          hintText: '搜索模块、课程名或代码',
-                          prefixIcon: TpIcons.search,
-                          textInputAction: TextInputAction.search,
-                          showClearButton: false,
-                          suffix: _query.isEmpty
-                              ? null
-                              : TpIconButton(
-                                  tooltip: '清除搜索',
-                                  size: 28,
-                                  iconSize: TpTokens.iconS - 2,
-                                  icon: TpIcons.close,
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() => _query = '');
-                                  },
-                                ),
-                          onChanged: (v) =>
-                              setState(() => _query = v.trim().toLowerCase()),
-                        ),
+                        const SizedBox(height: TpTokens.space2),
                         AdaptiveSwitchRow(
                           title: '仅看未完成',
                           value: _unfinished,
@@ -458,6 +466,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                 ],
               ),
             ),
+          ),
     );
   }
 

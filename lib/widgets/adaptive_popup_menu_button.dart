@@ -48,7 +48,7 @@ class AdaptivePopupMenuItem<T> {
 /// Platform-adaptive toolbar/action menu button:
 /// - macOS: native `NSPopUpButton(pullsDown: true)` (`MacosNativePopUpButton.menu`)
 /// - iOS: native `UIMenu` (`CNPopupMenuButton.icon` / `CNPopupMenuButton`)
-/// - Other platforms: Material `PopupMenuButton`
+/// - Other platforms: PieUI [TpPopupMenuButton]
 class AdaptivePopupMenuButton<T> extends StatelessWidget {
   const AdaptivePopupMenuButton({
     super.key,
@@ -162,7 +162,7 @@ class AdaptivePopupMenuButton<T> extends StatelessWidget {
             key: item.key,
             label: item.label,
             icon: item.icon,
-            selected: item.checked ?? false,
+            checked: item.checked,
             destructive: item.destructive,
             enabled: item.enabled,
             onTap: () {

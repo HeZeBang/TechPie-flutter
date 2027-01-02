@@ -156,21 +156,7 @@ extension _StudySlides on _ElrcStudyPanelState {
                                       ),
                                       if (slide.description.isNotEmpty) ...[
                                         const SizedBox(width: TpTokens.space2),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: colors.surfaceSubtle,
-                                            borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-                                          ),
-                                          child: Text(
-                                            'PPT 摘要',
-                                            style: TpTypography.badge(colors.textMuted)
-                                                .copyWith(fontSize: 10.5),
-                                          ),
-                                        ),
+                                        const TpBadge(label: 'PPT 摘要', tone: TpBadgeTone.muted),
                                       ],
                                     ],
                                   ),
@@ -217,18 +203,8 @@ extension _StudySlides on _ElrcStudyPanelState {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(TpTokens.radiusXs),
-                          ),
-                          child: Text(
-                            'PPT 摘要',
-                            style: TpTypography.badge(colors.textMuted).copyWith(fontSize: 10.5),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
+                        const TpBadge(label: 'PPT 摘要', tone: TpBadgeTone.muted),
+                        const SizedBox(height: TpTokens.space1),
                         ElrcStudyText(
                           slide.description,
                           query: _query,

@@ -43,8 +43,10 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   static const String _allInstitute = '__all__';
 
   CourseBenchService? _service;
-  final _searchCtrl = TextEditingController();
   late int _segment = widget.initialSegment.clamp(0, 2);
+  late final TpFloatingSearchController _search = TpFloatingSearchController(
+    enabled: _segment == 0 || _segment == 2,
+  )..addListener(_onSearchStateChanged);
 
   String _query = '';
   String _courseInstitute = _allInstitute;
@@ -68,15 +70,21 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
   CourseBenchCourse? _selectedSplitCourse;
 
+  void _onSearchStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onSearchTextChanged() {
+    final next = _search.text.trim().toLowerCase();
+    if (next != _query) {
+      setState(() => _query = next);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _searchCtrl.addListener(() {
-      final next = _searchCtrl.text.trim().toLowerCase();
-      if (next != _query) {
-        setState(() => _query = next);
-      }
-    });
+    _search.textController.addListener(_onSearchTextChanged);
   }
 
   @override
@@ -96,7 +104,10 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   @override
   void dispose() {
     _service?.removeListener(_onServiceUpdated);
-    _searchCtrl.dispose();
+    _search.textController.removeListener(_onSearchTextChanged);
+    _search
+      ..removeListener(_onSearchStateChanged)
+      ..dispose();
     super.dispose();
   }
 
@@ -359,15 +370,22 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
               placementGroup: 'leading-main',
             ),
           ],
-          trailingItems: const [
+          trailingItems: [
             IosNativeNavigationBarItem(
+              id: 'search',
+              sfSymbol: 'magnifyingglass',
+              accessibilityLabel: '搜索课程或教师',
+              hidden: !_search.showAppBarAction,
+              placementGroup: 'trailing-main',
+            ),
+            const IosNativeNavigationBarItem(
               id: 'mine',
               title: '我的',
               sfSymbol: 'person.crop.circle',
               accessibilityLabel: '我的评教',
               placementGroup: 'trailing-main',
             ),
-            IosNativeNavigationBarItem(
+            const IosNativeNavigationBarItem(
               id: 'web',
               title: '网页',
               sfSymbol: 'safari',
@@ -378,6 +396,8 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
           onItemPressed: (id) {
             if (id == 'back') {
               unawaited(maybePopAdaptivePage<void>(context));
+            } else if (id == 'search') {
+              _search.openFloating();
             } else if (id == 'mine') {
               unawaited(
                 pushAdaptivePage<void>(context, builder: (_) => const CourseBenchUserPage()),
@@ -390,6 +410,10 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         material: () => BlurredAppBar(
           title: const Text('CourseBench 评教'),
           actions: [
+            TpFloatingSearchAction(
+              controller: _search,
+              tooltip: '搜索课程或教师',
+            ),
             TpIconButton(
               tooltip: '我的评教',
               icon: TpIcons.profile,
@@ -460,6 +484,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     required bool isSplit,
   }) {
     final colors = context.tpColors;
+    final searchHint = _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院';
     return Column(
       children: [
         Padding(
@@ -476,6 +501,8 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                 value: _segment,
                 segments: const ['课程', '最新评教', '教师'],
                 onChanged: (idx) {
+                  _search.enabled = idx == 0 || idx == 2;
+                  _search.resetScroll();
                   setState(() => _segment = idx);
                   unawaited(_loadSegmentData(idx));
                 },
@@ -510,11 +537,6 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
                 ),
               ],
               if (_segment == 0 || _segment == 2) ...[
-                const SizedBox(height: TpTokens.space2),
-                TpTextField.search(
-                  controller: _searchCtrl,
-                  hintText: _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院',
-                ),
                 const SizedBox(height: TpTokens.space2),
                 if (_segment == 0)
                   Row(
@@ -570,11 +592,17 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
           ),
         ),
         Expanded(
-          child: switch (_segment) {
-            0 => _buildCoursesList(context, service, isSplit: isSplit),
-            1 => _buildRecentList(context, service, isSplit: isSplit),
-            _ => _buildTeachersList(context, service),
-          },
+          child: TpFloatingSearchHost(
+            controller: _search,
+            topOffset: 0.0,
+            maxWidth: isSplit ? 390 : 820,
+            hintText: searchHint,
+            child: switch (_segment) {
+              0 => _buildCoursesList(context, service, isSplit: isSplit),
+              1 => _buildRecentList(context, service, isSplit: isSplit),
+              _ => _buildTeachersList(context, service),
+            },
+          ),
         ),
       ],
     );
@@ -590,7 +618,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         child: ListView.separated(
           padding: const EdgeInsets.fromLTRB(
             TpTokens.pageHorizontalPadding,
-            TpTokens.space1,
+            TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
             TpTokens.pageHorizontalPadding,
             TpTokens.space6,
           ),
@@ -602,7 +630,12 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     }
     if (_coursesError != null && service.courses.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+        padding: const EdgeInsets.fromLTRB(
+          TpTokens.pageHorizontalPadding,
+          TpTokens.space4 + TpFloatingSearchHost.floatingClearance,
+          TpTokens.pageHorizontalPadding,
+          TpTokens.pageHorizontalPadding,
+        ),
         child: Center(
           child: TpStateCard.error(
             title: '加载课程列表失败',
@@ -615,11 +648,14 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
     final filtered = _filteredCourses(service);
     if (filtered.isEmpty) {
-      return const Center(
-        child: TpStateCard.empty(
-          icon: TpIcons.search,
-          title: '没有匹配的课程',
-          message: '试试更换搜索关键词或学院筛选',
+      return const Padding(
+        padding: EdgeInsets.only(top: TpFloatingSearchHost.floatingClearance),
+        child: Center(
+          child: TpStateCard.empty(
+            icon: TpIcons.search,
+            title: '没有匹配的课程',
+            message: '试试更换搜索关键词或学院筛选',
+          ),
         ),
       );
     }
@@ -630,7 +666,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(
           TpTokens.pageHorizontalPadding,
-          TpTokens.space1,
+          TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
           TpTokens.pageHorizontalPadding,
           TpTokens.space6,
         ),
@@ -785,7 +821,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         child: ListView.separated(
           padding: const EdgeInsets.fromLTRB(
             TpTokens.pageHorizontalPadding,
-            TpTokens.space1,
+            TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
             TpTokens.pageHorizontalPadding,
             TpTokens.space6,
           ),
@@ -797,7 +833,12 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     }
     if (_teachersError != null && service.teachers.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+        padding: const EdgeInsets.fromLTRB(
+          TpTokens.pageHorizontalPadding,
+          TpTokens.space4 + TpFloatingSearchHost.floatingClearance,
+          TpTokens.pageHorizontalPadding,
+          TpTokens.pageHorizontalPadding,
+        ),
         child: Center(
           child: TpStateCard.error(
             title: '加载教师列表失败',
@@ -810,11 +851,14 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
     final filtered = _filteredTeachers(service);
     if (filtered.isEmpty) {
-      return const Center(
-        child: TpStateCard.empty(
-          icon: TpIcons.search,
-          title: '没有匹配的教师',
-          message: '试试更换姓名或学院条件',
+      return const Padding(
+        padding: EdgeInsets.only(top: TpFloatingSearchHost.floatingClearance),
+        child: Center(
+          child: TpStateCard.empty(
+            icon: TpIcons.search,
+            title: '没有匹配的教师',
+            message: '试试更换姓名或学院条件',
+          ),
         ),
       );
     }
@@ -825,7 +869,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(
           TpTokens.pageHorizontalPadding,
-          TpTokens.space1,
+          TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
           TpTokens.pageHorizontalPadding,
           TpTokens.space6,
         ),

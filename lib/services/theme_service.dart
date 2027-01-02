@@ -295,18 +295,18 @@ class ThemeService extends ChangeNotifier {
         : BorderSide(color: tp.border);
     final dialogShape = RoundedRectangleBorder(
       borderRadius: const BorderRadius.all(Radius.circular(TpTokens.radiusL)),
-      side: cardBorder,
+      side: isDark ? BorderSide(color: tp.divider) : BorderSide.none,
     );
     final inputBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(TpTokens.radiusS),
       borderSide: BorderSide(
-        color: isDark ? tp.border : scheme.outline.withValues(alpha: 0.45),
+        color: isDark ? tp.divider : scheme.outline.withValues(alpha: 0.45),
       ),
     );
     final iosInputBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(TpTokens.radiusS),
       borderSide: BorderSide(
-        color: isDark ? tp.border : tp.divider,
+        color: tp.divider,
         width: 0.75,
       ),
     );
@@ -443,7 +443,7 @@ class ThemeService extends ChangeNotifier {
         shape: RoundedRectangleBorder(
           borderRadius:
               const BorderRadius.all(Radius.circular(TpTokens.radiusM)),
-          side: BorderSide(color: isDark ? tp.border : tp.divider),
+          side: BorderSide(color: tp.divider),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -454,7 +454,7 @@ class ThemeService extends ChangeNotifier {
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.all(Radius.circular(TpTokens.radiusM)),
-          side: BorderSide(color: isDark ? tp.border : tp.divider, width: 0.75),
+          side: BorderSide(color: tp.divider, width: 0.75),
         ),
         insetPadding: _snackBarInsets,
       ),
@@ -484,7 +484,7 @@ class ThemeService extends ChangeNotifier {
             );
           }
           return BorderSide(
-            color: isDark ? tp.border : scheme.outline.withValues(alpha: 0.45),
+            color: isDark ? tp.divider : scheme.outline.withValues(alpha: 0.45),
           );
         }),
         shape: RoundedRectangleBorder(
@@ -521,7 +521,7 @@ class ThemeService extends ChangeNotifier {
               );
             }
             return BorderSide(
-              color: isDark ? tp.border : scheme.outline.withValues(alpha: 0.45),
+              color: isDark ? tp.divider : scheme.outline.withValues(alpha: 0.45),
             );
           }),
         ),

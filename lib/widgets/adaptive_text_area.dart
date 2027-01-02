@@ -59,7 +59,7 @@ class AdaptiveTextArea extends StatelessWidget {
     } else {
       final colors = context.tpColors;
       final background = embedded ? colors.surfaceSubtle : colors.surface;
-      final borderColor = colors.isDark ? colors.border : colors.divider;
+      final borderColor = colors.divider;
       field = ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 108),
         child: CupertinoTextField(

@@ -9,6 +9,11 @@ import 'package:techpie/widgets/page_refresh.dart';
 /// [TpAppBar] identically with frameless circular PieUI action buttons,
 /// transparent resting state at scroll offset 0, progressive blur + saturation
 /// + readable frosted base fill on scroll, and soft Light-mode elevation shadow.
+///
+/// Set [flat] to `true` when a non-scrolling switcher strip sits directly
+/// beneath the app bar (e.g. `SchedulePage`) to disable frosted blur, gradient,
+/// elevation shadow, and bottom hairline, rendering a clean flat
+/// `backgroundColor ?? colors.canvas` surface instead.
 class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
   const BlurredAppBar({
     super.key,
@@ -23,9 +28,16 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.elevation = 0,
     this.blurSigma = 12,
     this.backgroundOpacity = 0.86,
+    this.backgroundColor,
     this.foregroundColor,
     this.scrollProgress,
+    this.flat = false,
   });
+
+  /// Key attached to the flat non-frosted surface when [flat] is `true`.
+  static const Key flatSurfaceKey = ValueKey<String>(
+    'blurred-app-bar-flat-surface',
+  );
 
   final Widget? leading;
   final bool automaticallyImplyLeading;
@@ -38,6 +50,7 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
   final double elevation;
   final double blurSigma;
   final double backgroundOpacity;
+  final Color? backgroundColor;
   final Color? foregroundColor;
 
   /// Optional explicit scroll progression in `[0.0, 1.0]`. When omitted,
@@ -45,6 +58,10 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// by `AdaptiveNavigationScaffold` / `ApplePinnedHeaderLayout`), or defaults
   /// to `1.0` when mounted standalone.
   final double? scrollProgress;
+
+  /// Disables frosted blur, scroll-elevation shadow, and bottom hairline,
+  /// painting a clean flat [backgroundColor] (defaulting to `colors.canvas`).
+  final bool flat;
 
   @override
   Size get preferredSize => Size.fromHeight(
@@ -75,7 +92,8 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
     final theme = Theme.of(context);
     final colors = context.tpColors;
     final appBarTheme = theme.appBarTheme;
-    final baseColor = appBarTheme.backgroundColor ?? colors.surface;
+    final baseColor =
+        backgroundColor ?? (flat ? colors.canvas : (appBarTheme.backgroundColor ?? colors.surface));
     final resolvedActions = _resolveActions();
 
     if (usesLegacyIosChrome()) {
@@ -92,8 +110,8 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
         backgroundColor: baseColor,
         foregroundColor: foregroundColor,
         surfaceTintColor: Colors.transparent,
-        elevation: elevation,
-        scrolledUnderElevation: elevation,
+        elevation: flat ? 0 : elevation,
+        scrolledUnderElevation: flat ? 0 : elevation,
         shadowColor: Colors.transparent,
       );
     }
@@ -131,9 +149,19 @@ class BlurredAppBar extends StatelessWidget implements PreferredSizeWidget {
       ),
     );
 
+    if (flat) {
+      return Material(
+        key: flatSurfaceKey,
+        color: backgroundColor ?? colors.canvas,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        child: appBarContent,
+      );
+    }
+
     Widget wrapSurface(double progress) => TpFrostedBarSurface(
           progress: progress,
-          tintColor: colors.surface,
+          tintColor: backgroundColor ?? colors.surface,
           maxBlurSigma: blurSigma,
           lightFillOpacity: backgroundOpacity,
           child: appBarContent,

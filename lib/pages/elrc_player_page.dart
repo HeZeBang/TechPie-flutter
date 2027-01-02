@@ -17,7 +17,9 @@ import '../services/elrc_player_levels.dart';
 import '../services/elrc_settings.dart';
 import '../services/elrc_timing.dart';
 import '../theme/theme.dart';
+import '../utils/adaptive_motion.dart';
 import '../utils/haptics.dart';
+import '../utils/motion.dart';
 import '../utils/platform.dart';
 import '../widgets/adaptive_feedback.dart';
 import '../widgets/adaptive_navigation_scaffold.dart';
@@ -1385,23 +1387,35 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (!_loading && _selected != index) unawaited(_load(index));
   }
 
-  List<({String value, String label, String symbol})> get _menuEntries => [
+  List<({String value, String label, IconData icon, String symbol})> get _menuEntries => [
         if (!_nativePip && widget.sources.length > 1)
-          (value: 'cameras', label: '画面与音源', symbol: 'video'),
-        if (_study.available) (value: 'bookmark', label: '添加时间书签', symbol: 'bookmark'),
+          (value: 'cameras', label: '画面与音源', icon: TpIcons.recordings, symbol: 'video'),
+        if (_study.available)
+          (value: 'bookmark', label: '添加时间书签', icon: TpIcons.addBookmark, symbol: 'bookmark'),
         if (_pip.supported)
           (
             value: 'pip',
             label: _nativePip ? '返回播放器' : '画中画',
+            icon: TpIcons.pictureInPicture,
             symbol: _nativePip ? 'pip.exit' : 'pip.enter',
           ),
-        (value: 'details', label: '视频详情', symbol: 'info.circle'),
+        (value: 'details', label: '视频详情', icon: TpIcons.info, symbol: 'info.circle'),
         (
           value: 'help',
           label: _mobile ? '手势说明' : '快捷键说明',
+          icon: TpIcons.help,
           symbol: 'questionmark.circle',
         ),
-        (value: 'settings', label: '录播设置', symbol: 'gearshape'),
+        (value: 'settings', label: '录播设置', icon: TpIcons.settings, symbol: 'gearshape'),
+      ];
+
+  List<TpPopupMenuItem> get _tpMenuItems => [
+        for (final entry in _menuEntries)
+          TpPopupMenuItem(
+            icon: entry.icon,
+            label: entry.label,
+            onTap: () => unawaited(_runMenuAction(entry.value)),
+          ),
       ];
 
   Future<void> _runMenuAction(String? choice) async {
@@ -1436,19 +1450,35 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (mounted && !_closing) _showControls();
   }
 
+  Future<void> _menuFrom(BuildContext anchorContext) async {
+    if (_locked || !mounted) return;
+    final renderObject = anchorContext.findRenderObject();
+    final anchor = renderObject is RenderBox && renderObject.attached && renderObject.hasSize
+        ? (renderObject.localToGlobal(Offset.zero) & renderObject.size)
+        : Rect.fromLTWH(MediaQuery.sizeOf(context).width - 48, 50, 40, 40);
+    await showTpPopupMenu(
+      context: anchorContext,
+      anchor: anchor,
+      items: _tpMenuItems,
+    );
+  }
+
   Future<void> _menu([Offset? point]) async {
     if (_locked || !mounted) return;
-    final box = Overlay.of(context).context.findRenderObject()! as RenderBox;
-    point ??= Offset(box.size.width - 20, 50);
-    final choice = await showMenu<String>(
+    if (point != null) {
+      await showTpContextMenu(
+        context: context,
+        globalPosition: point,
+        items: _tpMenuItems,
+      );
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    await showTpPopupMenu(
       context: context,
-      position: RelativeRect.fromRect(point & const Size(1, 1), Offset.zero & box.size),
-      items: [
-        for (final entry in _menuEntries)
-          PopupMenuItem(value: entry.value, child: Text(entry.label)),
-      ],
+      anchor: Rect.fromLTWH(size.width - 48, 50, 40, 40),
+      items: _tpMenuItems,
     );
-    await _runMenuAction(choice);
   }
 
   Future<void> _choose<T>(
@@ -1457,30 +1487,39 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     T current,
     ValueChanged<T> apply,
   ) async {
-    final result = await showModalBottomSheet<T>(
+    final result = await TpBottomSheet.show<T>(
       context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      isScrollControlled: true,
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-            ),
-            for (final entry in options.entries)
-              ListTile(
-                title: Text(entry.value),
-                selected: entry.key == current,
-                trailing: entry.key == current ? const Icon(TpIcons.check) : null,
-                onTap: () => Navigator.pop(context, entry.key),
-              ),
-          ],
-        ),
-      ),
+      useRootNavigator: true,
+      title: title,
+      showCloseButton: true,
+      expandable: false,
+      padding: EdgeInsets.zero,
+      builder: (sheetContext) {
+        final colors = sheetContext.tpColors;
+        final entries = options.entries.toList();
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            TpTokens.space2,
+            0,
+            TpTokens.space2,
+            TpBottomSheet.contentBottomPaddingOf(sheetContext),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < entries.length; i++)
+                TpCell(
+                  title: entries[i].value,
+                  showDivider: i < entries.length - 1,
+                  trailing: entries[i].key == current
+                      ? Icon(TpIcons.check, size: TpTokens.iconS, color: colors.brandInk)
+                      : null,
+                  onTap: () => Navigator.pop(sheetContext, entries[i].key),
+                ),
+            ],
+          ),
+        );
+      },
     );
     if (result != null && mounted && !_closing) apply(result);
   }
@@ -1523,14 +1562,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
               children: [
                 Text(
                   '字幕语言',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: TpTypography.cardTitle(colors),
                 ),
                 const SizedBox(height: TpTokens.space1),
                 for (final entry in options.entries)
-                  InkWell(
+                  TpRipple(
                     borderRadius: BorderRadius.circular(TpTokens.radiusS),
                     onTap: () => _settings.captions = entry.key,
                     child: Padding(
@@ -1551,13 +1587,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                             ),
                           ),
                           if (entry.key == _settings.captions)
-                            Icon(TpIcons.check, size: 16, color: colors.brandInk),
+                            Icon(TpIcons.check, size: TpTokens.iconS, color: colors.brandInk),
                         ],
                       ),
                     ),
                   ),
                 const SizedBox(height: TpTokens.space2),
-                Divider(height: 1, color: colors.divider),
+                const TpDivider(height: 1),
                 const SizedBox(height: TpTokens.space2),
                 Row(
                   children: [
@@ -1725,7 +1761,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                           ),
                         ),
                       ),
-                      IconButton(tooltip: '更多', onPressed: _menu, icon: const Icon(TpIcons.more)),
+                      Builder(
+                        builder: (btnCtx) => IconButton(
+                          tooltip: '更多',
+                          onPressed: () => unawaited(_menuFrom(btnCtx)),
+                          icon: const Icon(TpIcons.more),
+                        ),
+                      ),
                     ],
                   );
                 },
@@ -1957,7 +1999,13 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                       ),
                     ),
                   if (_fullscreen && !landscape && box.maxWidth >= 200)
-                    icon(TpIcons.more, '更多', _menu),
+                    Builder(
+                      builder: (btnCtx) => icon(
+                        TpIcons.more,
+                        '更多',
+                        () => unawaited(_menuFrom(btnCtx)),
+                      ),
+                    ),
                   if (hasTextExit)
                     Tooltip(
                       message: '退出全屏',
@@ -2044,28 +2092,22 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
     if (_error case final error?) {
       return Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(TpIcons.alertCircle, size: 40),
-                const SizedBox(height: 12),
-                Text('视频加载失败', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
-                Text(error, textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                TpButton(
-                  onPressed: () {
-                    _unavailable.clear();
-                    unawaited(_load(_selected));
-                  },
-                  label: '重新加载',
-                ),
-                const SizedBox(height: 16),
-                Text(ElrcPlayerPage.diagnosticHint, style: Theme.of(context).textTheme.bodySmall),
-              ],
+          padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+          child: TpPageBody(
+            maxWidth: 440,
+            child: TpStateCard.error(
+              title: '视频加载失败',
+              message: error,
+              primaryActionLabel: '重新加载',
+              onPrimaryAction: () {
+                _unavailable.clear();
+                unawaited(_load(_selected));
+              },
+              footer: Text(
+                ElrcPlayerPage.diagnosticHint,
+                textAlign: TextAlign.center,
+                style: TpTypography.cardMeta(context.tpColors),
+              ),
             ),
           ),
         ),
@@ -2419,22 +2461,37 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
         child: SafeArea(
           child: Column(
             children: [
-              Row(
-                children: [
-                  const SizedBox(width: 12),
-                  const Expanded(child: Text('学习资料', maxLines: 1, overflow: TextOverflow.ellipsis)),
-                  if (!compact && !vertical)
-                    IconButton(
-                      onPressed: () => setState(() => _panelLeft = !_panelLeft),
-                      tooltip: _panelLeft ? '停靠右侧' : '停靠左侧',
-                      icon: Icon(_panelLeft ? TpIcons.sidebar : TpIcons.sidebarRight),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: TpTokens.space3,
+                  vertical: TpTokens.space1,
+                ),
+                child: Row(
+                  spacing: TpTokens.space1,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '学习资料',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TpTypography.cardTitle(context.tpColors),
+                      ),
                     ),
-                  IconButton(
-                    tooltip: '收起资料',
-                    icon: const Icon(TpIcons.close),
-                    onPressed: () => setState(() => _panel = false),
-                  ),
-                ],
+                    if (!compact && !vertical)
+                      TpIconButton(
+                        variant: TpIconButtonVariant.standard,
+                        onPressed: () => setState(() => _panelLeft = !_panelLeft),
+                        tooltip: _panelLeft ? '停靠右侧' : '停靠左侧',
+                        icon: _panelLeft ? TpIcons.sidebar : TpIcons.sidebarRight,
+                      ),
+                    TpIconButton(
+                      variant: TpIconButtonVariant.standard,
+                      tooltip: '收起资料',
+                      icon: TpIcons.close,
+                      onPressed: () => setState(() => _panel = false),
+                    ),
+                  ],
+                ),
               ),
               Expanded(child: _materials(compact: compact, fullscreen: true)),
             ],
@@ -2472,8 +2529,8 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
             alignment: Alignment.centerRight,
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 1, end: 0),
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
+              duration: appAnimationDuration(context, TgMotion.short),
+              curve: TgMotion.easeOutQuint,
               builder: (_, value, child) =>
                   FractionalTranslation(translation: Offset(value, 0), child: child),
               child: panel,
@@ -2513,19 +2570,15 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                 child: Row(
+                  spacing: TpTokens.space2,
                   children: [
-                    for (int index = 0; index < widget.sources.length; index++) ...[
-                      if (index > 0) const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: Text(_label(index)),
+                    for (int index = 0; index < widget.sources.length; index++)
+                      TpChip(
+                        label: _label(index),
                         selected: index == _selected,
-                        onSelected: _loading || _controlling
-                            ? null
-                            : (selected) {
-                                if (selected) _select(index);
-                              },
+                        enabled: !(_loading || _controlling),
+                        onTap: () => _select(index),
                       ),
-                    ],
                   ],
                 ),
               ),
@@ -2602,7 +2655,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                             child: Stack(
                               alignment: Alignment.center,
                               children: [
-                                Divider(height: handle, color: context.tpColors.divider),
+                                const TpDivider(height: handle),
                                 Container(
                                   width: 36,
                                   height: 4,
@@ -2635,7 +2688,7 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
       widget.lessonTitle,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      style: TpTypography.itemMeta(context.tpColors),
     );
     if (_wide) {
       return Row(
@@ -2727,7 +2780,11 @@ class _ElrcPlayerPageState extends State<ElrcPlayerPage> with WidgetsBindingObse
                 onPressed: () => unawaited(showElrcSettings(context, _settings)),
                 icon: TpIcons.settings,
               ),
-            TpIconButton(tooltip: '更多', onPressed: _menu, icon: TpIcons.more),
+            TpPopupMenuButton(
+              tooltip: '更多',
+              icon: TpIcons.more,
+              items: _locked ? const [] : _tpMenuItems,
+            ),
           ],
         ),
       );
