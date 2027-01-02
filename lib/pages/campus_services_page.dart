@@ -152,85 +152,43 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
       body: SafeArea(
         top: widget.isRootDestination,
         bottom: false,
-        child: TpFloatingSearchHost(
-          controller: _search,
+        child: TpPageBody(
           maxWidth: 1120,
-          hintText: '搜索服务（输入服务名、拼音或关键词）',
-          onChanged: (text) => setState(() => _query = text),
-          onClear: () => setState(() => _query = ''),
-          child: TpPageBody(
-            maxWidth: 1120,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final gutter = constraints.maxWidth < 600
-                    ? TpTokens.space4
-                    : TpTokens.space5;
-                final columns = constraints.maxWidth < 600
-                    ? 1
-                    : constraints.maxWidth < 960
-                        ? 2
-                        : 3;
-                final width = (constraints.maxWidth -
-                        2 * gutter -
-                        (columns - 1) * TpTokens.space3) /
-                    columns;
-                final topPadding = (widget.isRootDestination &&
-                            constraints.maxWidth >= 600
-                        ? TpTokens.space5
-                        : TpTokens.space4) +
-                    topInset;
-                return ListView(
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: EdgeInsets.fromLTRB(
-                    gutter,
-                    topPadding,
-                    gutter,
-                    AppShellMetrics.bottomContentPaddingOf(context),
-                  ),
-                  children: [
-                    if (widget.isRootDestination) ...[
-                      TpPageHeader(
-                        key: const ValueKey('campus_services.header'),
-                        padding: const EdgeInsets.only(bottom: TpTokens.space4),
-                        subtitle: '全部校内应用与快捷入口',
-                        title: '校园服务',
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: TpTokens.space2,
-                          children: [
-                            TpFloatingSearchAction(
-                              controller: _search,
-                              tooltip: '搜索服务',
-                            ),
-                            TpTooltip(
-                              message: '编辑首页快捷',
-                              child: TpButton(
-                                key: const ValueKey(
-                                  'campus_services.edit-shortcuts',
-                                ),
-                                variant: TpButtonVariant.secondary,
-                                size: TpButtonSize.small,
-                                pill: true,
-                                icon: TpIcons.sliders,
-                                label: '首页快捷',
-                                semanticLabel: '编辑首页快捷',
-                                onPressed: () => _openShortcutEditor(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    TpFloatingSearchInline(
-                      controller: _search,
-                      hintText: '搜索服务（输入服务名、拼音或关键词）',
-                      onChanged: (text) => setState(() => _query = text),
-                      onClear: () => setState(() => _query = ''),
-                    ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final gutter = constraints.maxWidth < 600
+                  ? TpTokens.space4
+                  : TpTokens.space5;
+              final columns = constraints.maxWidth < 600
+                  ? 1
+                  : constraints.maxWidth < 960
+                      ? 2
+                      : 3;
+              final width = (constraints.maxWidth -
+                      2 * gutter -
+                      (columns - 1) * TpTokens.space3) /
+                  columns;
+              final visibleCategories = [
+                for (final category in CampusServiceCategory.values)
+                  if (results.any((f) => f.category == category)) category,
+              ];
+              final listTopPadding = (widget.isRootDestination
+                      ? TpTokens.space2
+                      : topInset + TpTokens.space2) +
+                  TpFloatingSearchHost.floatingClearance;
+              final listView = ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  listTopPadding,
+                  gutter,
+                  AppShellMetrics.bottomContentPaddingOf(context),
+                ),
+                children: [
                   if (results.isEmpty)
                     Padding(
-                      padding: const EdgeInsets.only(top: TpTokens.space5),
+                      padding: const EdgeInsets.only(top: TpTokens.space4),
                       child: TpStateCard.empty(
                         icon: TpIcons.search,
                         title: '没有找到相关服务',
@@ -241,63 +199,62 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
                         onPrimaryAction: _clear,
                       ),
                     ),
-                  for (final category in CampusServiceCategory.values)
-                    if (results.any((f) => f.category == category)) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          top: TpTokens.space5,
-                          bottom: TpTokens.space2,
-                        ),
-                        child: Row(
-                          children: [
-                            Semantics(
-                              header: true,
-                              child: Text(
-                                category.label,
-                                style: TpTypography.cardTitle(colors),
-                              ),
-                            ),
-                            const SizedBox(width: TpTokens.space2),
-                            TpBadge(
-                              label:
-                                  '${results.where((f) => f.category == category).length}',
-                              tone: TpBadgeTone.muted,
-                            ),
-                          ],
-                        ),
+                  for (var ci = 0; ci < visibleCategories.length; ci++) ...[
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: ci == 0 ? TpTokens.space2 : TpTokens.space5,
+                        bottom: TpTokens.space2,
                       ),
-                      Wrap(
-                        spacing: TpTokens.space3,
-                        runSpacing: TpTokens.space3,
+                      child: Row(
                         children: [
-                          for (final f
-                              in results.where((f) => f.category == category))
-                            SizedBox(
-                              width: width,
-                              child: TpCard(
-                                onTap: () => openCampusFeature(context, f),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: TpTokens.space4,
-                                    vertical: TpTokens.space3,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 38,
-                                        height: 38,
-                                        decoration: BoxDecoration(
-                                          color: colors.brandSoft,
-                                          borderRadius: BorderRadius.circular(
-                                            TpTokens.radiusS,
-                                          ),
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              visibleCategories[ci].label,
+                              style: TpTypography.cardTitle(colors),
+                            ),
+                          ),
+                          const SizedBox(width: TpTokens.space2),
+                          TpBadge(
+                            label:
+                                '${results.where((f) => f.category == visibleCategories[ci]).length}',
+                            tone: TpBadgeTone.muted,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Wrap(
+                      spacing: TpTokens.space3,
+                      runSpacing: TpTokens.space3,
+                      children: [
+                        for (final f in results
+                            .where((f) => f.category == visibleCategories[ci]))
+                          SizedBox(
+                            width: width,
+                            child: TpCard(
+                              onTap: () => openCampusFeature(context, f),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: TpTokens.space4,
+                                  vertical: TpTokens.space3,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 38,
+                                      height: 38,
+                                      decoration: BoxDecoration(
+                                        color: colors.brandSoft,
+                                        borderRadius: BorderRadius.circular(
+                                          TpTokens.radiusS,
                                         ),
-                                        alignment: Alignment.center,
-                                        child: Icon(
-                                          f.icon.icon ?? TpIcons.activities,
-                                          size: TpTokens.iconM,
-                                          color: colors.brandInk,
-                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Icon(
+                                        f.icon.icon ?? TpIcons.activities,
+                                        size: TpTokens.iconM,
+                                        color: colors.brandInk,
+                                      ),
                                       ),
                                       const SizedBox(width: TpTokens.space3),
                                       Expanded(
@@ -338,10 +295,70 @@ class _CampusServicesPageState extends State<CampusServicesPage> {
                         ],
                       ),
                     ],
-                  ],
-                );
-              },
-            ),
+                ],
+              );
+
+              final searchHost = TpFloatingSearchHost(
+                controller: _search,
+                maxWidth: 1120,
+                horizontalPadding: gutter,
+                topOffset: widget.isRootDestination ? 0.0 : null,
+                hintText: '搜索服务（输入服务名、拼音或关键词）',
+                onChanged: (text) => setState(() => _query = text),
+                onClear: () => setState(() => _query = ''),
+                child: listView,
+              );
+
+              if (!widget.isRootDestination) return searchHost;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      gutter,
+                      constraints.maxWidth >= 600
+                          ? TpTokens.space5
+                          : TpTokens.space4,
+                      gutter,
+                      TpTokens.space2,
+                    ),
+                    child: TpPageHeader(
+                      key: const ValueKey('campus_services.header'),
+                      padding: EdgeInsets.zero,
+                      subtitle: '全部校内应用与快捷入口',
+                      title: '校园服务',
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: TpTokens.space2,
+                        children: [
+                          TpFloatingSearchAction(
+                            controller: _search,
+                            tooltip: '搜索服务',
+                          ),
+                          TpTooltip(
+                            message: '编辑首页快捷',
+                            child: TpButton(
+                              key: const ValueKey(
+                                'campus_services.edit-shortcuts',
+                              ),
+                              variant: TpButtonVariant.secondary,
+                              size: TpButtonSize.small,
+                              pill: true,
+                              icon: TpIcons.sliders,
+                              label: '首页快捷',
+                              semanticLabel: '编辑首页快捷',
+                              onPressed: () => _openShortcutEditor(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(child: searchHost),
+                ],
+              );
+            },
           ),
         ),
       ),

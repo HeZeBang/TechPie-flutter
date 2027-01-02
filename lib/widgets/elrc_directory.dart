@@ -319,6 +319,7 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
           if (floatingSearch == null) return body;
           return TpFloatingSearchHost(
             controller: floatingSearch,
+            topOffset: 0.0,
             hintText: '搜索课程名称或编号',
             onChanged: (_) => setState(() {}),
             onClear: () => setState(() {}),
@@ -472,7 +473,9 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
       ),
       padding: EdgeInsets.fromLTRB(
         hPad,
-        4,
+        floatingSearch != null
+            ? TpTokens.space2 + TpFloatingSearchHost.floatingClearance
+            : 4,
         hPad,
         widget.compact ? TpTokens.space5 : AppShellMetrics.bottomContentPaddingOf(context),
       ),
@@ -590,28 +593,19 @@ class _ElrcDirectoryState extends State<ElrcDirectory> {
         );
       },
     );
+    if (floatingSearch != null) return listView;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (floatingSearch != null)
-          TpFloatingSearchInline(
-            controller: floatingSearch,
-            collapsible: true,
-            padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
-            hintText: '搜索课程名称或编号',
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
+          child: TpTextField.search(
+            controller: _effectiveQuery,
+            hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
             onChanged: (_) => setState(() {}),
             onClear: () => setState(() {}),
-          )
-        else
-          Padding(
-            padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 8),
-            child: TpTextField.search(
-              controller: _effectiveQuery,
-              hintText: widget.compact ? '搜索课程' : '搜索课程名称或编号',
-              onChanged: (_) => setState(() {}),
-              onClear: () => setState(() {}),
-            ),
           ),
+        ),
         Expanded(child: listView),
       ],
     );

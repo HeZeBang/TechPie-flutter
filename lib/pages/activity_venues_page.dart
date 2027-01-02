@@ -188,20 +188,8 @@ class _VenueCatalogState extends State<_VenueCatalog> {
           _expandedVenue = null;
         }),
         child: EgateVisitBody(
-          topInset: topInset,
+          topInset: topInset + TpFloatingSearchHost.floatingClearance,
           children: [
-            TpFloatingSearchInline(
-              controller: _search,
-              hintText: '搜索场馆名称或位置',
-              onChanged: (value) => setState(() {
-                _query = value.trim().toLowerCase();
-                _expandedVenue = null;
-              }),
-              onClear: () => setState(() {
-                _query = '';
-                _expandedVenue = null;
-              }),
-            ),
           TpButton(
             variant: TpButtonVariant.primary,
             onPressed: () => pushAdaptivePage<void>(

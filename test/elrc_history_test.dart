@@ -427,9 +427,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(TpFloatingSearchInline), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchHost.overlayKey), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchHost.floatingFieldKey), findsOneWidget);
     expect(find.byKey(TpFloatingSearchAction.buttonKey), findsNothing);
-    expect(find.byKey(TpFloatingSearchHost.overlayKey), findsNothing);
 
     await tester.drag(find.byType(ListView), const Offset(0, -320));
     await tester.pumpAndSettle();

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../theme/tp_icons.dart';
 import '../theme/tp_tokens.dart';
-import '../utils/adaptive_motion.dart';
 import '../utils/motion.dart';
 import 'tp_icon_button.dart';
 import 'tp_nav_scaffold.dart';
@@ -13,25 +12,31 @@ import 'tp_text_field.dart';
 
 /// Display mode for [TpFloatingSearchController] and [TpFloatingSearchHost].
 enum TpFloatingSearchMode {
-  /// Telegram Home pattern: an inline capsule search box
-  /// ([TpFloatingSearchInline]) rests at the top of the page. Scrolling past it
-  /// hides the inline field and smoothly animates [TpFloatingSearchAction] into
-  /// the AppBar. Pulling down or tapping the AppBar button slides down a
-  /// floating shadowed capsule directly over the scrolling list.
+  /// Single-layer Telegram-style floating search: ONE floating elevated search
+  /// capsule rests right below the AppBar while at the top of the scroll view
+  /// (whose content reserves [TpFloatingSearchHost.floatingClearance] in its
+  /// top padding so item #0 sits cleanly underneath with zero overlap).
+  ///
+  /// Scrolling down past [TpFloatingSearchController.collapseOffset] slides
+  /// that same capsule up and out while smoothly animating
+  /// [TpFloatingSearchAction] into the AppBar. Pulling down or tapping the
+  /// AppBar action slides the exact same capsule right back over the list, and
+  /// scrolling back to the top leaves it seamlessly in place with zero
+  /// two-stage handoff or duplicate field.
   inlineCollapsible,
 
   /// Collapsed-by-default pattern (e.g. Deadlines, Grades): the AppBar search
-  /// action stays visible while enabled, and tapping it slides down the
+  /// action stays visible while enabled, and tapping it slides down the single
   /// floating shadowed capsule over the scrolling list without pushing layout.
   overlayOnly,
 }
 
-/// Coordinates a page's inline search bar ([TpFloatingSearchInline]), animated
-/// AppBar search button ([TpFloatingSearchAction]), and floating shadowed
-/// search overlay ([TpFloatingSearchHost]).
+/// Coordinates a page's single floating search capsule ([TpFloatingSearchHost])
+/// and animated AppBar search button ([TpFloatingSearchAction]).
 ///
-/// Only notifies listeners on discrete state transitions (scrolled-past,
-/// floating open/closed, enabled), never on every scroll frame.
+/// Owns strictly ONE [TextEditingController] and ONE [FocusNode], and only
+/// notifies listeners on discrete visibility/state transitions — never on every
+/// scroll frame.
 class TpFloatingSearchController extends ChangeNotifier {
   TpFloatingSearchController({
     TextEditingController? textController,
@@ -39,7 +44,7 @@ class TpFloatingSearchController extends ChangeNotifier {
     this.mode = TpFloatingSearchMode.inlineCollapsible,
     bool enabled = true,
     this.collapseOffset = 48.0,
-    this.pullDownRevealDelta = 32.0,
+    this.pullDownRevealDelta = 28.0,
     this.scrollDownDismissDelta = 24.0,
     this.onFloatingOpened,
     this.onFloatingClosed,
@@ -49,14 +54,12 @@ class TpFloatingSearchController extends ChangeNotifier {
        _externalTextController = textController,
        _ownedFocusNode = focusNode == null ? FocusNode() : null,
        _externalFocusNode = focusNode,
-       _inlineFocusNode = FocusNode(),
        _enabled = enabled;
 
   final TextEditingController? _ownedTextController;
   final TextEditingController? _externalTextController;
   final FocusNode? _ownedFocusNode;
   final FocusNode? _externalFocusNode;
-  final FocusNode _inlineFocusNode;
 
   final TpFloatingSearchMode mode;
   final double collapseOffset;
@@ -66,31 +69,21 @@ class TpFloatingSearchController extends ChangeNotifier {
   final VoidCallback? onFloatingClosed;
 
   bool _enabled;
-  bool _isScrolledPastInline = false;
-  bool _isFloatingOpen = false;
+  bool _isScrolledPast = false;
+  bool _isOverlayRevealed = false;
   bool _pendingFloatingFocus = false;
   bool _disposed = false;
-
-  GlobalKey? _hostKey;
-  GlobalKey? _inlineKey;
-  bool _inlineIsCollapsibleHeader = false;
-  double _hostTopInset = 0.0;
-  double? _measuredCollapseExtent;
 
   double? _lastPixels;
   double _pullUpAccum = 0.0;
   double _scrollDownAccum = 0.0;
 
-  /// Shared text controller bound to both inline and floating search fields.
+  /// The single text controller bound to the floating search capsule.
   TextEditingController get textController =>
       _externalTextController ?? _ownedTextController!;
 
-  /// Focus node for the floating overlay search field.
+  /// The single focus node bound to the floating search capsule.
   FocusNode get focusNode => _externalFocusNode ?? _ownedFocusNode!;
-
-  /// Dedicated focus node for [TpFloatingSearchInline] so inline and floating
-  /// fields never attach the same [FocusNode] simultaneously.
-  FocusNode get inlineFocusNode => _inlineFocusNode;
 
   /// Whether search is currently available (set `false` on tabs without search,
   /// during selection mode, or while a prerequisite screen is shown).
@@ -98,19 +91,19 @@ class TpFloatingSearchController extends ChangeNotifier {
 
   set enabled(bool value) {
     if (_enabled == value) return;
+    final bool wasVisible = isFloatingOpen;
     _enabled = value;
     if (!_enabled) {
-      final bool wasOpen = _isFloatingOpen;
-      _isScrolledPastInline = false;
-      _isFloatingOpen = false;
+      _isScrolledPast = false;
+      _isOverlayRevealed = false;
       _pendingFloatingFocus = false;
       _resetScrollTracking();
-      if (wasOpen) {
-        _unfocusAll();
-        onFloatingClosed?.call();
-      }
+      _unfocus();
     }
     _notify();
+    if (wasVisible && !isFloatingOpen) {
+      onFloatingClosed?.call();
+    }
   }
 
   /// Current search query text.
@@ -119,80 +112,137 @@ class TpFloatingSearchController extends ChangeNotifier {
   /// Whether the query has any non-whitespace characters.
   bool get hasQuery => textController.text.trim().isNotEmpty;
 
-  /// Whether either the floating or inline search field currently holds focus.
-  bool get hasFocus => focusNode.hasFocus || inlineFocusNode.hasFocus;
+  /// Whether the search field currently holds focus.
+  bool get hasFocus => focusNode.hasFocus;
 
-  /// Whether the scroll view has moved past the inline resting search box.
-  bool get isScrolledPastInline => _isScrolledPastInline;
+  /// Whether the scroll view has moved past [collapseOffset] and not yet
+  /// returned to the top resting zone.
+  bool get isScrolledPast => _isScrolledPast;
 
-  /// Whether the floating shadowed capsule search bar is currently open.
-  bool get isFloatingOpen => _isFloatingOpen;
+  /// Whether the single floating search capsule is currently visible.
+  ///
+  /// - In [TpFloatingSearchMode.inlineCollapsible]: visible while [enabled] and
+  ///   either resting at the top (`!isScrolledPast`) or revealed over scrolled
+  ///   content (via pull-down or tapping [TpFloatingSearchAction]).
+  /// - In [TpFloatingSearchMode.overlayOnly]: visible while [enabled] and
+  ///   explicitly opened via [openFloating] / [toggleFloating].
+  bool get isFloatingOpen {
+    if (!_enabled) return false;
+    return switch (mode) {
+      TpFloatingSearchMode.overlayOnly => _isOverlayRevealed,
+      TpFloatingSearchMode.inlineCollapsible =>
+        !_isScrolledPast || _isOverlayRevealed,
+    };
+  }
+
+  /// Whether the floating capsule is currently summoned over scrolled content
+  /// (as opposed to resting in the reserved top padding area).
+  bool get isRevealedOverContent =>
+      _enabled &&
+      mode == TpFloatingSearchMode.inlineCollapsible &&
+      _isScrolledPast &&
+      _isOverlayRevealed;
+
+  /// Whether the compact retract chevron inside the capsule should show by
+  /// default (only while hovering over scrolled content in
+  /// [TpFloatingSearchMode.inlineCollapsible]).
+  bool get showRetractButton => isRevealedOverContent;
 
   /// Whether the AppBar search icon should currently be visible.
   ///
   /// - In [TpFloatingSearchMode.overlayOnly]: visible whenever [enabled].
-  /// - In [TpFloatingSearchMode.inlineCollapsible]: visible whenever [enabled],
-  ///   [isScrolledPastInline] is `true`, and [isFloatingOpen] is `false`.
+  /// - In [TpFloatingSearchMode.inlineCollapsible]: visible whenever [enabled]
+  ///   and the floating capsule is currently hidden (`isScrolledPast` and not
+  ///   revealed).
   bool get showAppBarAction {
     if (!_enabled) return false;
     return switch (mode) {
       TpFloatingSearchMode.overlayOnly => true,
       TpFloatingSearchMode.inlineCollapsible =>
-        _isScrolledPastInline && !_isFloatingOpen,
+        _isScrolledPast && !_isOverlayRevealed,
     };
   }
 
   /// True when an AppBar icon (e.g. [TpFloatingSearchAction] or iOS native bar
   /// item) should render a close/dismiss icon instead of the magnifying glass.
   bool get isOverlayCloseIcon =>
-      mode == TpFloatingSearchMode.overlayOnly && _isFloatingOpen;
+      mode == TpFloatingSearchMode.overlayOnly && _isOverlayRevealed;
 
-  /// Opens the floating shadowed search capsule.
+  double get _expandThreshold => (collapseOffset * 0.25).clamp(4.0, 16.0);
+
+  /// Reveals (or focuses) the floating search capsule.
   void openFloating({bool requestFocus = true}) {
     if (!_enabled || _disposed) return;
-    if (_isFloatingOpen) {
-      if (requestFocus) _requestFloatingFocusSoon();
-      return;
+    final bool wasVisible = isFloatingOpen;
+    if (mode == TpFloatingSearchMode.overlayOnly) {
+      if (_isOverlayRevealed) {
+        if (requestFocus) _requestFloatingFocusSoon();
+        return;
+      }
+      _isOverlayRevealed = true;
+    } else {
+      if (!_isScrolledPast) {
+        // Already visible in its resting position at the top.
+        if (requestFocus) _requestFloatingFocusSoon();
+        return;
+      }
+      if (_isOverlayRevealed) {
+        if (requestFocus) _requestFloatingFocusSoon();
+        return;
+      }
+      _isOverlayRevealed = true;
     }
-    _isFloatingOpen = true;
     _pendingFloatingFocus = requestFocus;
     _pullUpAccum = 0.0;
     _scrollDownAccum = 0.0;
     _notify();
-    onFloatingOpened?.call();
+    if (!wasVisible && isFloatingOpen) {
+      onFloatingOpened?.call();
+    }
     if (requestFocus) {
       _requestFloatingFocusSoon();
     }
   }
 
-  /// Closes the floating shadowed search capsule.
+  /// Retracts the floating search capsule (or clears/unfocuses if at rest).
   void closeFloating({bool clearQuery = false, bool unfocus = true}) {
     if (_disposed) return;
-    final bool wasOpen = _isFloatingOpen;
+    final bool wasVisible = isFloatingOpen;
+    final bool wasRevealed = _isOverlayRevealed;
     if (clearQuery && textController.text.isNotEmpty) {
       textController.clear();
     }
     if (unfocus) {
-      _unfocusAll();
+      _unfocus();
     }
     _pendingFloatingFocus = false;
     _pullUpAccum = 0.0;
     _scrollDownAccum = 0.0;
-    if (!wasOpen) return;
-    _isFloatingOpen = false;
+    if (!wasRevealed) return;
+    _isOverlayRevealed = false;
     _notify();
-    onFloatingClosed?.call();
+    if (wasVisible && !isFloatingOpen) {
+      onFloatingClosed?.call();
+    }
   }
 
-  /// Toggles the floating shadowed search capsule (used by AppBar actions).
+  /// Toggles the floating search capsule (used by AppBar actions).
   void toggleFloating({
     bool clearOnClose = false,
     bool requestFocusOnOpen = true,
   }) {
-    if (_isFloatingOpen) {
-      closeFloating(clearQuery: clearOnClose);
+    if (mode == TpFloatingSearchMode.overlayOnly) {
+      if (_isOverlayRevealed) {
+        closeFloating(clearQuery: clearOnClose);
+      } else {
+        openFloating(requestFocus: requestFocusOnOpen);
+      }
     } else {
-      openFloating(requestFocus: requestFocusOnOpen);
+      if (isFloatingOpen) {
+        closeFloating(clearQuery: clearOnClose);
+      } else {
+        openFloating(requestFocus: requestFocusOnOpen);
+      }
     }
   }
 
@@ -207,18 +257,21 @@ class TpFloatingSearchController extends ChangeNotifier {
   /// segments).
   void resetScroll({bool closeOverlay = true}) {
     if (_disposed) return;
-    final bool wasOpen = _isFloatingOpen;
-    final bool changed = _isScrolledPastInline || (closeOverlay && wasOpen);
-    _isScrolledPastInline = false;
+    final bool wasVisible = isFloatingOpen;
+    final bool changed =
+        _isScrolledPast || (closeOverlay && _isOverlayRevealed);
+    _isScrolledPast = false;
     if (closeOverlay) {
-      _isFloatingOpen = false;
+      _isOverlayRevealed = false;
       _pendingFloatingFocus = false;
     }
     _resetScrollTracking();
     if (changed) {
       _notify();
-      if (closeOverlay && wasOpen) {
+      if (wasVisible && !isFloatingOpen) {
         onFloatingClosed?.call();
+      } else if (!wasVisible && isFloatingOpen) {
+        onFloatingOpened?.call();
       }
     }
   }
@@ -251,27 +304,30 @@ class TpFloatingSearchController extends ChangeNotifier {
       _scrollDownAccum = 0.0;
     }
 
+    final bool wasVisible = isFloatingOpen;
     final bool nextScrolledPast = _computeScrolledPast(metrics);
     bool changed = false;
-    bool closedOverlay = false;
-    bool transferFocusToInline = false;
 
-    if (nextScrolledPast != _isScrolledPastInline) {
-      _isScrolledPastInline = nextScrolledPast;
+    if (nextScrolledPast != _isScrolledPast) {
+      _isScrolledPast = nextScrolledPast;
       changed = true;
-      if (!_isScrolledPastInline && _isFloatingOpen) {
-        // Seamlessly hand back to the resting inline search bar with no double
-        // search box.
-        transferFocusToInline = focusNode.hasFocus;
-        _isFloatingOpen = false;
-        _pendingFloatingFocus = false;
-        _pullUpAccum = 0.0;
-        _scrollDownAccum = 0.0;
-        closedOverlay = true;
+      if (_isScrolledPast) {
+        // Crossed past collapseOffset while scrolling down: keep open only if
+        // the user is actively focused inside the search field; otherwise hide
+        // cleanly and animate TpFloatingSearchAction into the AppBar (selected
+        // if a query is active).
+        _isOverlayRevealed = focusNode.hasFocus;
+      } else {
+        // Returned to top resting zone: the single floating capsule stays (or
+        // slides right back) in place with zero handoff or duplicate field.
+        _isOverlayRevealed = false;
       }
+      _pendingFloatingFocus = false;
+      _pullUpAccum = 0.0;
+      _scrollDownAccum = 0.0;
     }
 
-    if (notification is ScrollUpdateNotification && _isScrolledPastInline) {
+    if (notification is ScrollUpdateNotification && _isScrolledPast) {
       final double prev = _lastPixels ?? pixels;
       final double delta = pixels - prev;
       _lastPixels = pixels;
@@ -284,28 +340,25 @@ class TpFloatingSearchController extends ChangeNotifier {
           // User is pulling down / scrolling up toward top.
           _pullUpAccum += -delta;
           _scrollDownAccum = 0.0;
-          if (!_isFloatingOpen &&
+          if (!_isOverlayRevealed &&
               _pullUpAccum >= pullDownRevealDelta &&
               pixels > collapseOffset) {
             _pullUpAccum = 0.0;
-            _isFloatingOpen = true;
+            _isOverlayRevealed = true;
             _pendingFloatingFocus = false;
             changed = true;
-            onFloatingOpened?.call();
           }
         } else if (delta > 0) {
           // User is scrolling down through content.
           _scrollDownAccum += delta;
           _pullUpAccum = 0.0;
-          if (_isFloatingOpen &&
-              !hasQuery &&
+          if (_isOverlayRevealed &&
               !focusNode.hasFocus &&
               _scrollDownAccum >= scrollDownDismissDelta) {
             _scrollDownAccum = 0.0;
-            _isFloatingOpen = false;
+            _isOverlayRevealed = false;
             _pendingFloatingFocus = false;
             changed = true;
-            closedOverlay = true;
           }
         }
       }
@@ -314,16 +367,35 @@ class TpFloatingSearchController extends ChangeNotifier {
     }
 
     if (changed) {
+      final bool isVisible = isFloatingOpen;
       _notify();
-      if (closedOverlay) {
+      if (!wasVisible && isVisible) {
+        onFloatingOpened?.call();
+      } else if (wasVisible && !isVisible) {
         onFloatingClosed?.call();
       }
-      if (transferFocusToInline) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!_disposed && inlineFocusNode.canRequestFocus) {
-            inlineFocusNode.requestFocus();
-          }
-        });
+    }
+    return false;
+  }
+
+  /// Restores the resting capsule when content shrinks back to the top without
+  /// a user scroll gesture (e.g. after filtering or data reload).
+  bool handleScrollMetricsNotification(ScrollMetricsNotification notification) {
+    if (_disposed ||
+        !_enabled ||
+        mode != TpFloatingSearchMode.inlineCollapsible ||
+        notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (_isScrolledPast && notification.metrics.pixels <= _expandThreshold) {
+      final bool wasVisible = isFloatingOpen;
+      _isScrolledPast = false;
+      _isOverlayRevealed = false;
+      _pendingFloatingFocus = false;
+      _resetScrollTracking();
+      _notify();
+      if (!wasVisible && isFloatingOpen) {
+        onFloatingOpened?.call();
       }
     }
     return false;
@@ -331,82 +403,13 @@ class TpFloatingSearchController extends ChangeNotifier {
 
   bool _computeScrolledPast(ScrollMetrics metrics) {
     final double pixels = metrics.pixels;
-    if (!_inlineIsCollapsibleHeader && pixels <= 4.0) {
-      _measureInlineCollapseExtent(pixels: pixels);
-    }
-
-    final double effectiveCollapse = _inlineIsCollapsibleHeader
-        ? collapseOffset
-        : (_measuredCollapseExtent ?? collapseOffset);
-
-    if (!_isScrolledPastInline) {
-      if (_inlineIsCollapsibleHeader &&
-          metrics.maxScrollExtent <= effectiveCollapse + 16.0) {
+    if (!_isScrolledPast) {
+      if (metrics.maxScrollExtent <= collapseOffset + 8.0) {
         return false;
       }
-      return pixels >= (effectiveCollapse - 8.0).clamp(16.0, 480.0);
+      return pixels >= collapseOffset;
     }
-    final double expandThreshold =
-        (effectiveCollapse - 28.0).clamp(4.0, effectiveCollapse * 0.75);
-    return pixels > expandThreshold;
-  }
-
-  void _measureInlineCollapseExtent({double pixels = 0.0}) {
-    if (_inlineIsCollapsibleHeader || _inlineKey == null || _hostKey == null) {
-      return;
-    }
-    final RenderObject? inlineObj =
-        _inlineKey!.currentContext?.findRenderObject();
-    final RenderObject? hostObj = _hostKey!.currentContext?.findRenderObject();
-    if (inlineObj is RenderBox &&
-        inlineObj.attached &&
-        inlineObj.hasSize &&
-        hostObj is RenderBox &&
-        hostObj.attached &&
-        hostObj.hasSize) {
-      final double inlineBottom = inlineObj
-          .localToGlobal(
-            Offset(0, inlineObj.size.height),
-            ancestor: hostObj,
-          )
-          .dy;
-      final double measured = inlineBottom + pixels - _hostTopInset;
-      if (measured > 16.0) {
-        _measuredCollapseExtent = measured.clamp(collapseOffset, 480.0);
-      }
-    }
-  }
-
-  void _registerHost(GlobalKey key, double topInset) {
-    _hostKey = key;
-    _hostTopInset = topInset;
-  }
-
-  void _updateHostTopInset(double topInset) {
-    if ((_hostTopInset - topInset).abs() > 0.5) {
-      _hostTopInset = topInset;
-      _measuredCollapseExtent = null;
-    }
-  }
-
-  void _unregisterHost(GlobalKey key) {
-    if (identical(_hostKey, key)) {
-      _hostKey = null;
-    }
-  }
-
-  void _registerInline(GlobalKey key, {required bool collapsible}) {
-    _inlineKey = key;
-    _inlineIsCollapsibleHeader = collapsible;
-    _measuredCollapseExtent = null;
-  }
-
-  void _unregisterInline(GlobalKey key) {
-    if (identical(_inlineKey, key)) {
-      _inlineKey = null;
-      _inlineIsCollapsibleHeader = false;
-      _measuredCollapseExtent = null;
-    }
+    return pixels > _expandThreshold;
   }
 
   bool _consumePendingFocus() {
@@ -417,16 +420,15 @@ class TpFloatingSearchController extends ChangeNotifier {
 
   void _requestFloatingFocusSoon() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_disposed || !_isFloatingOpen) return;
+      if (_disposed || !isFloatingOpen) return;
       if (focusNode.canRequestFocus) {
         focusNode.requestFocus();
       }
     });
   }
 
-  void _unfocusAll() {
+  void _unfocus() {
     if (focusNode.hasFocus) focusNode.unfocus();
-    if (inlineFocusNode.hasFocus) inlineFocusNode.unfocus();
   }
 
   void _resetScrollTracking() {
@@ -446,7 +448,6 @@ class TpFloatingSearchController extends ChangeNotifier {
     _disposed = true;
     _ownedTextController?.dispose();
     _ownedFocusNode?.dispose();
-    _inlineFocusNode.dispose();
     super.dispose();
   }
 }
@@ -485,17 +486,20 @@ class _TpFloatingSearchActionState extends State<TpFloatingSearchAction>
     with SingleTickerProviderStateMixin {
   late final AnimationController _anim;
   bool _lastVisible = false;
+  bool _lastHasQuery = false;
 
   @override
   void initState() {
     super.initState();
     _lastVisible = widget.controller.showAppBarAction;
+    _lastHasQuery = widget.controller.hasQuery;
     _anim = AnimationController(
       vsync: this,
       duration: TgMotion.short,
       value: _lastVisible ? 1.0 : 0.0,
     );
     widget.controller.addListener(_onControllerChanged);
+    widget.controller.textController.addListener(_onTextChanged);
   }
 
   @override
@@ -503,7 +507,10 @@ class _TpFloatingSearchActionState extends State<TpFloatingSearchAction>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
+      oldWidget.controller.textController.removeListener(_onTextChanged);
       widget.controller.addListener(_onControllerChanged);
+      widget.controller.textController.addListener(_onTextChanged);
+      _lastHasQuery = widget.controller.hasQuery;
       _syncVisibility(snapIfReduced: true);
     }
   }
@@ -511,13 +518,23 @@ class _TpFloatingSearchActionState extends State<TpFloatingSearchAction>
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    widget.controller.textController.removeListener(_onTextChanged);
     _anim.dispose();
     super.dispose();
   }
 
   void _onControllerChanged() {
     if (!mounted) return;
+    _lastHasQuery = widget.controller.hasQuery;
     _syncVisibility(snapIfReduced: true);
+    setState(() {});
+  }
+
+  void _onTextChanged() {
+    if (!mounted) return;
+    final bool hasQuery = widget.controller.hasQuery;
+    if (hasQuery == _lastHasQuery) return;
+    _lastHasQuery = hasQuery;
     setState(() {});
   }
 
@@ -595,193 +612,11 @@ class _TpFloatingSearchActionState extends State<TpFloatingSearchAction>
   }
 }
 
-/// Inline resting capsule search box paired with [TpFloatingSearchHost] in
-/// [TpFloatingSearchMode.inlineCollapsible].
-///
-/// Place directly inside a `ListView` / `CustomScrollView` (default
-/// `collapsible: false`) so it scrolls naturally upward and hands off cleanly
-/// to the AppBar action, or set `collapsible: true` when mounted in a fixed
-/// header above an `Expanded` scrollable list so it smoothly slides up and
-/// collapses out of the header on scroll.
-class TpFloatingSearchInline extends StatefulWidget {
-  const TpFloatingSearchInline({
-    super.key,
-    required this.controller,
-    this.fieldKey,
-    this.hintText = '搜索',
-    this.onChanged,
-    this.onSubmitted,
-    this.onClear,
-    this.suffix,
-    this.autocorrect,
-    this.enableSuggestions,
-    this.showClearButton = true,
-    this.collapsible = false,
-    this.padding = EdgeInsets.zero,
-    this.semanticLabel,
-  });
-
-  final TpFloatingSearchController controller;
-  final Key? fieldKey;
-  final String hintText;
-  final ValueChanged<String>? onChanged;
-  final ValueChanged<String>? onSubmitted;
-  final VoidCallback? onClear;
-  final Widget? suffix;
-  final bool? autocorrect;
-  final bool? enableSuggestions;
-  final bool showClearButton;
-
-  /// When `true`, smoothly collapses vertical height to `0` while scrolled past
-  /// (for fixed headers above an `Expanded` list).
-  final bool collapsible;
-  final EdgeInsetsGeometry padding;
-  final String? semanticLabel;
-
-  @override
-  State<TpFloatingSearchInline> createState() => _TpFloatingSearchInlineState();
-}
-
-class _TpFloatingSearchInlineState extends State<TpFloatingSearchInline>
-    with SingleTickerProviderStateMixin {
-  final GlobalKey _inlineKey = GlobalKey();
-  late final AnimationController _collapseAnim;
-
-  @override
-  void initState() {
-    super.initState();
-    _collapseAnim = AnimationController(
-      vsync: this,
-      duration: TgMotion.base,
-      value: widget.collapsible && widget.controller.isScrolledPastInline
-          ? 0.0
-          : 1.0,
-    );
-    widget.controller._registerInline(
-      _inlineKey,
-      collapsible: widget.collapsible,
-    );
-    widget.controller.addListener(_onControllerChanged);
-    _scheduleMeasure();
-  }
-
-  void _scheduleMeasure() {
-    if (widget.collapsible) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      widget.controller._measureInlineCollapseExtent();
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant TpFloatingSearchInline oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller ||
-        oldWidget.collapsible != widget.collapsible) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      oldWidget.controller._unregisterInline(_inlineKey);
-      widget.controller._registerInline(
-        _inlineKey,
-        collapsible: widget.collapsible,
-      );
-      widget.controller.addListener(_onControllerChanged);
-      _syncCollapse();
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onControllerChanged);
-    widget.controller._unregisterInline(_inlineKey);
-    _collapseAnim.dispose();
-    super.dispose();
-  }
-
-  void _onControllerChanged() {
-    if (!mounted) return;
-    _syncCollapse();
-    setState(() {});
-  }
-
-  void _syncCollapse() {
-    if (!widget.collapsible) {
-      _collapseAnim.value = 1.0;
-      return;
-    }
-    final bool expanded = !widget.controller.isScrolledPastInline;
-    final bool instant =
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
-        !TickerMode.valuesOf(context).enabled;
-    if (instant) {
-      _collapseAnim.value = expanded ? 1.0 : 0.0;
-    } else if (expanded) {
-      unawaited(_collapseAnim.forward());
-    } else {
-      unawaited(_collapseAnim.reverse());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final Duration fadeDuration = appAnimationDuration(context, TgMotion.fast);
-    final bool hideForFloating = widget.controller.isFloatingOpen;
-
-    Widget field = Padding(
-      key: _inlineKey,
-      padding: widget.padding,
-      child: AnimatedOpacity(
-        duration: fadeDuration,
-        curve: TgMotion.easeOutQuint,
-        opacity: hideForFloating ? 0.0 : 1.0,
-        child: IgnorePointer(
-          ignoring: hideForFloating,
-          child: TpTextField.search(
-            key: widget.fieldKey,
-            controller: widget.controller.textController,
-            focusNode: widget.controller.inlineFocusNode,
-            hintText: widget.hintText,
-            onChanged: widget.onChanged,
-            onSubmitted: widget.onSubmitted,
-            onClear: widget.onClear,
-            suffix: widget.suffix,
-            autocorrect: widget.autocorrect,
-            enableSuggestions: widget.enableSuggestions,
-            showClearButton: widget.showClearButton,
-            semanticLabel: widget.semanticLabel,
-          ),
-        ),
-      ),
-    );
-
-    if (!widget.collapsible) return field;
-
-    return AnimatedBuilder(
-      animation: _collapseAnim,
-      builder: (BuildContext context, Widget? child) {
-        final double t = _collapseAnim.value.clamp(0.0, 1.0);
-        if (t <= 0.001) return const SizedBox.shrink();
-        return ClipRect(
-          child: Align(
-            alignment: Alignment.topCenter,
-            heightFactor: t,
-            child: Opacity(
-              opacity: t,
-              child: Transform.translate(
-                offset: Offset(0, lerpDouble(-12.0, 0.0, t)!),
-                child: child,
-              ),
-            ),
-          ),
-        );
-      },
-      child: field,
-    );
-  }
-}
-
-/// Hosts a page body alongside a Telegram-style floating shadowed capsule
-/// search bar that slides down smoothly right below the AppBar without blocking
-/// or covering the scroll region with an opaque background slab.
+/// Hosts a page body alongside ONE single Telegram-style floating shadowed
+/// capsule search bar that rests cleanly below the AppBar (with
+/// [floatingClearance] top padding in the scrollable body) and slides smoothly
+/// out/in on scroll without blocking or covering the scroll region with an
+/// opaque background slab.
 ///
 /// Automatically respects [TpChromeInsets] (including `AdaptiveNavigationScaffold`
 /// and `TpNavScaffold`, both with `insetBodyTop: true` and `false`, and iOS
@@ -791,6 +626,7 @@ class TpFloatingSearchHost extends StatefulWidget {
     super.key,
     required this.controller,
     required this.child,
+    this.fieldKey,
     this.hintText = '搜索',
     this.onChanged,
     this.onSubmitted,
@@ -812,6 +648,10 @@ class TpFloatingSearchHost extends StatefulWidget {
 
   final TpFloatingSearchController controller;
   final Widget child;
+
+  /// Optional key placed on the single [TpTextField.search] widget.
+  /// Defaults to [floatingFieldKey].
+  final Key? fieldKey;
   final String hintText;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
@@ -822,22 +662,24 @@ class TpFloatingSearchHost extends StatefulWidget {
   final bool? enableSuggestions;
   final bool showClearButton;
 
-  /// Whether to render a compact dismiss/retract icon inside the floating pill.
-  /// Defaults to `true` in [TpFloatingSearchMode.inlineCollapsible] (where the
-  /// AppBar search icon hides while floating is open) and `false` in
-  /// [TpFloatingSearchMode.overlayOnly] (where the AppBar icon itself toggles
-  /// to a close button).
+  /// Whether to render a compact retract chevron inside the floating capsule.
+  /// Defaults to [TpFloatingSearchController.showRetractButton] (shown only
+  /// when summoned over scrolled content in
+  /// [TpFloatingSearchMode.inlineCollapsible], never when resting at top or in
+  /// [TpFloatingSearchMode.overlayOnly]).
   final bool? showCloseButton;
 
-  /// Temporarily hides the floating overlay without altering controller state
-  /// or remounting [child] (e.g. while a page enters multi-select mode).
+  /// Temporarily hides the floating capsule without altering controller state
+  /// or remounting [child] (e.g. while a page enters multi-select mode or has
+  /// no searchable content yet).
   final bool suppressOverlay;
 
   final bool clearOnClose;
   final double maxWidth;
   final double horizontalPadding;
 
-  /// Optional explicit top offset overriding [TpChromeInsets.top].
+  /// Optional explicit top chrome inset overriding [TpChromeInsets.top].
+  /// The floating capsule is positioned at `resolvedTopInset + TpTokens.space2`.
   final double? topOffset;
 
   final String? semanticLabel;
@@ -852,10 +694,9 @@ class TpFloatingSearchHost extends StatefulWidget {
   );
 
   /// Recommended scroll-top content clearance (`44dp` capsule + `12dp` gap)
-  /// that [TpFloatingSearchMode.overlayOnly] pages may add to their scroll
-  /// view's `padding.top` while floating search is open so item #0 remains
-  /// readable and tappable at scroll offset 0 while items still scroll cleanly
-  /// behind the shadowed pill.
+  /// added to the scrollable body's `padding.top` so content starts cleanly
+  /// underneath the floating search pill at offset 0 with zero overlap while
+  /// scrolling smoothly behind it.
   static const double floatingClearance = 56.0;
 
   @override
@@ -864,8 +705,10 @@ class TpFloatingSearchHost extends StatefulWidget {
 
 class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
     with SingleTickerProviderStateMixin {
-  final GlobalKey _hostKey = GlobalKey();
   late final AnimationController _slideController;
+
+  bool get _shouldShowCapsule =>
+      widget.controller.isFloatingOpen && !widget.suppressOverlay;
 
   @override
   void initState() {
@@ -874,9 +717,8 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
       vsync: this,
       duration: TgMotion.base,
       reverseDuration: TgMotion.short,
-      value: widget.controller.isFloatingOpen ? 1.0 : 0.0,
+      value: _shouldShowCapsule ? 1.0 : 0.0,
     )..addStatusListener(_onSlideStatusChanged);
-    widget.controller._registerHost(_hostKey, 0.0);
     widget.controller.addListener(_onControllerChanged);
   }
 
@@ -885,8 +727,6 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
-      oldWidget.controller._unregisterHost(_hostKey);
-      widget.controller._registerHost(_hostKey, _resolvedTopInset(context));
       widget.controller.addListener(_onControllerChanged);
       _syncOverlay();
     } else if (oldWidget.suppressOverlay != widget.suppressOverlay) {
@@ -897,7 +737,6 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
-    widget.controller._unregisterHost(_hostKey);
     _slideController
       ..removeStatusListener(_onSlideStatusChanged)
       ..dispose();
@@ -918,7 +757,7 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
   }
 
   void _syncOverlay() {
-    final bool open = widget.controller.isFloatingOpen && !widget.suppressOverlay;
+    final bool open = _shouldShowCapsule;
     final bool instant =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
         !TickerMode.valuesOf(context).enabled;
@@ -932,8 +771,7 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
     if (open && widget.controller._consumePendingFocus()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
-            widget.controller.isFloatingOpen &&
-            !widget.suppressOverlay &&
+            _shouldShowCapsule &&
             widget.controller.focusNode.canRequestFocus) {
           widget.controller.focusNode.requestFocus();
         }
@@ -956,8 +794,7 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
 
   Widget? _buildFloatingSuffix() {
     final bool showClose =
-        widget.showCloseButton ??
-        (widget.controller.mode == TpFloatingSearchMode.inlineCollapsible);
+        widget.showCloseButton ?? widget.controller.showRetractButton;
     final Widget? userSuffix = widget.suffix;
     if (!showClose && userSuffix == null) return null;
 
@@ -986,19 +823,19 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
   @override
   Widget build(BuildContext context) {
     final double topInset = _resolvedTopInset(context);
-    widget.controller._updateHostTopInset(topInset);
-
-    final bool open = widget.controller.isFloatingOpen && !widget.suppressOverlay;
+    final bool open = _shouldShowCapsule;
     final bool shouldMountOverlay =
         !widget.suppressOverlay && (open || _slideController.value > 0.001);
 
     return Stack(
-      key: _hostKey,
       fit: StackFit.passthrough,
       children: <Widget>[
-        NotificationListener<ScrollNotification>(
-          onNotification: widget.controller.handleScrollNotification,
-          child: widget.child,
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: widget.controller.handleScrollMetricsNotification,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: widget.controller.handleScrollNotification,
+            child: widget.child,
+          ),
         ),
         if (shouldMountOverlay)
           Positioned(
@@ -1038,7 +875,7 @@ class _TpFloatingSearchHostState extends State<TpFloatingSearchHost>
                       horizontal: widget.horizontalPadding,
                     ),
                     child: TpTextField.search(
-                      key: TpFloatingSearchHost.floatingFieldKey,
+                      key: widget.fieldKey ?? TpFloatingSearchHost.floatingFieldKey,
                       controller: widget.controller.textController,
                       focusNode: widget.controller.focusNode,
                       elevated: true,

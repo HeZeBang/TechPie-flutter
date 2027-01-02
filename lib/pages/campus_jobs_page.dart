@@ -380,7 +380,8 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
         child: PageRefreshIndicator(
           onRefresh: _refresh,
           child: EgateVisitBody(
-            topInset: topInset,
+            topInset: topInset +
+                (panel == 0 ? TpFloatingSearchHost.floatingClearance : 0.0),
             children: [
               AdaptiveSegmentedControl(
                 value: program.index,
@@ -403,13 +404,6 @@ class _CampusJobPanelsState extends State<CampusJobPanels>
                     ),
                 ],
               ),
-              if (panel == 0)
-                TpFloatingSearchInline(
-                  controller: _search,
-                  hintText: '搜索岗位、用工单位或类别',
-                  onChanged: (v) => setState(() => _query = v),
-                  onClear: () => setState(() => _query = ''),
-                ),
             TpButton(
               variant: TpButtonVariant.secondary,
               onPressed: openWeb,

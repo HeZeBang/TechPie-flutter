@@ -110,7 +110,7 @@ void main() {
     expect(find.byType(TpTextField), findsWidgets);
     expect(find.byType(TpTextFieldGroup), findsOneWidget);
     expect(find.byType(TpFloatingSearchHost), findsOneWidget);
-    expect(find.byType(TpFloatingSearchInline), findsOneWidget);
+    expect(find.byKey(TpFloatingSearchHost.floatingFieldKey), findsOneWidget);
     expect(find.byType(TpFloatingSearchAction), findsOneWidget);
     expect(find.byType(TpTextFormField), findsOneWidget);
     expect(find.byType(TpDatePickerField), findsOneWidget);

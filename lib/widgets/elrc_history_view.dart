@@ -361,28 +361,21 @@ class _ElrcFavoritesViewState extends State<ElrcFavoritesView> {
                   padding: const EdgeInsets.all(TpTokens.space4).copyWith(
                     top: AdaptiveNavigationScaffold.contentTopInsetOf(
                       context,
-                      extra: TpTokens.space4,
+                      extra: TpTokens.space4 +
+                          TpFloatingSearchHost.floatingClearance,
                     ),
                   ),
-                  itemCount: items.isEmpty ? 2 : items.length + 1,
+                  itemCount: items.isEmpty ? 1 : items.length,
                   separatorBuilder: (_, __) => const SizedBox(height: TpTokens.space3),
                   itemBuilder: (context, i) {
-                    if (i == 0) {
-                      return TpFloatingSearchInline(
-                        controller: _search,
-                        hintText: '搜索课程名称或编号',
-                        onChanged: _setQuery,
-                        onClear: () => _setQuery(''),
+                    if (items.isEmpty) {
+                      return TpStateCard.empty(
+                        icon: TpIcons.star,
+                        title: _query.isEmpty ? '暂未收藏单节课' : '没有匹配的收藏课次',
+                        message: _query.isEmpty ? '在课程列表中向右滑动课次，或右键点击课次即可收藏。' : null,
                       );
                     }
-                  if (items.isEmpty) {
-                    return TpStateCard.empty(
-                      icon: TpIcons.star,
-                      title: _query.isEmpty ? '暂未收藏单节课' : '没有匹配的收藏课次',
-                      message: _query.isEmpty ? '在课程列表中向右滑动课次，或右键点击课次即可收藏。' : null,
-                    );
-                  }
-                  final item = items[i - 1];
+                    final item = items[i];
                   final available = widget.allowed.contains(item.course);
                   final w = history.lookup(item.id);
                   final progress = w == null

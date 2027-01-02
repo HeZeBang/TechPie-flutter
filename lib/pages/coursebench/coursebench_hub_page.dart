@@ -485,69 +485,59 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
   }) {
     final colors = context.tpColors;
     final searchHint = _segment == 0 ? '搜索课程名、课程代码或学院' : '搜索教师姓名或学院';
-    return TpFloatingSearchHost(
-      controller: _search,
-      maxWidth: isSplit ? 390 : 820,
-      hintText: searchHint,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space3,
-              TpTokens.pageHorizontalPadding,
-              TpTokens.space2,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AdaptiveSegmentedControl(
-                  value: _segment,
-                  segments: const ['课程', '最新评教', '教师'],
-                  onChanged: (idx) {
-                    _search.enabled = idx == 0 || idx == 2;
-                    _search.resetScroll();
-                    setState(() => _segment = idx);
-                    unawaited(_loadSegmentData(idx));
-                  },
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space3,
+            TpTokens.pageHorizontalPadding,
+            TpTokens.space2,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AdaptiveSegmentedControl(
+                value: _segment,
+                segments: const ['课程', '最新评教', '教师'],
+                onChanged: (idx) {
+                  _search.enabled = idx == 0 || idx == 2;
+                  _search.resetScroll();
+                  setState(() => _segment = idx);
+                  unawaited(_loadSegmentData(idx));
+                },
+              ),
+              if (service.isOfflineFallback) ...[
+                const SizedBox(height: TpTokens.space2),
+                TpCard(
+                  color: colors.surfaceSubtle,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TpTokens.space3,
+                    vertical: TpTokens.space2,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(TpIcons.wifiOff, size: TpTokens.iconS, color: colors.warningAmber),
+                      const SizedBox(width: TpTokens.space2),
+                      Expanded(
+                        child: Text(
+                          '网络不可用，当前显示离线缓存数据',
+                          style: TpTypography.itemMeta(colors),
+                        ),
+                      ),
+                      TpButton(
+                        label: '重试',
+                        variant: TpButtonVariant.text,
+                        size: TpButtonSize.small,
+                        onPressed: () =>
+                            unawaited(_loadSegmentData(_segment, forceRefresh: true)),
+                      ),
+                    ],
+                  ),
                 ),
-                if (service.isOfflineFallback) ...[
-                  const SizedBox(height: TpTokens.space2),
-                  TpCard(
-                    color: colors.surfaceSubtle,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: TpTokens.space3,
-                      vertical: TpTokens.space2,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(TpIcons.wifiOff, size: TpTokens.iconS, color: colors.warningAmber),
-                        const SizedBox(width: TpTokens.space2),
-                        Expanded(
-                          child: Text(
-                            '网络不可用，当前显示离线缓存数据',
-                            style: TpTypography.itemMeta(colors),
-                          ),
-                        ),
-                        TpButton(
-                          label: '重试',
-                          variant: TpButtonVariant.text,
-                          size: TpButtonSize.small,
-                          onPressed: () =>
-                              unawaited(_loadSegmentData(_segment, forceRefresh: true)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                if (_segment == 0 || _segment == 2) ...[
-                  TpFloatingSearchInline(
-                    controller: _search,
-                    collapsible: true,
-                    padding: const EdgeInsets.only(top: TpTokens.space2),
-                    hintText: searchHint,
-                  ),
-                  const SizedBox(height: TpTokens.space2),
+              ],
+              if (_segment == 0 || _segment == 2) ...[
+                const SizedBox(height: TpTokens.space2),
                 if (_segment == 0)
                   Row(
                     children: [
@@ -601,15 +591,20 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
             ],
           ),
         ),
-          Expanded(
+        Expanded(
+          child: TpFloatingSearchHost(
+            controller: _search,
+            topOffset: 0.0,
+            maxWidth: isSplit ? 390 : 820,
+            hintText: searchHint,
             child: switch (_segment) {
               0 => _buildCoursesList(context, service, isSplit: isSplit),
               1 => _buildRecentList(context, service, isSplit: isSplit),
               _ => _buildTeachersList(context, service),
             },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -623,7 +618,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         child: ListView.separated(
           padding: const EdgeInsets.fromLTRB(
             TpTokens.pageHorizontalPadding,
-            TpTokens.space1,
+            TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
             TpTokens.pageHorizontalPadding,
             TpTokens.space6,
           ),
@@ -635,7 +630,12 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     }
     if (_coursesError != null && service.courses.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+        padding: const EdgeInsets.fromLTRB(
+          TpTokens.pageHorizontalPadding,
+          TpTokens.space4 + TpFloatingSearchHost.floatingClearance,
+          TpTokens.pageHorizontalPadding,
+          TpTokens.pageHorizontalPadding,
+        ),
         child: Center(
           child: TpStateCard.error(
             title: '加载课程列表失败',
@@ -648,11 +648,14 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
     final filtered = _filteredCourses(service);
     if (filtered.isEmpty) {
-      return const Center(
-        child: TpStateCard.empty(
-          icon: TpIcons.search,
-          title: '没有匹配的课程',
-          message: '试试更换搜索关键词或学院筛选',
+      return const Padding(
+        padding: EdgeInsets.only(top: TpFloatingSearchHost.floatingClearance),
+        child: Center(
+          child: TpStateCard.empty(
+            icon: TpIcons.search,
+            title: '没有匹配的课程',
+            message: '试试更换搜索关键词或学院筛选',
+          ),
         ),
       );
     }
@@ -663,7 +666,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(
           TpTokens.pageHorizontalPadding,
-          TpTokens.space1,
+          TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
           TpTokens.pageHorizontalPadding,
           TpTokens.space6,
         ),
@@ -818,7 +821,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         child: ListView.separated(
           padding: const EdgeInsets.fromLTRB(
             TpTokens.pageHorizontalPadding,
-            TpTokens.space1,
+            TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
             TpTokens.pageHorizontalPadding,
             TpTokens.space6,
           ),
@@ -830,7 +833,12 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
     }
     if (_teachersError != null && service.teachers.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.all(TpTokens.pageHorizontalPadding),
+        padding: const EdgeInsets.fromLTRB(
+          TpTokens.pageHorizontalPadding,
+          TpTokens.space4 + TpFloatingSearchHost.floatingClearance,
+          TpTokens.pageHorizontalPadding,
+          TpTokens.pageHorizontalPadding,
+        ),
         child: Center(
           child: TpStateCard.error(
             title: '加载教师列表失败',
@@ -843,11 +851,14 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
 
     final filtered = _filteredTeachers(service);
     if (filtered.isEmpty) {
-      return const Center(
-        child: TpStateCard.empty(
-          icon: TpIcons.search,
-          title: '没有匹配的教师',
-          message: '试试更换姓名或学院条件',
+      return const Padding(
+        padding: EdgeInsets.only(top: TpFloatingSearchHost.floatingClearance),
+        child: Center(
+          child: TpStateCard.empty(
+            icon: TpIcons.search,
+            title: '没有匹配的教师',
+            message: '试试更换姓名或学院条件',
+          ),
         ),
       );
     }
@@ -858,7 +869,7 @@ class _CourseBenchHubPageState extends State<CourseBenchHubPage> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(
           TpTokens.pageHorizontalPadding,
-          TpTokens.space1,
+          TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
           TpTokens.pageHorizontalPadding,
           TpTokens.space6,
         ),

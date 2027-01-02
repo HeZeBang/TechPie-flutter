@@ -426,27 +426,12 @@ class _SearchState extends State<_Search> {
                   keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: EdgeInsets.fromLTRB(
                     TpTokens.pageHorizontalPadding,
-                    TpTokens.space4,
+                    TpTokens.space3 + TpFloatingSearchHost.floatingClearance,
                     TpTokens.pageHorizontalPadding,
                     AppShellMetrics.bottomContentPaddingOf(context),
                   ),
                   children: [
-                    TpFloatingSearchInline(
-                      controller: _search,
-                      hintText: '课程名称或代码',
-                      suffix: TpIconButton(
-                        tooltip: '搜索',
-                        size: 28,
-                        iconSize: TpTokens.iconS,
-                        icon: TpIcons.search,
-                        onPressed: () => search(),
-                      ),
-                      onChanged: (_) => queueSearch(),
-                      onSubmitted: (_) => search(),
-                      onClear: () => queueSearch(),
-                    ),
                       if (widget.catalog.history.isNotEmpty) ...[
-                        const SizedBox(height: TpTokens.space2),
                         Wrap(
                           spacing: TpTokens.space2,
                           runSpacing: TpTokens.space1,
@@ -465,8 +450,8 @@ class _SearchState extends State<_Search> {
                               ),
                           ],
                         ),
+                        const SizedBox(height: TpTokens.space3),
                       ],
-                      const SizedBox(height: TpTokens.space3),
                       TpCard(
                         child: TpExpansionTile(
                           leading: Icon(

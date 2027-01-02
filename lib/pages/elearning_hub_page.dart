@@ -154,32 +154,33 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
           ],
         ),
       ),
-      body: TpFloatingSearchHost(
-        controller: _search,
-        maxWidth: 880,
-        hintText: '搜索课程名称或代码',
-        onChanged: (value) =>
-            setState(() => query = value.trim().toLowerCase()),
-        onClear: () => setState(() => query = ''),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                TpTokens.pageHorizontalPadding,
-                TpTokens.space3,
-                TpTokens.pageHorizontalPadding,
-                TpTokens.space2,
-              ),
-              child: TpPageBody(
-                maxWidth: 880,
-                child: AdaptiveSegmentedControl(
-                  value: _tabIndex,
-                  segments: const ['我的课程', '公告'],
-                  onChanged: _tabs.animateTo,
-                ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space3,
+              TpTokens.pageHorizontalPadding,
+              TpTokens.space2,
+            ),
+            child: TpPageBody(
+              maxWidth: 880,
+              child: AdaptiveSegmentedControl(
+                value: _tabIndex,
+                segments: const ['我的课程', '公告'],
+                onChanged: _tabs.animateTo,
               ),
             ),
-            Expanded(
+          ),
+          Expanded(
+            child: TpFloatingSearchHost(
+              controller: _search,
+              topOffset: 0.0,
+              maxWidth: 880,
+              hintText: '搜索课程名称或代码',
+              onChanged: (value) =>
+                  setState(() => query = value.trim().toLowerCase()),
+              onClear: () => setState(() => query = ''),
               child: TabBarView(
                 controller: _tabs,
                 children: [
@@ -190,16 +191,8 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                     cached: widget.service.cachedCourses,
                     empty: '暂无课程',
                     skeleton: const _BlackboardCoursesSkeleton(),
-                    header: [
-                      TpFloatingSearchInline(
-                        controller: _search,
-                        hintText: '搜索课程名称或代码',
-                        onChanged: (value) =>
-                            setState(() => query = value.trim().toLowerCase()),
-                        onClear: () => setState(() => query = ''),
-                      ),
-                      const SizedBox(height: TpTokens.space2),
-                    ],
+                    topPadding:
+                        TpTokens.space2 + TpFloatingSearchHost.floatingClearance,
                     buildRows: (context, items) {
                           final terms = <String, List<BlackboardCourse>>{};
                           for (final course in items.where(
@@ -293,8 +286,8 @@ class _HubState extends State<_Hub> with SingleTickerProviderStateMixin {
                 ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -407,6 +400,7 @@ class BlackboardList<T> extends StatefulWidget {
     required this.buildRows,
     this.cached = const [],
     this.header = const [],
+    this.topPadding = TpTokens.space3,
     this.skeleton,
     this.errorBuilder,
   });
@@ -417,6 +411,7 @@ class BlackboardList<T> extends StatefulWidget {
   final String empty;
   final List<Widget> Function(BuildContext, List<T>) buildRows;
   final List<Widget> header;
+  final double topPadding;
   final Widget? skeleton;
   final Widget? Function(
     BuildContext context,
@@ -468,7 +463,7 @@ class BlackboardListState<T> extends State<BlackboardList<T>> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.fromLTRB(
                 TpTokens.pageHorizontalPadding,
-                TpTokens.space3,
+                widget.topPadding,
                 TpTokens.pageHorizontalPadding,
                 AppShellMetrics.bottomContentPaddingOf(context),
               ),

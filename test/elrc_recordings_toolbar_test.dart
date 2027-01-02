@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/components/components.dart';
 import 'package:techpie/theme/tp_icons.dart';
+import 'package:techpie/theme/tp_tokens.dart';
 import 'package:techpie/utils/platform.dart';
 import 'package:techpie/widgets/elrc_recordings_toolbar.dart';
 
@@ -113,10 +114,12 @@ void main() {
                 body: TpFloatingSearchHost(
                   controller: search,
                   child: ListView.builder(
+                    padding: const EdgeInsets.only(
+                      top: TpTokens.space3 + TpFloatingSearchHost.floatingClearance,
+                    ),
                     itemCount: 30,
-                    itemBuilder: (_, index) => index == 0
-                        ? TpFloatingSearchInline(controller: search)
-                        : SizedBox(height: 56, child: Text('Item $index')),
+                    itemBuilder: (_, index) =>
+                        SizedBox(height: 56, child: Text('Item $index')),
                   ),
                 ),
               ),

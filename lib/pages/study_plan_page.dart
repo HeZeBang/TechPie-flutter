@@ -350,7 +350,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   TpTokens.pageHorizontalPadding,
-                  topInset + TpTokens.space4,
+                  topInset + TpTokens.space4 + TpFloatingSearchHost.floatingClearance,
                   TpTokens.pageHorizontalPadding,
                   AppShellMetrics.bottomContentPaddingOf(context),
                 ),
@@ -416,14 +416,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                             unawaited(_load());
                           },
                         ),
-                        const SizedBox(height: TpTokens.space3),
-                        TpFloatingSearchInline(
-                          controller: _search,
-                          hintText: '搜索模块、课程名或代码',
-                          onChanged: (v) =>
-                              setState(() => _query = v.trim().toLowerCase()),
-                          onClear: () => setState(() => _query = ''),
-                        ),
+                        const SizedBox(height: TpTokens.space2),
                         AdaptiveSwitchRow(
                           title: '仅看未完成',
                           value: _unfinished,

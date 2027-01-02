@@ -140,6 +140,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
     if (confirmed == true) {
       logger.clear();
       _search.closeFloating(clearQuery: true);
+      _search.resetScroll();
     }
   }
 
@@ -286,6 +287,8 @@ class _DebugLogPageState extends State<DebugLogPage> {
           ),
           body: TpFloatingSearchHost(
             controller: _search,
+            fieldKey: const ValueKey('diagnostics.filter'),
+            suppressOverlay: !hasEntries,
             maxWidth: TpTokens.singleColumnMaxWidth,
             hintText: '搜索诊断日志（域名、方法、标记或状态码）',
             onChanged: (text) => setState(
@@ -295,7 +298,8 @@ class _DebugLogPageState extends State<DebugLogPage> {
             child: ListView.custom(
             padding: EdgeInsets.fromLTRB(
               TpTokens.pageHorizontalPadding,
-              topInset,
+              topInset +
+                  (hasEntries ? TpFloatingSearchHost.floatingClearance : 0.0),
               TpTokens.pageHorizontalPadding,
               AppShellMetrics.bottomContentPaddingOf(context) + TpTokens.space4,
             ),
@@ -335,16 +339,6 @@ class _DebugLogPageState extends State<DebugLogPage> {
                                 : '遇到网络或同步异常时可临时开启，复现问题后导出或复制给开发者排查。',
                           ),
                         if (hasEntries) ...[
-                          TpFloatingSearchInline(
-                            controller: _search,
-                            fieldKey: const ValueKey('diagnostics.filter'),
-                            hintText: '搜索诊断日志（域名、方法、标记或状态码）',
-                            onChanged: (text) => setState(
-                              () => _filter = text.trim().toLowerCase(),
-                            ),
-                            onClear: () => setState(() => _filter = ''),
-                          ),
-                          const SizedBox(height: TpTokens.space3),
                           if (entries.isEmpty)
                             const TpStateCard.empty(
                               icon: TpIcons.search,

@@ -101,10 +101,10 @@ List<GallerySection> inputSections(BuildContext context) => <GallerySection>[
   const GallerySection(
     title: '折叠与悬浮搜索 TpFloatingSearchHost',
     description:
-        'Telegram 主页风格：顶栏下方胶囊搜索随滚动隐藏，顶栏右侧动画显现搜索图标；下拉或点击图标滑出带阴影悬浮胶囊，不遮挡下方内容。',
+        'Telegram 风格单层悬浮胶囊搜索：初始悬停于顶栏下方并由列表顶部 padding 留出安全空间，下滑自动收起并在顶栏动画显现搜索图标，下拉或点击图标无缝滑出。',
     examples: <GalleryExample>[
       GalleryExample(
-        title: '滚动隐藏 + 下拉/图标呼出悬浮搜索',
+        title: '单层悬浮搜索 + 顶部留白（滚动收起 / 下拉或点击呼出）',
         child: _FloatingSearchGalleryDemo(),
       ),
     ],
@@ -305,21 +305,19 @@ class _FloatingSearchGalleryDemoState
           ),
           body: TpFloatingSearchHost(
             controller: _search,
+            horizontalPadding: TpTokens.space3,
             hintText: '搜索校园服务',
             onChanged: (String v) =>
                 setState(() => _query = v.trim().toLowerCase()),
             onClear: () => setState(() => _query = ''),
             child: ListView(
-              padding: const EdgeInsets.all(TpTokens.space3),
+              padding: const EdgeInsets.fromLTRB(
+                TpTokens.space3,
+                TpTokens.space3 + TpFloatingSearchHost.floatingClearance,
+                TpTokens.space3,
+                TpTokens.space3,
+              ),
               children: <Widget>[
-                TpFloatingSearchInline(
-                  controller: _search,
-                  hintText: '搜索校园服务',
-                  onChanged: (String v) =>
-                      setState(() => _query = v.trim().toLowerCase()),
-                  onClear: () => setState(() => _query = ''),
-                ),
-                const SizedBox(height: TpTokens.space3),
                 TpCard(
                   child: Column(
                     children: <Widget>[
