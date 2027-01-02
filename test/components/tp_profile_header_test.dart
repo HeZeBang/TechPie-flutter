@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:techpie/components/components.dart';
+import 'package:techpie/theme/theme.dart';
 
 void main() {
   testWidgets(
@@ -493,6 +494,184 @@ void main() {
       await gesture2.up();
       await tester.pumpAndSettle();
       expect(controller.offset, closeTo(snapExtent, 1.0));
+    },
+  );
+
+  testWidgets(
+    'TpProfileHeaderMetrics.resolve computes distinct exact metrics for signed-out vs signed-in across 1.0x and 2.0x text scales',
+    (tester) async {
+      late TpProfileHeaderMetrics signedIn1x;
+      late TpProfileHeaderMetrics signedOut1x;
+      late TpProfileHeaderMetrics signedIn2x;
+      late TpProfileHeaderMetrics signedOut2x;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(412, 915),
+              padding: EdgeInsets.only(top: 34),
+              textScaler: TextScaler.linear(1.0),
+            ),
+            child: Builder(
+              builder: (context) {
+                signedIn1x = TpProfileHeaderMetrics.resolve(
+                  context,
+                  listTopPadding: 34 + TpTokens.space5,
+                  appBarBottom: 34 + kToolbarHeight,
+                  avatarSize: TpProfileHeader.defaultAvatarSize,
+                  hasAction: false,
+                );
+                signedOut1x = TpProfileHeaderMetrics.resolve(
+                  context,
+                  listTopPadding: 34 + TpTokens.space5,
+                  appBarBottom: 34 + kToolbarHeight,
+                  avatarSize: 72.0,
+                  hasAction: true,
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(signedIn1x.snapExtent, closeTo(141.0, 0.5));
+      expect(signedIn1x.collapseDistance, signedIn1x.snapExtent);
+      expect(signedIn1x.frostStartOffset, lessThan(signedIn1x.snapExtent));
+
+      // Signed-out hero uses its true 72dp brand badge + identity height
+      // without inheriting signed-in's 128dp clamp or dragging the CTA button
+      // under the frosted bar.
+      expect(signedOut1x.snapExtent, closeTo(109.0, 0.5));
+      expect(signedOut1x.snapExtent, lessThan(signedIn1x.snapExtent));
+      expect(signedOut1x.collapseDistance, signedOut1x.snapExtent);
+      expect(signedOut1x.frostStartOffset, lessThan(signedOut1x.snapExtent));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(412, 915),
+              padding: EdgeInsets.only(top: 34),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: Builder(
+              builder: (context) {
+                signedIn2x = TpProfileHeaderMetrics.resolve(
+                  context,
+                  listTopPadding: 34 + TpTokens.space5,
+                  appBarBottom: 34 + kToolbarHeight,
+                  avatarSize: TpProfileHeader.defaultAvatarSize,
+                  hasAction: false,
+                );
+                signedOut2x = TpProfileHeaderMetrics.resolve(
+                  context,
+                  listTopPadding: 34 + TpTokens.space5,
+                  appBarBottom: 34 + kToolbarHeight,
+                  avatarSize: 72.0,
+                  hasAction: true,
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(signedIn2x.snapExtent, closeTo(184.0, 0.5));
+      expect(signedIn2x.collapseDistance, signedIn2x.snapExtent);
+      expect(signedOut2x.snapExtent, closeTo(152.0, 0.5));
+      expect(signedOut2x.collapseDistance, signedOut2x.snapExtent);
+      expect(signedOut2x.snapExtent, lessThan(signedIn2x.snapExtent));
+    },
+  );
+
+  testWidgets(
+    'TpProfileAbsorptionOverlay scales docked two-line header cleanly at 2.0x text scale with zero overlap or jump',
+    (tester) async {
+      final scroll = ValueNotifier<double>(0.0);
+      addTearDown(scroll.dispose);
+      const double collapseDistance = 152.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 844),
+              padding: EdgeInsets.only(top: 34),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: Scaffold(
+              body: SizedBox(
+                width: 390,
+                height: 600,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: TpProfileAbsorptionOverlay(
+                        scrollOffset: scroll,
+                        restAvatarTop: 58,
+                        avatarSize: 72,
+                        collapseDistance: collapseDistance,
+                        avatarName: '',
+                        customAvatar: const TpBrandMark(
+                          size: 72,
+                          variant: TpBrandMarkVariant.badge,
+                        ),
+                        title: '登录 TechPie',
+                        subtitle: '通过 GeekPie Uni-Auth 同步课表与校园服务',
+                        dockedTitleCenterY: 34 + kToolbarHeight / 2,
+                        dockedTitleLeft: 16,
+                        dockedTitleRight: 56,
+                        cutoutOverride: const TpCutoutTarget(
+                          kind: TpCutoutKind.punchHole,
+                          anchor: Offset(195, 17),
+                          width: 26,
+                          height: 26,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Resting 72dp brand badge has exact 72x72 bounds with zero extra margin.
+      final restAvatarRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingAvatarKey),
+      );
+      expect(restAvatarRect.top, closeTo(58.0, 0.5));
+      expect(restAvatarRect.width, closeTo(72.0, 0.5));
+      expect(restAvatarRect.height, closeTo(72.0, 0.5));
+
+      // Just before avatar hides (t = 0.99) vs fully docked (t = 1.0): zero jump.
+      scroll.value = collapseDistance * 0.99;
+      await tester.pump();
+      final almostDockedTitleRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingTitleKey),
+      );
+
+      scroll.value = collapseDistance;
+      await tester.pump();
+      final dockedTitleRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingTitleKey),
+      );
+      final dockedSubRect = tester.getRect(
+        find.byKey(TpProfileAbsorptionOverlay.floatingSubtitleKey),
+      );
+
+      expect(
+        (almostDockedTitleRect.center.dy - dockedTitleRect.center.dy).abs(),
+        lessThan(3.0),
+      );
+      // Docked title & subtitle stay cleanly separated inside the 56dp AppBar.
+      expect(dockedTitleRect.top, greaterThanOrEqualTo(34.0));
+      expect(dockedSubRect.bottom, lessThanOrEqualTo(34.0 + kToolbarHeight));
+      expect(dockedTitleRect.bottom, lessThanOrEqualTo(dockedSubRect.top + 1.0));
     },
   );
 }

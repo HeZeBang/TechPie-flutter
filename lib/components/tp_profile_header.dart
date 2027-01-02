@@ -319,6 +319,7 @@ class TpProfileHeader extends StatelessWidget {
   static const double defaultCollapseDistance = 128;
   static const double titleTopGap = TpTokens.space3;
   static const double subRowTopGap = TpTokens.space1 + 2;
+  static const double actionTopGap = TpTokens.space4;
 
   /// Exact vertical height reserved for the 22 px hero title line so the
   /// in-flow placeholder and [TpProfileAbsorptionOverlay]'s gliding title share
@@ -506,7 +507,7 @@ class TpProfileHeader extends StatelessWidget {
             subRow,
           ],
           if (action != null) ...<Widget>[
-            const SizedBox(height: TpTokens.space4),
+            const SizedBox(height: actionTopGap),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 320),
               child: action!,
@@ -514,6 +515,80 @@ class TpProfileHeader extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Resolved scroll/snap geometry shared across [TpProfileHeader],
+/// [TpProfileAbsorptionOverlay], [TpProfileSnapScrollPhysics], and the host
+/// scaffold's frosted AppBar delay so every layer stays in 1:1 lockstep across
+/// logged-in / logged-out layouts, text scales, and viewport sizes.
+@immutable
+class TpProfileHeaderMetrics {
+  const TpProfileHeaderMetrics({
+    required this.avatarSize,
+    required this.identityHeight,
+    required this.snapExtent,
+    required this.collapseDistance,
+    required this.frostStartOffset,
+  });
+
+  final double avatarSize;
+  final double identityHeight;
+  final double snapExtent;
+  final double collapseDistance;
+  final double frostStartOffset;
+
+  /// Resolves exact profile hero scroll metrics for [context].
+  ///
+  /// - When [hasAction] is `false` (e.g. signed-in profile header whose next
+  ///   visible element is the first settings section card), [snapExtent]
+  ///   scrolls the full header (including [bottomPadding]) so the first card
+  ///   sits cleanly at [appBarBottom].
+  /// - When [hasAction] is `true` (e.g. signed-out hero with a prominent login
+  ///   CTA button inside the header), [snapExtent] collapses the identity block
+  ///   (avatar + title + subtitle) so the docked AppBar settles cleanly above
+  ///   the CTA button with its natural [TpProfileHeader.actionTopGap] breathing
+  ///   room instead of dragging the CTA across or behind the frosted bar.
+  static TpProfileHeaderMetrics resolve(
+    BuildContext context, {
+    required double listTopPadding,
+    required double appBarBottom,
+    double avatarSize = TpProfileHeader.defaultAvatarSize,
+    bool hasSubtitle = true,
+    bool hasAction = false,
+    double bottomPadding = TpTokens.space4,
+  }) {
+    final double titleHeight = TpProfileHeader.heroTitleHeightOf(context);
+    final double subHeight =
+        hasSubtitle ? TpProfileHeader.heroSubtitleHeightOf(context) : 0.0;
+    final double identityHeight = avatarSize +
+        TpProfileHeader.titleTopGap +
+        titleHeight +
+        (hasSubtitle ? TpProfileHeader.subRowTopGap + subHeight : 0.0);
+
+    final double collapseAnchorHeight =
+        hasAction ? identityHeight : (identityHeight + bottomPadding);
+    final double rawSnapExtent =
+        listTopPadding + collapseAnchorHeight - appBarBottom;
+    // Allow shorter heroes (e.g. 72dp signed-out brand badge) to keep their
+    // exact geometry without being forced up to defaultCollapseDistance (128dp).
+    final double snapExtent = rawSnapExtent.clamp(64.0, 260.0);
+    final double collapseDistance = snapExtent;
+    // Keep the AppBar completely transparent during avatar absorption and start
+    // frosting right before the snapped state so the docked bar arrives gently
+    // frosted while early drags remain 100% transparent.
+    final double frostStartOffset = math.max(
+      0.0,
+      math.min(collapseDistance * 0.85, snapExtent - 24.0),
+    );
+
+    return TpProfileHeaderMetrics(
+      avatarSize: avatarSize,
+      identityHeight: identityHeight,
+      snapExtent: snapExtent,
+      collapseDistance: collapseDistance,
+      frostStartOffset: frostStartOffset,
     );
   }
 }
@@ -686,8 +761,21 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
         dockedTitleRight ?? TpTokens.pageHorizontalPadding;
     final double heroTitleHeight = TpProfileHeader.heroTitleHeightOf(context);
     final double heroSubHeight = TpProfileHeader.heroSubtitleHeightOf(context);
+    final TextScaler rawTextScaler = MediaQuery.textScalerOf(context);
+    final TextScaler dockedTextScaler = rawTextScaler.clamp(
+      maxScaleFactor: 1.2,
+    );
+    final double rawScaleFactor = rawTextScaler.scale(10.0) / 10.0;
+    final double dockedScaleFactor = dockedTextScaler.scale(10.0) / 10.0;
+    final double restTitlePx = rawTextScaler.scale(22.0);
+    final double restSubPx = rawTextScaler.scale(13.5);
     final bool hasSubRow =
         (subtitle != null && subtitle!.isNotEmpty) || badge != null;
+    final double dockedTitlePx = dockedTextScaler.scale(
+      hasSubRow ? 17.0 : 18.0,
+    );
+    final double dockedSubPx = dockedTextScaler.scale(11.5);
+    final double dockedTitleHeight = (dockedTitlePx * 1.25).ceilToDouble();
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -917,9 +1005,15 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
 
             final double titleSlideT = Curves.easeInOutCubic.transform(t);
             final double dockedTitleY = hasSubRow
-                ? resolvedDockedCenterY - 8.5
+                ? resolvedDockedCenterY - 8.5 * dockedScaleFactor
                 : resolvedDockedCenterY;
-            final double dockedSubY = resolvedDockedCenterY + 10.5;
+            final double dockedSubY =
+                resolvedDockedCenterY + 10.5 * dockedScaleFactor;
+            final double currentTitleHeight = ui.lerpDouble(
+              heroTitleHeight,
+              dockedTitleHeight,
+              titleSlideT,
+            )!;
 
             // Title moves 1:1 linearly with scroll from restTitleCenterY to
             // dockedTitleY (never double-counting scrollOffset) and is floored
@@ -930,7 +1024,7 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
             final double minTitleY = showAvatar
                 ? avatarBottom +
                     ui.lerpDouble(TpProfileHeader.titleTopGap, 6.0, t)! +
-                    heroTitleHeight / 2
+                    currentTitleHeight / 2
                 : dockedTitleY;
             final double titleCenterY = rawOffset <= 0
                 ? rawTitleY
@@ -940,8 +1034,8 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
             Widget? titleLayer;
             if (title != null && title!.isNotEmpty) {
               final double fontSize = ui.lerpDouble(
-                22.0,
-                hasSubRow ? 17.0 : 18.0,
+                restTitlePx,
+                dockedTitlePx,
                 titleSlideT,
               )!;
               final FontWeight fontWeight =
@@ -964,6 +1058,7 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
                         title!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
+                        textScaler: TextScaler.noScaling,
                         style: TpTypography.pageTitle(colors).copyWith(
                           fontSize: fontSize,
                           fontWeight: fontWeight,
@@ -982,8 +1077,17 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
                   ? restSubCenterY - rawOffset
                   : ui.lerpDouble(restSubCenterY, dockedSubY, t)!;
               final double subCenterY = rawSubY + titleDelta;
-              final double subFontSize = ui.lerpDouble(13.5, 11.5, titleSlideT)!;
+              final double subFontSize = ui.lerpDouble(
+                restSubPx,
+                dockedSubPx,
+                titleSlideT,
+              )!;
               final double badgeScale = ui.lerpDouble(1.0, 0.84, titleSlideT)!;
+              final double badgeTextScale = ui.lerpDouble(
+                rawScaleFactor,
+                dockedScaleFactor,
+                titleSlideT,
+              )!;
               final double badgeGap = ui.lerpDouble(
                 TpTokens.space2,
                 TpTokens.space1 + 2,
@@ -1012,6 +1116,7 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
                                 subtitle!,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                textScaler: TextScaler.noScaling,
                                 style: TpTypography.itemMeta(colors).copyWith(
                                   fontSize: subFontSize,
                                 ),
@@ -1022,10 +1127,15 @@ class TpProfileAbsorptionOverlay extends StatelessWidget {
                               badge != null)
                             SizedBox(width: badgeGap),
                           if (badge != null)
-                            Transform.scale(
-                              scale: badgeScale,
-                              alignment: Alignment.centerLeft,
-                              child: badge!,
+                            MediaQuery(
+                              data: media.copyWith(
+                                textScaler: TextScaler.linear(badgeTextScale),
+                              ),
+                              child: Transform.scale(
+                                scale: badgeScale,
+                                alignment: Alignment.centerLeft,
+                                child: badge!,
+                              ),
                             ),
                         ],
                       ),
@@ -1581,7 +1691,7 @@ class _RenderProfileGooey extends RenderShiftedBox {
 
       if (activePinch > 0.01) {
         final double effectiveR =
-            _isCustomShape ? (_avatarRadius * 0.78) : maskRadius;
+            _isCustomShape ? (_avatarRadius * 0.92) : maskRadius;
         final double tipLen =
             (effectiveR * 0.24).clamp(2.5, 7.5) * activePinch;
         // Smooth tangent-aligned quadratic teardrop cap so the upper shoulders
