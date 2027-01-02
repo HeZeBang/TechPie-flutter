@@ -50,6 +50,86 @@ class SyncSchema {
 
   SyncSchema._();
 
+  static ({
+    List<ThirdPartyAccount> accounts,
+    List<Map<String, dynamic>> unknownAccounts,
+    bool sanitized,
+  }) _migrateAccounts(
+    List<dynamic> rawAccounts, {
+    required bool allowSanitize,
+  }) {
+    final unknownAccounts = <Map<String, dynamic>>[];
+    if (!allowSanitize) {
+      final accounts = <ThirdPartyAccount>[];
+      for (final rawEntry in rawAccounts.whereType<Map<dynamic, dynamic>>()) {
+        final entry = rawEntry.cast<String, dynamic>();
+        final parsed = ThirdPartyAccount.tryFromJson(entry);
+        if (parsed != null) {
+          accounts.add(parsed);
+        } else {
+          unknownAccounts.add(Map<String, dynamic>.of(entry));
+        }
+      }
+      return (
+        accounts: accounts,
+        unknownAccounts: unknownAccounts,
+        sanitized: false,
+      );
+    }
+
+    final byPlatform = <ThirdPartyPlatform, ThirdPartyAccount>{};
+    var sanitized = false;
+    void addCandidate(ThirdPartyAccount candidate) {
+      final existing = byPlatform[candidate.platform];
+      if (existing != null) {
+        sanitized = true;
+        if (candidate.platform == ThirdPartyPlatform.ids) {
+          final existingPasskey = IdsSyncBinding.fromAccount(existing) != null;
+          final candidatePasskey =
+              IdsSyncBinding.fromAccount(candidate) != null;
+          if (existingPasskey != candidatePasskey) {
+            if (candidatePasskey) byPlatform[candidate.platform] = candidate;
+            return;
+          }
+        }
+        if (candidate.compareVersionTo(existing) <= 0) return;
+      }
+      byPlatform[candidate.platform] = candidate;
+    }
+
+    for (final rawEntry in rawAccounts.whereType<Map<dynamic, dynamic>>()) {
+      final entry = rawEntry.cast<String, dynamic>();
+      if (ThirdPartyAccount.isCoercedIdsPasskeyJson(entry)) {
+        sanitized = true;
+        final recovered = ThirdPartyAccount.tryFromJson({
+          ...entry,
+          'platform': ThirdPartyPlatform.ids.id,
+        });
+        if (recovered != null && IdsSyncBinding.fromAccount(recovered) != null) {
+          addCandidate(recovered);
+        }
+        continue;
+      }
+      final knownPlatform =
+          ThirdPartyPlatform.fromId(entry['platform'] as String? ?? '');
+      final parsed = ThirdPartyAccount.tryFromJson(entry);
+      if (parsed == null) {
+        if (knownPlatform == null) {
+          unknownAccounts.add(Map<String, dynamic>.of(entry));
+        } else {
+          sanitized = true;
+        }
+        continue;
+      }
+      addCandidate(parsed);
+    }
+    return (
+      accounts: byPlatform.values.toList(),
+      unknownAccounts: unknownAccounts,
+      sanitized: sanitized,
+    );
+  }
+
   /// Migrate a decoded plaintext JSON value to [current] (or preserve its
   /// higher version if it came from a newer build) and return the normalized
   /// envelope. Accepts any historical shape:
@@ -59,22 +139,13 @@ class SyncSchema {
   static SyncEnvelope? migrate(dynamic decoded) {
     // v0: bare array of account objects.
     if (decoded is List) {
-      final accounts = <ThirdPartyAccount>[];
-      final unknownAccounts = <Map<String, dynamic>>[];
-      for (final raw in decoded.whereType<Map<dynamic, dynamic>>()) {
-        final entry = raw.cast<String, dynamic>();
-        final parsed = ThirdPartyAccount.tryFromJson(entry);
-        if (parsed != null) {
-          accounts.add(parsed);
-        } else {
-          unknownAccounts.add(Map<String, dynamic>.of(entry));
-        }
-      }
+      final migrated = _migrateAccounts(decoded, allowSanitize: true);
       return SyncEnvelope(
         v: current,
-        accounts: accounts,
+        accounts: migrated.accounts,
         tombstones: const [],
-        unknownAccounts: unknownAccounts,
+        unknownAccounts: migrated.unknownAccounts,
+        sanitized: migrated.sanitized,
       );
     }
     if (decoded is! Map) return null;
@@ -111,17 +182,10 @@ class SyncSchema {
 
     final rawAccounts =
         m['accounts'] is List ? m['accounts'] as List : const <dynamic>[];
-    final accounts = <ThirdPartyAccount>[];
-    final unknownAccounts = <Map<String, dynamic>>[];
-    for (final raw in rawAccounts.whereType<Map<dynamic, dynamic>>()) {
-      final entry = raw.cast<String, dynamic>();
-      final parsed = ThirdPartyAccount.tryFromJson(entry);
-      if (parsed != null) {
-        accounts.add(parsed);
-      } else {
-        unknownAccounts.add(Map<String, dynamic>.of(entry));
-      }
-    }
+    final migrated = _migrateAccounts(
+      rawAccounts,
+      allowSanitize: sourceVersion <= current,
+    );
 
     final rawTombs =
         m['tombstones'] is List ? m['tombstones'] as List : const <dynamic>[];
@@ -145,15 +209,16 @@ class SyncSchema {
     return SyncEnvelope(
       v: normalizedV,
       minReaderVersion: minReaderVersion,
-      accounts: accounts,
+      accounts: migrated.accounts,
       tombstones: tombstones,
       ecard: parsedEcard,
       unparsedEcard: unparsedEcard,
-      unknownAccounts: unknownAccounts,
+      unknownAccounts: migrated.unknownAccounts,
       unknownTombstones: unknownTombstones,
       // Anything this build does not interpret belongs to a newer build. Keep
       // it verbatim rather than let this device's write delete it.
       unknown: unknownTopLevel,
+      sanitized: migrated.sanitized,
     );
   }
 }
@@ -276,6 +341,10 @@ class SyncEnvelope {
   /// the ones it does not.
   final Map<String, dynamic> unknown;
 
+  /// True when [SyncSchema.migrate] repaired or dropped a corrupted account
+  /// entry (in-memory decode flag only; never serialized).
+  final bool sanitized;
+
   const SyncEnvelope({
     required this.v,
     this.minReaderVersion = 1,
@@ -286,6 +355,7 @@ class SyncEnvelope {
     this.unknownAccounts = const [],
     this.unknownTombstones = const [],
     this.unknown = const {},
+    this.sanitized = false,
   });
 
   String encode() => jsonEncode({

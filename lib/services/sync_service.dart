@@ -605,6 +605,13 @@ class SyncService extends ChangeNotifier {
     return applied == true ? result : stopped;
   }
 
+  SyncOutcome _restored({bool uploaded = true}) {
+    final platforms = _tpAuth.accounts.map((account) => account.platform.label).join('、');
+    final bindings = platforms.isEmpty ? '本机暂无第三方账号绑定' : '本机已绑定 $platforms';
+    final message = uploaded ? '已从云端恢复' : '已在本机恢复，未能更新云端备份';
+    return SyncOutcome(ok: true, message: '$message。$bindings');
+  }
+
   /// Merge the current cloud backup into the device.
   Future<SyncOutcome> pull() async {
     const stopped = SyncOutcome(ok: false, message: '云同步已停止，请重新操作');
@@ -665,7 +672,7 @@ class SyncService extends ChangeNotifier {
       await _markSynced();
       notifyListeners();
       if (cloud.isFromNewerSchema) return false;
-      return !_envelopeEquals(cloud, merged);
+      return cloud.sanitized || !_envelopeEquals(cloud, merged);
     });
     if (needsUpload == null || !_isCurrentSession(generation)) return stopped;
     if (cloud.isFromNewerSchema) {
@@ -678,11 +685,11 @@ class SyncService extends ChangeNotifier {
       final uploaded = await push();
       if (!_isCurrentSession(generation)) return stopped;
       if (!uploaded.ok) {
-        return const SyncOutcome(ok: true, message: '已在本机恢复绑定，未能更新云端备份');
+        return _restored(uploaded: false);
       }
     }
     if (!_isCurrentSession(generation)) return stopped;
-    return const SyncOutcome(ok: true, message: '已从云端恢复绑定');
+    return _restored();
   }
 
   /// Decode only after authenticated decryption has succeeded. A readable
@@ -926,9 +933,9 @@ class SyncService extends ChangeNotifier {
     final uploaded = await push();
     if (!_isCurrentSession(generation)) return _changedOutcome;
     if (!uploaded.ok) {
-      return const SyncOutcome(ok: true, message: '已在本机恢复绑定，未能更新云端备份');
+      return _restored(uploaded: false);
     }
-    return const SyncOutcome(ok: true, message: '已从云端恢复绑定');
+    return _restored();
   }
 
   /// Re-encrypt the confirmed cloud version with a new key.

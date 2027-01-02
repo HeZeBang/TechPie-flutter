@@ -54,6 +54,10 @@ String _healthLabel(_LinkHealth health, {bool needsUpgrade = false}) {
 
 _LinkHealth? _topLevelHealth(ThirdPartyAccount? account, RenewStatus? status) {
   if (account == null) return null;
+  if (account.platform != ThirdPartyPlatform.ids &&
+      account.token.trim().isEmpty) {
+    return _LinkHealth.error;
+  }
   if (account.isExpired && status?.success != true) return _LinkHealth.error;
   if (status?.success == false) return _LinkHealth.recentFailure;
   return _LinkHealth.normal;

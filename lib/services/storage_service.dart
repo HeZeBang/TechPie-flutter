@@ -242,14 +242,28 @@ class StorageService {
     );
   }
 
+  Future<void> _purgeInvalidThirdPartySlot(ThirdPartyPlatform p) async {
+    await _secure.delete(key: _thirdPartyKey(p));
+    if (p != ThirdPartyPlatform.ids) {
+      await clearRenewStatus(p.id);
+      await saveNextRenewTimestamp(p.id, null);
+    }
+  }
+
   Future<ThirdPartyAccount?> loadThirdPartyAccount(ThirdPartyPlatform p) async {
     final raw = await _readSecure(_thirdPartyKey(p));
     if (raw == null) return null;
     try {
-      return ThirdPartyAccount.fromJson(
+      final account = ThirdPartyAccount.fromJson(
         jsonDecode(raw) as Map<String, dynamic>,
       );
+      if (account.platform != p) {
+        await _purgeInvalidThirdPartySlot(p);
+        return null;
+      }
+      return account;
     } catch (_) {
+      await _purgeInvalidThirdPartySlot(p);
       return null;
     }
   }
@@ -349,6 +363,9 @@ class StorageService {
       return null;
     }
   }
+
+  Future<void> clearRenewStatus(String nodeId) =>
+      _prefs.remove('$_renewStatusKeyPrefix$nodeId');
 
   // Session-node renewal schedule. Local-only runtime state; never synced.
   static const _nextRenewKeyPrefix = 'next_renew_';

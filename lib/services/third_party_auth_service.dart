@@ -402,14 +402,24 @@ class ThirdPartyAuthService extends ChangeNotifier {
     // the critical path: it is SharedPreferences-only and racing it with a
     // later challenge would overwrite newer state.
     for (final id in _allSessionNodeIds) {
+      final node = _sessionNode(id);
+      final hasOwner = node != null &&
+          (node.parent == null
+              ? node.account != null
+              : node.parent!.account != null);
+      if (!hasOwner) {
+        if (_storage.loadRenewStatus(id) != null) {
+          await _storage.clearRenewStatus(id);
+        }
+        if (_storage.loadNextRenewTimestamp(id) != null) {
+          await _storage.saveNextRenewTimestamp(id, null);
+        }
+        continue;
+      }
       final status = _storage.loadRenewStatus(id);
       if (status != null) _renewStatuses[id] = status;
-      _sessionNode(id)?.seedRenewStatus(status);
-    }
-    for (final id in _allSessionNodeIds) {
-      _sessionNode(id)?.seedNextRenewTimestamp(
-        _storage.loadNextRenewTimestamp(id),
-      );
+      node.seedRenewStatus(status);
+      node.seedNextRenewTimestamp(_storage.loadNextRenewTimestamp(id));
     }
     for (final node in [
       _tree.ids,
@@ -874,6 +884,9 @@ class ThirdPartyAuthService extends ChangeNotifier {
     await onUnbind?.call(platform);
     _tree.setAccount(platform, null);
     await _storage.clearThirdPartyAccount(platform);
+    _renewStatuses.remove(platform.id);
+    await _storage.clearRenewStatus(platform.id);
+    await _storage.saveNextRenewTimestamp(platform.id, null);
     // Record a tombstone for the cloud-sync merge so this deletion is not
     // resurrected by an older remote copy on the next pull.
     // Force-push so the removal is immediately reflected in the cloud blob,
@@ -949,6 +962,9 @@ class ThirdPartyAuthService extends ChangeNotifier {
         } else {
           _tree.setAccount(p, null);
           await _storage.clearThirdPartyAccount(p);
+          _renewStatuses.remove(p.id);
+          await _storage.clearRenewStatus(p.id);
+          await _storage.saveNextRenewTimestamp(p.id, null);
         }
       }
     } finally {
@@ -967,8 +983,13 @@ class ThirdPartyAuthService extends ChangeNotifier {
     return a.token == b.token &&
         a.account == b.account &&
         a.expire == b.expire &&
+        a.autoRenew == b.autoRenew &&
+        a.password == b.password &&
+        a.hydroOrigin == b.hydroOrigin &&
+        listEquals(a.hydroDomains, b.hydroDomains) &&
         a.updatedAt == b.updatedAt &&
-        a.deviceId == b.deviceId;
+        a.deviceId == b.deviceId &&
+        jsonEncode(a.extraFields) == jsonEncode(b.extraFields);
   }
 
   /// Update the raw data of a bound account (e.g. after IDS session renewal).

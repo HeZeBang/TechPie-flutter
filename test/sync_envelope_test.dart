@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:techpie/models/ids_passkey.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/services/sync_envelope.dart';
 
@@ -186,6 +187,7 @@ void main() {
       expect(decoded.accounts.single.platform, ThirdPartyPlatform.gradescope);
       expect(decoded.accounts.single.token, 'real-gs-tok');
       expect(decoded.tombstones, isEmpty);
+      expect(decoded.sanitized, isFalse);
       expect(decoded.unknownAccounts, hasLength(1));
       expect(decoded.unknownAccounts.single['platform'], 'canvas_future');
       expect(decoded.unknownTombstones, hasLength(1));
@@ -226,6 +228,132 @@ void main() {
         outTombs.where((t) => t['platform'] == 'moodle_future'),
         hasLength(1),
       );
+    });
+
+    test('coerced IDS Passkey stored under gradescope is rejected and repaired in sync decode', () {
+      final passkey = const IdsPasskey(
+        credentialId: 'synthetic-cred-id',
+        privateKey: 'synthetic-private-key',
+        userHandle: 'synthetic-user-handle',
+        anonBiometricsId: 'synthetic-bio-id',
+        username: 'synthetic-student',
+      );
+      final idsAccountJson = IdsSyncBinding(
+        credential: passkey,
+        updatedAt: DateTime.utc(2026, 11, 23, 11, 16, 46),
+        deviceId: 'devA',
+      ).toAccount().toJson();
+      final poisonedGradescopeJson = {
+        ...idsAccountJson,
+        'platform': 'gradescope',
+      };
+
+      expect(ThirdPartyAccount.tryFromJson(poisonedGradescopeJson), isNull);
+      expect(() => ThirdPartyAccount.fromJson(poisonedGradescopeJson), throwsFormatException);
+
+      // When both poisoned gradescope and real ids entries exist, deduplicate to ids only.
+      final bothDecoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': SyncSchema.current,
+          'accounts': [poisonedGradescopeJson, idsAccountJson],
+          'tombstones': <Object>[],
+        }),
+      )!;
+      expect(bothDecoded.sanitized, isTrue);
+      expect(bothDecoded.accounts, hasLength(1));
+      expect(bothDecoded.unknownAccounts, isEmpty);
+      expect(bothDecoded.accounts.single.platform, ThirdPartyPlatform.ids);
+      expect(bothDecoded.ids?.credential?.credentialId, 'synthetic-cred-id');
+
+      // When only the coerced gradescope entry exists, recover it as ids.
+      final onlyPoisonedDecoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': SyncSchema.current,
+          'accounts': [poisonedGradescopeJson],
+          'tombstones': <Object>[],
+        }),
+      )!;
+      expect(onlyPoisonedDecoded.sanitized, isTrue);
+      expect(onlyPoisonedDecoded.accounts, hasLength(1));
+      expect(onlyPoisonedDecoded.unknownAccounts, isEmpty);
+      expect(onlyPoisonedDecoded.accounts.single.platform, ThirdPartyPlatform.ids);
+      expect(onlyPoisonedDecoded.ids?.credential?.username, 'synthetic-student');
+    });
+
+    test('empty-token non-IDS bindings require autoRenew password to survive decode', () {
+      final unusableGradescope = {
+        'platform': 'gradescope',
+        'account': 'synthetic@example.edu',
+        'token': '',
+        'autoRenew': false,
+        'boundAt': '2026-11-23T00:00:00.000Z',
+        'updatedAt': '2026-11-23T00:00:00.000Z',
+        'deviceId': 'devA',
+      };
+      final renewableHydro = {
+        'platform': 'hydro',
+        'account': 'synthetic-hydro',
+        'token': '',
+        'autoRenew': true,
+        'password': 'synthetic-password',
+        'hydroDomains': ['demo'],
+        'boundAt': '2026-11-23T00:00:00.000Z',
+        'updatedAt': '2026-11-23T00:00:00.000Z',
+        'deviceId': 'devA',
+      };
+
+      expect(ThirdPartyAccount.tryFromJson(unusableGradescope), isNull);
+      expect(ThirdPartyAccount.tryFromJson(renewableHydro), isNotNull);
+
+      final decoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': SyncSchema.current,
+          'accounts': [unusableGradescope, renewableHydro],
+          'tombstones': <Object>[],
+        }),
+      )!;
+      expect(decoded.sanitized, isTrue);
+      expect(decoded.accounts, hasLength(1));
+      expect(decoded.unknownAccounts, isEmpty);
+      expect(decoded.accounts.single.platform, ThirdPartyPlatform.hydro);
+    });
+
+    test('newer schema preserves unparseable known-platform accounts without sanitizing', () {
+      final futureVersion = SyncSchema.current + 1;
+      final futureGradescope = {
+        'platform': 'gradescope',
+        'account': 'future@example.edu',
+        'token': '',
+        'autoRenew': false,
+        'futureOAuth': {'refreshToken': 'rt-v5'},
+        'boundAt': '2027-02-01T00:00:00.000Z',
+        'updatedAt': '2027-02-01T00:00:00.000Z',
+        'deviceId': 'devFuture',
+      };
+
+      final decoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': futureVersion,
+          'accounts': [futureGradescope],
+          'tombstones': <Object>[],
+        }),
+      )!;
+      expect(decoded.v, futureVersion);
+      expect(decoded.isFromNewerSchema, isTrue);
+      expect(decoded.sanitized, isFalse);
+      expect(decoded.accounts, isEmpty);
+      expect(decoded.unknownAccounts, hasLength(1));
+      expect(decoded.unknownAccounts.single['futureOAuth'], {'refreshToken': 'rt-v5'});
+
+      final roundTripped = jsonDecode(
+        SyncEnvelope.fromLocal(accounts: const [], tombstones: const [])
+            .mergeWith(decoded)
+            .encode(),
+      ) as Map<String, dynamic>;
+      expect(roundTripped['v'], futureVersion);
+      final outAccounts = (roundTripped['accounts'] as List).cast<Map<String, dynamic>>();
+      expect(outAccounts, hasLength(1));
+      expect(outAccounts.single['futureOAuth'], {'refreshToken': 'rt-v5'});
     });
 
     test('extra fields on known records and unparseable future ecard survive round-trip', () {
