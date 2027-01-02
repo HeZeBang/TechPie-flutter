@@ -59,7 +59,7 @@ class AdaptiveTextFieldGroup extends StatelessWidget {
 
     final colors = context.tpColors;
     final background = embedded ? colors.surfaceSubtle : colors.surface;
-    final borderColor = colors.isDark ? colors.border : colors.divider;
+    final borderColor = colors.divider;
     final radius = BorderRadius.circular(TpTokens.radiusS);
 
     return DecoratedBox(

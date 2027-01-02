@@ -55,10 +55,10 @@ abstract final class TpTokens {
   static const darkOutline = Color(0xFF636366);
 
   static const amoledCanvas = Color(0xFF000000);
-  static const amoledSurface = Color(0xFF141414);
+  static const amoledSurface = Color(0xFF000000);
   static const amoledSurfaceSubtle = Color(0xFF1E1E20);
   static const amoledSurfacePressed = Color(0xFF28282B);
-  static const amoledBorder = Color(0x1AFFFFFF);
+  static const amoledBorder = Color(0x1FFFFFFF);
 
   static const darkTextPrimary = Color(0xFFFAFAFA);
   static const amoledTextPrimary = Color(0xFFFFFFFF);

@@ -8,9 +8,11 @@ import 'tp_ripple.dart';
 
 /// Unified surface-contrast card container for TechPie.
 ///
-/// Light mode relies purely on `#FFFFFF` over `#F2F2F7` canvas contrast (no
-/// border); Dark and AMOLED modes add a hairline translucent border for crisp
-/// edge definition.
+/// Light (`#FFFFFF` over `#F2F2F7`) and standard Dark (`#1C1C1E` over `#0A0A0A`)
+/// modes rely purely on surface-to-canvas contrast with no outer border,
+/// matching the campus card grouped-section style. True pure-black AMOLED mode
+/// (`#000000` over `#000000`) adds a subtle hairline border (`TpTokens.amoledBorder`)
+/// so grouped cells stay clearly distinguishable.
 ///
 /// Padding contract: rows, lists, images and grids own their internal geometry
 /// (pass `padding: EdgeInsets.zero` to keep them edge-to-edge), while a **plain

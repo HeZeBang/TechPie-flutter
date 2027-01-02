@@ -57,6 +57,26 @@ void main() {
     expect(backs, 1);
   });
 
+  testWidgets('flat TpAppBar disables frosted backdrop and shadow', (
+    WidgetTester tester,
+  ) async {
+    await pumpComponent(
+      tester,
+      const SizedBox(
+        width: 360,
+        child: TpAppBar(
+          title: '课表',
+          flat: true,
+          scrolledUnder: true,
+          scrollProgress: 1.0,
+        ),
+      ),
+    );
+
+    expect(find.byType(TpFrostedBarSurface), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+  });
+
   testWidgets(
     'frosted app bar renders frameless circular icon buttons with 8dp action spacing',
     (WidgetTester tester) async {

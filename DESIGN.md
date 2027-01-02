@@ -59,7 +59,10 @@
 
 通过 `context.tpColors` 访问，严禁硬编码十六进制色值：
 
-- **中性表面三主题**：Light（`canvas: #F2F2F7` / `surface: #FFFFFF`）、Dark（`#0A0A0A` / `#1C1C1E`）、AMOLED（`#000000` / `#141414`）。
+- **中性表面三主题与描边规则**：
+  - **Light**：`canvas: #F2F2F7` / `surface: #FFFFFF` / `border: transparent`（依靠白卡与浅灰画布对比度分层，无外描边，组内行分隔线用 `divider`）。
+  - **Dark**：`canvas: #0A0A0A` / `surface: #1C1C1E` / `border: transparent`（对齐校园卡分组卡片样式，深色模式下的分组卡片与分栏 Cell 严禁绘制外描边，仅组内行分隔线及输入框/浮层/胶囊等非卡片控件使用 `divider`）。
+  - **AMOLED 纯黑**：`canvas: #000000` / `surface: #000000` / `border: 0x1FFFFFFF`（画布、卡片、Cell 与顶栏全量纯黑 `#000000`；此时由于前景卡片与画布同为纯黑，启用 `amoledBorder` 细描边清晰区分卡片与顶栏边界）。
 - **品牌色隔离原则**：默认全平台 `TechRed`（Light `#A30B19`，Dark `#E03140`，卡片内可读文字 `brandInk: #FF6470`）；切换系统取色（`AppColorScheme.system`）**只覆盖 `brand` / `brandInk` / `brandSoft` / `onBrand`**，绝不让 Material 3 seed 污染中性背景与卡片表面。
 - **防透明叠脏**：悬浮控件、Banner、侧栏选中态优先使用不透明合成色 `opaqueBrandContainer` / `opaqueDangerContainer` / `opaqueSuccessContainer`。
 - **校园卡桥接**：`GpColors.fromTheme` 自动继承 `TpColors`，仅保留二维码对比度与实体卡面专用安全令牌，不在 `campus_card` 内重复造表面兼容逻辑。
@@ -91,7 +94,7 @@
   - **可滚动长内容页**：通过 `TpChromeInsets.of(context)` / `AdaptiveNavigationScaffold.contentTopInsetOf(context)` 给首屏内容留白，让内容初始停在顶栏下方、上滑自然穿透磨砂玻璃；`PageRefreshIndicator` / `TpRefreshIndicator` 自动读取 `TpChromeInsets.maybeOf(context)?.top` 作为默认 `edgeOffset`，无需每页手写。
   - **固定 / 非滚动 / `Column` 顶部带筛选或 Tab 的页面**：直接传 `insetBodyTop: true`（或对静态空态/错误态/提示分支使用 `TpChromeSafeBody`），自动在顶栏下方留白并将内部子树的 `TpChromeInsets.top` 归零，杜绝漏留白与双倍留白；`CampusPrerequisiteView` 已内置 `TpChromeSafeBody`，调用方无需再额外包 `Padding(top: topInset)`。
   - 架构守卫 [design_system_guard_test.dart](test/architecture/design_system_guard_test.dart) 自动拦截 `Scaffold` + `BlurredAppBar` 漂移。
-- **标题截断与全站统一的渐进毛玻璃顶栏（`TpFrostedBarSurface`）**：`TpAppBar` 与 `BlurredAppBar` 统一复用 `TpFrostedBarSurface`（杜绝首页与子页材质不一致）——未滚动（`scrollProgress == 0`）时完全透明无缝融入画布；随垂直滚动（`0 → 56dp`）连续拉起克制的高斯模糊（`0 → 12`）+ 渐进 `1× → 3×` 饱和度（`TgGlass.backdrop`）+ 扎实毛玻璃底色（浅色 `86%` `surface` / 深色 `84%` `surface`，避免过透夺取视线）+ `0.5dp` 细描边，**浅色（Bright）模式同步渐入柔和向下投影**（禁止二元跳变）；需要大标题或首屏品牌锁标时通过 `unscrolledTitle` 与 `titleOpacity` 平滑交叉过渡。
+- **标题截断与全站统一的渐进毛玻璃顶栏（`TpFrostedBarSurface`）**：`TpAppBar` 与 `BlurredAppBar` 统一复用 `TpFrostedBarSurface`（杜绝首页与子页材质不一致）——未滚动（`scrollProgress == 0`）时完全透明无缝融入画布；随垂直滚动（`0 → 56dp`）连续拉起克制的高斯模糊（`0 → 12`）+ 渐进 `1× → 3×` 饱和度（`TgGlass.backdrop`）+ 扎实毛玻璃底色（浅色 `86%` `surface` / 深色 `84%` `surface`，避免过透夺取视线）+ `0.5dp` 细描边，**浅色（Bright）模式同步渐入柔和向下投影**（禁止二元跳变）；**AMOLED 纯黑模式**使用纯 `#000000` 顶栏底色 + `0.5dp` `amoledBorder` 底边线（不叠灰雾模糊）；若顶栏正下方紧贴固定不渐变的切换条（如课表页 `_ScheduleViewBar`），统一使用 `BlurredAppBar(flat: true)` / `TpAppBar(flat: true)` 关闭磨砂渐变与阴影并与下方切换条平接；需要大标题或首屏品牌锁标时通过 `unscrolledTitle` 与 `titleOpacity` 平滑交叉过渡。
 - **顶栏图标按钮形态与间距**：顶栏左上/右上动作按钮统一采用**无外框圆形**触控形态（`TpIconButtonVariant.standard`，纯图标 + 圆形水波纹，对齐 Telegram 12.4 设置页，不套玻璃外框圈）。多动作按钮间距由 `TpAppBar` / `BlurredAppBar` **组件层统一注入**（相邻可见按钮间固定 **`TpTokens.space2` = 8dp**、最右侧固定 **`TpTokens.space3` = 12dp**，且自动过滤移动端不渲染的 `PageRefreshButton` 与多余空 `SizedBox`），业务页严禁在 `actions` 里手写零散间距或让按钮 0 间距紧贴。
 
 ### 3.2 导航栏与侧边栏（`TpBottomNavBar`、`TpSidebar`）

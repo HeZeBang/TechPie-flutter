@@ -35,8 +35,21 @@ void main() {
         expect(dark.scaffoldBackgroundColor, TpTokens.darkCanvas);
         expect(darkTp.canvas, TpTokens.darkCanvas);
         expect(darkTp.surface, TpTokens.darkSurface);
-        expect(darkTp.border, TpTokens.darkBorder);
+        expect(darkTp.border, Colors.transparent);
+        expect(darkTp.divider, TpTokens.darkBorder);
         expect(darkTp.brand, TpTokens.techRedDark);
+        final darkCardShape = dark.cardTheme.shape! as RoundedRectangleBorder;
+        expect(darkCardShape.side, BorderSide.none);
+        // Non-cell chrome surfaces keep crisp hairline borders in Dark mode.
+        final darkPopupShape =
+            dark.popupMenuTheme.shape! as RoundedRectangleBorder;
+        expect(darkPopupShape.side.color, TpTokens.darkBorder);
+        final darkSnackShape =
+            dark.snackBarTheme.shape! as RoundedRectangleBorder;
+        expect(darkSnackShape.side.color, TpTokens.darkBorder);
+        final darkDialogShape =
+            dark.dialogTheme.shape! as RoundedRectangleBorder;
+        expect(darkDialogShape.side.color, TpTokens.darkBorder);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -112,7 +125,8 @@ void main() {
     }
   });
 
-  test('AMOLED dark mode uses pure black canvas and #141414 cards', () async {
+  test('AMOLED dark mode uses pure black canvas and pure black cards with border',
+      () async {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
 
@@ -122,11 +136,17 @@ void main() {
     final amoled = themeService.darkTheme;
     final tp = amoled.extension<TpColors>()!;
     expect(tp.isAmoled, isTrue);
-    expect(amoled.scaffoldBackgroundColor, TpTokens.amoledCanvas);
-    expect(tp.canvas, TpTokens.amoledCanvas);
-    expect(tp.surface, TpTokens.amoledSurface);
+    expect(TpTokens.amoledCanvas, Colors.black);
+    expect(TpTokens.amoledSurface, Colors.black);
+    expect(amoled.scaffoldBackgroundColor, Colors.black);
+    expect(amoled.appBarTheme.backgroundColor, Colors.black);
+    expect(tp.canvas, Colors.black);
+    expect(tp.surface, Colors.black);
     expect(tp.surfaceSubtle, TpTokens.amoledSurfaceSubtle);
     expect(tp.border, TpTokens.amoledBorder);
+    expect(tp.border, isNot(Colors.transparent));
+    final amoledCardShape = amoled.cardTheme.shape! as RoundedRectangleBorder;
+    expect(amoledCardShape.side.color, TpTokens.amoledBorder);
   });
 
   test('TpColors copyWith and lerp behave consistently', () {

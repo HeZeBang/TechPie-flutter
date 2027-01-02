@@ -180,7 +180,7 @@ class AdaptiveSelect extends StatelessWidget {
           decoration: BoxDecoration(
             color: colors.surfaceSubtle,
             borderRadius: BorderRadius.circular(TpTokens.radiusS),
-            border: Border.all(color: colors.border),
+            border: Border.all(color: colors.isDark ? colors.divider : colors.border),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
