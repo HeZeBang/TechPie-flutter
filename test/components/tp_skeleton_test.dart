@@ -84,6 +84,10 @@ void main() {
       final progressSkelKey = GlobalKey();
       final cellRealKey = GlobalKey();
       final cellSkelKey = GlobalKey();
+      final compactCardRealKey = GlobalKey();
+      final compactCardSkelKey = GlobalKey();
+      final expandedCardRealKey = GlobalKey();
+      final expandedCardSkelKey = GlobalKey();
 
       await tester.pumpWidget(
         MaterialApp(
@@ -133,6 +137,37 @@ void main() {
                         hasSubtitle: true,
                       ),
                     ),
+                    KeyedSubtree(
+                      key: compactCardRealKey,
+                      child: TpCampusCardStrip(
+                        configured: true,
+                        balanceText: '¥ 128.50',
+                        onToggleHideBalance: () {},
+                        onOpenPayCode: () {},
+                      ),
+                    ),
+                    KeyedSubtree(
+                      key: compactCardSkelKey,
+                      child: const TpCampusCardStripSkeleton(
+                        expandedCard: false,
+                      ),
+                    ),
+                    KeyedSubtree(
+                      key: expandedCardRealKey,
+                      child: TpCampusCardStrip(
+                        configured: true,
+                        balanceText: '¥ 128.50',
+                        expandedCard: true,
+                        onToggleHideBalance: () {},
+                        onOpenPayCode: () {},
+                      ),
+                    ),
+                    KeyedSubtree(
+                      key: expandedCardSkelKey,
+                      child: const TpCampusCardStripSkeleton(
+                        expandedCard: true,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -157,6 +192,18 @@ void main() {
       expect(
         (tester.getSize(find.byKey(cellRealKey)).height -
                 tester.getSize(find.byKey(cellSkelKey)).height)
+            .abs(),
+        lessThanOrEqualTo(4.0),
+      );
+      expect(
+        (tester.getSize(find.byKey(compactCardRealKey)).height -
+                tester.getSize(find.byKey(compactCardSkelKey)).height)
+            .abs(),
+        lessThanOrEqualTo(4.0),
+      );
+      expect(
+        (tester.getSize(find.byKey(expandedCardRealKey)).height -
+                tester.getSize(find.byKey(expandedCardSkelKey)).height)
             .abs(),
         lessThanOrEqualTo(4.0),
       );

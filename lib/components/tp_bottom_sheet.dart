@@ -411,7 +411,34 @@ class _TpSheetCoordinator {
   bool _initialized = false;
   bool _dismissing = false;
   bool _carryingMomentum = false;
+  bool _snappingToMax = false;
+  bool _lastDragWasUpward = false;
   _TpSheetScrollPosition? _position;
+
+  /// Energetic critically-damped spring for snapping decisively into
+  /// full-screen (`~150–250 ms` settle, zero sluggish creep or overshoot).
+  static final SpringDescription _expandSnapSpring =
+      SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 1050.0,
+        ratio: 1.0,
+      );
+
+  static const Tolerance _pixelTolerance = Tolerance(
+    distance: 0.5,
+    velocity: 5.0,
+  );
+
+  static const double _frictionDrag = 0.135;
+  static const double _upwardVelocityThreshold = 140.0;
+  static const double _downwardVelocityThreshold = 200.0;
+  static const double _directionalSnapFraction = 0.28;
+
+  /// Minimum arrival velocity (px/s) required at [maxHeight] before using pure
+  /// [FrictionSimulation] coasting. Below this threshold, friction decays into
+  /// a slow crawl near the top; the energetic [_expandSnapSpring] takes over
+  /// instead for a crisp, decisive snap.
+  static const double _minCarryArrivalVelocity = 480.0;
 
   bool get isFullyExpanded => maxHeight > 0 && extent.value >= maxHeight - 0.5;
   bool get isAnimating => extent.isAnimating;
@@ -449,20 +476,29 @@ class _TpSheetCoordinator {
   }
 
   void _onExtentTick() {
-    if (!_carryingMomentum || maxHeight <= 0) return;
-    if (extent.value >= maxHeight) {
-      final double remainingVelocity = extent.velocity;
-      _carryingMomentum = false;
+    if (maxHeight <= 0) return;
+    if (_carryingMomentum) {
+      if (extent.value >= maxHeight) {
+        final double remainingVelocity = extent.velocity;
+        _carryingMomentum = false;
+        extent.stop();
+        extent.value = maxHeight;
+        if (remainingVelocity > 40 && _position != null) {
+          _position!.continueBallisticScroll(remainingVelocity);
+        }
+      }
+      return;
+    }
+    if (_snappingToMax && extent.value >= maxHeight) {
+      _snappingToMax = false;
       extent.stop();
       extent.value = maxHeight;
-      if (remainingVelocity > 40 && _position != null) {
-        _position!.continueBallisticScroll(remainingVelocity);
-      }
     }
   }
 
   void stopAnimation() {
     _carryingMomentum = false;
+    _snappingToMax = false;
     if (extent.isAnimating) extent.stop();
   }
 
@@ -474,6 +510,7 @@ class _TpSheetCoordinator {
     final double room = maxHeight - extent.value;
     if (room <= 0) return 0;
     final double taken = math.min(upPixels, room);
+    _lastDragWasUpward = true;
     extent.value = (extent.value + taken).clamp(0.0, maxHeight);
     return taken;
   }
@@ -483,6 +520,7 @@ class _TpSheetCoordinator {
   void consumeDownwardDrag(double downPixels) {
     if (downPixels <= 0 || maxHeight <= 0) return;
     stopAnimation();
+    _lastDragWasUpward = false;
     final double next = extent.value - downPixels;
     if (next >= minHeight) {
       extent.value = next;
@@ -500,19 +538,29 @@ class _TpSheetCoordinator {
     stopAnimation();
 
     final double current = extent.value;
-    final double midpoint = (initialHeight + maxHeight) / 2;
+    final double travel = math.max(0.0, maxHeight - initialHeight);
+    final double expandThreshold =
+        initialHeight + travel * _directionalSnapFraction;
+    final double collapseThreshold =
+        maxHeight - travel * _directionalSnapFraction;
     final double dismissThreshold = minHeight * 0.88;
 
-    // 1. Upward fling / release: carry real kinetic momentum into full-screen
-    //    and hand leftover velocity straight into the inner scrollable list.
+    // 1. Upward fling / release: snap crisply to full-screen, and only use
+    //    pure friction coasting when arrival velocity at maxHeight is fast
+    //    enough to feel brisk and carry meaningful momentum into the list.
     if (upwardVelocity > 0) {
       final FrictionSimulation coast = FrictionSimulation(
-        0.135,
+        _frictionDrag,
         current,
         upwardVelocity,
       );
+      final double remaining = math.max(0.0, maxHeight - current);
+      final double arrivalVelocity =
+          upwardVelocity + remaining * math.log(_frictionDrag);
       final bool shouldExpand =
-          upwardVelocity >= 220 || coast.finalX >= midpoint || current >= midpoint;
+          upwardVelocity >= _upwardVelocityThreshold ||
+          coast.finalX >= expandThreshold ||
+          current >= expandThreshold;
       if (shouldExpand) {
         if (reduceMotion) {
           extent.value = maxHeight;
@@ -525,29 +573,11 @@ class _TpSheetCoordinator {
           }
           return;
         }
-        // If coasting reaches maxHeight with positive momentum, simulate real
-        // friction so leftover velocity flows directly into inner scrolling!
-        if (coast.finalX > maxHeight + 12) {
+        if (arrivalVelocity >= _minCarryArrivalVelocity) {
           _carryingMomentum = true;
           unawaited(extent.animateWith(coast));
         } else {
-          // Moderate upward flick: velocity-preserving spring right to maxHeight.
-          unawaited(
-            extent
-                .animateWith(
-                  SpringSimulation(
-                    TgSprings.revealSnap,
-                    current,
-                    maxHeight,
-                    upwardVelocity,
-                  ),
-                )
-                .whenComplete(() {
-                  if (!_dismissing && !extent.isAnimating) {
-                    extent.value = extent.value.clamp(0.0, maxHeight);
-                  }
-                }),
-          );
+          _snapToFullscreen(velocity: upwardVelocity);
         }
         return;
       }
@@ -557,7 +587,7 @@ class _TpSheetCoordinator {
 
     // 2. Downward fling / release (`upwardVelocity <= 0`).
     final FrictionSimulation downCoast = FrictionSimulation(
-      0.135,
+      _frictionDrag,
       current,
       upwardVelocity,
     );
@@ -570,23 +600,55 @@ class _TpSheetCoordinator {
       return;
     }
 
-    if (upwardVelocity < -240) {
+    if (upwardVelocity < -_downwardVelocityThreshold) {
       _springTo(initialHeight, velocity: upwardVelocity);
       return;
     }
 
-    final double target = current >= midpoint ? maxHeight : initialHeight;
-    _springTo(target, velocity: upwardVelocity);
+    final double snapLine =
+        _lastDragWasUpward ? expandThreshold : collapseThreshold;
+    if (current >= snapLine) {
+      _snapToFullscreen(velocity: math.max(0.0, upwardVelocity));
+    } else {
+      _springTo(initialHeight, velocity: upwardVelocity);
+    }
   }
 
   void animateToFullscreen() {
     if (_dismissing || maxHeight <= 0) return;
-    _springTo(maxHeight, velocity: 0);
+    _snapToFullscreen(velocity: 0);
   }
 
   void animateToInitial() {
     if (_dismissing || initialHeight <= 0) return;
     _springTo(initialHeight, velocity: 0);
+  }
+
+  void _snapToFullscreen({required double velocity}) {
+    stopAnimation();
+    if (reduceMotion) {
+      extent.value = maxHeight;
+      return;
+    }
+    _snappingToMax = true;
+    unawaited(
+      extent
+          .animateWith(
+            SpringSimulation(
+              _expandSnapSpring,
+              extent.value,
+              maxHeight,
+              velocity.clamp(0.0, 4000.0),
+              tolerance: _pixelTolerance,
+            ),
+          )
+          .whenComplete(() {
+            _snappingToMax = false;
+            if (!_dismissing && !extent.isAnimating) {
+              extent.value = maxHeight;
+            }
+          }),
+    );
   }
 
   void _springTo(double target, {required double velocity}) {
@@ -603,6 +665,7 @@ class _TpSheetCoordinator {
               extent.value,
               target,
               velocity.clamp(-4000.0, 4000.0),
+              tolerance: _pixelTolerance,
             ),
           )
           .whenComplete(() {

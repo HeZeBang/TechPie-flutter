@@ -211,6 +211,126 @@ void main() {
   );
 
   testWidgets(
+    'expandable bottom sheet snaps decisively to full-screen on moderate upward flick and drag release',
+    (WidgetTester tester) async {
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '打开可全屏抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '详情',
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) => ListView.builder(
+                  controller: sc,
+                  itemCount: 30,
+                  itemBuilder: (_, int i) => TpCell(title: '项目 $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      // 1. Moderate upward flick (600 px/s) must snap briskly to full-screen
+      //    within ~220 ms instead of slowly creeping via friction decay.
+      await tester.tap(find.text('打开可全屏抽屉'));
+      await tester.pumpAndSettle();
+      final Rect rest = tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(rest.height, closeTo(900 * TpBottomSheet.defaultInitialChildSize, 2));
+
+      await tester.fling(find.text('项目 1'), const Offset(0, -100), 600);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      final Rect shortlyAfter =
+          tester.getRect(find.byKey(TpBottomSheet.sheetKey));
+      expect(
+        shortlyAfter.height,
+        greaterThanOrEqualTo(890),
+        reason: 'Moderate upward flick should snap decisively near 900dp within 220ms',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+
+      // Collapse back to half-screen via fullscreen back button.
+      await tester.tap(find.byKey(TpBottomSheet.fullscreenBackKey));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900 * TpBottomSheet.defaultInitialChildSize, 2),
+      );
+
+      // 2. Deliberate upward drag (~33% of travel, zero release velocity) snaps
+      //    decisively up to full-screen.
+      final TestGesture dragUp =
+          await tester.startGesture(const Offset(206, 680));
+      await dragUp.moveBy(const Offset(0, -135));
+      await tester.pump();
+      await dragUp.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        greaterThanOrEqualTo(890),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+    },
+  );
+
+  testWidgets(
+    'expandable bottom sheet respects Reduce Motion on upward snap',
+    (WidgetTester tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+
+      await pumpComponent(
+        tester,
+        Builder(
+          builder: (BuildContext context) => TpButton(
+            label: '减弱动效抽屉',
+            onPressed: () => unawaited(
+              TpBottomSheet.show<void>(
+                context: context,
+                title: '减弱动效',
+                expandable: true,
+                scrollBuilder: (_, ScrollController sc) => ListView.builder(
+                  controller: sc,
+                  itemCount: 20,
+                  itemBuilder: (_, int i) => TpCell(title: '条目 $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+        surface: const Size(412, 900),
+      );
+
+      await tester.tap(find.text('减弱动效抽屉'));
+      await tester.pumpAndSettle();
+      await tester.fling(find.text('条目 1'), const Offset(0, -100), 600);
+      await tester.pump();
+      expect(
+        tester.getRect(find.byKey(TpBottomSheet.sheetKey)).height,
+        closeTo(900, 0.5),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'compact bottom sheet still respects defaultMaxCompactHeightRatio cap',
     (WidgetTester tester) async {
       await pumpComponent(

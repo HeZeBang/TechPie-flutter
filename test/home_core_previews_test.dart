@@ -62,9 +62,10 @@ Future<void> _pumpHome(
   bool dark = false,
   bool debug = false,
   double width = 760,
+  double height = 1800,
   double scale = 1,
 }) async {
-  tester.view.physicalSize = Size(width, 1800);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -240,4 +241,113 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'home scroll snaps cleanly out of mid-header fade zone to 0 or collapsed extent',
+    (tester) async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      CustomCourse course(String name, String start, String end) =>
+          CustomCourse(
+            id: name,
+            name: name,
+            location: 'Room 101',
+            time: ClockCourseTime(startTime: start, endTime: end),
+            date: today,
+          );
+      Assignment homework(String name, int hours) => Assignment(
+            id: name,
+            title: name,
+            course: 'CS100',
+            platform: 'gradescope',
+            due: now.add(Duration(hours: hours)),
+          );
+
+      // Realistic phone viewport where the home feed scrolls comfortably past
+      // HomePage.headerSnapExtent (56 dp).
+      await _pumpHome(
+        tester,
+        width: 390,
+        height: 640,
+        courses: [
+          course('Course 1', '08:00', '09:40'),
+          course('Course 2', '10:00', '11:40'),
+          course('Course 3', '14:00', '15:40'),
+          course('Course 4', '16:00', '17:40'),
+        ],
+        assignments: [
+          homework('HW 1', 5),
+          homework('HW 2', 12),
+          homework('HW 3', 24),
+        ],
+      );
+
+      final scrollFinder = find.descendant(
+        of: find.byKey(const ValueKey('home.scroll-body')),
+        matching: find.byType(Scrollable),
+      );
+      ScrollPosition positionOf() =>
+          tester.state<ScrollableState>(scrollFinder.first).position;
+
+      expect(positionOf().maxScrollExtent, greaterThan(HomePage.headerSnapExtent));
+
+      // 1. Small drag inside fade zone (< 45% of 56dp) enters mid-fade and
+      //    snaps cleanly back to 0 on release.
+      final gestureBack = await tester.startGesture(const Offset(195, 420));
+      await gestureBack.moveBy(const Offset(0, -20));
+      await tester.pump();
+      await gestureBack.moveBy(const Offset(0, -18));
+      await tester.pump();
+      expect(positionOf().pixels, greaterThan(10));
+      expect(positionOf().pixels, lessThan(HomePage.headerSnapExtent * 0.45));
+      await gestureBack.up();
+      await tester.pumpAndSettle();
+
+      expect(positionOf().pixels, closeTo(0.0, 0.5));
+      final headerOpacityAtRest = tester
+          .widget<Opacity>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('home.greeting-header')),
+              matching: find.byType(Opacity),
+            ).first,
+          )
+          .opacity;
+      expect(headerOpacityAtRest, closeTo(1.0, 0.01));
+
+      // 2. Drag past snap threshold (> 45% of 56dp, still mid-fade) snaps cleanly
+      //    forward to HomePage.headerSnapExtent so header text is never half-faded.
+      final gestureForward = await tester.startGesture(const Offset(195, 420));
+      await gestureForward.moveBy(const Offset(0, -20));
+      await tester.pump();
+      await gestureForward.moveBy(const Offset(0, -36));
+      await tester.pump();
+      expect(
+        positionOf().pixels,
+        greaterThan(HomePage.headerSnapExtent * 0.45),
+      );
+      expect(positionOf().pixels, lessThan(HomePage.headerSnapExtent - 4));
+      await gestureForward.up();
+      await tester.pumpAndSettle();
+
+      expect(positionOf().pixels, closeTo(HomePage.headerSnapExtent, 0.5));
+      final headerOpacityCollapsed = tester
+          .widget<Opacity>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('home.greeting-header')),
+              matching: find.byType(Opacity),
+            ).first,
+          )
+          .opacity;
+      expect(headerOpacityCollapsed, closeTo(0.0, 0.01));
+
+      // 3. Brisk downward scroll glides smoothly past the header into the feed.
+      await tester.fling(scrollFinder.first, const Offset(0, -260), 1200);
+      await tester.pumpAndSettle();
+      expect(
+        positionOf().pixels,
+        greaterThan(HomePage.headerSnapExtent + 40),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

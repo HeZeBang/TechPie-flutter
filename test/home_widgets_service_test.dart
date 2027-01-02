@@ -459,6 +459,9 @@ void main() {
     await tester.pump();
     expect(cardRepo.reads, 1);
     expect(campusCard.cachedBalance, const MoneyFen(8620));
+    final cachedHeight = tester
+        .getSize(find.byKey(const ValueKey('home.campus-card-strip')))
+        .height;
 
     await tester.runAsync(() => campusCard.connect('SYNTHETIC_SECOND_6789'));
     await tester.pump();
@@ -467,6 +470,17 @@ void main() {
     expect(campusCard.cachedOwnerName, isNull);
     expect(cardRepo.reads, 1);
     expect(coordinator.statusOf(cardId), HomeRefreshStatus.loading);
+    expect(
+      find.byKey(const ValueKey('home.campus-card-balance-skeleton')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('加载中'), findsNothing);
+    expect(find.textContaining('获取中'), findsNothing);
+    expect(find.textContaining('查询中'), findsNothing);
+    final loadingHeight = tester
+        .getSize(find.byKey(const ValueKey('home.campus-card-strip')))
+        .height;
+    expect((loadingHeight - cachedHeight).abs(), lessThanOrEqualTo(1.0));
 
     final replacementRequest = Completer<CampusCard?>();
     cardRepo.pendingRead = replacementRequest.future;

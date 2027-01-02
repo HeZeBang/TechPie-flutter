@@ -97,4 +97,105 @@ void main() {
     expect(tapped, ['holiday_travel', 'student_allowance']);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'campus card loading state uses 1:1 skeleton without loading text and never jumps height on load',
+    (tester) async {
+      for (final expanded in [false, true]) {
+        for (final scale in [1.0, 2.0]) {
+          final colors = expanded ? TpColors.dark() : TpColors.light();
+          Widget buildStrip({required bool loading, required String? balance}) {
+            return MaterialApp(
+              theme: ThemeData(
+                colorScheme: colors.toColorScheme(),
+                extensions: <ThemeExtension<dynamic>>[colors],
+              ),
+              home: Scaffold(
+                body: MediaQuery(
+                  data: MediaQueryData(
+                    size: const Size(390, 844),
+                    textScaler: TextScaler.linear(scale),
+                  ),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      width: 358,
+                      child: TpCampusCardStrip(
+                        configured: true,
+                        loading: loading,
+                        balanceText: balance,
+                        onToggleHideBalance: () {},
+                        expandedCard: expanded,
+                        onOpenPayCode: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          // Initial loading without cached data: renders skeleton, zero
+          // "加载中"/"获取中"/"余额查询中"/"余额待查询" placeholder strings.
+          await tester.pumpWidget(buildStrip(loading: true, balance: null));
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(
+            find.byKey(const ValueKey('home.campus-card-balance-skeleton')),
+            findsOneWidget,
+          );
+          expect(find.textContaining('加载中'), findsNothing);
+          expect(find.textContaining('获取中'), findsNothing);
+          expect(find.textContaining('查询中'), findsNothing);
+          expect(find.text('余额待查询'), findsNothing);
+          final loadingHeight = tester
+              .getSize(find.byKey(const ValueKey('home.campus-card-strip')))
+              .height;
+
+          // Loaded state: smooth transition with identical outer height.
+          await tester.pumpWidget(
+            buildStrip(loading: false, balance: '¥ 128.50'),
+          );
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(find.textContaining('¥ 128.50'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('home.campus-card-balance-skeleton')),
+            findsNothing,
+          );
+          final loadedHeight = tester
+              .getSize(find.byKey(const ValueKey('home.campus-card-strip')))
+              .height;
+          expect(
+            (loadingHeight - loadedHeight).abs(),
+            lessThanOrEqualTo(1.0),
+            reason: 'expanded=$expanded scale=$scale '
+                'loading=$loadingHeight loaded=$loadedHeight',
+          );
+
+          // Background refresh while cached balance exists keeps data visible
+          // instead of replacing with skeleton or text (DESIGN.md §4.2).
+          await tester.pumpWidget(
+            buildStrip(loading: true, balance: '¥ 128.50'),
+          );
+          await tester.pump();
+          expect(find.textContaining('¥ 128.50'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('home.campus-card-balance-skeleton')),
+            findsNothing,
+          );
+          expect(
+            (tester
+                        .getSize(
+                          find.byKey(const ValueKey('home.campus-card-strip')),
+                        )
+                        .height -
+                    loadedHeight)
+                .abs(),
+            lessThanOrEqualTo(1.0),
+          );
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
 }
