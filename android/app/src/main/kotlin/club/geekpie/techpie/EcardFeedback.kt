@@ -154,6 +154,14 @@ class EcardFeedback(activity: Activity, messenger: BinaryMessenger) {
     @Suppress("DEPRECATION")
     private fun vibrate(pulses: List<Pulse>) {
         val motor = vibrator ?: return
+        val single = pulses.singleOrNull()
+        if (Build.VERSION.SDK_INT >= 26 && single != null && single.atMs == 0L && single.durationMs > 0) {
+            val level = if (motor.hasAmplitudeControl()) {
+                (single.intensity * 255).toInt().coerceIn(1, 255)
+            } else VibrationEffect.DEFAULT_AMPLITUDE
+            motor.vibrate(VibrationEffect.createOneShot(single.durationMs, level))
+            return
+        }
         val timings = mutableListOf<Long>()
         val amplitudes = mutableListOf<Int>()
         var cursor = 0L

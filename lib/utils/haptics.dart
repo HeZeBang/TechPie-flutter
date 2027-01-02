@@ -78,9 +78,8 @@ final class AppHapticWaveform {
 ///
 /// Mechanism only: whether a waveform plays at all belongs to the caller (the
 /// eCard settings screen owns per-scenario vibration and sound switches), and a
-/// platform without a player does nothing at all. It is deliberately not faked
-/// with `HapticFeedback`: that would give the same action two different feels
-/// depending on the device, which is the problem this library exists to remove.
+/// platform without a player does nothing by default. The recording player
+/// additionally requests a system tick when a native feedback bridge is absent.
 abstract final class AppHaptics {
   /// Long-press on the bottom bar, matching what the client we ported it from
   /// does on a held tab (`HapticFeedbackConstants.LONG_PRESS` there).
@@ -109,6 +108,29 @@ abstract final class AppHaptics {
     id: 'mediumImpact',
     pulses: [AppHapticPulse(atMs: 0, durationMs: 14, intensity: 0.70, sharpness: 0.5)],
   );
+
+  /// Consecutive recording skips rise gently to a medium, bounded impact.
+  static Future<void> recordingSkip(int count) {
+    final index = (count - 1).clamp(0, 3);
+    return play(
+      AppHapticWaveform(
+        id: 'recordingSkip',
+        pulses: [
+          AppHapticPulse(
+            atMs: 0,
+            durationMs: const [5, 8, 11, 14][index],
+            intensity: const [.30, .50, .65, .78][index],
+            sharpness: .55,
+          ),
+        ],
+      ),
+      fallback: switch (index) {
+        0 => HapticFeedback.selectionClick,
+        3 => HapticFeedback.mediumImpact,
+        _ => HapticFeedback.lightImpact,
+      },
+    );
+  }
 
   static const success = AppHapticWaveform(
     id: 'success',
@@ -187,6 +209,7 @@ abstract final class AppHaptics {
     bool vibration = true,
     bool sound = false,
     MethodChannel channel = _channel,
+    Future<void> Function()? fallback,
   }) async {
     final wantsSound = sound && waveform.soundAsset != null;
     if (!hasPlayer || (!vibration && !wantsSound)) return;
@@ -197,16 +220,25 @@ abstract final class AppHaptics {
         'vibration': vibration,
         'sound': wantsSound,
         if (wantsSound) 'soundAsset': waveform.soundAsset,
-        if (wantsSound) 'soundDurationMs':
-            waveform.soundDurationMs ?? waveform.durationMs,
+        if (wantsSound) 'soundDurationMs': waveform.soundDurationMs ?? waveform.durationMs,
       }).timeout(_timeout);
+      return;
     } on TimeoutException {
       return;
     } on MissingPluginException {
-      // A platform without our player. Nothing to fall back to by design.
+      // Use only a fallback explicitly requested by this caller.
     } on PlatformException catch (error) {
       if (kDebugMode) {
         debugPrint('AppHaptics: ${waveform.id} could not play (${error.code})');
+      }
+    }
+    if (fallback != null && vibration) {
+      try {
+        await fallback();
+      } on MissingPluginException {
+        return;
+      } on PlatformException {
+        return;
       }
     }
   }

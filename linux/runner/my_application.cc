@@ -19,6 +19,7 @@ struct _MyApplication {
   FlMethodChannel* deadline_channel;
   FlMethodChannel* elrc_media_channel;
   FlMethodChannel* player_channel;
+  FlMethodChannel* pip_channel;
   gboolean player_active;
   gboolean player_owns_fullscreen;
   gboolean pending_deadlines;
@@ -53,6 +54,99 @@ static void deadline_call(FlMethodChannel* /*channel*/, FlMethodCall* call, gpoi
 }
 
 namespace {
+
+// Mini playback uses the main Flutter surface so a second engine never needs
+// access to a media URL. On Wayland size and stacking are compositor requests.
+struct PlayerWindow {
+  GtkWindow* host = nullptr;
+  gboolean mini = FALSE;
+  gboolean maximized = FALSE;
+  gboolean above = FALSE;
+  gint width = 1280;
+  gint height = 720;
+  gint x = 0;
+  gint y = 0;
+};
+
+void player_pip_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
+  auto* window = static_cast<PlayerWindow*>(data);
+  auto* host = window->host;
+  const auto* method = fl_method_call_get_name(call);
+  auto* surface = host ? gtk_widget_get_window(GTK_WIDGET(host)) : nullptr;
+  gboolean ok = surface != nullptr;
+  if (g_str_equal(method, "enter")) {
+    if (ok && !window->mini) {
+      const auto state = gdk_window_get_state(surface);
+      if (state & GDK_WINDOW_STATE_FULLSCREEN) {
+        ok = FALSE;
+      } else {
+        window->mini = TRUE;
+        window->maximized = (state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+        window->above = (state & GDK_WINDOW_STATE_ABOVE) != 0;
+        if (window->maximized) gtk_window_unmaximize(host);
+        gtk_window_set_keep_above(host, TRUE);
+        gtk_window_resize(host, 416, 234);
+      }
+    }
+  } else if (g_str_equal(method, "exit") || g_str_equal(method, "dispose")) {
+    if (ok && window->mini) {
+      window->mini = FALSE;
+      gtk_window_set_keep_above(host, window->above);
+      gtk_window_resize(host, window->width, window->height);
+      gtk_window_move(host, window->x, window->y);
+      if (window->maximized) gtk_window_maximize(host);
+    }
+  } else if (!g_str_equal(method, "supported")) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  g_autoptr(FlValue) value = fl_value_new_bool(ok);
+  fl_method_call_respond_success(call, value, nullptr);
+}
+
+void configure_player_pip(MyApplication* app, GtkWindow* host, FlView* view,
+                          FlStandardMethodCodec* codec) {
+  g_clear_object(&app->pip_channel);
+  app->pip_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "techpie/player_pip", FL_METHOD_CODEC(codec));
+  auto* window = new PlayerWindow{host};
+  g_object_add_weak_pointer(G_OBJECT(host), reinterpret_cast<gpointer*>(&window->host));
+  g_signal_connect(
+      host, "configure-event",
+      G_CALLBACK(+[](GtkWidget* widget, GdkEventConfigure*, gpointer data) -> gboolean {
+        auto* info = static_cast<PlayerWindow*>(data);
+        auto* surface = gtk_widget_get_window(widget);
+        if (!info->mini && surface &&
+            !(gdk_window_get_state(surface) &
+              (GDK_WINDOW_STATE_MAXIMIZED | GDK_WINDOW_STATE_FULLSCREEN |
+               GDK_WINDOW_STATE_ICONIFIED))) {
+          gtk_window_get_size(info->host, &info->width, &info->height);
+          gtk_window_get_position(info->host, &info->x, &info->y);
+        }
+        return FALSE;
+      }), window);
+  g_signal_connect(
+      host, "window-state-event",
+      G_CALLBACK(+[](GtkWidget*, GdkEventWindowState* event, gpointer data) -> gboolean {
+        auto* info = static_cast<PlayerWindow*>(data);
+        if (info->mini && (event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) &&
+            !(event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED)) {
+          gtk_window_resize(info->host, 416, 234);
+        }
+        return FALSE;
+      }), window);
+  fl_method_channel_set_method_call_handler(
+      app->pip_channel, player_pip_call, window, [](gpointer data) {
+        auto* info = static_cast<PlayerWindow*>(data);
+        if (info->host) {
+          g_signal_handlers_disconnect_by_data(info->host, info);
+          g_object_remove_weak_pointer(G_OBJECT(info->host),
+                                       reinterpret_cast<gpointer*>(&info->host));
+        }
+        delete info;
+      });
+}
 
 constexpr char kIdsHost[] = "ids.shanghaitech.edu.cn";
 constexpr char kElrcHost[] = "elrc.shanghaitech.edu.cn";
@@ -348,6 +442,7 @@ static void my_application_activate(GApplication* application) {
       "techpie/player_fullscreen", FL_METHOD_CODEC(codec));
   self->player_active = FALSE;
   self->player_owns_fullscreen = FALSE;
+  configure_player_pip(self, window, view, codec);
   // A window manager shortcut can exit fullscreen without sending Flutter an
   // Escape key. Restore the inline player in that case as well.
   g_signal_connect_object(
@@ -380,6 +475,17 @@ static void my_application_activate(GApplication* application) {
           app->player_active = FALSE;
           if (host && app->player_owns_fullscreen) gtk_window_unfullscreen(host);
           app->player_owns_fullscreen = FALSE;
+        } else if (g_str_equal(method, "hasTouchScreen")) {
+          GdkDisplay* display =
+              host ? gtk_widget_get_display(GTK_WIDGET(host)) : gdk_display_get_default();
+          GdkSeat* seat = display ? gdk_display_get_default_seat(display) : nullptr;
+          GList* touches =
+              seat ? gdk_seat_get_slaves(seat, GDK_SEAT_CAPABILITY_TOUCH) : nullptr;
+          const gboolean has_touch = touches != nullptr;
+          g_list_free(touches);
+          g_autoptr(FlValue) value = fl_value_new_bool(has_touch);
+          fl_method_call_respond_success(call, value, nullptr);
+          return;
         } else {
           fl_method_call_respond_not_implemented(call, nullptr);
           return;
@@ -465,6 +571,7 @@ static void my_application_dispose(GObject* object) {
   delete self->uni_auth_window;
   self->uni_auth_window = nullptr;
   g_clear_object(&self->player_channel);
+  g_clear_object(&self->pip_channel);
   if (self->deadline_channel) {
     fl_method_channel_set_method_call_handler(self->deadline_channel, nullptr, nullptr, nullptr);
   }

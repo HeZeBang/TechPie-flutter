@@ -7,8 +7,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
 import 'campus_user_agent.dart';
+import 'debug_logger.dart';
 import 'elrc_client.dart';
 import 'elrc_macos_http_client_stub.dart' if (dart.library.io) 'elrc_macos_http_client.dart';
+import 'elrc_timing.dart';
 import 'elrc_windows_http_client_stub.dart' if (dart.library.io) 'elrc_windows_http_client.dart';
 import 'http_client.dart' show isValidAppProxy, normalizeAppProxy, resolveAppProxy;
 
@@ -22,6 +24,7 @@ class ElrcMediaRelay {
     this._cookiesForUrl,
     this._path,
     this._client,
+    this._firstRequestLogger,
   ) {
     _server.listen(_serve);
   }
@@ -32,6 +35,7 @@ class ElrcMediaRelay {
   final Future<String> Function(Uri) _cookiesForUrl;
   final String _path;
   final http.Client _client;
+  DebugLogger? _firstRequestLogger;
   bool _closed = false;
   final _failures = <int, int>{};
 
@@ -44,6 +48,7 @@ class ElrcMediaRelay {
     required Uri referer,
     required Future<String> Function(Uri) cookiesForUrl,
     http.Client? upstreamClient,
+    DebugLogger? logger,
   }) async {
     final random = Random.secure();
     final path = base64Url.encode(
@@ -52,7 +57,7 @@ class ElrcMediaRelay {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     try {
       final client = upstreamClient ?? _upstreamFor(referer);
-      return ElrcMediaRelay._(server, sources, referer, cookiesForUrl, path, client);
+      return ElrcMediaRelay._(server, sources, referer, cookiesForUrl, path, client, logger);
     } catch (_) {
       await server.close(force: true);
       rethrow;
@@ -100,9 +105,14 @@ class ElrcMediaRelay {
       await response.close();
       return;
     }
+    // Count only the first accepted request, including cookie lookup and
+    // redirects. Seeks and preview requests must not flood diagnostics.
+    final timer = ElrcStage.media.start(_firstRequestLogger);
+    _firstRequestLogger = null;
     var streaming = false;
     try {
       final upstream = await _open(request, _sources[index].uri);
+      timer?.finish(status: upstream.statusCode);
       response.statusCode = upstream.statusCode;
       if (upstream.statusCode >= 400) {
         _failures[index] = upstream.statusCode;
@@ -122,6 +132,7 @@ class ElrcMediaRelay {
       streaming = true;
       await response.addStream(upstream.stream);
     } on Exception {
+      timer?.finish(failed: true);
       if (!streaming) {
         response.statusCode = HttpStatus.badGateway;
         _failures[index] = response.statusCode;

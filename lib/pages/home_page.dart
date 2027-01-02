@@ -41,6 +41,7 @@ import '../widgets/app_shell/app_shell_metrics.dart';
 import '../widgets/app_shell/desktop/desktop_shell.dart';
 import '../widgets/course_detail_panel.dart';
 import '../widgets/design_system/design_system.dart';
+import '../widgets/elrc_history_view.dart';
 import '../widgets/home/home_bento_editor.dart';
 import '../widgets/home/home_campus_service_widgets.dart';
 import '../widgets/home/home_mobile_reorder_list.dart';
@@ -987,6 +988,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
+                                    if (!_isEditing) const ElrcContinueBanner(),
                                     header,
                                     SizedBox(
                                       height: isBento ? TpTokens.space4 : TpTokens.sectionGap,

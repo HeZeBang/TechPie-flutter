@@ -38,6 +38,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // A programmatic exit can end the message loop before WM_DESTROY.
+  // Detach the controller before its destructor pumps nested window messages,
+  // while the window and COM are both still usable.
+  if (window.GetHandle()) {
+    window.Destroy();
+  }
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

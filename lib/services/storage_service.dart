@@ -131,6 +131,14 @@ class StorageService {
 
   static const _emapCachePrefix = 'emap_cache_';
   static const _campusCachePrefix = 'campus_cache_';
+  // One replaceable directory snapshot. Campus logout/unbind purges it with
+  // the other campus_cache_ entries; it contains no web session credentials.
+  static const _elrcDirectoryKey = '${_campusCachePrefix}elrc_directory_v1';
+  String? get elrcDirectory => _prefs.getString(_elrcDirectoryKey);
+  Future<void> saveElrcDirectory(String? data) => data == null
+      ? _prefs.remove(_elrcDirectoryKey)
+      : _prefs.setString(_elrcDirectoryKey, data);
+
   static const _activityVenueAttemptPrefix = '${_emapCachePrefix}activity_venue_attempts_';
 
   String? readEmapCache(String feature) => _prefs.getString('$_emapCachePrefix$feature');
@@ -171,7 +179,11 @@ class StorageService {
       key.startsWith('cached_course_table') ||
       key.startsWith('cached_term_begin');
 
+  int _campusCacheEpoch = 0;
+  int get campusCacheEpoch => _campusCacheEpoch;
+
   Future<void> clearCampusCaches({bool includeSchedule = true}) async {
+    _campusCacheEpoch++;
     final keys = _prefs
         .getKeys()
         .where(

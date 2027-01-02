@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as windows;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:techpie/components/tp_dismissible.dart';
 import 'package:techpie/models/third_party_account.dart';
 import 'package:techpie/models/user_session.dart';
 import 'package:techpie/pages/elrc_player_page.dart';
@@ -17,6 +19,9 @@ import 'package:techpie/services/debug_logger.dart';
 import 'package:techpie/services/ecard_bind_service.dart';
 import 'package:techpie/services/egate_app_service.dart';
 import 'package:techpie/services/elrc_client.dart';
+import 'package:techpie/services/elrc_history.dart';
+import 'package:techpie/services/elrc_material_source.dart';
+import 'package:techpie/services/elrc_study.dart';
 import 'package:techpie/services/http_client.dart';
 import 'package:techpie/services/oa_gym_service.dart';
 import 'package:techpie/services/schedule_service.dart';
@@ -30,15 +35,418 @@ import 'package:techpie/services/uni_auth_service.dart';
 import 'package:techpie/services/update_service.dart';
 import 'package:techpie/widgets/adaptive_feedback.dart';
 import 'package:techpie/widgets/design_system/design_system.dart';
-import 'package:video_player/video_player.dart' show VideoPlayer;
+import 'package:techpie/widgets/elrc_history_view.dart';
+import 'package:techpie/widgets/elrc_study_search.dart';
+import 'package:video_player/video_player.dart' show VideoPlayer, VideoPlayerValue;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:webview_core/webview_core.dart' as desktop;
-import 'package:webview_flutter/webview_flutter.dart' show WebViewWidget;
+import 'package:webview_flutter/webview_flutter.dart' show WebViewController, WebViewWidget;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 const _portal = 'https://elrc.shanghaitech.edu.cn/learn/videoreview?type=1';
 
 void main() {
+  testWidgets(
+    'a warm directory is searchable before login and revalidates before fetching lessons',
+    (tester) async {
+      final oldBrowser = WebViewPlatform.instance;
+      addTearDown(() {
+        if (oldBrowser != null) WebViewPlatform.instance = oldBrowser;
+      });
+      var revision = 1;
+      final browser = _Browser(
+        responseData: (uri) => switch (uri.path) {
+          '/learn/v1/course/video/review/1' => {
+              'page': 1,
+              'size': 50,
+              'total': revision == 1 ? 2 : 1,
+              'results': [
+                {'courseId': 'live', 'courseName': revision == 1 ? 'Warm A' : 'Warm B'},
+                if (revision == 1) {'courseId': 'removed', 'courseName': 'Retired'},
+              ],
+            },
+          '/learn/v1/course/recording/video/info' => {
+              'courseId': 'live',
+              'recordingVideoInfoShows': <Object>[],
+            },
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      WebViewPlatform.instance = browser;
+      final auth = await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'ids-1',
+          token: '',
+          raw: const {'authMethod': 'passkey', 'tgc': 'test-ticket'},
+          boundAt: DateTime(2026),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const ElrcRecordingsPage()),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      Future<void> open() async {
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+      }
+
+      Future<void> authorize() async {
+        browser.delegate.pageStarted!(_portal);
+        browser.delegate.pageFinished!(_portal);
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.text('Warm A'), findsNothing);
+      await authorize();
+      expect(find.text('Warm A'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      revision++;
+      await open();
+      expect(find.text('上次同步的课程'), findsOneWidget);
+      expect(find.text('Warm A'), findsOneWidget);
+      await tester.tap(find.text('Retired'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Warm');
+      await tester.pump();
+      await tester.tap(find.text('Warm A'));
+      await tester.pump(const Duration(seconds: 2));
+      expect(browser.controller.scripts, isEmpty);
+      expect(find.text('课程同步后显示课次'), findsOneWidget);
+      await authorize();
+      expect(find.text('Warm B'), findsOneWidget);
+      expect(find.text('Warm A'), findsNothing);
+      expect(find.text('上次同步的课程'), findsNothing);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Warm');
+      expect(
+        browser.controller.scripts.where((s) => s.contains('recording/video/info')),
+        hasLength(1),
+      );
+      expect(browser.controller.scripts.any((s) => s.contains('courseId=removed')), isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await open();
+      expect(find.text('Warm B'), findsOneWidget);
+      auth.idsNode.setAccount(null);
+      await tester.pump();
+      expect(find.text('Warm B'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(browser.controller.scripts, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('a stalled WebView dispatch times out and page failure releases pending callers',
+      (tester) async {
+    final previous = WebViewPlatform.instance;
+    final browser = _Browser(responseData: (_) => {'description': '示例资料'});
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController());
+    addTearDown(client.dispose);
+    await client.initialize();
+    const course = ElrcCourse('示例课程', 'fixture');
+    Future<Object?> request() => client.readMaterial(course, '/fixture/text');
+    Matcher failsWith(ElrcConnectionIssue issue) =>
+        throwsA(isA<ElrcException>().having((e) => e.issue, 'issue', issue));
+
+    final stalled = browser.controller.stalled = Completer<void>();
+    final deadline = expectLater(request(), failsWith(ElrcConnectionIssue.timeout));
+    await tester.pump(const Duration(seconds: 26));
+    await deadline;
+    final pending = expectLater(request(), failsWith(ElrcConnectionIssue.page));
+    await tester.pump();
+    client.pageFailed(ElrcConnectionIssue.page);
+    await pending;
+    await expectLater(request(), failsWith(ElrcConnectionIssue.page));
+    stalled.complete();
+    browser.controller.stalled = null;
+    client.pageReady();
+    expect(await request(), {'description': '示例资料'});
+    for (final code in [408, 504, 503]) {
+      browser.controller.status = code;
+      await expectLater(
+        request(),
+        failsWith(
+          code == 503 ? ElrcConnectionIssue.network : ElrcConnectionIssue.timeout,
+        ),
+      );
+    }
+  });
+
+  test('study and playback share camera metadata, never signed addresses or failed requests',
+      () async {
+    final previous = WebViewPlatform.instance;
+    var cameraRequests = 0, fileRequests = 0;
+    var brokenFile = false, brokenCamera = false;
+    var elapsed = Duration.zero;
+    final browser = _Browser(
+      responseData: (uri) {
+        switch (uri.path) {
+          case '/rman/v1/search/new/relation/videos':
+            cameraRequests++;
+            return {
+              'data': [
+                if (!brokenCamera)
+                  {'contentId_': 'screen-id', 'seat': 'screen', 'downloadAddress': '/unused'},
+              ],
+            };
+          case '/rman/v1/entity/download/fileinfo':
+            fileRequests++;
+            return [
+              {
+                'contentId': brokenFile ? 'wrong' : 'screen-id',
+                'fileGroups': [
+                  {
+                    'files': [
+                      {'fileAddress': '/clip-$fileRequests.mp4'},
+                    ],
+                  },
+                ],
+              },
+            ];
+          default:
+            throw StateError('Unexpected lookup');
+        }
+      },
+    );
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController(), elapsed: () => elapsed);
+    addTearDown(client.dispose);
+    await client.initialize();
+    const course = ElrcCourse('示例', 'c');
+    ElrcLesson lesson([String id = 'a']) => ElrcLesson(
+          courseId: 'c',
+          courseNo: '01',
+          week: '1',
+          weekDay: '1',
+          weekDate: '',
+          section: '1',
+          scheduleIds: [id],
+        );
+    final preview = client.studyCameras(course, lesson());
+    final first = client.sources(course, lesson());
+    expect(await preview, {'screen-id': '屏幕画面'});
+    expect((await first).single.uri.path, '/clip-1.mp4');
+    expect((await client.sources(course, lesson())).single.uri.path, '/clip-2.mp4');
+    expect((cameraRequests, fileRequests), (1, 2));
+    await client.studyCameras(course, lesson('b'));
+    expect(cameraRequests, 2);
+    elapsed = const Duration(minutes: 2);
+    await client.studyCameras(course, lesson());
+    expect(cameraRequests, 3);
+    brokenFile = true;
+    await expectLater(client.sources(course, lesson()), throwsA(isA<ElrcException>()));
+    brokenFile = false;
+    await client.sources(course, lesson());
+    expect((cameraRequests, fileRequests), (4, 4));
+    client.pageFailed(ElrcConnectionIssue.page);
+    await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+    client.pageReady();
+    brokenCamera = true;
+    await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+    brokenCamera = false;
+    await client.studyCameras(course, lesson());
+    expect(cameraRequests, 6);
+    await expectLater(
+      client.sources(const ElrcCourse('other', 'other'), lesson()),
+      throwsA(isA<ElrcException>()),
+    );
+    expect(fileRequests, 4);
+    for (var i = 0; i < 32; i++) {
+      await client.studyCameras(course, lesson('additional-$i'));
+    }
+    await client.studyCameras(course, lesson());
+    expect(cameraRequests, 39);
+    client.dispose();
+    await expectLater(client.studyCameras(course, lesson()), throwsA(isA<ElrcException>()));
+  });
+
+  test('material camera IDs follow client expiry, failed selections and page changes', () async {
+    final previous = WebViewPlatform.instance;
+    var now = Duration.zero;
+    var lookups = 0;
+    final requests = <String>[];
+    final browser = _Browser(
+      responseData: (uri) {
+        if (uri.path.endsWith('/relation/videos')) {
+          lookups++;
+          return {
+            'data': [
+              {'contentId_': 'id-$lookups', 'seat': lookups == 4 ? 'teacher' : 'screen'},
+            ],
+          };
+        }
+        if (uri.path.endsWith('/keywordAndAbstract')) {
+          requests.add(uri.queryParameters['videoId']!);
+          return {'description': '模拟摘要'};
+        }
+        throw StateError('Unexpected request');
+      },
+    );
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController(), elapsed: () => now);
+    addTearDown(client.dispose);
+    await client.initialize();
+    final source = ElrcMaterialSource(client);
+    const course = ElrcCourse('示例', 'c');
+    final lesson = ElrcLesson(
+      courseId: 'c',
+      courseNo: '01',
+      week: '1',
+      weekDay: '1',
+      weekDate: '',
+      section: '1',
+      scheduleIds: ['a'],
+    );
+    Future<Object?> fetch([String selected = '']) =>
+        source.fetch(course, lesson, ElrcStudyKind.summary, selected);
+    await fetch();
+    await fetch('屏幕画面');
+    expect(requests, ['id-1', 'id-1']);
+    expect(lookups, 1);
+    final stale = await client.studyCameras(course, lesson);
+    client.pageReady();
+    await fetch();
+    expect(requests.last, 'id-2');
+    client.invalidateStudyCameras(course, lesson, stale);
+    await fetch();
+    expect(requests.last, 'id-2');
+    expect(lookups, 2);
+    now = const Duration(minutes: 2);
+    await fetch();
+    expect(requests.last, 'id-3');
+    await expectLater(fetch('教师画面'), throwsA(isA<ElrcException>()));
+    await fetch('教师画面');
+    expect(requests.last, 'id-4');
+    expect(lookups, 4);
+  });
+
+  test('the web bridge separates text from images and blocks off-site requests', () async {
+    final previous = WebViewPlatform.instance;
+    final browser = _Browser(responseData: (uri) => {'description': '示例资料'});
+    WebViewPlatform.instance = browser;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    final client = ElrcClient(WebViewController());
+    addTearDown(client.dispose);
+    await client.initialize();
+    const course = ElrcCourse('示例课程', 'fixture');
+    final materials = await client.readMaterial(course, '/fixture/text');
+    expect(materials, {'description': '示例资料'});
+    final image = await client.readSlide(Uri.parse('/fixture/image'));
+    expect(image, [1, 2, 3]);
+    final scripts = browser.controller.scripts;
+    expect(scripts.first, contains('await response.text()'));
+    expect(scripts.first, isNot(contains('response.blob()')));
+    expect(scripts.last, contains('await response.blob()'));
+    expect(scripts.last, isNot(contains('response.text()')));
+    for (final script in scripts) {
+      expect(script, contains("credentials: 'same-origin'"));
+      expect(script, contains("redirect: 'error'"));
+    }
+    expect(await client.readSlide(Uri.parse('https://example.invalid/image')), isNull);
+    expect(
+      () => client.readMaterial(course, '//example.invalid/fixture'),
+      throwsA(isA<ElrcException>()),
+    );
+    expect(scripts, hasLength(2));
+  });
+
+  for (final action in ['正常退出', '关闭', '滑动', '停用', '切换账号']) {
+    testWidgets('首页续播提醒 · $action', (tester) async {
+      final account = elrcAccount('test-techpie', 'test-ids');
+      final auth = await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'test-ids',
+          token: '',
+          raw: const {},
+          boundAt: DateTime(2026),
+        ),
+        home: const Scaffold(body: Column(children: [ElrcContinueBanner()])),
+        seed: (prefs) {
+          final previous = ElrcHistory(account, prefs);
+          final session = previous.start(
+            const ElrcCourse('示例课程', 'test'),
+            ElrcLesson(
+              courseId: 'test',
+              courseNo: 'A',
+              week: '3',
+              weekDay: '星期一',
+              weekDate: '',
+              section: '1-2',
+              scheduleIds: ['a'],
+            ),
+          );
+          addTearDown(session.finish);
+          session.sample(
+            const VideoPlayerValue(
+              duration: Duration(hours: 1),
+              position: Duration(minutes: 12, seconds: 5),
+              isInitialized: true,
+              isPlaying: true,
+            ),
+          );
+          if (action == '正常退出') session.finish();
+        },
+      );
+      await tester.pumpAndSettle();
+      final history = await ElrcHistory.open(account);
+      if (action != '正常退出') {
+        expect(find.text('继续观看 · 示例课程'), findsOneWidget);
+        final swipe = find.byType(TpDismissible);
+        final card = tester.widget<TpCard>(
+          find.descendant(of: swipe, matching: find.byType(TpCard)),
+        );
+        expect(card.borderRadius, greaterThan(0));
+        expect(
+          tester.widget<TpDismissible>(swipe).borderRadius,
+          BorderRadius.circular(card.borderRadius),
+        );
+        expect(find.textContaining('第3周 星期一 · 1-2节  ·  停在 12:05'), findsOneWidget);
+      }
+      switch (action) {
+        case '关闭':
+          await tester.tap(find.byTooltip('关闭续播提醒'));
+        case '滑动':
+          await tester.drag(find.byType(TpDismissible), const Offset(-680, 0));
+        case '停用':
+          history.settings.reminders = false;
+        case '切换账号':
+          auth.idsNode.setAccount(null);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(TpDismissible), findsNothing);
+      expect(tester.getSize(find.byType(ElrcContinueBanner)).height, 0);
+      expect(history.items.single.position, 725000);
+      if (action != '切换账号') expect(history.interrupted, isNull);
+    });
+  }
+
   testWidgets(
     'Linux opens native ELRC login, supports cancel and retry, then loads courses',
     (tester) async {
@@ -420,7 +828,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS opens the recordings portal in an attached WebView',
+    'Apple keeps the portal attached and excludes hidden web content from the UI',
     (tester) async {
       final browser = _Browser();
       WebViewPlatform.instance = browser;
@@ -429,14 +837,142 @@ void main() {
 
       expect(find.text('正在连接课程录播…'), findsOneWidget);
       expect(browser.controller.loads.single.uri.toString(), _portal);
-      expect(find.byType(WebViewWidget, skipOffstage: false), findsOneWidget);
+      expect(find.byType(WebViewWidget), findsOneWidget);
+      final ignores =
+          find.ancestor(of: find.byType(WebViewWidget), matching: find.byType(IgnorePointer));
+      expect(tester.widgetList<IgnorePointer>(ignores).any((w) => w.ignoring), isTrue);
 
       browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
       await tester.pump();
       expect(find.text('登录课程录播'), findsOneWidget);
       expect(find.byType(WebViewWidget), findsOneWidget);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    variant: const TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'the portal fails visibly on a missing navigation callback, without timing out sign-in',
+    (tester) async {
+      final browser = _Browser();
+      WebViewPlatform.instance = browser;
+      await _pumpRecordingsPage(tester);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 31));
+      expect(find.text('ELRC 页面加载超时'), findsOneWidget);
+      await tester.tap(find.text('重新加载'));
+      await tester.pump();
+      browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
+      await tester.pump(const Duration(minutes: 2));
+      expect(find.text('登录课程录播'), findsOneWidget);
+      expect(find.text('ELRC 页面加载超时'), findsNothing);
+      browser.delegate.pageStarted!(_portal);
+      browser.delegate.resourceError!(
+        const WebResourceError(
+          errorCode: -1001,
+          description: 'timeout',
+          isForMainFrame: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('ELRC 页面加载超时'), findsOneWidget);
+      expect(find.text('重新加载'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'small phone keeps material search focused with the keyboard and captions clear of the panel',
+    (tester) async {
+      final view = tester.view;
+      view.devicePixelRatio = 1;
+      view.display.size = view.physicalSize = const Size(320, 568);
+      addTearDown(view.resetDevicePixelRatio);
+      addTearDown(view.resetPhysicalSize);
+      addTearDown(view.display.resetSize);
+      addTearDown(view.resetViewInsets);
+      final original = VideoPlayerPlatform.instance;
+      final player = _VideoPlayer();
+      VideoPlayerPlatform.instance = player;
+      addTearDown(() => VideoPlayerPlatform.instance = original);
+      const course = ElrcCourse('示例课程', 'test');
+      final lesson = ElrcLesson(
+        courseId: course.courseId,
+        courseNo: 'A',
+        week: '1',
+        weekDay: '2',
+        weekDate: '',
+        section: '1',
+        scheduleIds: ['test'],
+      );
+      final folder = (await tester.runAsync(() => Directory.systemTemp.createTemp('elrc-panel-')))!;
+      addTearDown(() => folder.delete(recursive: true));
+      late ElrcStudyStore store;
+      await tester.runAsync(() async {
+        store = ElrcStudyStore(
+          account: 'test',
+          root: folder,
+          image: (_) async => null,
+          fetch: (_, __, kind, ___) async => switch (kind) {
+            ElrcStudyKind.knowledge => [
+                {'chapterTitle': '图的遍历', 'inPoint': 0},
+              ],
+            ElrcStudyKind.voice => {
+                'metadata': [
+                  {'_in': 0, '_out': 600000000, 'text': '示例字幕'},
+                ],
+              },
+            _ => null,
+          },
+        );
+        store.settings.phoneHelpSeen = true;
+        await store.load(course, lesson);
+      });
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ElrcPlayerPage(
+            logger: DebugLogger(),
+            courseName: course.name,
+            lessonTitle: lesson.title,
+            course: course,
+            lesson: lesson,
+            study: store,
+            settings: store.settings,
+            sources: [ElrcSource('屏幕画面', Uri.https('example.invalid', '/fixture'))],
+          ),
+        ),
+      );
+      // The video and cursor keep scheduling frames while search is active.
+      Future<void> frame() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+      }
+
+      await frame();
+      await tester.tap(find.byTooltip('搜索学习资料'));
+      await frame();
+      await tester.enterText(find.byType(TextField), '遍历');
+      view.viewInsets = const FakeViewPadding(bottom: 300);
+      await frame();
+      expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+      expect(find.text('图的遍历', findRichText: true), findsOneWidget);
+      view.resetViewInsets();
+      await frame();
+      expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '遍历');
+      await tester.tap(find.byTooltip('关闭搜索'));
+      await frame();
+      view.display.size = view.physicalSize = const Size(568, 320);
+      await frame();
+      await tester.tap(find.byTooltip('资料'));
+      await frame();
+      final caption = find.textContaining('示例字幕', findRichText: true);
+      expect(tester.getRect(caption.first).right, lessThanOrEqualTo(284));
+      expect(player.sources, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
@@ -513,6 +1049,8 @@ void main() {
       final calls = <String>[];
       const channel = MethodChannel('techpie/player_fullscreen');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        // Read-only probes share the fullscreen channel with the transition commands.
+        if (call.method == 'mediaVolume' || call.method == 'hasTouchScreen') return null;
         calls.add(call.method);
         return null;
       });
@@ -539,7 +1077,9 @@ void main() {
       expect(slider.top, greaterThan(video.center.dy));
       await tester.pump(const Duration(seconds: 4));
       expect(find.byType(Slider), findsNothing);
-      await tester.tap(find.byType(VideoPlayer));
+      // Single taps wait for the desktop double-click recognizer.
+      await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('暂停'));
       await tester.pumpAndSettle();
@@ -976,16 +1516,30 @@ void main() {
             },
           '/rman/v1/search/new/relation/videos' => {
               'data': [
+                {'contentId_': 'missing-camera'},
+                {'contentId_': 'empty-camera'},
+                {'contentId_': 'untrusted-camera'},
                 {'contentId_': 'video-1'},
               ],
             },
           '/rman/v1/entity/download/fileinfo' => [
+              {'contentId': 'empty-camera', 'fileGroups': <Object>[]},
+              {
+                'contentId': 'untrusted-camera',
+                'fileGroups': [
+                  {
+                    'files': [
+                      {'downloadAddress': 'https://example.invalid/unsafe'},
+                    ],
+                  },
+                ],
+              },
               {
                 'contentId': 'video-1',
                 'fileGroups': [
                   {
                     'files': [
-                      {'downloadAddress': '/video.mp4'},
+                      {'displayPath': 'https://example.invalid/video', 'fileAddress': '/video.mp4'},
                     ],
                   },
                 ],
@@ -995,8 +1549,10 @@ void main() {
         },
       );
       WebViewPlatform.instance = browser;
+      final logger = DebugLogger()..enabled = true;
       final auth = await _pumpRecordingsPage(
         tester,
+        diagnostics: logger,
         nestedNavigation: true,
         idsAccount: ThirdPartyAccount(
           platform: ThirdPartyPlatform.ids,
@@ -1013,6 +1569,36 @@ void main() {
       await tester.tap(find.text('Course 1'));
       await tester.pumpAndSettle();
 
+      // Cancelling while camera lookup is delayed must not start playback,
+      // fetch a signed URL, or prevent opening this lesson again.
+      final controller = browser.controller;
+      final pending = controller.beforeResponse = Completer<void>();
+      await tester.tap(find.text('第1周 星期一 · 1节'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('正在获取视频信息'), findsOneWidget);
+      expect(controller.scripts.last, contains('relation/videos'));
+      await tester.tap(find.text('取消加载'));
+      await tester.pumpAndSettle();
+      expect(find.text('第1周 星期一 · 1节'), findsOneWidget);
+      controller.beforeResponse = null;
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(controller.scripts.where((s) => s.contains('fileinfo')), isEmpty);
+      expect(player.sources, isEmpty);
+
+      // Even a failure before the loading route finishes animating must
+      // close it, preserve the directory, and allow retrying the same lesson.
+      controller.status = 403;
+      await tester.tap(find.text('第1周 星期一 · 1节'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在获取视频信息'), findsNothing);
+      expect(find.textContaining('没有访问权限'), findsOneWidget);
+      expect(player.sources, isEmpty);
+      controller.status = 200;
+      await tester.ensureVisible(find.text('第1周 星期一 · 1节'));
+      await tester.pumpAndSettle();
+
       // The recording route opens a real loopback listener, even with a fake player.
       await tester.runAsync(() async {
         await tester.tap(find.text('第1周 星期一 · 1节'));
@@ -1021,9 +1607,34 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump(const Duration(milliseconds: 100));
         }
-        await tester.pumpAndSettle();
+        // Background material loading may still be active. The player must
+        // already be usable and must close even during an in-flight fetch.
+        for (var i = 0; i < 10 && find.byType(VideoPlayer).evaluate().isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.byType(ElrcPlayerPage), findsOneWidget);
         expect(find.byType(VideoPlayer), findsOneWidget);
+        final stages = logger.entries
+            .where((entry) => entry.tag == 'ELRC' && entry.durationMicros != null)
+            .map((entry) => entry.url);
+        expect(
+          stages,
+          containsAllInOrder([
+            '会话准备至录播页就绪',
+            '课程列表请求',
+            '课次列表请求',
+            '机位信息请求',
+            '播放地址请求',
+            '播放器初始化',
+            '打开课次至播放器就绪',
+          ]),
+        );
+        expect(stages.where((s) => s == '打开课次至播放器就绪'), hasLength(1));
+        for (final sensitive in ['video-1', 'Course 1', 'test-ids', 'test-ticket', 'video.mp4']) {
+          expect(logger.formatForExport(), isNot(contains(sensitive)));
+        }
 
         auth.idsNode.setAccount(null);
         await tester.pump(const Duration(seconds: 1));
@@ -1036,8 +1647,67 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
+  for (final (label, pageType) in [
+    ('观看历史', ElrcHistoryView),
+    ('收藏课次', ElrcFavoritesView),
+    ('检索学习资料', ElrcStudySearchPage),
+  ]) {
+    testWidgets(
+      'changing campus accounts closes the $label page',
+      (tester) async {
+        final previous = WebViewPlatform.instance;
+        final browser = _Browser(
+          responseData: (_) => {
+            'page': 1,
+            'size': 50,
+            'total': 1,
+            'results': [
+              {'courseId': '1', 'courseName': 'Course 1', 'courseNumber': 'CODE1'},
+            ],
+          },
+        );
+        WebViewPlatform.instance = browser;
+        addTearDown(() {
+          if (previous != null) WebViewPlatform.instance = previous;
+        });
+        final auth = await _pumpRecordingsPage(
+          tester,
+          nestedNavigation: true,
+          idsAccount: ThirdPartyAccount(
+            platform: ThirdPartyPlatform.ids,
+            account: 'test-ids',
+            token: '',
+            raw: const {},
+            boundAt: DateTime(2026),
+          ),
+        );
+        await tester.pump();
+        browser.delegate.pageStarted!(_portal);
+        browser.delegate.pageFinished!(_portal);
+        await tester.pumpAndSettle();
+        if (pageType == ElrcStudySearchPage) {
+          await tester.tap(find.byTooltip('更多操作'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('检索学习资料'));
+        } else {
+          await tester.tap(find.byTooltip(label));
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        final page = find.byType(pageType);
+        expect(page, findsOneWidget);
+        auth.idsNode.setAccount(null);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(page, findsNothing);
+        expect(find.byType(ElrcRecordingsPage), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
   testWidgets(
-    'the courses and lessons build visible rows and keep search and drill-in working',
+    'catalogue lazily expands lessons inline without losing the course search',
     (tester) async {
       const courseCount = 40;
       const lessonCount = 80;
@@ -1060,15 +1730,18 @@ void main() {
             'courseId': '40',
             'courseNo': 'CODE40',
             'recordingVideoInfoShows': [
+              {'week': '81', 'recordInfoDetailList': null},
+              {'week': '82'},
               for (var i = 1; i <= lessonCount; i++)
                 {
                   'week': '$i',
                   'recordInfoDetailList': [
+                    {'weekDay': '星期二', 'section': '2', 'videoInfoList': null},
                     {
                       'weekDay': '星期一',
                       'section': '1',
                       'courseLiveInfo': {'scheduleId': '$i'},
-                      'videoInfoList': <Object?>[],
+                      if (i != 1) 'videoInfoList': <Object?>[],
                     },
                   ],
                 },
@@ -1083,23 +1756,105 @@ void main() {
       browser.delegate.pageFinished!(_portal);
       await tester.pumpAndSettle();
 
-      expect(find.text('课程列表'), findsOneWidget);
-      expect(find.byType(TpListRow).evaluate().length, lessThan(courseCount));
+      expect(find.text('课程列表 · 40 门'), findsOneWidget);
+      expect(find.byType(TpCard).evaluate().length, lessThan(courseCount));
       expect(find.text('Course 40'), findsNothing);
       await tester.enterText(find.byType(TextField), 'CODE40');
       await tester.pumpAndSettle();
-      expect(find.byType(TpListRow), findsOneWidget);
+      expect(find.byType(TpCard), findsOneWidget);
 
       await tester.tap(find.text('Course 40'));
       await tester.pumpAndSettle();
-      expect(find.text('录播课次'), findsOneWidget);
-      expect(find.byType(TpAccentRow).evaluate().length, lessThan(lessonCount));
+      expect(find.text('第1周 星期一 · 1节'), findsOneWidget);
+      expect(find.text('CODE40'), findsWidgets);
+      expect(find.byType(TextField), findsOneWidget);
       final lastLesson = find.text('第80周 星期一 · 1节');
       expect(lastLesson, findsNothing);
-      await tester.scrollUntilVisible(lastLesson, 300);
+      await tester.scrollUntilVisible(
+        lastLesson,
+        300,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)),
+      );
       expect(lastLesson, findsOneWidget);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'silent SSO suppresses IDS flash for bound accounts and reveals login only if stalled',
+    (tester) async {
+      final oldBrowser = WebViewPlatform.instance;
+      addTearDown(() {
+        if (oldBrowser != null) WebViewPlatform.instance = oldBrowser;
+      });
+      final browser = _Browser(
+        responseData: (uri) => {
+          'page': 1,
+          'size': 50,
+          'total': 1,
+          'results': [
+            {'courseId': 'sso-course', 'courseName': 'SSO Course'},
+          ],
+        },
+      );
+      WebViewPlatform.instance = browser;
+      await _pumpRecordingsPage(
+        tester,
+        idsAccount: ThirdPartyAccount(
+          platform: ThirdPartyPlatform.ids,
+          account: 'bound-non-passkey',
+          token: 'legacy-token',
+          raw: const {},
+          boundAt: DateTime(2026),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const ElrcRecordingsPage()),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+
+      Future<void> open() async {
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+      }
+
+      // First visit passes through IDS silently and never flashes the webview.
+      await open();
+      browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
+      await tester.pump();
+      expect(find.text('登录课程录播'), findsNothing);
+      browser.delegate.pageStarted!(_portal);
+      browser.delegate.pageFinished!(_portal);
+      await tester.pumpAndSettle();
+      expect(find.text('SSO Course'), findsOneWidget);
+      expect(find.text('登录课程录播'), findsNothing);
+
+      // Re-opening restores snapshot immediately even for a non-passkey bound account.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await open();
+      expect(find.text('SSO Course'), findsOneWidget);
+      expect(find.text('上次同步的课程'), findsOneWidget);
+
+      // If IDS actually finishes loading without redirecting back, reveal login after grace window.
+      browser.delegate.pageStarted!('https://ids.shanghaitech.edu.cn/authserver/login');
+      browser.delegate.pageFinished!('https://ids.shanghaitech.edu.cn/authserver/login');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('登录课程录播'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.text('登录课程录播'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 }
 
@@ -1107,22 +1862,26 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
   WidgetTester tester, {
   ThirdPartyAccount? idsAccount,
   bool nestedNavigation = false,
+  Widget? home,
+  void Function(SharedPreferences)? seed,
+  DebugLogger? diagnostics,
 }) async {
   SharedPreferences.setMockInitialValues({'privacy_accepted_v1': true});
   final prefs = await SharedPreferences.getInstance();
+  seed?.call(prefs);
   final storage = StorageService(prefs);
-  final logger = DebugLogger();
+  final logger = diagnostics ?? DebugLogger();
   final http = LoggingHttpClient(logger);
   final uniAuth = UniAuthService();
   final auth = _SignedInAuth(storage, http, uniAuth);
   final tpAuth = ThirdPartyAuthService(storage, http);
+  auth.testSession = UserSession(
+    userId: 'test-techpie',
+    userName: 'Test',
+    schoolName: 'ShanghaiTech',
+    createdAt: DateTime(2026),
+  );
   if (idsAccount != null) {
-    auth.testSession = UserSession(
-      userId: 'test-techpie',
-      userName: 'Test',
-      schoolName: 'ShanghaiTech',
-      createdAt: DateTime(2026),
-    );
     tpAuth.campusWebSession.attachAuth(auth);
     tpAuth.idsNode.setAccount(idsAccount);
   }
@@ -1154,13 +1913,14 @@ Future<ThirdPartyAuthService> _pumpRecordingsPage(
       ecardBindService: EcardBindService(),
       child: MaterialApp(
         theme: themeService.lightTheme,
-        home: nestedNavigation
-            ? Navigator(
-                onGenerateRoute: (_) => MaterialPageRoute<void>(
-                  builder: (_) => const ElrcRecordingsPage(),
-                ),
-              )
-            : const ElrcRecordingsPage(),
+        home: home ??
+            (nestedNavigation
+                ? Navigator(
+                    onGenerateRoute: (_) => MaterialPageRoute<void>(
+                      builder: (_) => const ElrcRecordingsPage(),
+                    ),
+                  )
+                : const ElrcRecordingsPage()),
       ),
     ),
   );
@@ -1251,6 +2011,9 @@ class _VideoPlayer extends VideoPlayerPlatform {
 
   @override
   Future<Duration> getPosition(int playerId) async => positions[playerId] ?? Duration.zero;
+
+  @override
+  Future<void> setMixWithOthers(bool mixWithOthers) async {}
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
@@ -1396,6 +2159,10 @@ class _Controller extends PlatformWebViewController {
 
   final Object? Function(Uri)? responseData;
   JavaScriptChannelParams? _channel;
+  Completer<void>? stalled;
+  Completer<void>? beforeResponse;
+  int status = 200;
+  final scripts = <String>[];
   final loads = <LoadRequestParams>[];
 
   @override
@@ -1408,15 +2175,20 @@ class _Controller extends PlatformWebViewController {
   Future<void> clearLocalStorage() async {}
   @override
   Future<void> runJavaScript(String javaScript) async {
+    if (stalled case final pending?) return pending.future;
     if (responseData == null || !javaScript.contains('TechPieElrc.postMessage')) return;
+    scripts.add(javaScript);
+    if (beforeResponse case final barrier?) await barrier.future;
     final id = RegExp(r'const id = (\d+);').firstMatch(javaScript)!.group(1)!;
     final url = RegExp(r'fetch\("([^"]+)"').firstMatch(javaScript)!.group(1)!;
     _channel!.onMessageReceived(
       JavaScriptMessage(
         message: jsonEncode({
           'id': int.parse(id),
-          'status': 200,
-          'body': jsonEncode({'status': 0, 'data': responseData!(Uri.parse(url))}),
+          'status': status,
+          'body': javaScript.contains('response.blob()')
+              ? base64Encode([1, 2, 3])
+              : jsonEncode({'status': 0, 'data': responseData!(Uri.parse(url))}),
         }),
       ),
     );
