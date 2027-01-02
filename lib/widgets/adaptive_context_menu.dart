@@ -15,7 +15,7 @@ class AdaptiveContextMenuItem<T> {
     this.icon,
     this.sfSymbol,
     this.enabled = true,
-    this.checked = false,
+    this.checked,
     this.destructive = false,
   }) : isDivider = false;
 
@@ -25,7 +25,7 @@ class AdaptiveContextMenuItem<T> {
         icon = null,
         sfSymbol = null,
         enabled = false,
-        checked = false,
+        checked = null,
         destructive = false,
         isDivider = true;
 
@@ -34,14 +34,14 @@ class AdaptiveContextMenuItem<T> {
   final IconData? icon;
   final String? sfSymbol;
   final bool enabled;
-  final bool checked;
+  final bool? checked;
   final bool destructive;
   final bool isDivider;
 }
 
-/// Presents a native `NSMenu` popup on macOS (falling back to Flutter `showMenu`
-/// in unit tests where the platform channel is absent), and a styled Material
-/// popup menu on other desktop/non-macOS platforms.
+/// Presents a native `NSMenu` popup on macOS (falling back to PieUI
+/// [showTpContextMenu] in unit tests where the platform channel is absent), and
+/// a PieUI [showTpContextMenu] on other desktop/non-macOS platforms.
 Future<T?> showAdaptiveContextMenu<T>({
   required BuildContext context,
   required Offset globalPosition,
@@ -78,7 +78,7 @@ Future<T?> _showMacOsContextMenu<T>({
                   label: item.label,
                   sfSymbol: item.sfSymbol,
                   enabled: item.enabled,
-                  checked: item.checked,
+                  checked: item.checked ?? false,
                   isDestructive: item.destructive,
                 ),
       ],
@@ -113,7 +113,7 @@ Future<T?> _showFlutterContextMenu<T>({
           TpPopupMenuItem(
             label: item.label,
             icon: item.icon,
-            selected: item.checked,
+            checked: item.checked,
             destructive: item.destructive,
             enabled: item.enabled,
             onTap: () => picked = item.value,

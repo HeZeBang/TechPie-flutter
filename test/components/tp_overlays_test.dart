@@ -549,8 +549,23 @@ void main() {
     );
 
     await tester.tap(find.text('浮层'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    final Finder popoverFinder = find.byKey(TpPopoverButton.popoverKey);
+    expect(popoverFinder, findsOneWidget);
+    for (final Type clipType in <Type>[ClipRect, ClipRRect, ClipPath, ClipOval]) {
+      expect(
+        find.ancestor(of: popoverFinder, matching: find.byType(clipType)),
+        findsNothing,
+      );
+    }
+    final Stack popoverStack = tester.widget<Stack>(
+      find.ancestor(of: popoverFinder, matching: find.byType(Stack)).first,
+    );
+    expect(popoverStack.clipBehavior, Clip.none);
+
     await tester.pumpAndSettle();
-    expect(find.byKey(TpPopoverButton.popoverKey), findsOneWidget);
+    expect(popoverFinder, findsOneWidget);
     expect(find.text('浮层内容'), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);

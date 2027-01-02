@@ -7,6 +7,7 @@ class TgContextMenuItem {
     required this.label,
     required this.onSelected,
     this.icon,
+    this.checked,
     this.shortcutHint,
     this.isDestructive = false,
     this.enabled = true,
@@ -15,6 +16,7 @@ class TgContextMenuItem {
   const TgContextMenuItem.divider()
       : label = '',
         icon = null,
+        checked = null,
         shortcutHint = null,
         isDestructive = false,
         enabled = false,
@@ -25,6 +27,7 @@ class TgContextMenuItem {
 
   final String label;
   final IconData? icon;
+  final bool? checked;
   final String? shortcutHint;
   final bool isDestructive;
   final bool enabled;
@@ -53,6 +56,7 @@ Future<void> showTgContextMenu({
           TpPopupMenuItem(
             label: item.label,
             icon: item.icon,
+            checked: item.checked,
             shortcutHint: item.shortcutHint,
             destructive: item.isDestructive,
             enabled: item.enabled,

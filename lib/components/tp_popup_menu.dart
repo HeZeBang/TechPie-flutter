@@ -19,7 +19,13 @@ enum TpPopupMenuItemKind { item, gap, section }
 ///
 /// Styled from Telegram 12.4's `ActionBarMenuSubItem` + `ItemOptions`:
 /// - 48 dp row, 18 dp side padding inside the Liquid Glass panel, 16 sp label.
-/// - Leading 24 dp slot: item icon, or check mark when [selected].
+/// - Leading 24 dp slot:
+///   - When [checked] is non-null, always renders an ON/OFF icon state: the
+///     caller's [icon] (tinted [TpColors.brandInk] when ON, [TpColors.textMuted]
+///     when OFF) or [TpIcons.checkCircle] / [TpIcons.circle] when [icon] is null.
+///   - Otherwise shows [TpIcons.check] when [selected] is true, or [icon].
+///   - If any item in a menu has a leading icon, [selected], or [checked], all
+///     items reserve the same leading slot width so labels never shift left.
 /// - Optional trailing [shortcutHint] for desktop keyboard power users.
 /// - Full-width press selector whose corners round 6 dp (`TpTokens.radiusXs`)
 ///   only on the first/last row.
@@ -29,6 +35,7 @@ class TpPopupMenuItem {
     this.key,
     required this.label,
     this.icon,
+    this.checked,
     this.shortcutHint,
     this.onTap,
     this.selected = false,
@@ -40,6 +47,7 @@ class TpPopupMenuItem {
     : kind = TpPopupMenuItemKind.gap,
       label = '',
       icon = null,
+      checked = null,
       shortcutHint = null,
       onTap = null,
       selected = false,
@@ -49,6 +57,7 @@ class TpPopupMenuItem {
   const TpPopupMenuItem.section({this.key, required this.label})
     : kind = TpPopupMenuItemKind.section,
       icon = null,
+      checked = null,
       shortcutHint = null,
       onTap = null,
       selected = false,
@@ -59,6 +68,7 @@ class TpPopupMenuItem {
   final TpPopupMenuItemKind kind;
   final String label;
   final IconData? icon;
+  final bool? checked;
   final String? shortcutHint;
   final VoidCallback? onTap;
   final bool selected;
@@ -389,54 +399,93 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
     final double bottomInset = math.max(0, screen.height - top - panelHeight);
 
     final Animation<double>? routeAnimation = ModalRoute.of(context)?.animation;
+    final double alignX = panelWidth <= 0
+        ? 0.0
+        : (((widget.anchor.center.dx - left) / panelWidth) * 2 - 1).clamp(
+            -1.0,
+            1.0,
+          );
+    final Alignment origin = Alignment(alignX, openUp ? 1.0 : -1.0);
 
-    final Widget panel = AnimatedBuilder(
-      animation: _reveal,
+    final Widget rowsColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (var index = 0; index < widget.items.length; index++)
+          _revealRow(index),
+      ],
+    );
+
+    // Grow height inside TpGlassSurface so its rounded interior clips the
+    // unfolding rows while its outer drop shadow paints completely unclipped
+    // throughout the entire open/close animation.
+    final Widget revealContent = _reduceMotion
+        ? rowsColumn
+        : AnimatedBuilder(
+            animation: _reveal,
+            builder: (BuildContext context, Widget? child) {
+              final double t = TgMotion.easeOutQuint.transform(_reveal.value);
+              if (t >= 0.999) return child!;
+              final double heightFactor = (0.25 + 0.75 * t).clamp(0.0, 1.0);
+              return Align(
+                alignment: openUp
+                    ? Alignment.bottomCenter
+                    : Alignment.topCenter,
+                heightFactor: heightFactor,
+                child: child,
+              );
+            },
+            child: rowsColumn,
+          );
+
+    final Widget panel = _glassPanel(
+      colors,
+      key: TpPopupMenuButton.menuKey,
+      child: revealContent,
+    );
+
+    final Listenable panelAnimation = routeAnimation == null
+        ? _reveal
+        : Listenable.merge(<Listenable>[_reveal, routeAnimation]);
+
+    final Widget animatedPanel = AnimatedBuilder(
+      animation: panelAnimation,
       builder: (BuildContext context, Widget? child) {
+        final bool reversing =
+            routeAnimation?.status == AnimationStatus.reverse;
+        if (reversing) {
+          final double v = routeAnimation!.value;
+          final double closeScale = 0.95 + 0.05 * v;
+          return Opacity(
+            opacity: v.clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: Offset(0, (1 - v) * (openUp ? 5 : -5)),
+              child: Transform.scale(
+                scale: closeScale,
+                alignment: origin,
+                child: child,
+              ),
+            ),
+          );
+        }
+        if (_reduceMotion) return child!;
         final double t = TgMotion.easeOutQuint.transform(_reveal.value);
         if (t >= 0.999) return child!;
-        return ClipRect(
-          child: Align(
-            alignment: openUp ? Alignment.bottomCenter : Alignment.topCenter,
-            heightFactor: t,
+        final double openOpacity = (_reveal.value / 0.3).clamp(0.0, 1.0);
+        final double openScale = 0.94 + 0.06 * t;
+        return Opacity(
+          opacity: openOpacity,
+          child: Transform.scale(
+            scale: openScale,
+            alignment: origin,
             child: child,
           ),
         );
       },
-      child: _glassPanel(
-        colors,
-        key: TpPopupMenuButton.menuKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            for (var index = 0; index < widget.items.length; index++)
-              _revealRow(index),
-          ],
-        ),
-      ),
+      child: panel,
     );
 
-    final Widget animatedPanel = routeAnimation == null
-        ? panel
-        : AnimatedBuilder(
-            animation: routeAnimation,
-            builder: (BuildContext context, Widget? child) {
-              final double v =
-                  routeAnimation.status == AnimationStatus.reverse
-                  ? routeAnimation.value
-                  : 1.0;
-              return Opacity(
-                opacity: v,
-                child: Transform.translate(
-                  offset: Offset(0, (1 - v) * (openUp ? 5 : -5)),
-                  child: child,
-                ),
-              );
-            },
-            child: panel,
-          );
-
     return Stack(
+      clipBehavior: Clip.none,
       children: <Widget>[
         Positioned(
           left: left,
@@ -454,15 +503,12 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
     required Key key,
     required Widget child,
   }) {
-    return Material(
-      type: MaterialType.transparency,
-      child: TpGlassSurface(
-        key: key,
-        borderRadius: BorderRadius.circular(TpTokens.radiusM),
-        alpha: colors.isDark ? 0.85 : 0.825,
-        blurSigma: 24,
-        child: child,
-      ),
+    return TpGlassSurface(
+      key: key,
+      borderRadius: BorderRadius.circular(TpTokens.radiusM),
+      alpha: colors.isDark ? 0.85 : 0.825,
+      blurSigma: 24,
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 
@@ -476,6 +522,12 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
       darker(colors.surface.b),
     );
   }
+
+  bool get _hasLeadingColumn => widget.items.any(
+    (TpPopupMenuItem item) =>
+        item.kind == TpPopupMenuItemKind.item &&
+        (item.icon != null || item.selected || item.checked != null),
+  );
 
   double _naturalWidth(BuildContext context) {
     const TextStyle itemStyle = TextStyle(
@@ -515,7 +567,11 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
         sectionWidth = math.max(sectionWidth, painter.width);
       } else {
         labelWidth = math.max(labelWidth, painter.width);
-        hasLeading = hasLeading || item.icon != null || item.selected;
+        hasLeading =
+            hasLeading ||
+            item.icon != null ||
+            item.selected ||
+            item.checked != null;
         if (item.shortcutHint != null) {
           final TextPainter shortcutPainter = TextPainter(
             text: TextSpan(text: item.shortcutHint, style: shortcutStyle),
@@ -538,7 +594,8 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
   Widget _revealRow(int index) {
     final TpPopupMenuItem item = widget.items[index];
     final int count = widget.items.length;
-    final double start = count <= 1 ? 0 : (index / count) * 0.35;
+    final int orderIndex = _openUp ? (count - 1 - index) : index;
+    final double start = count <= 1 ? 0 : (orderIndex / count) * 0.35;
     final double end = math.min(1, start + 0.55);
     final Animation<double> reveal = CurvedAnimation(
       parent: _reveal,
@@ -609,10 +666,36 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
         : item.destructive
         ? colors.dangerRed
         : colors.textPrimary;
-    final bool leadingCheck = item.selected;
-    final bool hasLeading = leadingCheck || item.icon != null;
 
-    return Opacity(
+    final Widget? leadingIcon;
+    if (item.checked != null) {
+      final bool isChecked = item.checked!;
+      final IconData resolvedIcon =
+          item.icon ?? (isChecked ? TpIcons.checkCircle : TpIcons.circle);
+      final Color iconColor = !item.enabled
+          ? colors.textMuted
+          : item.destructive
+          ? colors.dangerRed
+          : isChecked
+          ? colors.brandInk
+          : colors.textMuted;
+      leadingIcon = Icon(resolvedIcon, size: 22, color: iconColor);
+    } else if (item.selected) {
+      final Color iconColor = !item.enabled
+          ? colors.textMuted
+          : item.destructive
+          ? colors.dangerRed
+          : colors.brandInk;
+      leadingIcon = Icon(TpIcons.check, size: 22, color: iconColor);
+    } else if (item.icon != null) {
+      leadingIcon = Icon(item.icon, size: 22, color: textColor);
+    } else {
+      leadingIcon = null;
+    }
+
+    final bool reserveLeading = _hasLeadingColumn;
+
+    final Widget rowContent = Opacity(
       key: item.key,
       opacity: item.enabled ? 1 : 0.45,
       child: DecoratedBox(
@@ -636,7 +719,7 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
               padding: const EdgeInsets.symmetric(horizontal: _rowPadding),
               child: Row(
                 children: <Widget>[
-                  if (hasLeading)
+                  if (reserveLeading)
                     Padding(
                       padding: const EdgeInsets.only(
                         right: _textOffset - _leadingSlot,
@@ -644,9 +727,9 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
                       child: SizedBox(
                         width: _leadingSlot,
                         height: _leadingSlot,
-                        child: leadingCheck
-                            ? Icon(TpIcons.check, size: 22, color: textColor)
-                            : Icon(item.icon, size: 24, color: textColor),
+                        child: leadingIcon == null
+                            ? null
+                            : Center(child: leadingIcon),
                       ),
                     ),
                   Expanded(child: _label(item.label, textColor)),
@@ -668,6 +751,13 @@ class _TpPopupMenuState extends State<_TpPopupMenu>
           ),
         ),
       ),
+    );
+
+    if (item.checked == null) return rowContent;
+    return Semantics(
+      checked: item.checked,
+      enabled: item.enabled,
+      child: rowContent,
     );
   }
 

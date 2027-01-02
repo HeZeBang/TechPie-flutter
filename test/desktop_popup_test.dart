@@ -98,4 +98,40 @@ void main() {
     expect(lastRow.bottom, lessThanOrEqualTo(viewport.bottom));
   });
 
+  testWidgets(
+    'scrollable desktop popover keeps SingleChildScrollView inside DesktopPopoverSurface so boxShadow is unclipped',
+    (tester) async {
+      await pumpTablet(tester, 80);
+      openMenu();
+      // Check mid-animation and settled states.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+
+      final surfaceFinder = find.byType(DesktopPopoverSurface);
+      expect(surfaceFinder, findsOneWidget);
+      expect(
+        find.ancestor(
+          of: surfaceFinder,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: surfaceFinder,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.pumpAndSettle();
+      expect(
+        find.ancestor(
+          of: surfaceFinder,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+    },
+  );
 }
