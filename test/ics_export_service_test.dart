@@ -60,6 +60,86 @@ void main() {
     expect(events.single['endMillis'], DateTime.utc(2026, 9, 7, 0, 45).millisecondsSinceEpoch);
   });
 
+  const thursdayPeriods = [
+    CoursePeriod(index: 1, timeRange: '08:15-09:00'),
+    CoursePeriod(index: 2, timeRange: '09:10-09:55'),
+    CoursePeriod(index: 10, timeRange: '18:00-18:45'),
+    CoursePeriod(index: 11, timeRange: '18:55-19:40'),
+  ];
+
+  test('Thursday blocks have distinct stable IDs in ICS and native calendars', () async {
+    const table = CourseTable(
+      periods: thursdayPeriods,
+      courses: [
+        EamsCourse(
+          name: 'GEMA1003.01',
+          classroom: '102',
+          teachers: 'Staff',
+          weeks: '001',
+          times: {4: [10, 1, 2, 11, 2]},
+        ),
+      ],
+    );
+    final exporter = IcsExportService();
+    final begin = DateTime(2027, 2, 15);
+    final ics = exporter.buildCalendar(table: table, termBegin: begin);
+    final blocks = ics.replaceAll('\r\n ', '').split('BEGIN:VEVENT').skip(1).toList();
+    expect(blocks, hasLength(2));
+    expect(blocks.first, contains('DTSTART;TZID=Asia/Shanghai:20270225T081500'));
+    expect(blocks.first, contains('DTEND;TZID=Asia/Shanghai:20270225T095500'));
+    expect(blocks.last, contains('DTSTART;TZID=Asia/Shanghai:20270225T180000'));
+    expect(blocks.last, contains('DTEND;TZID=Asia/Shanghai:20270225T194000'));
+
+    final events = await exporter.buildCalendarEventPayloads(table: table, termBegin: begin);
+    expect(events, hasLength(2));
+    int instant(int h, int m) => DateTime.utc(2027, 2, 25, h - 8, m).millisecondsSinceEpoch;
+    expect(events.first['startMillis'], instant(8, 15));
+    expect(events.first['endMillis'], instant(9, 55));
+    expect(events.last['startMillis'], instant(18, 0));
+    expect(events.last['endMillis'], instant(19, 40));
+    expect(events.first['id'], isNot(events.last['id']));
+    for (var i = 0; i < events.length; i++) {
+      expect(blocks[i], contains("UID:${events[i]['id']}"));
+    }
+    expect(await exporter.buildCalendarEventPayloads(table: table, termBegin: begin), events);
+
+    // The same schedule can also arrive as two already-separated records.
+    final separate = CourseTable(
+      periods: thursdayPeriods,
+      courses: [
+        for (final block in [[1, 2], [10, 11]])
+          EamsCourse(
+            name: 'GEMA1003.01',
+            classroom: '102',
+            teachers: 'Staff',
+            weeks: '001',
+            times: {4: block},
+          ),
+      ],
+    );
+    expect(await exporter.buildCalendarEventPayloads(table: separate, termBegin: begin), events);
+  });
+
+  test('an explicit clock range stays one event even with gaps in its placement', () async {
+    final table = CourseTable(
+      periods: thursdayPeriods,
+      courses: [
+        EamsCourse(
+          name: 'Seminar',
+          classroom: '102',
+          teachers: 'Staff',
+          weeks: '',
+          dates: [DateTime(2027, 2, 25)],
+          clockTime: const ClockCourseTime(startTime: '08:20', endTime: '18:30'),
+          times: const {4: [1, 2, 10]},
+        ),
+      ],
+    );
+    final events = await IcsExportService().buildCalendarEventPayloads(table: table, termBegin: null);
+    expect(events.single['startMillis'], DateTime.utc(2027, 2, 25, 0, 20).millisecondsSinceEpoch);
+    expect(events.single['endMillis'], DateTime.utc(2027, 2, 25, 10, 30).millisecondsSinceEpoch);
+  });
+
   test('custom event UIDs use their stable id and occurrence date', () {
     const table = CourseTable(periods: [], courses: []);
     const first = CustomCourse(

@@ -319,12 +319,7 @@ class IcsExportService {
       final location = classroom.isEmpty ? '上海科技大学' : '$classroom 上海科技大学';
       final dated = course.dates;
       for (final entry in course.times.entries) {
-        final indices = [...entry.value]..sort();
-        if (indices.isEmpty) continue;
-        final clock = course.clockTime ??
-            PeriodCourseTime(startPeriod: indices.first, endPeriod: indices.last);
-        final times = clock.clockRange(periods);
-        if (times == null) continue;
+        if (entry.value.isEmpty) continue;
         final meetings = <DateTime>[
           if (dated != null)
             for (final date in dated)
@@ -332,20 +327,24 @@ class IcsExportService {
           if (dated == null && mondayOfWeekOne != null)
             for (final week in course.activeWeeks) dateFor(week, entry.key),
         ];
-        for (final date in meetings) {
-          final timing = course.clockTime == null && dated == null
-              ? [indices.first, indices.last]
-              : [times.$1, times.$2];
-          final identity = [_formatDateForUid(date), course.name, classroom, ...timing];
-          yield _CalendarEventData(
-            name: course.name,
-            description: course.teachers,
-            uidSeed: 'course-${jsonEncode(identity)}',
-            startDateTime: _combineDateAndTime(date, times.$1),
-            endDateTime: _combineDateAndTime(date, times.$2),
-            location: location,
-            structuredLocation: _findStructuredLocation(classroom),
-          );
+        for (final clock in _courseMeetingTimes(entry.value, course.clockTime)) {
+          final times = clock.clockRange(periods);
+          if (times == null) continue;
+          for (final date in meetings) {
+            final timing = clock is PeriodCourseTime && dated == null
+                ? [clock.startPeriod, clock.endPeriod]
+                : [times.$1, times.$2];
+            final identity = [_formatDateForUid(date), course.name, classroom, ...timing];
+            yield _CalendarEventData(
+              name: course.name,
+              description: course.teachers,
+              uidSeed: 'course-${jsonEncode(identity)}',
+              startDateTime: _combineDateAndTime(date, times.$1),
+              endDateTime: _combineDateAndTime(date, times.$2),
+              location: location,
+              structuredLocation: _findStructuredLocation(classroom),
+            );
+          }
         }
       }
     }
@@ -536,6 +535,27 @@ List<Map<String, Object?>> _buildCalendarEventPayloadsInBackground(
     }
     return payload;
   }).toList(growable: false);
+}
+
+/// Split one day's period numbers at gaps, keeping consecutive lessons together.
+Iterable<CourseTime> _courseMeetingTimes(List<int> indices, ClockCourseTime? clock) sync* {
+  if (indices.isEmpty) return;
+  // Explicit times describe one meeting regardless of its grid placement.
+  if (clock != null) {
+    yield clock;
+    return;
+  }
+  final sorted = indices.toSet().toList()..sort();
+  var start = sorted.first;
+  var end = start;
+  for (final period in sorted.skip(1)) {
+    if (period != end + 1) {
+      yield PeriodCourseTime(startPeriod: start, endPeriod: end);
+      start = period;
+    }
+    end = period;
+  }
+  yield PeriodCourseTime(startPeriod: start, endPeriod: end);
 }
 
 DateTime _combineDateAndTime(DateTime date, String hhmm) {
