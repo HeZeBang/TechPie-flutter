@@ -88,6 +88,30 @@ class LoggingHttpClient {
     return _readSchoolRequest(request);
   }
 
+  /// Only the two read-only student exam actions accept these forms. Never
+  /// redirect a POST containing a student number or log the form or rows.
+  Future<http.Response> readGraduateExams(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Map<String, String> form,
+  }) {
+    if (uri.origin != 'https://graduate.shanghaitech.edu.cn' ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        !const {
+          '/gsapp/sys/wdksapp/modules/ksxxck/getWdksxx.do',
+          '/gsapp/sys/wdksapp/modules/ksxxck/wdksxxcx.do',
+        }.contains(uri.path)) {
+      throw const FormatException('不支持的研究生考试查询接口');
+    }
+    final request = http.Request('POST', uri)
+      ..followRedirects = false
+      ..headers.addAll(headers)
+      ..bodyFields = form;
+    return _readSchoolRequest(request, tag: 'graduateExams:readOnly');
+  }
+
   Future<http.Response> _readSchoolRequest(
     http.Request request, {
     String tag = 'schoolSchedule:readOnly',
