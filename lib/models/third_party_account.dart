@@ -54,6 +54,29 @@ class ThirdPartyAccount {
   /// against an empty deviceId.
   final String deviceId;
 
+  /// Top-level JSON keys written by a newer build that this build does not
+  /// interpret. Preserved across decode/encode so round-tripping never drops
+  /// future fields.
+  final Map<String, dynamic> extraFields;
+
+  static const Set<String> _knownJsonKeys = {
+    'platform',
+    'account',
+    'sid',
+    'name',
+    'email',
+    'token',
+    'expire',
+    'raw',
+    'hydroOrigin',
+    'hydroDomains',
+    'boundAt',
+    'autoRenew',
+    'password',
+    'updatedAt',
+    'deviceId',
+  };
+
   const ThirdPartyAccount({
     required this.platform,
     required this.account,
@@ -70,6 +93,7 @@ class ThirdPartyAccount {
     this.password,
     DateTime? updatedAt,
     String? deviceId,
+    this.extraFields = const {},
   })  : updatedAt = updatedAt ?? boundAt,
         deviceId = deviceId ?? '';
 
@@ -118,6 +142,7 @@ class ThirdPartyAccount {
   }
 
   Map<String, dynamic> toJson() => {
+        ...extraFields,
         'platform': platform.id,
         'account': account,
         if (sid != null) 'sid': sid,
@@ -140,6 +165,10 @@ class ThirdPartyAccount {
     if (platform == null) return null;
     final boundAt =
         DateTime.tryParse(json['boundAt'] as String? ?? '') ?? DateTime.now();
+    final extraFields = <String, dynamic>{
+      for (final entry in json.entries)
+        if (!_knownJsonKeys.contains(entry.key)) entry.key: entry.value,
+    };
     return ThirdPartyAccount(
       platform: platform,
       account: json['account'] as String? ?? '',
@@ -160,6 +189,7 @@ class ThirdPartyAccount {
       updatedAt:
           DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? boundAt,
       deviceId: json['deviceId'] as String? ?? '',
+      extraFields: extraFields,
     );
   }
 
@@ -184,6 +214,7 @@ class ThirdPartyAccount {
     String? password,
     DateTime? updatedAt,
     String? deviceId,
+    Map<String, dynamic>? extraFields,
   }) {
     return ThirdPartyAccount(
       platform: platform,
@@ -201,6 +232,7 @@ class ThirdPartyAccount {
       password: password ?? this.password,
       updatedAt: updatedAt ?? this.updatedAt,
       deviceId: deviceId ?? this.deviceId,
+      extraFields: extraFields ?? this.extraFields,
     );
   }
 }

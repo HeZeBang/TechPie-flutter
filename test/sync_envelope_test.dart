@@ -81,33 +81,35 @@ void main() {
       expect(decoded.tombstones.first.deviceId, 'devB');
     });
 
-    test('a newer build\'s fields survive decode, merge and encode', () {
-      // A future version is read as far as it can be
-      // understood, and the part it cannot read is carried, not dropped.
+    test('a newer build\'s version and fields survive decode, merge and encode', () {
+      // A future version is read as far as it can be understood, keeps its
+      // higher version number (never downgraded), and carries unknown fields.
+      final futureVersion = SyncSchema.current + 1;
       final decoded = SyncSchema.migrate(
         {
-          'v': SyncSchema.current + 1,
+          'v': futureVersion,
           'futureField': {'a': 1},
           'accounts': <dynamic>[],
           'tombstones': <dynamic>[],
         },
       )!;
-      expect(decoded.v, SyncSchema.current);
+      expect(decoded.v, futureVersion);
+      expect(decoded.isFromNewerSchema, isTrue);
+      expect(decoded.isUnreadableByCurrentSchema, isFalse);
       expect(decoded.unknown, {
         'futureField': {'a': 1},
       });
 
-      // A device that has never seen the field keeps it when it merges the
-      // cloud copy into its own state…
+      // A device that has never seen the field keeps both the higher version
+      // and the unknown field when it merges the cloud copy into its own state…
       final local = SyncEnvelope.fromLocal(
         accounts: const [],
         tombstones: const [],
       );
-      expect(
-        (jsonDecode(local.mergeWith(decoded).encode())
-            as Map<String, dynamic>)['futureField'],
-        {'a': 1},
-      );
+      final merged = jsonDecode(local.mergeWith(decoded).encode())
+          as Map<String, dynamic>;
+      expect(merged['v'], futureVersion);
+      expect(merged['futureField'], {'a': 1});
 
       // …and the cloud's copy is the one that stands when both sides have it,
       // because the cloud is what the newer build wrote.
@@ -118,19 +120,20 @@ void main() {
           'futureField': {'a': 2},
         },
       );
-      expect(
-        (jsonDecode(duplicate.mergeWith(decoded).encode())
-            as Map<String, dynamic>)['futureField'],
-        {'a': 1},
-      );
+      final mergedDup = jsonDecode(duplicate.mergeWith(decoded).encode())
+          as Map<String, dynamic>;
+      expect(mergedDup['v'], futureVersion);
+      expect(mergedDup['futureField'], {'a': 1});
     });
 
     test('garbage plaintext returns null', () {
       expect(SyncEnvelope.decode('not json'), isNull);
       expect(SyncEnvelope.decode('123'), isNull);
+      expect(SyncEnvelope.decode(jsonEncode({'v': 'bad'})), isNull);
+      expect(SyncEnvelope.decode(jsonEncode({'v': 4, 'minReaderVersion': 'bad'})), isNull);
     });
 
-    test('unknown future platform IDs are skipped instead of corrupting gradescope', () {
+    test('unknown future platform IDs are skipped locally and preserved verbatim on round-trip', () {
       expect(
         () => ThirdPartyAccount.fromJson({
           'platform': 'canvas_future',
@@ -183,6 +186,194 @@ void main() {
       expect(decoded.accounts.single.platform, ThirdPartyPlatform.gradescope);
       expect(decoded.accounts.single.token, 'real-gs-tok');
       expect(decoded.tombstones, isEmpty);
+      expect(decoded.unknownAccounts, hasLength(1));
+      expect(decoded.unknownAccounts.single['platform'], 'canvas_future');
+      expect(decoded.unknownTombstones, hasLength(1));
+      expect(decoded.unknownTombstones.single['platform'], 'moodle_future');
+
+      // Merging with local state and re-encoding must keep the unknown platform
+      // entries intact and idempotent across repeated merges.
+      final local = SyncEnvelope.fromLocal(
+        accounts: [
+          _acc(
+            platform: ThirdPartyPlatform.hydro,
+            token: 'hy-tok',
+            updatedAt: DateTime.utc(2026, 1, 2),
+            deviceId: 'devLocal',
+          ),
+        ],
+        tombstones: const [],
+      );
+      final merged = local.mergeWith(decoded);
+      final mergedTwice = merged.mergeWith(decoded);
+      final roundTripped =
+          jsonDecode(mergedTwice.encode()) as Map<String, dynamic>;
+      final outAccounts = (roundTripped['accounts'] as List).cast<Map<String, dynamic>>();
+      final outTombs = (roundTripped['tombstones'] as List).cast<Map<String, dynamic>>();
+      expect(
+        outAccounts.where((a) => a['platform'] == 'canvas_future'),
+        hasLength(1),
+      );
+      expect(
+        outAccounts.firstWhere((a) => a['platform'] == 'canvas_future')['token'],
+        'future-tok',
+      );
+      expect(
+        outAccounts.firstWhere((a) => a['platform'] == 'gradescope')['token'],
+        'real-gs-tok',
+      );
+      expect(
+        outTombs.where((t) => t['platform'] == 'moodle_future'),
+        hasLength(1),
+      );
+    });
+
+    test('extra fields on known records and unparseable future ecard survive round-trip', () {
+      final encoded = jsonEncode({
+        'v': SyncSchema.current,
+        'ecard': {
+          'openid': 'future-openid-1234567890',
+          'channel': 'campus_nfc_future',
+          'updatedAt': '2026-01-05T00:00:00.000Z',
+          'deviceId': 'devFuture',
+        },
+        'accounts': [
+          {
+            'platform': 'gradescope',
+            'account': 'a@school.edu',
+            'token': 'gs-tok',
+            'boundAt': '2026-01-01T00:00:00.000Z',
+            'updatedAt': '2026-01-01T00:00:00.000Z',
+            'deviceId': 'devA',
+            'futureAccountMeta': {'tier': 2},
+          },
+        ],
+        'tombstones': [
+          {
+            'platform': 'hydro',
+            'deletedAt': '2026-01-03T00:00:00.000Z',
+            'deviceId': 'devB',
+            'futureReason': 'migrated',
+          },
+        ],
+      });
+
+      final decoded = SyncEnvelope.decode(encoded)!;
+      expect(decoded.ecard, isNull);
+      expect(decoded.unparsedEcard, isNotNull);
+      expect(decoded.accounts.single.extraFields, {'futureAccountMeta': {'tier': 2}});
+      expect(decoded.tombstones.single.extraFields, {'futureReason': 'migrated'});
+
+      final merged = SyncEnvelope.fromLocal(accounts: const [], tombstones: const [])
+          .mergeWith(decoded);
+      final out = jsonDecode(merged.encode()) as Map<String, dynamic>;
+      expect((out['ecard'] as Map)['channel'], 'campus_nfc_future');
+      expect(((out['accounts'] as List).single as Map)['futureAccountMeta'], {'tier': 2});
+      expect(((out['tombstones'] as List).single as Map)['futureReason'], 'migrated');
+    });
+
+    test('minReaderVersion higher than current marks envelope unreadable without failing on new payload shape', () {
+      final futureVersion = SyncSchema.current + 1;
+      final decoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': futureVersion,
+          'minReaderVersion': futureVersion,
+          'accounts': {'unexpectedMapShape': true},
+          'futurePayload': [1, 2, 3],
+        }),
+      );
+      expect(decoded, isNotNull);
+      expect(decoded!.v, futureVersion);
+      expect(decoded.minReaderVersion, futureVersion);
+      expect(decoded.isFromNewerSchema, isTrue);
+      expect(decoded.isUnreadableByCurrentSchema, isTrue);
+      expect(decoded.accounts, isEmpty);
+      expect(decoded.unknown['futurePayload'], [1, 2, 3]);
+    });
+
+    test('unsupported future IDS passkey algorithm does not crash decode or merge', () {
+      final decoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': SyncSchema.current,
+          'accounts': [
+            {
+              'platform': 'ids',
+              'account': '20240001',
+              'token': '',
+              'raw': {
+                'authMethod': 'passkey',
+                'idsCredentialId': 'cred-ed25519',
+                'credential': {
+                  'credentialId': 'cred-ed25519',
+                  'privateKey': 'pk',
+                  'userHandle': 'uh',
+                  'anonBiometricsId': 'ab',
+                  'username': '20240001',
+                  'rpId': 'ids.shanghaitech.edu.cn',
+                  'alg': -8,
+                },
+              },
+              'boundAt': '2026-01-01T00:00:00.000Z',
+              'updatedAt': '2026-01-01T00:00:00.000Z',
+              'deviceId': 'devFuture',
+            },
+          ],
+          'tombstones': const <dynamic>[],
+        }),
+      );
+      expect(decoded, isNotNull);
+      expect(decoded!.ids, isNull);
+      final merged = SyncEnvelope.fromLocal(accounts: const [], tombstones: const [])
+          .mergeWith(decoded);
+      expect(merged.accounts, hasLength(1));
+      expect(merged.accounts.single.platform, ThirdPartyPlatform.ids);
+    });
+
+    test('duplicate alias records in one envelope prefer Passkey over legacy regardless of order', () {
+      final decoded = SyncEnvelope.decode(
+        jsonEncode({
+          'v': SyncSchema.current,
+          'accounts': [
+            {
+              'platform': 'ids',
+              'account': '20240001',
+              'token': '',
+              'raw': {
+                'authMethod': 'passkey',
+                'idsCredentialId': 'cred-1',
+                'credential': {
+                  'credentialId': 'cred-1',
+                  'privateKey': 'pk',
+                  'userHandle': 'uh',
+                  'anonBiometricsId': 'ab',
+                  'username': '20240001',
+                  'rpId': 'ids.shanghaitech.edu.cn',
+                  'alg': -7,
+                },
+              },
+              'boundAt': '2026-01-01T00:00:00.000Z',
+              'updatedAt': '2026-01-01T00:00:00.000Z',
+              'deviceId': 'devNew',
+            },
+            {
+              'platform': 'cpdaily',
+              'account': '20240001',
+              'token': 'legacy-tgc',
+              'raw': {'tgc': 'legacy-tgc'},
+              'boundAt': '2026-01-02T00:00:00.000Z',
+              'updatedAt': '2026-01-02T00:00:00.000Z',
+              'deviceId': 'devOld',
+            },
+          ],
+          'tombstones': const <dynamic>[],
+        }),
+      )!;
+
+      final merged = SyncEnvelope.fromLocal(accounts: const [], tombstones: const [])
+          .mergeWith(decoded);
+      expect(merged.accounts, hasLength(1));
+      expect(merged.accounts.single.raw['authMethod'], 'passkey');
+      expect(merged.ids?.credential?.credentialId, 'cred-1');
     });
   });
 

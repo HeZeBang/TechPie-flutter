@@ -28,6 +28,16 @@ class IdsPasskey {
         'alg': -7,
       };
 
+  static IdsPasskey? tryFromJson(Map<String, dynamic> json) {
+    try {
+      return IdsPasskey.fromJson(json);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
   factory IdsPasskey.fromJson(Map<String, dynamic> json) {
     if (json['rpId'] != rpId || json['alg'] != -7) {
       throw const FormatException('Unsupported IDS credential');
@@ -83,8 +93,11 @@ class IdsSyncBinding {
         account.raw['credential'] is! Map) {
       return null;
     }
+    final credential =
+        IdsPasskey.tryFromJson((account.raw['credential'] as Map).cast<String, dynamic>());
+    if (credential == null) return null;
     return IdsSyncBinding(
-      credential: IdsPasskey.fromJson((account.raw['credential'] as Map).cast<String, dynamic>()),
+      credential: credential,
       updatedAt: account.updatedAt,
       deviceId: account.deviceId,
     );
