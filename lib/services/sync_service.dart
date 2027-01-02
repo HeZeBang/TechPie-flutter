@@ -328,12 +328,19 @@ class SyncService extends ChangeNotifier {
     String? blob, {
     required String? expected,
     required int generation,
+    int? schemaVersion,
+    bool allowDowngrade = false,
   }) async {
     const signedOut = SyncCasdoorResult(false, msg: '登录状态已变化，请重新操作');
     if (!_isCurrentSession(generation)) return signedOut;
     final token = _token();
     if (token == null || token.isEmpty) return signedOut;
-    final body = jsonEncode({'expected': expected, 'value': blob});
+    final body = jsonEncode({
+      'expected': expected,
+      'value': blob,
+      if (blob != null && schemaVersion != null) 'schemaVersion': schemaVersion,
+      if (allowDowngrade) 'allowDowngrade': true,
+    });
     Future<http.Response> write(String accessToken) => _client
         .post(
           _backupWriteUri,
@@ -368,6 +375,19 @@ class SyncService extends ChangeNotifier {
         return const SyncCasdoorResult(false, httpStatus: 409, msg: '云端备份已更新，请重试');
       }
       final result = jsonDecode(response.body);
+      if (status == 426 || (result is Map && result['code'] == 'SYNC_SCHEMA_TOO_NEW')) {
+        final serverSchema = result is Map ? (result['schemaVersion'] as num?)?.toInt() : null;
+        final reportedVersion =
+            serverSchema != null && serverSchema > SyncSchema.current
+                ? serverSchema
+                : SyncSchema.current + 1;
+        _remoteNewerSchemaVersion = reportedVersion;
+        final msg = (result is Map ? result['error']?.toString() : null) ??
+            _newerSchemaWriteBlockedMessage(reportedVersion);
+        _lastError = msg;
+        notifyListeners();
+        return SyncCasdoorResult(false, httpStatus: status, msg: msg);
+      }
       return SyncCasdoorResult(
         status == 200 && result is Map && result['success'] == true,
         httpStatus: status,
@@ -545,6 +565,7 @@ class SyncService extends ChangeNotifier {
           '${base64.encode(key.salt)}.$inner',
           expected: remoteBlob,
           generation: generation,
+          schemaVersion: uploaded.v,
         );
       } on SyncBackupReadFailure catch (error) {
         result = SyncCasdoorResult(false, msg: error.message);
@@ -799,7 +820,13 @@ class SyncService extends ChangeNotifier {
     final payload = await _localEnvelope();
     if (!_isCurrentSession(generation)) return _changedOutcome;
     final encrypted = await SyncCrypto.encryptWithNewKey(payload.encode(), password);
-    final result = await _writeBlob(encrypted.blob, expected: previous, generation: generation);
+    final result = await _writeBlob(
+      encrypted.blob,
+      expected: previous,
+      generation: generation,
+      schemaVersion: payload.v,
+      allowDowngrade: previous != null,
+    );
     if (!result.ok) return SyncOutcome(ok: false, message: result.describe('写入云端失败'));
 
     final applied = await _auth.commitForSession(generation, () async {
@@ -916,8 +943,17 @@ class SyncService extends ChangeNotifier {
     if (plain == null) {
       return const SyncOutcome(ok: false, message: '旧主密码不正确');
     }
+    final decoded = SyncEnvelope.decode(plain);
+    if (decoded == null) {
+      return const SyncOutcome(ok: false, message: '云端备份格式损坏');
+    }
     final encrypted = await SyncCrypto.encryptWithNewKey(plain, newPassword);
-    final result = await _writeBlob(encrypted.blob, expected: blob, generation: generation);
+    final result = await _writeBlob(
+      encrypted.blob,
+      expected: blob,
+      generation: generation,
+      schemaVersion: decoded.v,
+    );
     if (!result.ok) return SyncOutcome(ok: false, message: result.describe('写入云端失败'));
 
     final applied = await _auth.commitForSession(generation, () async {

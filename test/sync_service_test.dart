@@ -1011,6 +1011,50 @@ void main() {
         hasLength(1),
       );
     });
+
+    test('write requests send schemaVersion/allowDowngrade and handle server HTTP 426', () async {
+      final fx = await _Fixture.withSession();
+      expect((await fx.sync.setupWithMasterPassword('pw')).ok, isTrue);
+      expect(fx.server.lastWriteBody?['schemaVersion'], SyncSchema.current);
+      expect(fx.server.lastWriteBody?.containsKey('allowDowngrade'), isFalse);
+
+      // Push sends schemaVersion without allowDowngrade.
+      await fx.tpAuth.replaceAll([
+        ThirdPartyAccount(
+          platform: ThirdPartyPlatform.gradescope,
+          account: 'a@school.edu',
+          token: 'gs-1',
+          boundAt: DateTime.utc(2026, 3, 1),
+        ),
+      ]);
+      expect((await fx.sync.push()).ok, isTrue);
+      expect(fx.server.lastWriteBody?['schemaVersion'], SyncSchema.current);
+      expect(fx.server.lastWriteBody?.containsKey('allowDowngrade'), isFalse);
+
+      // If the server rejects a write with HTTP 426 (schema too new), sync
+      // stops without retrying and surfaces remoteSchemaTooNew.
+      fx.server.forceSchemaTooNewVersion = SyncSchema.current + 1;
+      final writesBefore = fx.server.backupWriteCount;
+      final blocked = await fx.sync.push();
+      expect(blocked.ok, isFalse);
+      expect(blocked.httpStatus, 426);
+      expect(blocked.msg, contains('v${SyncSchema.current + 1}'));
+      expect(fx.sync.remoteSchemaTooNew, isTrue);
+      expect(fx.sync.remoteNewerSchemaVersion, SyncSchema.current + 1);
+      expect(fx.server.backupWriteCount, writesBefore + 1);
+
+      // Confirmed setup overwrite sends allowDowngrade: true and clears the flag.
+      fx.server.forceSchemaTooNewVersion = null;
+      final fresh = await _Fixture.withSession(server: fx.server);
+      final preview = await fresh.sync.inspectRemoteBackup();
+      final overwritten = await fresh.sync.setupWithMasterPassword(
+        'new-pw',
+        confirmedBackup: preview,
+      );
+      expect(overwritten.ok, isTrue);
+      expect(fx.server.lastWriteBody?['schemaVersion'], SyncSchema.current);
+      expect(fx.server.lastWriteBody?['allowDowngrade'], isTrue);
+    });
   });
 
   group('SyncService 401 forced renewal classification', () {
@@ -1336,6 +1380,8 @@ class _FakeCasdoor {
   final Map<String, String> properties = {};
   bool failNextAccountRead = false;
   int backupWriteCount = 0;
+  Map<String, dynamic>? lastWriteBody;
+  int? forceSchemaTooNewVersion;
   Completer<void>? nextReadStarted;
   Completer<void>? releaseNextRead;
 
@@ -1388,6 +1434,7 @@ class _FakeCasdoor {
           return http.Response('Unauthorized', 401);
         }
         final decoded = jsonDecode(request.body) as Map<String, dynamic>;
+        lastWriteBody = decoded;
         final pause = releaseNextWrite;
         if (pause != null) {
           releaseNextWrite = null;
@@ -1396,6 +1443,18 @@ class _FakeCasdoor {
         }
         if (decoded['expected'] != properties['techpie_sync']) {
           return http.Response(jsonEncode({'success': false}), 409);
+        }
+        if (forceSchemaTooNewVersion != null && decoded['allowDowngrade'] != true) {
+          return http.Response(
+            jsonEncode({
+              'success': false,
+              'code': 'SYNC_SCHEMA_TOO_NEW',
+              'schemaVersion': forceSchemaTooNewVersion,
+              'error': '云端备份来自更新版本的 TechPie（格式 v$forceSchemaTooNewVersion），请先更新应用后再上传',
+            }),
+            426,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
         }
         final value = decoded['value'] as String?;
         if (value == null) {
